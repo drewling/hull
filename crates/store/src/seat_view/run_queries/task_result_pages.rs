@@ -41,31 +41,39 @@ pub(super) struct TaskResultIdentity {
     pub(super) task: TaskId,
 }
 
-/// Stores the newest non-blank assistant message of a completed task run so result pages can
-/// read its text directly. The text blocks are concatenated.
+/// Stores the reply of a completed task run so result pages can read its text directly.
 pub(crate) fn capture_final_reply(
     transaction: &Transaction<'_>,
     run: RunId,
 ) -> Result<(), StoreError> {
+    if let Some((message, text)) = newest_reply(transaction, run)? {
+        transaction.execute(
+            "INSERT INTO run_final_replies(run_id,message_id,text) VALUES(?1,?2,?3)",
+            params![run.to_string(), message.to_string(), text],
+        )?;
+    }
+    Ok(())
+}
+
+/// The newest non-blank assistant message the run saved, with its text blocks concatenated.
+pub(crate) fn newest_reply(
+    transaction: &Transaction<'_>,
+    run: RunId,
+) -> Result<Option<(MessageId, String)>, StoreError> {
     let mut statement = transaction
         .prepare("SELECT message_json FROM transcripts WHERE run_id=?1 ORDER BY sequence DESC")?;
     let mut rows = statement.query([run.to_string()])?;
     while let Some(row) = rows.next()? {
         let message: Message = serde_json::from_str(&row.get::<_, String>(0)?)?;
-        let Some(text) = result_text(&message) else {
-            continue;
-        };
-        transaction.execute(
-            "INSERT INTO run_final_replies(run_id,message_id,text) VALUES(?1,?2,?3)",
-            params![run.to_string(), message.id().to_string(), text],
-        )?;
-        break;
+        if let Some(text) = result_text(&message) {
+            return Ok(Some((message.id(), text)));
+        }
     }
-    Ok(())
+    Ok(None)
 }
 
 fn result_text(message: &Message) -> Option<String> {
-    if message.role() != Role::Assistant {
+    if message.role() != Role::Assistant || message.is_side_reply() {
         return None;
     }
     let text: String = message

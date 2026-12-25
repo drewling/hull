@@ -268,7 +268,7 @@ fn collapsed_tool_card_masks_credentials_in_error_and_denied_previews() {
     assert!(!preview.contains("fixture-value-123"));
 
     let call_id = ToolCallId::new();
-    let call = ToolCall::new(call_id, "project.read_task_result", serde_json::json!({}))
+    let call = ToolCall::new(call_id, "project.read_work_outcome", serde_json::json!({}))
         .expect("valid call");
     let error = ToolResult::new(
         call_id,

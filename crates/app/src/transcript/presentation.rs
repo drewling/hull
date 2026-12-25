@@ -1,5 +1,6 @@
 use super::*;
 use crate::components::focus_reveal_region;
+use crate::hull_spinner::LoaderMode;
 use crate::theme::ActiveHullTheme as _;
 use gpui_component::IconName;
 use gpui_kit::TestSupportExt;
@@ -28,15 +29,16 @@ use research::{
     result_details_button,
 };
 use thinking::{ThinkingRow, render_thinking_row};
-pub(super) use tool_calls::ToolGroups;
 #[cfg(test)]
 pub(super) use tool_calls::decode_provider_tool_name;
+pub(super) use tool_calls::{ToolGroups, background_shell_task};
 use tool_calls::{render_live_thinking_step, render_thinking_step, render_tool_call_row};
 #[cfg(test)]
 pub(super) use tool_calls::{
     shell_result_text, tool_file_card_details, tool_name_display, tool_result_details_text,
 };
 
+const COMPACTING_CONTEXT: &str = "Compacting context…";
 pub(super) const MAX_HOOK_TOOL_RESULT_CHARS: usize = 1_200;
 pub(super) const MAX_FETCH_PREVIEW_CHARS: usize = 1_200;
 pub(super) const MAX_TOOL_CARD_PATH_CHARS: usize = 96;
@@ -150,6 +152,15 @@ impl TranscriptView {
         weak: &gpui::WeakEntity<Self>,
         rail_gutter: bool,
     ) -> gpui::Div {
+        if self.rows.is_empty() && self.data.runtime.compaction(self.target.seat).is_some() {
+            return Self::render_waiting(
+                LoaderMode::Compacting,
+                "transcript-compaction-status",
+                "Compacting context".into(),
+                COMPACTING_CONTEXT.into(),
+                cx,
+            );
+        }
         if self.run.is_none() && self.rows.is_empty() {
             return self.render_no_run_content(cx);
         }
@@ -163,15 +174,7 @@ impl TranscriptView {
             {
                 return Self::render_initial_loading_content(cx);
             }
-            if self.run_waiting() {
-                return Self::render_waiting(
-                    "transcript-run-waiting-status",
-                    "Hull is working".into(),
-                    "Working…".into(),
-                    cx,
-                );
-            }
-            if self.tool_activity_active() {
+            if self.run_waiting() || self.tool_activity_active() {
                 let description = self
                     .tool_activity
                     .as_ref()
@@ -180,10 +183,16 @@ impl TranscriptView {
                     || "Hull is working".to_owned(),
                     |text| format!("Hull: {text}"),
                 );
+                let (id, fallback) = if self.run_waiting() {
+                    ("transcript-run-waiting-status", "Working…")
+                } else {
+                    ("transcript-tool-activity-status", "Using a tool…")
+                };
                 return Self::render_waiting(
-                    "transcript-tool-activity-status",
+                    LoaderMode::Working,
+                    id,
                     label.into(),
-                    description.unwrap_or_else(|| "Using a tool…".into()).into(),
+                    description.unwrap_or_else(|| fallback.into()).into(),
                     cx,
                 );
             }
@@ -248,6 +257,7 @@ impl TranscriptView {
     }
 
     fn render_waiting(
+        mode: LoaderMode,
         id: &'static str,
         label: gpui::SharedString,
         text: gpui::SharedString,
@@ -262,7 +272,8 @@ impl TranscriptView {
             .justify_center()
             .gap_2()
             .text_color(theme.text_muted)
-            .child(crate::hull_spinner::hull_spinner(
+            .child(crate::hull_spinner::hull_spinner_for(
+                mode,
                 crate::hull_spinner::HULL_SPINNER_HERO_SIZE,
                 false,
                 cx,
@@ -314,7 +325,7 @@ impl TranscriptView {
         } else if let Some(error) = self.error {
             error
         } else if self.fragment_progress().is_some() {
-            "A large transcript message is incomplete. Use Load next chunk to continue."
+            "Loading a large message…"
         } else if self.target.project.is_none() {
             "Start a conversation with Hull."
         } else {
@@ -369,18 +380,34 @@ impl TranscriptView {
             .tool_activity
             .as_ref()
             .filter(|activity| self.run == Some(activity.run));
-        let activity_description = activity.and_then(|activity| {
-            (activity.phase == hull_runtime::ToolActivityPhase::Active)
-                .then(|| activity.description.clone())
-                .flatten()
-        });
-        let activity_visible = self.run_waiting()
+        let compacting = self.data.runtime.compaction(self.target.seat).is_some();
+        let activity_description = if compacting {
+            Some(COMPACTING_CONTEXT.to_owned())
+        } else {
+            activity.and_then(|activity| activity.description.clone())
+        };
+        let activity_mode = if compacting {
+            LoaderMode::Compacting
+        } else {
+            LoaderMode::Working
+        };
+        let retrying = activity_description.is_some()
+            && activity
+                .is_some_and(|activity| activity.phase == hull_runtime::ToolActivityPhase::Pending);
+        let activity_visible = compacting
+            || self.run_waiting()
             || activity.is_some_and(|activity| {
                 activity.phase != hull_runtime::ToolActivityPhase::Finished
             });
         let quiet_tool = activity_description.is_none()
             && activity
                 .is_some_and(|activity| activity.phase == hull_runtime::ToolActivityPhase::Active);
+        // While reasoning arrives the Thinking row carries the loader, so no Working line repeats it.
+        let thinking = has_reasoning
+            && provisional_text.is_none()
+            && activity_description.is_none()
+            && !quiet_tool;
+        let activity_visible = activity_visible && !thinking;
         let assistant_name =
             if self.target.project.is_none() && self.target.seat == self.data.hull_seat_id() {
                 "Hull".to_owned()
@@ -405,7 +432,11 @@ impl TranscriptView {
                         .flex_col()
                         .children(has_reasoning.then(|| {
                             render_thinking_row(
-                                ThinkingRow::Live,
+                                ThinkingRow::Live {
+                                    arriving: thinking,
+                                    stretched: false,
+                                },
+                                None,
                                 reasoning.as_ref().map(TextView::new),
                                 live_thinking,
                                 weak,
@@ -418,7 +449,11 @@ impl TranscriptView {
                                 .map(|text| render_provisional(text, &assistant_name, weak, cx)),
                         )
                         .when(activity_visible, |column| {
-                            column.child(render_inline_activity(activity_description.clone(), cx))
+                            column.child(render_inline_activity(
+                                activity_mode,
+                                activity_description.clone(),
+                                cx,
+                            ))
                         }),
                 );
         }
@@ -427,8 +462,10 @@ impl TranscriptView {
         let code_scroll_controls = self.code_scroll_controls.clone();
         let list_state = self.list.clone();
         let expanded_message_details = self.expanded_message_details.clone();
+        let message_images = self.message_images.clone();
         let expanded_relayed_messages = self.expanded_relayed_messages.clone();
         let expanded_tool_calls = self.expanded_tool_calls.clone();
+        let tool_details = self.tool_details.clone();
         let tool_pairs = self.tool_pairs.clone();
         let tool_groups = self.tool_groups.clone();
         let expanded_tool_groups = self.expanded_tool_groups.clone();
@@ -444,10 +481,12 @@ impl TranscriptView {
         let live_stretch = tool_groups.live(&rows, self.run);
         let growing = live_stretch.filter(|_| provisional_text.is_none());
         let live_step = growing.and_then(|start| {
-            if has_reasoning {
-                Some((start, "Thinking"))
+            if compacting {
+                Some((start, COMPACTING_CONTEXT, LoaderMode::Compacting))
+            } else if has_reasoning && !retrying {
+                Some((start, "Thinking", LoaderMode::Thinking))
             } else {
-                activity_visible.then_some((start, "Working"))
+                activity_visible.then_some((start, "Working", LoaderMode::Working))
             }
         });
         // A running tool row already shows a spinner; the status line repeats it only to say
@@ -457,9 +496,11 @@ impl TranscriptView {
             && !(quiet_tool
                 && rows.iter().any(|row| {
                     self.run == Some(row.run)
-                        && row.message().content().iter().any(|block| {
-                            matches!(block, ContentBlock::ToolCall(call)
+                        && row.message().is_some_and(|message| {
+                            message.content().iter().any(|block| {
+                                matches!(block, ContentBlock::ToolCall(call)
                                 if !tool_pairs.results.contains_key(&(row.run, call.id())))
+                            })
                         })
                 }));
         let terminal_notices: HashMap<_, _> = self
@@ -469,13 +510,35 @@ impl TranscriptView {
                 if Some(loaded.metadata.run) == self.live_failure {
                     return None;
                 }
+                // Only the latest failure can be continued, and not once another run has started.
+                let continues = loaded.metadata.state == Some(hull_core::RunState::Failed)
+                    && loaded
+                        .metadata
+                        .error
+                        .as_deref()
+                        .is_some_and(hull_runtime::ProviderError::reason_continues)
+                    && loaded.descriptor_index == 0
+                    && self.run.is_none_or(|run| run == loaded.metadata.run);
                 let notice = match loaded.metadata.state {
-                    Some(hull_core::RunState::Failed) => ("Response failed.", false),
-                    Some(hull_core::RunState::Interrupted) => ("Response interrupted.", true),
-                    Some(hull_core::RunState::Cancelled) => ("Stopped", true),
+                    Some(hull_core::RunState::Failed) => (
+                        loaded.metadata.error.as_deref().map_or_else(
+                            || "Response failed.".to_owned(),
+                            |error| format!("Response failed. {error}"),
+                        ),
+                        false,
+                    ),
+                    Some(hull_core::RunState::Interrupted) => {
+                        let notice = if loaded.descriptor_index == 0 && self.run.is_none() {
+                            "Interrupted. Send a message to continue."
+                        } else {
+                            "Response interrupted."
+                        };
+                        (notice.to_owned(), true)
+                    }
+                    Some(hull_core::RunState::Cancelled) => ("Stopped".to_owned(), true),
                     _ => return None,
                 };
-                Some((loaded.metadata.run, notice))
+                Some((loaded.metadata.run, (notice.0, notice.1, continues)))
             })
             .collect();
         let question_answers = self.question_answers.clone();
@@ -523,8 +586,10 @@ impl TranscriptView {
                                 copy_was_focused: &copy_was_focused,
                                 code_scroll_controls: &code_scroll_controls,
                                 expanded_message_details: &expanded_message_details,
+                                message_images: &message_images,
                                 expanded_relayed_messages: &expanded_relayed_messages,
                                 expanded_tool_calls: &expanded_tool_calls,
+                                tool_details: &tool_details,
                                 tool_pairs: &tool_pairs,
                                 tool_groups: &tool_groups,
                                 expanded_tool_groups: &expanded_tool_groups,
@@ -533,7 +598,14 @@ impl TranscriptView {
                                 unloaded_runs: &unloaded_runs,
                                 rows: &rows,
                                 row_index: index,
-                                live_step,
+                                live_step: live_step.map(|(start, label, mode)| {
+                                    let step = if retrying {
+                                        activity_description.as_deref().unwrap_or(label)
+                                    } else {
+                                        label
+                                    };
+                                    (start, step, mode)
+                                }),
                                 assistant_name: &assistant_name,
                                 find: find_results.as_deref(),
                                 window,
@@ -541,19 +613,35 @@ impl TranscriptView {
                             let rendered = rows.get(index).map_or_else(
                                 || div().into_any(),
                                 |row| {
-                                    let Some(display_message) =
-                                        transcript_message_for_display(row.message())
-                                    else {
-                                        return div().w_full().h(px(0.)).min_h_0().into_any();
-                                    };
-                                    let display_message = display_message.as_ref();
-                                    let rendered = match &row.kind {
-                                        TranscriptRowKind::Prompt {
-                                            index,
-                                            started_at,
-                                            fresh_start,
-                                            ..
-                                        } => {
+                                    let display_message =
+                                        row.message().and_then(transcript_message_for_display);
+                                    let message = match (&row.kind, display_message.as_deref()) {
+                                        (TranscriptRowKind::TerminalNotice, _) => {
+                                            terminal_notices.get(&row.run).map_or_else(
+                                                || div().into_any(),
+                                                |(notice, interrupted, continues)| {
+                                                    render_run_notice(
+                                                        row.run,
+                                                        notice,
+                                                        *interrupted,
+                                                        continues.then(|| weak.clone()),
+                                                        render_context.cx,
+                                                    )
+                                                },
+                                            )
+                                        }
+                                        (_, None) => {
+                                            return div().w_full().h(px(0.)).min_h_0().into_any();
+                                        }
+                                        (
+                                            TranscriptRowKind::Prompt {
+                                                index,
+                                                started_at,
+                                                fresh_start,
+                                                ..
+                                            },
+                                            Some(display_message),
+                                        ) => {
                                             let prompt = render_message_row(
                                                 display_message,
                                                 row.key(),
@@ -575,7 +663,10 @@ impl TranscriptView {
                                                 None => prompt.into_any(),
                                             }
                                         }
-                                        TranscriptRowKind::Block(block) => render_message_row(
+                                        (
+                                            TranscriptRowKind::Block(block),
+                                            Some(display_message),
+                                        ) => render_message_row(
                                             display_message,
                                             row.key(),
                                             block.sequence,
@@ -584,52 +675,6 @@ impl TranscriptView {
                                             &render_context,
                                         )
                                         .into_any(),
-                                    };
-                                    let last_visible = !rows
-                                        .iter()
-                                        .skip(index + 1)
-                                        .take_while(|next| next.run == row.run)
-                                        .any(|next| {
-                                            transcript_message_for_display(next.message()).is_some()
-                                        });
-                                    let message = if let Some((notice, interrupted)) =
-                                        terminal_notices.get(&row.run).filter(|_| last_visible)
-                                    {
-                                        div()
-                                            .child(rendered)
-                                            .child(
-                                                div()
-                                                    .id(format!("run-failure-{}", row.run))
-                                                    .role(gpui::Role::Status)
-                                                    .aria_label(*notice)
-                                                    .px(px(crate::theme::spacing::MD))
-                                                    .when(*interrupted, |notice| {
-                                                        notice
-                                                            .h(px(crate::theme::CONTROL_HEIGHT))
-                                                            .flex()
-                                                            .items_center()
-                                                            .text_color(
-                                                                render_context
-                                                                    .cx
-                                                                    .hull_theme()
-                                                                    .text_muted,
-                                                            )
-                                                    })
-                                                    .when(!*interrupted, |notice| {
-                                                        notice.text_color(
-                                                            render_context
-                                                                .cx
-                                                                .hull_theme()
-                                                                .status_error,
-                                                        )
-                                                    })
-                                                    .text_size(px(crate::theme::META_SIZE))
-                                                    .child(*notice)
-                                                    .test_support(),
-                                            )
-                                            .into_any()
-                                    } else {
-                                        rendered
                                     };
                                     let rewound = rewind_boundary.is_some_and(|end| index >= end);
                                     div()
@@ -693,7 +738,11 @@ impl TranscriptView {
                                         .child(rendered)
                                         .when(has_reasoning, |row| {
                                             let header = render_thinking_row(
-                                                ThinkingRow::Live,
+                                                ThinkingRow::Live {
+                                                    arriving: thinking,
+                                                    stretched: live_stretch.is_some(),
+                                                },
+                                                None,
                                                 reasoning.as_ref().map(TextView::new),
                                                 live_thinking,
                                                 render_context.weak,
@@ -715,6 +764,7 @@ impl TranscriptView {
                                         })
                                         .when(activity_visible, |row| {
                                             row.child(render_inline_activity(
+                                                activity_mode,
                                                 activity_description.clone(),
                                                 render_context.cx,
                                             ))
@@ -789,7 +839,7 @@ impl TranscriptView {
                 let controls = Rc::make_mut(&mut self.code_scroll_controls);
                 if let Some(control) = controls.get_mut(&target) {
                     control.block = block;
-                    control.syntax.take();
+                    control.syntax = Default::default();
                     control.line_numbers = numbers.into();
                     control.large = large;
                 } else {
@@ -814,6 +864,7 @@ impl TranscriptView {
 
 impl Render for TranscriptView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_message_images(cx);
         if self.history_load_state == TranscriptHistoryLoadState::Loaded
             && self.older_run_load_state == OlderRunLoadState::Idle
             && self.next_older_run_index < self.run_descriptors.len()
@@ -907,7 +958,11 @@ fn bottom_fade(background: gpui::Hsla) -> gpui::Div {
         ))
 }
 
-fn render_inline_activity(description: Option<String>, cx: &gpui::App) -> impl IntoElement + use<> {
+fn render_inline_activity(
+    mode: LoaderMode,
+    description: Option<String>,
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
     let label = description.as_deref().map_or_else(
         || "Hull is working".to_owned(),
         |text| format!("Hull: {text}"),
@@ -924,7 +979,8 @@ fn render_inline_activity(description: Option<String>, cx: &gpui::App) -> impl I
         .py(px(crate::theme::spacing::XS))
         .text_size(px(crate::theme::META_SIZE))
         .text_color(cx.hull_theme().text_muted)
-        .child(crate::hull_spinner::hull_spinner(
+        .child(crate::hull_spinner::hull_spinner_for(
+            mode,
             crate::hull_spinner::HULL_SPINNER_INLINE_SIZE,
             true,
             cx,
@@ -958,6 +1014,7 @@ fn render_message_row(
             let which = ThinkingRow::Saved(key);
             render_thinking_row(
                 which,
+                message.path_context(),
                 state.map(|_| {
                     TextView::markdown(
                         format!("{}-markdown", which.id()),
@@ -1101,6 +1158,7 @@ fn render_plain_message_row(
     if let Some(sender) = sender.as_deref() {
         return row.child(render_relayed_message(
             key,
+            message,
             sender,
             &body,
             message_copy,
@@ -1111,7 +1169,7 @@ fn render_plain_message_row(
         render_inbox_question_details(result, expanded, cx)
     } else {
         research_result.as_ref().map_or_else(
-            || render_message_content(key, &body, markdown, display_role, render_context),
+            || render_message_content(key, message, &body, markdown, display_role, render_context),
             |result| render_research_result_details(result, expanded, cx),
         )
     };
@@ -1151,7 +1209,11 @@ fn render_plain_message_row(
             .gap(px(crate::theme::spacing::XS))
             .when(is_human, |header| header.flex_row_reverse())
             .child(render_message_row_labels(
-                (display_role, is_human),
+                // A result shown apart from its call has no name worth showing.
+                (
+                    (message.role() != Role::Tool).then_some(display_role),
+                    is_human,
+                ),
                 committed_at,
                 key,
                 expanded,
@@ -1172,17 +1234,29 @@ fn render_plain_message_row(
                 .children(rewind),
             ),
     )
-    .child(rendered_message.when(is_human, |bubble| {
-        bubble
-            .debug_selector(move || format!("human-message-{suffix}"))
-            .self_end()
-            .w_auto()
-            .max_w(px(crate::theme::HUMAN_MESSAGE_MAX_WIDTH))
-            .px(px(crate::theme::spacing::SM))
-            .py(px(crate::theme::spacing::XXS))
-            .rounded(px(crate::theme::SURFACE_RADIUS))
-            .bg(cx.hull_theme().surface)
-    }))
+    .when(!body.is_empty(), |row| {
+        row.child(rendered_message.when(is_human, |bubble| {
+            bubble
+                .debug_selector(move || format!("human-message-{suffix}"))
+                .self_end()
+                .w_auto()
+                .max_w(px(crate::theme::HUMAN_MESSAGE_MAX_WIDTH))
+                .px(px(crate::theme::spacing::SM))
+                .py(px(crate::theme::spacing::XXS))
+                .rounded(px(crate::theme::SURFACE_RADIUS))
+                .bg(cx.hull_theme().surface)
+        }))
+    })
+    .children(
+        super::images::render_message_images(
+            message,
+            super::images::ImageRow::Sent,
+            render_context.message_images,
+            weak,
+            cx,
+        )
+        .map(|images| images.when(is_human, |images| images.self_end().justify_end())),
+    )
 }
 
 /// Removes only Hull's own leading relay envelope from rows written before display text existed.
@@ -1195,6 +1269,7 @@ pub(super) fn relay_body(body: &str) -> String {
 
 fn render_relayed_message(
     key: TranscriptMessageKey,
+    message: &Message,
     sender: &str,
     body: &str,
     message_copy: Button,
@@ -1206,7 +1281,7 @@ fn render_relayed_message(
     let state = render_context.expanded_relayed_messages.state(&key);
     let expanded = state.is_some_and(crate::components::DisclosureState::is_open);
     let is_long = crate::components::needs_message_preview(body);
-    let content = render_message_content(key, body, true, sender, render_context);
+    let content = render_message_content(key, message, body, true, sender, render_context);
     let body = if is_long {
         crate::components::DisclosureReveal::new(format!("relay-body-{suffix}"), content)
             .preview(px(crate::theme::BODY_LINE_HEIGHT * 3.))
@@ -1217,10 +1292,11 @@ fn render_relayed_message(
     };
     let toggle_id = format!("transcript-relayed-message-toggle-{suffix}");
     div()
-        .w_full()
         .flex()
         .flex_col()
         .gap(px(crate::theme::spacing::XS))
+        // The surface reaches past the text edges, so the name, body and chevron sit on them.
+        .mx(px(-crate::theme::spacing::SM))
         .px(px(crate::theme::spacing::SM))
         .py(px(crate::theme::spacing::SM))
         .rounded(px(crate::theme::SURFACE_RADIUS))
@@ -1287,7 +1363,7 @@ fn render_relayed_message(
 }
 
 fn render_message_row_labels(
-    (role, is_user): (&str, bool),
+    (role, is_user): (Option<&str>, bool),
     committed_at: Option<hull_core::Timestamp>,
     key: TranscriptMessageKey,
     expanded: bool,
@@ -1303,7 +1379,7 @@ fn render_message_row_labels(
         .when(is_user, |labels| labels.flex_row_reverse())
         .items_center()
         .gap(px(crate::theme::spacing::XS))
-        .child(
+        .children(role.map(|role| {
             div()
                 .text_size(px(crate::theme::LABEL_SIZE))
                 .line_height(px(crate::theme::LABEL_LINE_HEIGHT))
@@ -1317,23 +1393,7 @@ fn render_message_row_labels(
                 } else {
                     theme.transcript_agent
                 })
-                .child(role.to_owned()),
-        )
-        // Shown while the pointer is over the message or an action on it has keyboard focus.
-        .children(committed_at.map(|at| {
-            let shown = render_context
-                .copy_focus
-                .contains_focused(render_context.window, cx);
-            div()
-                .text_size(px(crate::theme::META_SIZE))
-                .text_color(theme.text_muted)
-                .opacity(if shown { 1. } else { 0. })
-                .group_hover("transcript-message", |style| style.opacity(1.))
-                .child(crate::format::message_time(
-                    at,
-                    hull_core::Timestamp::now(),
-                    &jiff::tz::TimeZone::system(),
-                ))
+                .child(role.to_owned())
         }))
         .children(research_result.map(|result| {
             result_details_button(
@@ -1356,6 +1416,22 @@ fn render_message_row_labels(
                 weak,
                 cx,
             )
+        }))
+        // Shown while the pointer is over the message or an action on it has keyboard focus.
+        .children(committed_at.map(|at| {
+            let shown = render_context
+                .copy_focus
+                .contains_focused(render_context.window, cx);
+            div()
+                .text_size(px(crate::theme::META_SIZE))
+                .text_color(theme.text_muted)
+                .opacity(if shown { 1. } else { 0. })
+                .group_hover("transcript-message", |style| style.opacity(1.))
+                .child(crate::format::message_time(
+                    at,
+                    hull_core::Timestamp::now(),
+                    &jiff::tz::TimeZone::system(),
+                ))
         }))
 }
 
@@ -1584,14 +1660,10 @@ fn sha256_span(text: &str) -> Option<(usize, usize)> {
     })
 }
 
-pub(super) fn transcript_truncation_notice(has_more: bool) -> Option<&'static str> {
-    has_more.then_some("More transcript entries are available.")
-}
-
 pub(super) fn message_text(message: &Message) -> String {
     let mut parts = Vec::new();
     append_content(&mut parts, message.content());
-    let text = if parts.is_empty() {
+    let text = if parts.is_empty() && super::images::message_images(message).next().is_none() {
         "No text content".to_owned()
     } else {
         parts.join("\n")
@@ -1625,7 +1697,8 @@ fn append_content(parts: &mut Vec<String>, content: &[ContentBlock]) {
     for block in content {
         match block {
             ContentBlock::Text { text } => parts.push(text.clone()),
-            ContentBlock::Image { .. } => parts.push("Image attachment".to_owned()),
+            // Shown as the image itself.
+            ContentBlock::Image { .. } => {}
             ContentBlock::File { name, .. } => parts.push(without_control_and_bidi(name)),
             ContentBlock::ToolCall(call) => parts.push(tool_call_label(call)),
             ContentBlock::ToolResult(result) => match result.outcome() {
@@ -1653,4 +1726,60 @@ fn visible_tool_error(code: &str, message: &str) -> String {
         return "This tool is unavailable for the current request.".to_owned();
     }
     redact_embedded_urls(message)
+}
+
+/// How a failed, interrupted or stopped run ends in the transcript.
+fn render_run_notice(
+    run: RunId,
+    notice: &str,
+    interrupted: bool,
+    continues: Option<gpui::WeakEntity<TranscriptView>>,
+    cx: &gpui::App,
+) -> gpui::AnyElement {
+    let theme = cx.hull_theme();
+    let text = div()
+        .id(format!("run-failure-{run}"))
+        .role(gpui::Role::Status)
+        .aria_label(notice.to_owned())
+        .px(px(crate::theme::spacing::MD))
+        .when(interrupted, |notice| {
+            notice
+                .h(px(crate::theme::CONTROL_HEIGHT))
+                .flex()
+                .items_center()
+                .text_color(theme.text_muted)
+        })
+        .when(!interrupted, |notice| notice.text_color(theme.status_error))
+        .text_size(px(crate::theme::META_SIZE))
+        .child(notice.to_owned())
+        .test_support();
+    let Some(view) = continues else {
+        return text.into_any_element();
+    };
+    div()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(px(crate::theme::spacing::XS))
+        .child(text)
+        .child(
+            div().px(px(crate::theme::spacing::MD)).child(
+                crate::components::action_button(
+                    "continue-failed-run",
+                    crate::components::ActionVariant::Default,
+                    crate::components::ActionSize::Default,
+                )
+                .label("Continue")
+                .on_click(move |_, _, cx| {
+                    // The transcript may close while its row is still on screen.
+                    view.update(cx, |view, cx| {
+                        cx.emit(TranscriptEvent::ContinueRequested {
+                            target: view.target,
+                        });
+                    })
+                    .ok();
+                }),
+            ),
+        )
+        .into_any_element()
 }

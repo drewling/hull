@@ -168,7 +168,7 @@ impl RouteManagement {
             models: flow
                 .preview
                 .as_ref()
-                .map_or_else(Vec::new, |preview| preview.model_ids.clone()),
+                .map_or_default(|preview| preview.model_ids.clone()),
             model_focus: flow.model_focus.clone(),
             scroll: self.dialog_scroll.clone(),
             model_scroll: self.model_scroll.clone(),
@@ -229,8 +229,7 @@ impl RouteManagement {
                     .apply_add_result(result, window, cx);
                 if added {
                     // Rows are built from the saved routes, so rebuild them to show Connect.
-                    let data = view.provider_profiles.data.clone();
-                    view.provider_profiles.set_data(data, cx);
+                    view.provider_profiles.reload_profiles(cx);
                 }
             })
             .ok();
@@ -394,14 +393,10 @@ impl RouteManagement {
         flow.previewing = false;
         match result {
             Ok(ProviderRoutePreviewOutcome::Models(preview)) => {
-                flow.message = Some(match preview.completeness {
-                    ModelListCompleteness::Complete => {
-                        "The provider finished listing models. Availability is checked when a request runs."
-                    }
-                    ModelListCompleteness::Incomplete => {
-                        "The model list may be incomplete. Availability is checked when a request runs."
-                    }
-                });
+                flow.message = match preview.completeness {
+                    ModelListCompleteness::Complete => None,
+                    ModelListCompleteness::Incomplete => Some("This model list may be incomplete."),
+                };
                 flow.message_is_error = false;
                 if preview.model_ids.is_empty() {
                     flow.message =
@@ -422,9 +417,7 @@ impl RouteManagement {
                 flow.preview = Some(preview);
             }
             Ok(ProviderRoutePreviewOutcome::CatalogLimit) => {
-                flow.message = Some(
-                    "The model catalog exceeds Hull’s limit of 10,000 pages or 16 MiB of model IDs and page links.",
-                );
+                flow.message = Some("This provider’s model list is too long for Hull to load.");
                 flow.message_is_error = true;
             }
             Ok(ProviderRoutePreviewOutcome::Failed) | Err(_) => {

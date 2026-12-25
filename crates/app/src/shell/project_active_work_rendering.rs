@@ -1,25 +1,20 @@
-use super::project_home_rendering::{
-    project_home_active_work_error, project_home_raised_group, project_home_section,
-};
+use super::project_home_rendering::{project_home_active_work_error, project_home_section};
 use super::{
-    AppDestination, AppShell, BODY_SIZE, META_SIZE, ProjectHomeModel, ProjectHomeRow,
-    ProjectHomeSection, spacing,
+    AppDestination, AppShell, ProjectHomeModel, ProjectHomeRow, ProjectHomeSection, spacing,
 };
 
-const PROJECT_HOME_MISSION_ROW_HEIGHT: f32 = 48.0;
-use crate::components::empty_state_note;
-use crate::hull_row::HullRow;
+use crate::components::{ListRow, question_row, row_list};
 use crate::theme::ActiveHullTheme as _;
-use gpui::prelude::FluentBuilder;
 use gpui::{
     InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px,
 };
-use gpui_component::{ElementExt as _, h_flex, tooltip::Tooltip};
 
 pub(super) fn project_home_active_work(
     model: &ProjectHomeModel,
+    scroll: &gpui::ScrollHandle,
     shell: &gpui::WeakEntity<AppShell>,
-    cx: &gpui::App,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
 ) -> Option<gpui::AnyElement> {
     match &model.active_work {
         ProjectHomeSection::Loading => {
@@ -35,29 +30,11 @@ pub(super) fn project_home_active_work(
             )
             .into_any_element(),
         ),
-        // An idle project with missions shows no Active work heading at all.
-        ProjectHomeSection::Ready(snapshot) if snapshot.items.is_empty() => {
-            let has_missions = matches!(
-                &model.mission_tree,
-                ProjectHomeSection::Ready(tree) if !tree.missions.is_empty()
-            );
-            (!has_missions).then(|| {
-                project_home_section(
-                    "Underway",
-                    empty_state_note("Nothing running here yet", cx),
-                    cx,
-                )
-                .into_any_element()
-            })
+        ProjectHomeSection::Ready(snapshot) if snapshot.items.is_empty() => None,
+        ProjectHomeSection::Ready(snapshot) => {
+            let rows = project_home_active_work_rows(snapshot, model, scroll, shell, window, cx);
+            Some(project_home_section("Underway", rows, cx).into_any_element())
         }
-        ProjectHomeSection::Ready(snapshot) => Some(
-            project_home_section(
-                "Underway",
-                project_home_active_work_rows(snapshot, model, shell, cx),
-                cx,
-            )
-            .into_any_element(),
-        ),
     }
 }
 
@@ -75,233 +52,89 @@ pub(super) fn project_home_needs_you(
     if questions.is_empty() {
         return None;
     }
-    let mut list = div().w_full().flex().flex_col();
-    let mut rows: Vec<(ProjectHomeRow, gpui::ElementId, String, Option<String>)> = questions
-        .iter()
-        .map(|question| {
-            let requester = match &model.seats {
-                ProjectHomeSection::Ready(seats) => seats
-                    .iter()
-                    .find(|seat| seat.view.seat == question.request.origin.requester)
-                    .map(|seat| seat.view.display_name.clone()),
-                ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => None,
-            };
-            (
-                ProjectHomeRow::Question(question.request.id),
-                format!("project-home-question-{}", question.request.id).into(),
-                crate::components::plain_text(&question.request.question),
-                requester,
-            )
-        })
-        .collect();
+    let mut rows = Vec::new();
+    for question in questions {
+        let row = ProjectHomeRow::Question(question.request.id);
+        let Some(focus) = row_focus.get(&row) else {
+            continue;
+        };
+        let requester = match &model.seats {
+            ProjectHomeSection::Ready(seats) => seats
+                .iter()
+                .find(|seat| seat.view.seat == question.request.origin.requester)
+                .map(|seat| &seat.view),
+            ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => None,
+        };
+        let view = view.clone();
+        let mut list_row = question_row(
+            format!("project-home-question-{}", question.request.id),
+            &question.request.question,
+            requester.map(|seat| seat.display_name.clone()),
+            question.request.created_at,
+        )
+        .focus(focus)
+        .on_click(move |_, cx| {
+            // The view or window may already be closed.
+            view.update(cx, |view, cx| view.open(row, cx)).ok();
+        });
+        if let Some(seat) = requester {
+            list_row = list_row.icon(crate::seat_symbol::seat_glyph(
+                seat.seat,
+                seat.icon.as_deref(),
+                &theme,
+            ));
+        }
+        rows.push(list_row);
+    }
+    let inbox = ProjectHomeRow::Inbox(model.project);
     if let Some(total) = model
         .exact_visible_needs_you_count()
         .filter(|total| *total > questions.len())
+        && let Some(focus) = row_focus.get(&inbox)
     {
-        rows.push((
-            ProjectHomeRow::Inbox(model.project),
-            "project-home-inbox".into(),
-            format!("{} more in Inbox", total - questions.len()),
-            None,
-        ));
-    }
-    for (index, (row, id, title, owner)) in rows.into_iter().enumerate() {
-        let Some(focus) = row_focus.get(&row).cloned() else {
-            continue;
-        };
-        let was_focused = window
-            .use_keyed_state(format!("project-home-reveal-{id}"), cx, |_, _| {
-                std::rc::Rc::<std::cell::Cell<bool>>::default()
-            })
-            .read(cx)
-            .clone();
         let view = view.clone();
-        let is_question = matches!(row, ProjectHomeRow::Question(_));
-        let label = match &owner {
-            Some(owner) => format!("{title}, {owner}"),
-            None => title.clone(),
-        };
-        list = list.child(
-            div()
-                .w_full()
-                .when(index > 0, |row| row.border_t_1().border_color(theme.border))
-                .on_prepaint(crate::components::reveal_focused(
-                    scroll.clone(),
-                    focus.clone(),
-                    was_focused,
-                ))
-                .child(
-                    HullRow::new(id)
-                        .track_focus(&focus)
-                        .accessibility_label(label)
-                        .hover_background(theme.hover)
-                        .w_full()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(spacing::SM))
-                        .px(px(spacing::MD))
-                        .py(px(spacing::SM))
-                        .cursor_pointer()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .gap(px(spacing::XXXS))
-                                .child(div().truncate().text_size(px(BODY_SIZE)).child(title))
-                                .when_some(owner, |details, owner| {
-                                    details.child(
-                                        div()
-                                            .truncate()
-                                            .text_size(px(META_SIZE))
-                                            .text_color(theme.text_muted)
-                                            .child(owner),
-                                    )
-                                }),
-                        )
-                        .child(
-                            h_flex()
-                                .flex_none()
-                                .items_center()
-                                .gap(px(spacing::XS))
-                                .when(is_question, |end| {
-                                    end.child(
-                                        div()
-                                            .text_size(px(BODY_SIZE))
-                                            .text_color(theme.accent)
-                                            .child("Answer"),
-                                    )
-                                })
-                                .child(
-                                    gpui_component::Icon::new(
-                                        gpui_component::IconName::ChevronRight,
-                                    )
-                                    .size(px(crate::theme::ICON_SIZE)),
-                                ),
-                        )
-                        .on_click(move |_, _, cx| {
-                            // The view or window may already be closed.
-                            view.update(cx, |view, cx| view.open(row, cx)).ok();
-                        }),
-                ),
-        );
-    }
-    Some(
-        project_home_section("Needs you", project_home_raised_group(list, cx), cx)
-            .into_any_element(),
-    )
-}
-
-/// One row per mission; the name is the link and the whole row opens the mission's scope view.
-pub(super) fn project_home_missions(
-    model: &ProjectHomeModel,
-    view: &gpui::WeakEntity<super::project_home_view::ProjectHomeView>,
-    scroll: &gpui::ScrollHandle,
-    row_focus: &std::collections::HashMap<ProjectHomeRow, gpui::FocusHandle>,
-    window: &mut gpui::Window,
-    cx: &mut gpui::App,
-) -> Option<gpui::AnyElement> {
-    let theme = cx.hull_theme();
-    let ProjectHomeSection::Ready(tree) = &model.mission_tree else {
-        return None;
-    };
-    if tree.missions.is_empty() {
-        return None;
-    }
-    let mut list = div().w_full().flex().flex_col();
-    for (index, mission) in tree.missions.iter().enumerate() {
-        let view = view.clone();
-        let waiting = mission.needs_you_count;
-        let focus = row_focus.get(&ProjectHomeRow::Mission(mission.id))?.clone();
-        let was_focused = window
-            .use_keyed_state(
-                format!("project-home-mission-reveal-{}", mission.id),
-                cx,
-                |_, _| std::rc::Rc::<std::cell::Cell<bool>>::default(),
+        rows.push(
+            ListRow::new(
+                "project-home-inbox",
+                format!("{} more in Inbox", total - questions.len()),
             )
-            .read(cx)
-            .clone();
-        let label = if waiting == 0 {
-            mission.name.clone()
-        } else {
-            format!("{}, {waiting} waiting on you", mission.name)
-        };
-        list = list.child(
-            div()
-                .w_full()
-                .when(index > 0, |row| row.border_t_1().border_color(theme.border))
-                .on_prepaint(crate::components::reveal_focused(
-                    scroll.clone(),
-                    focus.clone(),
-                    was_focused,
-                ))
-                .child(
-                    HullRow::new(format!("project-home-mission-{}", mission.id))
-                        .track_focus(&focus)
-                        .accessibility_label(label)
-                        .hover_background(theme.hover)
-                        .w_full()
-                        .h(px(PROJECT_HOME_MISSION_ROW_HEIGHT))
-                        .items_center()
-                        .justify_between()
-                        .gap(px(spacing::SM))
-                        .px(px(spacing::MD))
-                        .cursor_pointer()
-                        .text_size(px(BODY_SIZE))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_color(theme.accent)
-                                .child(mission.name.clone()),
-                        )
-                        .when(waiting > 0, |row| {
-                            row.child(
-                                div()
-                                    .flex_none()
-                                    .text_color(theme.text)
-                                    .child(format!("{waiting} waiting on you")),
-                            )
-                        })
-                        .on_click({
-                            let row = ProjectHomeRow::Mission(mission.id);
-                            move |_, _, cx| {
-                                // The view or window may already be closed.
-                                view.update(cx, |view, cx| view.open(row, cx)).ok();
-                            }
-                        }),
-                ),
+            .chevron()
+            .focus(focus)
+            .on_click(move |_, cx| {
+                view.update(cx, |view, cx| view.open(inbox, cx)).ok();
+            }),
         );
     }
-    Some(
-        project_home_section("Missions", project_home_raised_group(list, cx), cx)
-            .into_any_element(),
-    )
+    let list = row_list(rows, Some(scroll), window, cx);
+    Some(project_home_section("Needs you", list, cx).into_any_element())
 }
 
 fn project_home_active_work_rows(
     snapshot: &hull_runtime::ProjectActiveWorkSnapshot,
     model: &ProjectHomeModel,
+    scroll: &gpui::ScrollHandle,
     shell: &gpui::WeakEntity<AppShell>,
-    cx: &gpui::App,
-) -> impl IntoElement + use<> {
-    let mut list = div().w_full().flex().flex_col();
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+) -> gpui::Div {
     let visible_count = if model.active_work_expanded {
         snapshot.items.len()
     } else {
         snapshot.items.len().min(8)
     };
-    for (index, item) in snapshot.items.iter().take(visible_count).enumerate() {
-        list = list.child(project_home_active_work_row(index, item, model, shell, cx));
-    }
+    let rows = snapshot
+        .items
+        .iter()
+        .take(visible_count)
+        .enumerate()
+        .map(|(index, item)| project_home_active_work_row(index, item, model, shell, cx))
+        .collect();
     let mut content = div()
         .w_full()
         .flex()
         .flex_col()
         .gap(px(spacing::XS))
-        .child(project_home_raised_group(list, cx));
+        .child(row_list(rows, Some(scroll), window, cx));
     if snapshot.items.len() > 8 {
         let weak = shell.clone();
         let selection = model.selection;
@@ -312,11 +145,7 @@ fn project_home_active_work_rows(
             format!("Show all {}", snapshot.items.len())
         };
         content = content.child(
-            crate::components::action_button(
-                format!("project-home-active-work-expand-{}-{expanded}", selection.project()),
-                crate::components::ActionVariant::Quiet,
-                crate::components::ActionSize::Small,
-            )
+            crate::components::action_button(format!("project-home-active-work-expand-{}-{expanded}", selection.project()), crate::components::ActionVariant::Default, crate::components::ActionSize::Small)
             .label(label)
             .on_click(move |_, _, cx| {
                 // The view or window may already be closed.
@@ -344,7 +173,7 @@ pub(super) fn project_home_active_work_row(
     model: &ProjectHomeModel,
     shell: &gpui::WeakEntity<AppShell>,
     cx: &gpui::App,
-) -> impl IntoElement + use<> {
+) -> ListRow {
     let theme = cx.hull_theme();
     let status_unconfirmed = model.folder_issue.is_some() || model.recovery_issue.is_some();
     let seat_name = |seat_id| match &model.seats {
@@ -402,7 +231,6 @@ pub(super) fn project_home_active_work_row(
         _ => theme.text_muted,
     };
     let title = item.title.clone();
-    let title_tooltip = title.clone();
     let open_seat = assigned_seat_ids(item)
         .into_iter()
         .find(|seat| seat_name(*seat).is_some());
@@ -412,87 +240,56 @@ pub(super) fn project_home_active_work_row(
     if !owner.is_empty() {
         label = format!("{title}, {owner}, {status}");
     }
+    let subtitle = [
+        (!owner.is_empty()).then_some(owner),
+        cancellation_declaration,
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ");
 
-    let mut row = HullRow::new(("active-work-row", index))
-        .accessibility_label(label)
-        .w_full()
-        .items_center()
-        .justify_between()
-        .gap(px(spacing::SM))
-        .px(px(spacing::MD))
-        .py(px(spacing::SM))
-        .when(index > 0, |row| row.border_t_1().border_color(theme.border));
-    if open_seat.is_some() {
-        row = row.hover_background(theme.hover).cursor_pointer();
+    let mut row = ListRow::new(("active-work-row", index), title)
+        .label(label)
+        .subtitle((!subtitle.is_empty()).then_some(subtitle))
+        .detail(
+            div()
+                .id(("active-work-status", index))
+                .debug_selector({
+                    let status = status.clone();
+                    move || format!("active-work-status-{status}")
+                })
+                .role(gpui::Role::Label)
+                .aria_label(status.clone())
+                .text_color(status_color)
+                .child(status),
+        );
+    let Some(seat) = open_seat else {
+        return row;
+    };
+    if let ProjectHomeSection::Ready(seats) = &model.seats
+        && let Some(view) = seats.iter().find(|candidate| candidate.view.seat == seat)
+    {
+        row = row.icon(crate::seat_symbol::seat_glyph(
+            seat,
+            view.view.icon.as_deref(),
+            &theme,
+        ));
     }
-    if let Some(seat) = open_seat {
-        row = row.on_click(move |_, window, cx| {
-            // The view or window may already be closed.
-            weak.update(cx, |shell, cx| {
-                if shell.destination == AppDestination::ProjectHome
-                    && shell
-                        .project_home
-                        .as_ref()
-                        .is_some_and(|home| home.selection == selection)
-                {
-                    shell.open_seat(seat, Some(task), window, cx);
-                }
-            })
-            .ok();
-        });
-    }
-    row.child(
-        div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::XXXS))
-            .child(
-                div()
-                    .id(("active-work-title", index))
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(BODY_SIZE))
-                    .tooltip(move |window, cx| {
-                        Tooltip::new(title_tooltip.clone()).build(window, cx)
-                    })
-                    .child(title),
-            )
-            .when(!owner.is_empty(), |details| {
-                details.child(
-                    div()
-                        .truncate()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child(owner),
-                )
-            })
-            .when_some(cancellation_declaration, |details, declaration| {
-                details.child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child(declaration),
-                )
-            }),
-    )
-    .child(
-        div()
-            .id(("active-work-status", index))
-            .flex_none()
-            .debug_selector({
-                let status = status.clone();
-                move || format!("active-work-status-{status}")
-            })
-            .role(gpui::Role::Label)
-            .aria_label(status.clone())
-            .text_size(px(META_SIZE))
-            .text_color(status_color)
-            .child(status),
-    )
+    row.on_click(move |window, cx| {
+        // The view or window may already be closed.
+        weak.update(cx, |shell, cx| {
+            if shell.destination == AppDestination::ProjectHome
+                && shell
+                    .project_home
+                    .as_ref()
+                    .is_some_and(|home| home.selection == selection)
+            {
+                shell.open_seat(seat, Some(task), window, cx);
+            }
+        })
+        .ok();
+    })
 }
 
 fn cancellation_declaration_label(

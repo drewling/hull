@@ -40,19 +40,6 @@ unsafe extern "C" {
         dark: bool,
     );
     fn hull_control_glass_destroy(glass: *mut c_void);
-    fn hull_control_glass_glow_create(view: *mut c_void) -> *mut c_void;
-    fn hull_control_glass_glow_frame(
-        glow: *mut c_void,
-        view: *mut c_void,
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
-        radius: f32,
-        opacity: f32,
-        rgb: *const f32,
-        middle: f32,
-    );
     fn hull_blur_create(view: *mut c_void) -> *mut c_void;
     fn hull_blur_frame(
         blur: *mut c_void,
@@ -139,52 +126,6 @@ pub(crate) fn backdrop(color: gpui::Rgba) -> impl IntoElement {
     .inset_0()
 }
 
-/// A three-stop gradient drawn natively under the glass in the parent's bounds, so the glass
-/// frosts it: blue at the top right, `colors[1]` at `middle`, amber at the bottom left.
-pub(crate) fn glow(
-    id: String,
-    radius: f32,
-    colors: [gpui::Rgba; 3],
-    middle: f32,
-    opacity: f32,
-) -> impl IntoElement {
-    let rgb = colors.map(|color| [color.r, color.g, color.b]).concat();
-    canvas(
-        move |bounds, window, cx| {
-            let (bounds, zoom) = (native(bounds, window), window.zoom());
-            let Some(view) = native_view(window) else {
-                return;
-            };
-            let glow = window.use_keyed_state(id, cx, |_, _| {
-                // SAFETY: The NSView is live on the UI thread; the shim returns an owned view.
-                Glass(NonNull::new(unsafe {
-                    hull_control_glass_glow_create(view.as_ptr())
-                }))
-            });
-            if let Some(glow) = glow.read(cx).0 {
-                // SAFETY: Both NSViews are live on the UI thread and `rgb` holds nine floats.
-                unsafe {
-                    hull_control_glass_glow_frame(
-                        glow.as_ptr(),
-                        view.as_ptr(),
-                        bounds.origin.x.into(),
-                        bounds.origin.y.into(),
-                        bounds.size.width.into(),
-                        bounds.size.height.into(),
-                        radius * zoom,
-                        opacity,
-                        rgb.as_ptr(),
-                        middle,
-                    );
-                }
-            }
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .inset_0()
-}
-
 /// Distance the glass's own shadow reaches past the surface.
 const GLASS_SHADOW_REACH: f32 = 24.;
 
@@ -207,20 +148,35 @@ fn glass_clip(
     )
 }
 
+/// Native glass under its parent's bounds. `over_fill` is for a control that keeps a fill of its own:
+/// nothing is drawn, so that fill shows, while the control is disabled or fading (the cutout ignores
+/// element opacity) and under Reduce transparency or Increase contrast.
 pub(crate) fn underlay(
     id: String,
     radius: f32,
     tint: gpui::Hsla,
-    opacity: f32,
+    over_fill: bool,
 ) -> impl IntoElement {
     let tint: gpui::Rgba = tint.into();
     canvas(
         move |bounds, window, cx| {
+            let theme = crate::theme::ActiveHullTheme::hull_theme(&*cx);
             let diameter: f32 = bounds.size.width.min(bounds.size.height).into();
             let radius = radius.min(diameter / 2.);
+            if over_fill
+                && (window.element_opacity() < 1.
+                    || theme.reduce_transparency
+                    || theme.increase_contrast)
+            {
+                return (false, radius, None);
+            }
+            if theme.reduce_transparency {
+                // A glass view kept from before is dropped by not asking for it again.
+                return (false, radius, Some(theme));
+            }
             let zoom = window.zoom();
             let Some(view) = native_view(window) else {
-                return (false, radius);
+                return (false, radius, None);
             };
             let glass = window.use_keyed_state(id, cx, |_, _| {
                 // SAFETY: The NSView handle is live; the shim returns an owned reference.
@@ -231,13 +187,11 @@ pub(crate) fn underlay(
             if let Some(glass) = glass.read(cx).0 {
                 // The glass rim draws a couple of points outside the control, so the
                 // overlay mask is outset or it cuts the circle's left and right edges.
-                let dark = crate::theme::ActiveHullTheme::hull_theme(&*cx).dark;
+                let dark = theme.dark;
                 let mask = native(window.content_mask().bounds, window);
                 let bounds = native(bounds, window);
                 let clip = bounds.intersect(&mask);
-                let visible = opacity > 0.
-                    && clip.size.width > gpui::px(0.)
-                    && clip.size.height > gpui::px(0.);
+                let visible = clip.size.width > gpui::px(0.) && clip.size.height > gpui::px(0.);
                 let clip = glass_clip(bounds, clip, mask);
                 // SAFETY: Both pointers refer to live AppKit views on the UI thread.
                 unsafe {
@@ -261,18 +215,29 @@ pub(crate) fn underlay(
                         clip.size.width.into(),
                         clip.size.height.into(),
                         visible,
-                        opacity,
+                        1.,
                         radius * zoom,
                     );
                 }
-                (visible, radius)
+                (visible, radius, None)
             } else {
-                (false, radius)
+                (false, radius, None)
             }
         },
-        move |bounds, (visible, radius), window, _| {
+        move |bounds, (visible, radius, solid), window, _| {
             if visible {
                 window.paint_glass_cutout(bounds, gpui::px(radius));
+            }
+            // Reduce transparency: the same shape, filled with the tint over a solid surface.
+            if let Some(theme) = solid {
+                let corners = gpui::Corners::all(gpui::px(radius));
+                let fill = |color| gpui::fill(bounds, color).corner_radii(corners);
+                window.paint_quad(fill(theme.raised));
+                window.paint_quad(
+                    fill(tint)
+                        .border_widths(gpui::px(1.))
+                        .border_color(theme.border),
+                );
             }
         },
     )

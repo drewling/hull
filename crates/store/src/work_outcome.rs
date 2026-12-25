@@ -5,21 +5,21 @@ pub(crate) use paging::decode_text_page;
 
 use super::{
     Actor, ArtifactRef, AttemptId, ProjectId, RunId, SeatId, Store, StoreError, TaskId, Timestamp,
-    increment_work_revision, parse_id, timestamp_text, validate_evidence_obligation,
+    increment_work_revision, timestamp_text, validate_evidence_obligation,
     validate_run_attempt_owner, validate_work_not_cancelled, work_scope,
 };
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, params};
 
-struct WorkOutcomeDeclaration {
-    task: TaskId,
-    run: RunId,
-    attempt: AttemptId,
-    owner: SeatId,
-    result: String,
-    evidence: Vec<ArtifactRef>,
+pub(crate) struct WorkOutcomeDeclaration {
+    pub(crate) task: TaskId,
+    pub(crate) run: RunId,
+    pub(crate) attempt: AttemptId,
+    pub(crate) owner: SeatId,
+    pub(crate) result: String,
+    pub(crate) evidence: Vec<ArtifactRef>,
 }
 
-fn validate_result(result: &str, evidence: &[ArtifactRef]) -> Result<(), StoreError> {
+pub(crate) fn validate_result(result: &str, evidence: &[ArtifactRef]) -> Result<(), StoreError> {
     if result.trim().is_empty() || result.contains('\0') {
         return Err(StoreError::Work(crate::WorkErrorKind::InvalidOutcome));
     }
@@ -33,52 +33,7 @@ fn validate_result(result: &str, evidence: &[ArtifactRef]) -> Result<(), StoreEr
     Ok(())
 }
 
-impl Store {
-    /// Declares a work-level result while completing its task.
-    ///
-    /// Runtime is
-    /// responsible for verifying referenced bytes and hashes before calling this Store boundary.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the run, attempt, owner, task, evidence,
-    /// or result is invalid, or when persistence fails.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "The declaration binds the outcome to its work revision and run identity."
-    )]
-    pub fn declare_work_completed(
-        &self,
-        task: TaskId,
-        run: RunId,
-        attempt: AttemptId,
-        owner: SeatId,
-        result: String,
-        evidence: Vec<ArtifactRef>,
-    ) -> Result<(), StoreError> {
-        validate_result(&result, &evidence)?;
-        let declaration = WorkOutcomeDeclaration {
-            task,
-            run,
-            attempt,
-            owner,
-            result,
-            evidence,
-        };
-        self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let scope = work_scope(&transaction, declaration.task)?;
-            let project = scope.project();
-            validate_declaration(&transaction, &declaration, project)?;
-            persist_declaration(&transaction, &declaration)?;
-            transaction.commit()?;
-            Ok(())
-        })
-    }
-}
-
-fn validate_declaration(
+pub(crate) fn validate_declaration(
     transaction: &rusqlite::Transaction<'_>,
     declaration: &WorkOutcomeDeclaration,
     project: ProjectId,
@@ -113,7 +68,7 @@ fn validate_active_declaration(
     }
     let (completed, cancelled) =
         validate_evidence_obligation(transaction, declaration.task, declaration.owner)?;
-    let source: Option<(String, String)> = transaction
+    let source: Option<(Option<String>, Option<String>)> = transaction
         .query_row(
             "SELECT task_id,source_task_id FROM runs WHERE id=?1",
             [declaration.run.to_string()],
@@ -123,17 +78,24 @@ fn validate_active_declaration(
     let Some((source_task, source_task_id)) = source else {
         return Err(StoreError::Run(crate::RunErrorKind::NotFound));
     };
-    if parse_id::<TaskId>(&source_task)? != declaration.task
-        || source_task_id != declaration.task.to_string()
+    let joined: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pending_messages WHERE claimed_run=?1 AND task_id=?2)",
+        params![declaration.run.to_string(), declaration.task.to_string()],
+        |row| row.get(0),
+    )?;
+    if !joined
+        && (source_task.as_deref() != Some(declaration.task.to_string().as_str())
+            || source_task_id != source_task)
     {
         return Err(StoreError::Work(crate::WorkErrorKind::WrongOwner));
     }
     Ok((completed, cancelled))
 }
 
-fn persist_declaration(
+pub(crate) fn persist_declaration(
     transaction: &rusqlite::Transaction<'_>,
     declaration: &WorkOutcomeDeclaration,
+    path_context: Option<&hull_core::MessagePathContext>,
 ) -> Result<(), StoreError> {
     let revision = increment_work_revision(transaction, declaration.task)?;
     let declared_at = Timestamp::now();
@@ -144,13 +106,14 @@ fn persist_declaration(
         &declaration.evidence,
     )?;
     transaction.execute(
-        "UPDATE tasks SET outcome_revision=?2,outcome_source_task_id=?1,outcome_result=?3,outcome_actor_json=?4,outcome_declared_at=?5,state='completed' WHERE id=?1",
+        "UPDATE tasks SET outcome_revision=?2,outcome_source_task_id=?1,outcome_result=?3,outcome_actor_json=?4,outcome_declared_at=?5,outcome_path_context=?6,state='completed' WHERE id=?1",
         params![
             declaration.task.to_string(),
             i64::try_from(revision).map_err(|source| StoreError::caused(StoreError::Persistence(crate::PersistenceError::MalformedRecord), source))?,
             declaration.result,
             serde_json::to_string(&Actor::Seat(declaration.owner))?,
             timestamp_text(declared_at),
+            path_context.map(serde_json::to_string).transpose()?,
         ],
     )?;
     crate::work_activity::append_work_activity(

@@ -46,6 +46,7 @@ async fn explicit_host_and_project_seats_send_without_a_working_default(
                 "Host message".into(),
                 host_run,
                 Vec::new(),
+                false,
             )
             .await
             .unwrap()
@@ -68,7 +69,13 @@ async fn explicit_host_and_project_seats_send_without_a_working_default(
             .unwrap();
         let seat_run = RunId::new();
         let crate::runtime_data::SeatMessageResult::Started(started) = data
-            .send_seat_message(seat_view, "Seat message".into(), seat_run, Vec::new())
+            .send_seat_message(
+                seat_view,
+                "Seat message".into(),
+                seat_run,
+                Vec::new(),
+                false,
+            )
             .await
             .unwrap()
         else {
@@ -116,10 +123,12 @@ async fn late_catalog_response_does_not_replace_the_new_seat(test_cx: &mut gpui:
         let mut old = next_request();
         started.send(()).unwrap();
         let mut current = next_request();
-        let body = r#"{"data":[{"id":"base-model","display_name":"Current name"}]}"#;
+        let body =
+            r#"{"data":[{"id":"base-model","supported_reasoning_levels":[{"effort":"low"}]}]}"#;
         write!(current, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
         released.blocking_recv().unwrap();
-        let body = r#"{"data":[{"id":"base-model","display_name":"Obsolete name"}]}"#;
+        let body =
+            r#"{"data":[{"id":"base-model","supported_reasoning_levels":[{"effort":"high"}]}]}"#;
         if let Err(error) = write!(
             old,
             "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
@@ -162,22 +171,14 @@ async fn late_catalog_response_does_not_replace_the_new_seat(test_cx: &mut gpui:
         .condition(&picker, |picker, _| !picker.is_loading())
         .await;
     window.update(|_, cx| picker.update(cx, |picker, cx| picker.set_open(true, cx)));
+    // The effort menu offers what the landed reply lists for the model.
     window
-        .condition(&picker, |picker, _| {
-            picker
-                .choices()
-                .iter()
-                .any(|choice| choice.label == "Current name")
-        })
+        .condition(&picker, |picker, _| picker.effort_levels() == ["low"])
         .await;
     release.send(()).unwrap();
     server.join().unwrap();
     window.run_until_parked();
-    window.update(|_, cx| {
-        let choices = picker.read(cx).choices();
-        assert!(choices.iter().any(|choice| choice.label == "Current name"));
-        assert!(!choices.iter().any(|choice| choice.label == "Obsolete name"));
-    });
+    window.update(|_, cx| assert_eq!(picker.read(cx).effort_levels(), ["low"]));
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .unwrap();

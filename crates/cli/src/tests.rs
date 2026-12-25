@@ -1,7 +1,12 @@
 use super::*;
-use hull_runtime::ShutdownMode;
+use hull_runtime::{
+    HostProviderRouteSettings, ProviderId, ProviderRegistration, Route, RouteId, ShutdownMode,
+};
+use serde_json::json;
+use tokio::sync::Notify;
+use tokio_util::sync::CancellationToken;
 
-mod foreground_routines;
+mod pipe_requests;
 
 #[cfg(unix)]
 #[tokio::test]
@@ -32,46 +37,6 @@ async fn init_rejects_a_project_root_replaced_by_a_symlink() {
         fs::read_to_string(outside.join("AGENTS.md")).unwrap(),
         "private instructions"
     );
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn cli_seat_turn_limit_updates_and_clears_durable_setting() {
-    let directory = tempfile::tempdir().unwrap();
-    let (runtime, project) = open_runtime(directory.path()).await.unwrap();
-    let seat = SeatId::new();
-    runtime
-        .create_seat(project, seat, "Builder".into(), "implementer".into())
-        .await
-        .unwrap();
-    let run = |value: &'static str| {
-        let runtime = runtime.clone();
-        let seat = seat.to_string();
-        let artifact_root = directory.path().join("artifacts");
-        async move {
-            execute(
-                &runtime,
-                Some(project),
-                &artifact_root,
-                &CliCommand::SeatTurnLimit {
-                    seat,
-                    limit: match value {
-                        "default" => None,
-                        "unlimited" => Some(SeatTurnLimit::Unlimited),
-                        _ => Some(SeatTurnLimit::Limited(value.parse().unwrap())),
-                    },
-                },
-            )
-            .await
-            .unwrap()
-        }
-    };
-
-    assert_eq!(run("7").await["turn_limit"]["rounds"], 7);
-    assert_eq!(run("unlimited").await["turn_limit"]["mode"], "unlimited");
-    let default_setting = run("default").await["turn_limit"].clone();
-    assert_eq!(default_setting, json!({ "mode": "default" }));
-    assert_eq!(runtime.seat_turn_limit(seat).await.unwrap(), None);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -126,10 +91,140 @@ async fn cli_slash_send_uses_runtime_discovery_and_keeps_the_original_message() 
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+#[tokio::test]
+async fn a_send_to_a_busy_seat_is_delivered_once_the_way_the_app_sends_it() {
+    use hull_runtime::testing::{ScriptedProvider, text_turn, tool_turn};
+    use std::sync::Arc;
+
+    let directory = tempfile::tempdir().unwrap();
+    let data = directory.path();
+    let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let (later_started, later_release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![
+            tool_turn("read", "project.read_file", json!({"path": "note.txt"})),
+            text_turn("first done"),
+            text_turn("second working"),
+            text_turn("own turn done"),
+        ])
+        .with_gate_at_call(0, started.clone(), release.clone())
+        .with_gate_at_call(2, later_started.clone(), later_release.clone()),
+    );
+    let runtime = Runtime::open_with_providers(
+        data,
+        vec![Route::new(
+            RouteId::from("primary"),
+            ProviderId::from("primary"),
+            "https://primary.invalid",
+            "scripted-model",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: ProviderId::from("primary"),
+            name: "primary".into(),
+            adapter: provider.clone(),
+        }],
+    )
+    .await
+    .unwrap();
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(RouteId::from("primary")),
+            configured_routes: vec![RouteId::from("primary")],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    let (project, seat) = (ProjectId::new(), SeatId::new());
+    fs::write(data.join("note.txt"), "note").unwrap();
+    runtime
+        .create_project(project, "Busy".into(), data.to_owned())
+        .await
+        .unwrap();
+    runtime
+        .create_seat(project, seat, "Worker".into(), "worker".into())
+        .await
+        .unwrap();
+    let artifacts = data.join("artifacts");
+    let left = CancellationToken::new();
+    let send = |text: &str| {
+        let (runtime, artifacts) = (runtime.clone(), artifacts.clone());
+        let cancellation = if text == "left" {
+            left.clone()
+        } else {
+            CancellationToken::new()
+        };
+        let command = CliCommand::SeatSend {
+            seat: seat.to_string(),
+            text: text.into(),
+            route: None,
+            effort: None,
+            max_output_tokens: None,
+        };
+        tokio::spawn(async move {
+            seat_send::send(&runtime, project, &artifacts, &command, &cancellation).await
+        })
+    };
+    let waiting = || async {
+        while runtime
+            .queued_seat_messages(Some(project), seat)
+            .unwrap()
+            .is_empty()
+        {
+            tokio::task::yield_now().await;
+        }
+    };
+
+    // By default the running turn reads the follow-up at its next model call.
+    let first = send("first request");
+    started.notified().await;
+    let follow_up = send("follow-up");
+    waiting().await;
+    release.notify_one();
+    let follow_up = follow_up.await.unwrap().unwrap();
+    assert_eq!(follow_up["steered"], true);
+    let first = first.await.unwrap().unwrap();
+    assert_eq!(follow_up["task"], first["task"]);
+
+    // With the setting off it takes a turn of its own.
+    fs::write(
+        data.join("preferences.json"),
+        r#"{"steer_busy_messages":false}"#,
+    )
+    .unwrap();
+    let second = send("second request");
+    later_started.notified().await;
+    // A caller that leaves takes its waiting message with it.
+    let abandoned = send("left");
+    waiting().await;
+    left.cancel();
+    assert!(abandoned.await.unwrap().is_err());
+    let queued = send("queued follow-up");
+    waiting().await;
+    later_release.notify_one();
+    second.await.unwrap().unwrap();
+    assert_eq!(queued.await.unwrap().unwrap()["completed"], true);
+
+    provider.requests(|requests| {
+        assert_eq!(requests.len(), 4);
+        for (text, call) in [("follow-up", 1), ("queued follow-up", 3)] {
+            let delivered = |index: usize| {
+                requests[index]
+                    .messages
+                    .iter()
+                    .filter(|message| {
+                        matches!(message.content(), [hull_core::ContentBlock::Text { text: sent }] if sent == text)
+                    })
+                    .count()
+            };
+            assert_eq!((delivered(call - 1), delivered(call)), (0, 1), "{text}");
+        }
+    });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 #[test]
 fn pipe_usage_delta_reports_cost_only_when_every_response_was_priced() {
-    let seat = hull_core::UsageSubject::Seat(hull_core::SeatId::new());
-    let mut before = hull_core::UsageTotals::empty(seat);
+    let mut before = hull_core::UsageTotals::empty(hull_core::SeatId::new());
     before.input_tokens = 2;
     before.responses = 1;
     before.priced_responses = 1;

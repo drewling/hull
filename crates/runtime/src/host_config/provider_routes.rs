@@ -11,13 +11,15 @@ use route_config::read_routes;
 pub use runtime_open::{open_host_runtime, open_project_free_host_runtime};
 
 use hull_providers::{
-    CredentialRef, ProviderEffort, ProviderId, Route, RouteId,
+    CredentialRef, DEFAULT_CONNECT_TIMEOUT_SECONDS, DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS,
+    ProviderEffort, ProviderId, Route, RouteId,
     adapters::{
         AnthropicOAuthSessionManager, CredentialSource, EnvCredentialSource, OAuthError,
         OpenAiSiwcSessionManager,
     },
 };
 use std::{
+    collections::HashMap,
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -32,6 +34,7 @@ pub use crate::tools::host_tool_registrations;
 use crate::{ProviderRegistration, Runtime, RuntimeError};
 
 const CONFIG_FILE: &str = "provider-routes.json";
+
 const DEFAULT_OAUTH_ROUTES: &str = r#"{
   "default_route": "openai_siwc",
   "routes": [
@@ -42,10 +45,7 @@ const DEFAULT_OAUTH_ROUTES: &str = r#"{
       "endpoint": "https://api.openai.com/v1",
       "model": "OPENAI_DEFAULT_MODEL",
       "auth": "openai_siwc",
-      "effort": "low",
-      "max_output_tokens": 8192,
-      "connect_timeout_seconds": 10,
-      "stream_idle_timeout_seconds": 600
+      "effort": "low"
     },
     {
       "id": "anthropic_subscription_oauth",
@@ -54,10 +54,7 @@ const DEFAULT_OAUTH_ROUTES: &str = r#"{
       "endpoint": "https://api.anthropic.com",
       "model": "ANTHROPIC_DEFAULT_MODEL",
       "auth": "anthropic_subscription_oauth",
-      "effort": "low",
-      "max_output_tokens": 8192,
-      "connect_timeout_seconds": 10,
-      "stream_idle_timeout_seconds": 600
+      "effort": "low"
     }
   ]
 }"#;
@@ -109,6 +106,8 @@ pub struct HostProviderRoutes {
     pub default_route: Option<RouteId>,
     pub request_defaults: Vec<(RouteId, ProviderRequestDefaults)>,
     pub route_summaries: Vec<ConfiguredRouteSummary>,
+    pub seat_preference: crate::SeatPreference,
+    pub auto_compact_percent: u8,
 }
 
 impl HostProviderRoutes {
@@ -120,6 +119,8 @@ impl HostProviderRoutes {
             default_route: None,
             request_defaults: Vec::new(),
             route_summaries: Vec::new(),
+            seat_preference: crate::SeatPreference::default(),
+            auto_compact_percent: crate::DEFAULT_AUTO_COMPACT_PERCENT,
         }
     }
 
@@ -192,6 +193,8 @@ pub enum OpenHostRuntimeError {
         #[source]
         source: Box<dyn std::error::Error + Send + Sync>,
     },
+    #[error("data was written by a newer Hull (database schema {found}; app schema {current})")]
+    NewerData { found: i64, current: i64 },
     #[error("could not open the Hull Store: {source}")]
     DataUnavailable {
         #[source]
@@ -207,6 +210,14 @@ pub enum OpenHostRuntimeError {
 
 impl OpenHostRuntimeError {
     pub(super) fn data_open(error: hull_store::StoreError) -> Self {
+        if let hull_store::StoreError::Open(hull_store::StoreOpenError::NewerData { found }) =
+            &error
+        {
+            return Self::NewerData {
+                found: *found,
+                current: hull_store::CURRENT_SCHEMA_VERSION,
+            };
+        }
         let direct = matches!(
             error,
             hull_store::StoreError::Open(hull_store::StoreOpenError::CoordinatorAlreadyRunning)
@@ -295,7 +306,8 @@ pub struct OAuthRouteProfile {
 /// provider-specific and require a Hull-managed credential bound to the route. API keys
 /// remain in the provider's credential source, not in this file. A missing
 /// `connect_timeout_seconds` defaults to 10 seconds and must be positive. The
-/// `stream_idle_timeout_seconds` field defaults to 600 seconds. Set it to `null` to disable only
+/// `stream_idle_timeout_seconds` field defaults to 300 seconds for `openai` and `anthropic` and
+/// 600 for other providers. Set it to `null` to disable only
 /// the stream read-idle timeout for that route. Explicit cancellation remains active. These are
 /// Hull policy defaults, not provider guarantees about maximum thinking time. A missing file means
 /// routes are not yet configured.
@@ -321,6 +333,19 @@ pub(super) fn load_host_provider_routes_with_manager_factory(
     load_host_provider_routes_with_sources(data_dir, new_siwc_manager, &openrouter_credentials)
 }
 
+fn shared_session<T>(
+    sessions: &mut HashMap<CredentialRef, Arc<T>>,
+    credential: CredentialRef,
+    new: impl FnOnce() -> Result<T, OAuthError>,
+) -> Result<Arc<T>, HostProviderConfigError> {
+    if let Some(session) = sessions.get(&credential) {
+        return Ok(Arc::clone(session));
+    }
+    let session = Arc::new(new().map_err(HostProviderConfigError::OAuthSession)?);
+    sessions.insert(credential, Arc::clone(&session));
+    Ok(session)
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "Route validation, adapter selection, and route registration must remain one configuration transaction."
@@ -333,6 +358,10 @@ fn load_host_provider_routes_with_sources(
         -> Result<OpenAiSiwcSessionManager, hull_providers::adapters::OAuthError>,
     openrouter_credentials: &Arc<dyn CredentialSource>,
 ) -> Result<HostProviderRoutes, HostProviderConfigError> {
+    if let Err(error) = drop_copied_defaults(data_dir) {
+        // A symlinked, read-only or invalid file still loads, or reports its own error, below.
+        tracing::warn!(%error, "provider routes kept their copied defaults");
+    }
     let Some((file, _)) = read_routes(&host_provider_routes_path(data_dir))? else {
         return Ok(HostProviderRoutes::empty());
     };
@@ -342,6 +371,13 @@ fn load_host_provider_routes_with_sources(
     let mut providers = Vec::with_capacity(file.routes.len());
     let mut request_defaults = Vec::with_capacity(file.routes.len());
     let mut route_summaries = Vec::with_capacity(file.routes.len());
+    let mut cached_models = Vec::new();
+    let mut openai_sessions = HashMap::new();
+    let mut anthropic_sessions = HashMap::new();
+    let seat_preference = crate::SeatPreference::from_name(file.seat_preference.as_deref());
+    let auto_compact_percent = file
+        .auto_compact_percent
+        .unwrap_or(crate::DEFAULT_AUTO_COMPACT_PERCENT);
     for entry in file.routes {
         let provider_id = ProviderId::from(entry.provider_id.as_str());
         let route_id = RouteId::from(entry.id.as_str());
@@ -367,14 +403,18 @@ fn load_host_provider_routes_with_sources(
         } else {
             None
         };
-        let session = match (auth_mode, credential_ref.is_some()) {
-            (RouteAuth::OpenaiSiwc, true) => RouteSession::OpenAi(Arc::new(
-                new_siwc_manager(data_dir).map_err(HostProviderConfigError::OAuthSession)?,
-            )),
-            (RouteAuth::AnthropicSubscriptionOauth, true) => RouteSession::Anthropic(Arc::new(
-                AnthropicOAuthSessionManager::new(data_dir)
-                    .map_err(HostProviderConfigError::OAuthSession)?,
-            )),
+        // Routes that share a credential share one session, so a token refresh is seen by all.
+        let session = match (auth_mode, credential_ref.clone()) {
+            (RouteAuth::OpenaiSiwc, Some(credential)) => {
+                RouteSession::OpenAi(shared_session(&mut openai_sessions, credential, || {
+                    new_siwc_manager(data_dir)
+                })?)
+            }
+            (RouteAuth::AnthropicSubscriptionOauth, Some(credential)) => RouteSession::Anthropic(
+                shared_session(&mut anthropic_sessions, credential, || {
+                    AnthropicOAuthSessionManager::new(data_dir)
+                })?,
+            ),
             _ => RouteSession::None,
         };
         let adapter = resolve_route(data_dir, &entry, openrouter_credentials, session)
@@ -399,13 +439,26 @@ fn load_host_provider_routes_with_sources(
             },
         };
         let effort = entry.effort.clone().filter(|effort| {
+            if !cached_models
+                .iter()
+                .any(|(identity, _)| identity == &catalog_identity)
+            {
+                cached_models.push((
+                    catalog_identity.clone(),
+                    complete_cached_models(data_dir, &catalog_identity),
+                ));
+            }
             hull_providers::adapters::valid_effort(effort)
-                && complete_cached_models(data_dir, &catalog_identity).is_none_or(|models| {
-                    models
-                        .iter()
-                        .find(|model| model.id == entry.model)
-                        .is_some_and(|model| model.supported_efforts.contains(effort))
-                })
+                && cached_models
+                    .iter()
+                    .find(|(identity, _)| identity == &catalog_identity)
+                    .and_then(|(_, models)| models.as_ref())
+                    .is_none_or(|models| {
+                        models
+                            .iter()
+                            .find(|model| model.id == entry.model)
+                            .is_some_and(|model| model.supported_efforts.contains(effort))
+                    })
         });
         catalog_identities.push((route_id.clone(), catalog_identity));
         let route = Route::new(
@@ -464,7 +517,55 @@ fn load_host_provider_routes_with_sources(
         default_route: Some(RouteId::from(file.default_route.as_str())),
         request_defaults,
         route_summaries,
+        seat_preference,
+        auto_compact_percent,
     })
+}
+
+/// Older Hull copied its timeouts into every route it wrote, and seeded sign-in routes with an
+/// 8192-token output cap no one chose. Removes those copies so a route keeps only values someone
+/// set; the defaults live in `hull_providers`.
+fn drop_copied_defaults(data_dir: &Path) -> Result<(), HostProviderConfigError> {
+    let path = host_provider_routes_path(data_dir);
+    // A missing file has nothing to clean, and a read-only one is the user's to keep.
+    match fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Ok(metadata) if metadata.permissions().readonly() => return Ok(()),
+        _ => {}
+    }
+    let mut editor = RouteEditor::open(data_dir)?;
+    let mut changed = false;
+    for route in editor
+        .routes_mut()?
+        .iter_mut()
+        .filter_map(serde_json::Value::as_object_mut)
+    {
+        let sign_in = route
+            .get("auth")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|auth| auth != "api_key");
+        let copied = [
+            (
+                "connect_timeout_seconds",
+                Some(DEFAULT_CONNECT_TIMEOUT_SECONDS),
+            ),
+            (
+                "stream_idle_timeout_seconds",
+                Some(DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS),
+            ),
+            ("max_output_tokens", sign_in.then_some(8192)),
+        ];
+        for (field, value) in copied {
+            if value.is_some() && route.get(field).and_then(serde_json::Value::as_u64) == value {
+                route.remove(field);
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        editor.save()?;
+    }
+    Ok(())
 }
 
 /// Lists route profiles explicitly configured for provider-owned OAuth.
@@ -553,13 +654,6 @@ pub(crate) fn set_default_route(
     }
     editor.document["default_route"] = route_id.as_str().into();
     editor.save()
-}
-
-/// The saved `seat_preference` name, if the file holds one.
-pub(crate) fn seat_preference_name(data_dir: &Path) -> Option<String> {
-    let bytes = fs::read(host_provider_routes_path(data_dir)).ok()?;
-    let document: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    document.get("seat_preference")?.as_str().map(str::to_owned)
 }
 
 /// Replaces `path` with `bytes` through a temporary file in the same directory, so a reader sees

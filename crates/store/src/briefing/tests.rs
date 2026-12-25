@@ -3,6 +3,7 @@ use hull_core::{
     Actor, AwayIntervalId, AwayPolicyRevision, ContentHash, PresenceMode, ProjectId,
     ProjectRelativePath, Scope, SeatId, TaskId,
 };
+use rusqlite::params;
 
 #[test]
 fn large_unrelated_task_does_not_truncate_later_briefing_activity() {
@@ -88,7 +89,7 @@ fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> TaskId {
             scope: Scope::new(project, None, None).unwrap(),
             title: "briefing task".to_owned(),
             outcome: "completed".to_owned(),
-            done_condition: "verified".to_owned(),
+            done_condition: Some("verified".to_owned()),
             owner,
             input: vec![hull_core::Message::from_text(
                 hull_core::Role::User,
@@ -325,7 +326,7 @@ fn briefing_includes_evidence_linked_to_the_completed_obligation() {
             scope: Scope::new(project, None, None).unwrap(),
             title: "evidence task".to_owned(),
             outcome: "completed".to_owned(),
-            done_condition: "verified".to_owned(),
+            done_condition: Some("verified".to_owned()),
             owner,
             input: vec![hull_core::Message::from_text(
                 hull_core::Role::User,

@@ -2,7 +2,7 @@ use super::{
     PendingWorkObligations, ProjectActiveWorkPage, Runtime, RuntimeError, WorkCancellationRecord,
 };
 use hull_core::{
-    ExecutionState, ProjectCompletedWorkItem, ProjectId, RunId, SeatId, SeatViewSnapshot, TaskId,
+    ExecutionState, ProjectCompletedWorkPage, ProjectId, RunId, SeatId, SeatViewSnapshot, TaskId,
     Timestamp, ViewError,
 };
 use serde::{Deserialize, Serialize};
@@ -54,15 +54,8 @@ pub struct ProjectActiveWorkSnapshot {
     pub seat_snapshot: Result<ActiveWorkSeatFreshness, ViewError>,
 }
 
-/// Completed-work rows and their continuation for Project Home.
-#[derive(Clone, Debug)]
-pub struct ProjectCompletedWorkPage {
-    pub items: Vec<ProjectCompletedWorkItem>,
-    pub next_offset: Option<usize>,
-}
-
 impl Runtime {
-    /// Reads a page of newest completed work without exposing the lookahead row.
+    /// Reads the newest `limit` results Delivered shows, leaving out dismissed ones.
     ///
     /// Full canonical outcome text and evidence are available through the paged outcome read.
     ///
@@ -71,31 +64,10 @@ impl Runtime {
     pub async fn project_completed_work_page(
         &self,
         project: ProjectId,
-        offset: usize,
+        limit: usize,
     ) -> Result<ProjectCompletedWorkPage, RuntimeError> {
-        self.visible_completed_work_page(project, offset, Default::default())
+        self.store_call(move |store| store.project_completed_work(project, limit))
             .await
-    }
-
-    /// Applies the Home display filter before pagination.
-    ///
-    /// # Errors
-    /// Returns an error if the project or its results cannot be read.
-    pub async fn visible_completed_work_page(
-        &self,
-        project: ProjectId,
-        offset: usize,
-        cleared: hull_core::ClearedResults,
-    ) -> Result<ProjectCompletedWorkPage, RuntimeError> {
-        const PAGE_SIZE: usize = hull_store::PROJECT_COMPLETED_WORK_PAGE_SIZE;
-        let mut items = self
-            .store_call(move |store| {
-                store.project_completed_work(project, PAGE_SIZE + 1, offset, &cleared)
-            })
-            .await?;
-        let next_offset = (items.len() > PAGE_SIZE).then(|| offset.saturating_add(PAGE_SIZE));
-        items.truncate(PAGE_SIZE);
-        Ok(ProjectCompletedWorkPage { items, next_offset })
     }
 
     /// Reads the complete Project Home Active-work projection without claiming a cross-section

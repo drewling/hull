@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use crate::keymap::{self, ActionId, KeymapState};
 
 const MAX_VISIBLE_SEATS: usize = 50;
-const MIN_PROMPT_COMMAND_MATCH_SCORE: i32 = 200;
 const NO_PROJECT_REASON: &str = "Open a project folder first.";
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -475,7 +474,7 @@ fn palette_navigation_actions(no_project: bool) -> Vec<PaletteResult> {
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::OpenUserModel),
             "Navigation",
-            "What Hull has learned".to_owned(),
+            "Learned".to_owned(),
             "Inspect and correct the answers Hull has learned from you".to_owned(),
             &["learned", "user model", "preferences", "corrections"],
             None,
@@ -669,11 +668,12 @@ fn settings_palette_actions() -> Vec<PaletteResult> {
             ],
         ),
         page(
-            PaletteCommandId::OpenSettingsPage(crate::settings_view::SettingsPage::Voice),
-            "Settings: Input",
-            "Busy seat messages, dictation and voice model",
+            PaletteCommandId::OpenSettingsPage(crate::settings_view::SettingsPage::General),
+            "Settings: General",
+            "Busy seat messages, dictation and this Mac",
             &[
                 "settings",
+                "general",
                 "input",
                 "steer",
                 "queue",
@@ -691,21 +691,30 @@ fn settings_palette_actions() -> Vec<PaletteResult> {
         ),
         page(
             PaletteCommandId::OpenSettingsPage(crate::settings_view::SettingsPage::Mcp),
-            "Settings: MCP",
+            "Settings: MCP servers",
             "Manage MCP servers",
             &["settings", "mcp", "servers", "connectors"],
         ),
         page(
-            PaletteCommandId::OpenSettingsPage(crate::settings_view::SettingsPage::Tools),
-            "Settings: Tools",
-            "Choose which tools agents can use",
-            &["settings", "tools", "permissions"],
+            PaletteCommandId::OpenSettingsPage(crate::settings_view::SettingsPage::WebSearch),
+            "Settings: Web search",
+            "Web search keys",
+            &["settings", "tools", "web search", "api key"],
         ),
         page(
             PaletteCommandId::OpenSettingsPage(crate::settings_view::SettingsPage::Appearance),
             "Settings: Appearance",
             "Theme and display options",
-            &["settings", "appearance", "theme", "dark", "light"],
+            &[
+                "settings",
+                "appearance",
+                "theme",
+                "dark",
+                "light",
+                "contrast",
+                "transparency",
+                "icon",
+            ],
         ),
         action(
             PaletteCommandId::SetAppearance(AppearanceChoice::Light),
@@ -787,6 +796,7 @@ pub fn rank_results(items: &[PaletteResult], query: &str) -> Vec<PaletteResult> 
         return items.to_vec();
     }
 
+    let command_query = query.to_lowercase();
     let mut scored = items
         .iter()
         .enumerate()
@@ -804,7 +814,11 @@ pub fn rank_results(items: &[PaletteResult], query: &str) -> Vec<PaletteResult> 
             };
             let label = item.label.to_lowercase();
             let detail = item.detail.to_lowercase();
-            let score = direct_command_query.then_some(1_000).or_else(|| {
+            let score = if direct_command_query {
+                1_000
+            } else if let PaletteResultId::PromptCommand(name) = &item.id {
+                crate::command_origin::command_score(name, &detail, &command_query)?
+            } else {
                 words.iter().try_fold(0, |total, word| {
                     let label_tier = if label == *word {
                         Some(5)
@@ -828,13 +842,8 @@ pub fn rank_results(items: &[PaletteResult], query: &str) -> Vec<PaletteResult> 
                         None
                     }?;
                     Some(total + label_tier * 100)
-                })
-            })?;
-            if matches!(&item.id, PaletteResultId::PromptCommand(_))
-                && score < MIN_PROMPT_COMMAND_MATCH_SCORE
-            {
-                return None;
-            }
+                })?
+            };
             Some((
                 !item.availability.is_available(),
                 order,

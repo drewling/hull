@@ -13,7 +13,8 @@ pub struct GenerateAdmissionOptions<'a> {
 }
 
 impl Store {
-    /// Atomically starts a run with any wake delivery, saved-message consumption and initial turn.
+    /// Atomically starts a run with any wake delivery, saved-message consumption and initial turn,
+    /// followed by the notices its seat has not seen yet.
     ///
     /// # Errors
     /// Returns a typed validation/database error when the run cannot be admitted.
@@ -34,6 +35,19 @@ impl Store {
                 consume_pending_message(&transaction, run, pending, initial_user_turn)?;
             }
             if let RunTarget::Project { task, .. } = run.target {
+                // Only a new user turn can retry failed or interrupted work on the same task.
+                if wake.is_none() && pending_message.is_none()
+                    && initial_user_turn.is_some_and(|m| m.role() == hull_core::Role::User && m.sender_label().is_none())
+                {
+                    transaction.execute(
+                        "UPDATE tasks SET state='pending',revision=revision+1
+                         WHERE id=?1 AND state='cancelled' AND cancellation_revision IS NULL
+                             AND outcome_revision IS NULL AND reply_message_id IS NULL
+                             AND (SELECT state FROM runs WHERE task_id=?1 ORDER BY started_at DESC,rowid DESC LIMIT 1)
+                                 IN ('failed','interrupted')",
+                        [task.to_string()],
+                    )?;
+                }
                 crate::chat_reset::apply_chat_reset(&transaction, run.seat, run.id, task)?;
             }
             let context = super::runs::begin_run_in_transaction(&transaction, run)?;
@@ -66,10 +80,53 @@ impl Store {
                     ],
                 )?;
             }
+            admit_notices(&transaction, &context)?;
             transaction.commit()?;
             Ok(context)
         })
     }
+}
+
+/// Moves the seat's waiting notices, and an urgent one for this task, into the new run unless an
+/// earlier run still shows them.
+fn admit_notices(
+    transaction: &rusqlite::Transaction<'_>,
+    context: &RunContext,
+) -> Result<(), StoreError> {
+    let notices = {
+        let mut statement = transaction.prepare(
+            "SELECT id,message_json FROM pending_messages
+             WHERE seat_id=?1 AND is_notice=1 AND (task_id IS NULL OR task_id IS ?2)
+             ORDER BY created_at,rowid",
+        )?;
+        let rows = statement.query_map(
+            params![
+                context.owner.to_string(),
+                context.task().map(|task| task.to_string())
+            ],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    let shown_from = crate::chat_reset::shown_from(transaction, context.owner)?;
+    for (id, json) in notices {
+        let shown: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM transcripts t JOIN runs r ON r.id=t.run_id WHERE t.message_id=?1 AND r.seat_id=?2 AND NOT r.rewound AND NOT t.rewound AND (?3<0 OR t.id>=?3) AND (?3>=0 OR r.rowid>=-?3))",
+            params![id, context.owner.to_string(), shown_from],
+            |row| row.get(0),
+        )?;
+        if !shown {
+            let notice: Message = serde_json::from_str(&json)?;
+            crate::transcript::insert_transcript(
+                transaction,
+                context,
+                hull_core::AttemptId::FIRST,
+                &notice,
+            )?;
+        }
+        transaction.execute("DELETE FROM pending_messages WHERE id=?1", [id])?;
+    }
+    Ok(())
 }
 
 /// Consumes exactly the pinned message in the run-start transaction; any error rolls it back.
@@ -90,25 +147,6 @@ fn consume_pending_message(
         || !crate::pending_messages::pending_matches_triage_claim(transaction, pending)?
     {
         return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
-    }
-    if pending.seat == hull_core::SeatId::HULL_LEAD
-        && pending.from_seat != pending.seat
-        && let Some(initial) = initial_user_turn
-    {
-        // Recheck the whole group under the admission lock. A stopped turn consumes nothing.
-        let invalid = || StoreError::Run(crate::RunErrorKind::InvalidTransition);
-        let (reply, siblings) =
-            crate::pending_messages::hull_reply(transaction, pending.id, initial)?
-                .ok_or_else(invalid)?;
-        if &reply != initial {
-            return Err(invalid());
-        }
-        for sibling in siblings {
-            transaction.execute(
-                "DELETE FROM pending_messages WHERE id=?1 AND seat_id=?2",
-                params![sibling, pending.seat.to_string()],
-            )?;
-        }
     }
     let changed = transaction.execute(
         "DELETE FROM pending_messages WHERE id=?1 AND seat_id=?2",

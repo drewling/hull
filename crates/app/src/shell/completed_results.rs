@@ -1,64 +1,76 @@
 use super::*;
-use crate::voice_preferences::VoicePreferences;
-use hull_core::ClearedResults;
-use std::collections::HashMap;
+use hull_core::WorkDismissalIdentity;
+use std::collections::{HashMap, HashSet};
 
 mod continuations;
-pub(super) mod evidence;
+pub(super) mod words;
 
-/// Asks the shell to open the delivering seat's chat with the result as context.
-pub(super) struct FollowUpResult {
-    pub(super) seat: hull_core::SeatId,
-    pub(super) follow_up: crate::seat_view::ResultFollowUp,
+#[derive(Clone)]
+pub(super) enum CompletedResultsEvent {
+    FollowUp {
+        seat: hull_core::SeatId,
+        follow_up: crate::seat_view::ResultFollowUp,
+    },
+    OpenEvidence {
+        seat: hull_core::SeatId,
+        selection: hull_core::WorkEvidenceArtifactSelection,
+    },
 }
 
-impl gpui::EventEmitter<FollowUpResult> for CompletedResults {}
+impl gpui::EventEmitter<CompletedResultsEvent> for CompletedResults {}
 
 pub(super) enum CompletedResultsPage {
     Loading,
     Ready(hull_runtime::ProjectCompletedWorkPage),
-    Failed(Rc<()>),
+    Failed,
 }
 
+pub(super) const NOTHING_CLEARED: &str = "No cleared results.";
+
+/// What a Delivered clearing control asks for.
+#[derive(Clone)]
+pub(super) enum ClearResults {
+    /// Every result delivered up to this time, resolved to exact revisions by the Store.
+    Through(hull_core::Timestamp),
+    Items(HashSet<WorkDismissalIdentity>),
+    /// Brings back what the last clear hid.
+    Undo,
+    /// Brings back every cleared result.
+    Restore,
+}
+
+/// The result whose page is showing, with as much of its report as has loaded.
+pub(super) struct OpenResult {
+    pub(super) item: hull_core::ProjectCompletedWorkItem,
+    pub(super) report: OutcomeContinuation,
+    /// The row that opened it, which Back returns to.
+    back: Option<FocusHandle>,
+}
+
+/// The project's Delivered results: the list on its pages and the one result that is open.
 pub(super) struct CompletedResults {
     pub(super) selection: ProjectSelection,
     pub(super) data: RuntimeProjectData,
     pub(super) items: CompletedResultsPage,
-    pub(super) offset: usize,
-    pub(super) cleared: ClearedResults,
-    pub(super) undo: Option<ClearedResults>,
-    pub(super) expanded: std::collections::HashSet<hull_core::TaskId>,
-    pub(super) loading_offset: Option<usize>,
-    pub(super) accepting: Option<hull_core::TaskId>,
-    pub(super) error: Option<String>,
-    pub(super) accept_error: bool,
-    pub(super) notice: Option<String>,
+    /// How many results the list was asked to show.
+    pub(super) shown: usize,
+    pub(super) open: Option<OpenResult>,
+    /// What the last clear hid, for Undo.
+    pub(super) undo: Option<HashSet<WorkDismissalIdentity>>,
+    pub(super) row_focus: HashMap<hull_core::TaskId, FocusHandle>,
+    /// The count being read.
+    pub(super) loading: Option<usize>,
+    /// The count that could not be read; what is listed stays.
+    pub(super) failed: Option<usize>,
+    pub(super) clearing: bool,
+    /// What the last clearing control could not do, or had nothing to do.
+    pub(super) notice: Option<&'static str>,
+    /// The list's status line, and the title of an open result.
     pub(super) focus: FocusHandle,
-    window: gpui::AnyWindowHandle,
-    dismissed_failure: Option<Rc<()>>,
-    failed_page: Option<(usize, Rc<()>)>,
-    pub(super) action_context: tokio_util::sync::CancellationToken,
-    pub(super) task: Option<Task<()>>,
-    pub(super) refresh_pending: bool,
-    pub(super) details: HashMap<hull_core::TaskId, CompletedWorkDetail>,
-    /// Invalidates title and outcome continuations when a result page is replaced.
-    pub(super) details_generation: usize,
-    pub(super) evidence_artifact: Option<EvidenceArtifactContinuation>,
-}
-
-#[derive(Default)]
-pub(super) struct CompletedWorkDetail {
-    pub(super) title: Option<TitleContinuation>,
-    pub(super) outcome: Option<OutcomeContinuation>,
-}
-
-#[derive(Default)]
-pub(super) struct TitleContinuation {
-    pub(super) text: String,
-    pub(super) loading: bool,
-    pub(super) loaded: bool,
-    pub(super) error: Option<Rc<ContinuationError>>,
+    /// The open result page's scroll position.
+    pub(super) scroll: gpui::ScrollHandle,
     task: Option<Task<()>>,
+    refresh_pending: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -78,17 +90,7 @@ pub(super) struct OutcomeContinuation {
     pub(super) next: Option<hull_core::WorkOutcomeCursor>,
     pub(super) loading: bool,
     pub(super) content: OutcomeContentState,
-    pub(super) error: Option<Rc<ContinuationError>>,
-    task: Option<Task<()>>,
-}
-
-#[derive(Default)]
-pub(super) struct EvidenceArtifactContinuation {
-    pub(super) selection: Option<hull_core::WorkEvidenceArtifactSelection>,
-    pub(super) text: Option<Rc<str>>,
-    pub(super) visible_chars: usize,
-    pub(super) loading: bool,
-    pub(super) error: Option<Rc<ContinuationError>>,
+    pub(super) error: Option<ContinuationError>,
     task: Option<Task<()>>,
 }
 
@@ -102,71 +104,35 @@ impl CompletedResults {
     pub(super) fn new(
         data: RuntimeProjectData,
         selection: ProjectSelection,
-        window: gpui::AnyWindowHandle,
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
             selection,
             data,
             items: CompletedResultsPage::Loading,
-            offset: 0,
-            cleared: cx
-                .try_global::<VoicePreferences>()
-                .and_then(|prefs| prefs.cleared_results.get(&selection.project()))
-                .cloned()
-                .unwrap_or_default(),
+            shown: hull_core::PROJECT_COMPLETED_WORK_PAGE_SIZE,
+            open: None,
             undo: None,
-            expanded: Default::default(),
-            loading_offset: None,
-            accepting: None,
-            error: None,
-            accept_error: false,
+            row_focus: HashMap::new(),
+            loading: None,
+            failed: None,
+            clearing: false,
             notice: None,
             focus: cx.focus_handle().tab_stop(true),
-            window,
-            dismissed_failure: None,
-            failed_page: None,
-            action_context: tokio_util::sync::CancellationToken::new(),
+            scroll: gpui::ScrollHandle::new(),
             task: None,
             refresh_pending: false,
-            details: HashMap::new(),
-            details_generation: 0,
-            evidence_artifact: None,
         }
     }
 
-    pub(super) fn status(&self, items: &[hull_core::ProjectCompletedWorkItem]) -> String {
-        self.error
-            .as_ref()
-            .map(|error| {
-                if self.accept_error {
-                    format!("Couldn't accept this result. Try again. {error}")
-                } else {
-                    error.clone()
-                }
-            })
-            .or_else(|| {
-                self.accept_error
-                    .then(|| "Couldn't accept this result. Try again.".to_owned())
-            })
-            .or_else(|| self.notice.clone())
-            .unwrap_or_else(|| {
-                if self.accepting.is_some() {
-                    "Accepting result…".to_owned()
-                } else if self.loading_offset.is_some() {
-                    "Loading results…".to_owned()
-                } else if items.is_empty() {
-                    "No more results".to_owned()
-                } else if self.offset == 0 && items.len() == 1 {
-                    String::new()
-                } else {
-                    format!(
-                        "Showing results {}–{}",
-                        self.offset.saturating_add(1),
-                        self.offset.saturating_add(items.len())
-                    )
-                }
-            })
+    /// Whether these are `data`'s project's results, read from the same host.
+    pub(super) fn reads(&self, data: &RuntimeProjectData) -> bool {
+        self.data.project() == data.project() && self.data.host_data().same_host(&data.host_data())
+    }
+
+    /// Whether a page is being read or cleared, so list controls wait.
+    pub(super) fn busy(&self) -> bool {
+        self.task.is_some() || self.clearing
     }
 
     pub(super) fn apply_initial(
@@ -174,125 +140,117 @@ impl CompletedResults {
         result: &Result<hull_runtime::ProjectCompletedWorkPage, ProjectLoadError>,
         cx: &mut Context<Self>,
     ) {
-        if self.task.is_none()
-            && self.offset == 0
-            && self.accepting.is_none()
-            && matches!(self.items, CompletedResultsPage::Loading)
-        {
-            if self.cleared != ClearedResults::default() {
-                self.request_page(0, cx);
-                return;
+        if self.task.is_none() && matches!(self.items, CompletedResultsPage::Loading) {
+            match result {
+                Ok(items) => self.show_page(items.clone(), cx),
+                Err(_) => self.items = CompletedResultsPage::Failed,
             }
-            self.items = match result {
-                Ok(items) => CompletedResultsPage::Ready(items.clone()),
-                Err(_) => CompletedResultsPage::Failed(Rc::new(())),
-            };
-            self.loading_offset = None;
-            self.load_visible_results(cx);
-            self.sync_load_toast(cx);
+            self.loading = None;
             cx.notify();
         }
     }
 
-    /// Fetches each shown result's full title, text and files so they can be read and opened
-    /// without another step.
-    pub(super) fn load_visible_results(&mut self, cx: &mut Context<Self>) {
+    fn show_page(&mut self, page: hull_runtime::ProjectCompletedWorkPage, cx: &mut Context<Self>) {
+        self.row_focus
+            .retain(|task, _| page.items.iter().any(|item| item.task == *task));
+        for item in &page.items {
+            self.row_focus
+                .entry(item.task)
+                .or_insert_with(|| cx.focus_handle().tab_stop(true));
+        }
+        // An open result that was revised, or whose report changed while loading, is read again.
+        let reread = self.open.as_ref().and_then(|open| {
+            let item = page.items.iter().find(|item| item.task == open.item.task)?;
+            (item.task_revision != open.item.task_revision
+                || item.outcome_revision != open.item.outcome_revision
+                || open.report.error == Some(ContinuationError::Changed))
+            .then(|| item.clone())
+        });
+        self.items = CompletedResultsPage::Ready(page);
+        if let Some(item) = reread {
+            self.open = Some(OpenResult {
+                item,
+                report: OutcomeContinuation::default(),
+                back: self.open.take().and_then(|open| open.back),
+            });
+            self.load_report(cx);
+        }
+    }
+
+    pub(super) fn open_result(
+        &mut self,
+        task: hull_core::TaskId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let CompletedResultsPage::Ready(page) = &self.items else {
             return;
         };
-        for item in page.items.clone() {
-            self.load_full_title(&item, cx);
-            self.load_full_outcome(&item, cx);
-        }
-    }
-
-    pub(super) fn sync_load_toast(&self, cx: &mut Context<Self>) {
-        let weak = cx.weak_entity();
-        let window = self.window;
-        cx.defer(move |cx| {
-            window
-                .update(cx, |_, window, cx| {
-                    weak.update(cx, |view, cx| view.show_load_toast(window, cx))
-                        .ok();
-                })
-                .ok();
-        });
-    }
-
-    fn show_load_toast(&self, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::toast_stack::ToastWindowExt as _;
-        let key = ("completed-results-load", cx.entity_id());
-        window.remove_toast1::<Self>(key, cx);
-        let (target, failure) = match (&self.items, &self.failed_page) {
-            (CompletedResultsPage::Failed(failure), _) => (self.offset, failure),
-            (CompletedResultsPage::Ready(_), Some((target, failure))) => (*target, failure),
-            _ => return,
-        };
-        if self.action_context.is_cancelled()
-            || self
-                .dismissed_failure
-                .as_ref()
-                .is_some_and(|dismissed| Rc::ptr_eq(dismissed, failure))
-        {
+        let Some(item) = page.items.iter().find(|item| item.task == task) else {
             return;
+        };
+        let back = self.row_focus.get(&task).cloned();
+        self.open_item(item.clone(), back, window, cx);
+    }
+
+    /// Shows a result's page, whether or not Delivered still lists it.
+    pub(super) fn open_item(
+        &mut self,
+        item: hull_core::ProjectCompletedWorkItem,
+        back: Option<FocusHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open = Some(OpenResult {
+            item,
+            report: OutcomeContinuation::default(),
+            back,
+        });
+        self.notice = None;
+        self.scroll = gpui::ScrollHandle::new();
+        self.focus.focus(window, cx);
+        self.load_report(cx);
+        cx.notify();
+    }
+
+    /// Returns to the list, leaving focus to whoever navigated.
+    pub(super) fn close(&mut self, cx: &mut Context<Self>) {
+        if self.open.take().is_some() {
+            self.notice = None;
+            cx.notify();
         }
-        let failure = failure.clone();
-        let dismiss_failure = failure.clone();
-        let dismiss = cx.weak_entity();
-        let retry = cx.weak_entity();
-        let offset = self.offset;
-        window.push_toast(crate::toast_stack::Notice::error()
-            .id1::<Self>(key).message("Couldn’t load completed results.")
-            .with_dismiss("completed-results-dismiss")
-            .on_dismiss(move |_, cx| {
-                dismiss.update(cx, |view, cx| {
-                    if matches!(&view.items, CompletedResultsPage::Failed(current) if Rc::ptr_eq(current, &dismiss_failure))
-                        || matches!(&view.failed_page, Some((_, current)) if Rc::ptr_eq(current, &dismiss_failure)) {
-                        view.dismissed_failure = Some(dismiss_failure.clone());
-                        cx.notify();
-                    }
-                }).ok();
-            })
-            .action(move |_, _| {
-                let weak = retry.clone(); let failure = failure.clone();
-                crate::components::toast_retry("completed-results-retry")
-                    .debug_selector(|| "retry-completed-results".to_owned())
-                    .on_click(move |_, window, cx| {
-                        weak.update(cx, |view, cx| {
-                            if !view.action_context.is_cancelled() && view.offset == offset
-                                && view.loading_offset.is_none() && view.accepting.is_none()
-                                && (matches!(&view.items, CompletedResultsPage::Failed(current) if Rc::ptr_eq(current, &failure))
-                                    || matches!(&view.failed_page, Some((failed_target, current)) if *failed_target == target && Rc::ptr_eq(current, &failure)))
-                                && !view.dismissed_failure.as_ref().is_some_and(|dismissed| Rc::ptr_eq(dismissed, &failure)) {
-                                view.focus.focus(window, cx);
-                                view.notice = None;
-                                view.load_page(target, cx);
-                            }
-                        }).ok();
-                    })
-            }), cx);
+    }
+
+    /// Returns to the list at the row that was open.
+    pub(super) fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(focus) = self.open.as_ref().and_then(|open| open.back.as_ref()) {
+            focus.focus(window, cx);
+        }
+        self.close(cx);
     }
 
     /// Opens a file a delivered result names, resolved against the delivering seat's folders like
     /// a path in its chat, with the same restrictions and failure notice.
     pub(super) fn open_result_file(
         &mut self,
-        seat: Option<hull_core::SeatId>,
+        context: Option<&hull_core::MessagePathContext>,
         path: std::path::PathBuf,
+        fragment: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(path) = crate::transcript::links::message_path(path, context) else {
+            crate::transcript::links::notify_file_unavailable(window, cx);
+            return;
+        };
         let data = self.data.clone();
         let project = self.selection.project();
         cx.spawn_in(window, async move |_, cx| {
-            let resolved = match seat {
-                Some(seat) if !path.is_absolute() && !path.starts_with("~") => data
-                    .seat_folders((project, seat))
-                    .await
-                    .map(|folders| folders.resolve(folders.root(), &path)),
-                _ => data.resolve_user_file_path(Some(project), path).await,
-            };
+            let resolved = data.resolve_user_file_path(Some(project), path).await;
             cx.update(|window, cx| match resolved {
+                Ok(path) if crate::transcript::links::is_html_path(&path) => {
+                    crate::transcript::links::open_html(&path, fragment.as_deref(), window, cx);
+                }
                 Ok(path) => crate::transcript::links::open_external_file(path, window, cx),
                 Err(_) => crate::transcript::links::notify_file_unavailable(window, cx),
             })
@@ -301,68 +259,94 @@ impl CompletedResults {
         .detach();
     }
 
-    /// Opens the delivering seat at `item` without changing whether it is accepted.
-    pub(super) fn follow_up(
-        &mut self,
-        item: &hull_core::ProjectCompletedWorkItem,
-        cx: &mut Context<Self>,
-    ) {
+    /// Opens the delivering seat at the open result without changing whether it is accepted.
+    pub(super) fn follow_up(&mut self, cx: &mut Context<Self>) {
+        let Some(item) = self.open.as_ref().map(|open| &open.item) else {
+            return;
+        };
         let Some(seat) = item.delivered_by else {
             return;
         };
-        cx.emit(FollowUpResult {
+        let (title, summary) = words::result_words(item);
+        cx.emit(CompletedResultsEvent::FollowUp {
             seat,
             follow_up: crate::seat_view::ResultFollowUp {
                 task: item.task,
-                title: item.title.clone(),
-                preview: item.result_preview.clone().unwrap_or_default(),
+                title,
+                preview: summary.unwrap_or_default(),
             },
         });
     }
 
-    pub(super) fn accept(
+    pub(super) fn open_evidence(
         &mut self,
-        rendered: &hull_core::ProjectCompletedWorkItem,
-        selection: ProjectSelection,
-        window: &mut Window,
+        seat: hull_core::SeatId,
+        selection: hull_core::WorkEvidenceArtifactSelection,
         cx: &mut Context<Self>,
     ) {
-        if self.task.is_some() || self.accepting.is_some() || self.selection != selection {
+        cx.emit(CompletedResultsEvent::OpenEvidence { seat, selection });
+    }
+
+    /// Reads the newest `count` results, replacing any read in flight.
+    pub(super) fn load(&mut self, count: usize, cx: &mut Context<Self>) {
+        drop(self.task.take());
+        self.refresh_pending = false;
+        self.request(count, cx);
+    }
+
+    pub(super) fn clear(&mut self, action: ClearResults, cx: &mut Context<Self>) {
+        // Show cleared results comes from the project menu, so a page read never swallows it.
+        if self.clearing || (self.task.is_some() && !matches!(action, ClearResults::Restore)) {
             return;
         }
-        let CompletedResultsPage::Ready(items) = &self.items else {
-            return;
-        };
-        let Some(item) = items.items.iter().find(|item| {
-            item.task == rendered.task
-                && item.task_revision == rendered.task_revision
-                && item.outcome_revision == rendered.outcome_revision
-                && item.accepted_at.is_none()
-        }) else {
-            return;
-        };
-        let task = item.task;
-        self.focus.focus(window, cx);
-        self.evidence_artifact = None;
-        self.loading_offset = None;
-        self.refresh_pending = false;
-        self.accepting = Some(task);
-        self.error = None;
-        self.accept_error = false;
-        self.notice = None;
         let data = self.data.clone();
+        let undo = self.undo.clone().unwrap_or_default();
+        let restoring = matches!(action, ClearResults::Restore | ClearResults::Undo);
+        self.clearing = true;
+        self.notice = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let result = data.accept_completed_work(task).await;
+            let result = match action {
+                ClearResults::Through(through) => {
+                    data.dismiss_delivered_through(through).await.map(Some)
+                }
+                ClearResults::Items(items) => data
+                    .set_delivered_dismissals(items.clone(), true)
+                    .await
+                    .map(|()| Some(items)),
+                ClearResults::Undo => data
+                    .set_delivered_dismissals(undo, false)
+                    .await
+                    .map(|()| None),
+                ClearResults::Restore => match data.delivered_dismissals().await {
+                    Ok(cleared) if cleared.is_empty() => Ok(Some(cleared)),
+                    Ok(cleared) => data
+                        .set_delivered_dismissals(cleared, false)
+                        .await
+                        .map(|()| None),
+                    Err(error) => Err(error),
+                },
+            };
             this.update(cx, |view, cx| {
-                view.accepting = None;
-                if result.is_err() {
-                    view.accept_error = true;
-                    if std::mem::take(&mut view.refresh_pending) {
-                        view.refresh(cx);
+                view.clearing = false;
+                match result {
+                    // Only a restore with nothing cleared reports an empty set.
+                    Ok(Some(cleared)) if restoring && cleared.is_empty() => {
+                        view.notice = Some(NOTHING_CLEARED);
                     }
-                } else {
-                    view.load_page(view.offset, cx);
+                    Ok(cleared) => {
+                        view.undo = cleared.filter(|cleared| !cleared.is_empty());
+                        view.open = None;
+                        view.load(view.shown, cx);
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "delivered results could not be cleared or restored");
+                        view.notice = Some(if restoring {
+                            "Couldn’t bring back cleared results. Try again."
+                        } else {
+                            "Couldn’t clear. Try again."
+                        });
+                    }
                 }
                 cx.notify();
             })
@@ -371,83 +355,41 @@ impl CompletedResults {
         .detach();
     }
 
-    pub(super) fn load_page(&mut self, offset: usize, cx: &mut Context<Self>) {
-        drop(self.task.take());
-        self.refresh_pending = false;
-        self.accept_error = false;
-        self.request_page(offset, cx);
-    }
-
-    pub(super) fn set_cleared(&mut self, filter: ClearedResults, cx: &mut Context<Self>) {
-        if self.task.is_some() || self.accepting.is_some() || self.action_context.is_cancelled() {
-            return;
-        }
-        if let Err(error) = cx
-            .global_mut::<VoicePreferences>()
-            .save_cleared_results(self.selection.project(), filter.clone())
-        {
-            self.error = Some(error);
-            cx.notify();
-            return;
-        }
-        self.undo = if self.undo.as_ref() == Some(&filter) {
-            None
-        } else {
-            Some(self.cleared.clone())
-        };
-        self.cleared = filter;
-        self.notice = None;
-        self.load_page(0, cx);
-    }
-
     pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
-        if self.task.is_some() || self.accepting.is_some() {
+        if self.task.is_some() {
             self.refresh_pending = true;
             return;
         }
-        self.request_page(self.offset, cx);
+        self.request(self.shown, cx);
     }
 
-    fn request_page(&mut self, offset: usize, cx: &mut Context<Self>) {
-        if self.accepting.is_some() {
-            return;
-        }
-        self.evidence_artifact = None;
-        self.details_generation = self.details_generation.wrapping_add(1);
-        self.details.clear();
-        self.error = None;
-        self.failed_page = None;
-        self.loading_offset = Some(offset);
+    fn request(&mut self, count: usize, cx: &mut Context<Self>) {
+        self.failed = None;
+        self.loading = Some(count);
         if !matches!(self.items, CompletedResultsPage::Ready(_)) {
-            self.offset = offset;
             self.items = CompletedResultsPage::Loading;
         }
         let selection = self.selection;
         let data = self.data.clone();
-        let cleared = self.cleared.clone();
-        self.sync_load_toast(cx);
         cx.notify();
         self.task = Some(cx.spawn(async move |this, cx| {
-            let result = data.completed_work_page(offset, cleared).await;
+            let result = data.completed_work_page(count).await;
             this.update(cx, |view, cx| {
-                if view.selection != selection || view.loading_offset != Some(offset) {
+                if view.selection != selection || view.loading != Some(count) {
                     return;
                 }
-                view.loading_offset = None;
+                view.loading = None;
+                drop(view.task.take());
                 match result {
                     Ok(items) => {
-                        view.offset = offset;
-                        view.items = CompletedResultsPage::Ready(items);
-                        view.error = None;
+                        view.shown = count;
+                        view.show_page(items, cx);
                     }
                     Err(_) if matches!(view.items, CompletedResultsPage::Ready(_)) => {
-                        view.failed_page = Some((offset, Rc::new(())));
+                        view.failed = Some(count);
                     }
-                    Err(_) => view.items = CompletedResultsPage::Failed(Rc::new(())),
+                    Err(_) => view.items = CompletedResultsPage::Failed,
                 }
-                drop(view.task.take());
-                view.load_visible_results(cx);
-                view.sync_load_toast(cx);
                 if std::mem::take(&mut view.refresh_pending) {
                     view.refresh(cx);
                 }

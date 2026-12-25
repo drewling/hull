@@ -6,6 +6,36 @@ use hull_runtime::{AnswerDecisionInput, HostProviderRouteSettings, Runtime};
 use std::{path::PathBuf, sync::Arc};
 use tokio::runtime::Handle;
 
+pub(crate) fn read_provider_request(socket: &mut std::net::TcpStream) -> serde_json::Value {
+    use std::io::Read as _;
+    socket
+        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .unwrap();
+    let mut bytes = Vec::new();
+    let mut buffer = [0; 4096];
+    loop {
+        let count = socket.read(&mut buffer).unwrap();
+        assert_ne!(count, 0, "provider request ended early");
+        bytes.extend_from_slice(&buffer[..count]);
+        let request = String::from_utf8_lossy(&bytes);
+        if let Some((head, body)) = request.split_once("\r\n\r\n") {
+            let length = head
+                .lines()
+                .find_map(|line| {
+                    line.to_ascii_lowercase()
+                        .strip_prefix("content-length:")?
+                        .trim()
+                        .parse::<usize>()
+                        .ok()
+                })
+                .unwrap_or(0);
+            if body.len() >= length {
+                return serde_json::from_str(body).unwrap();
+            }
+        }
+    }
+}
+
 /// A loopback chat provider, written into `root` as the default route, that answers `connections`
 /// requests. Call each reply to finish it or drop it after cancellation.
 /// A request that mentions `forbidden` fails the test.
@@ -17,7 +47,7 @@ pub(crate) fn gated_provider(
     std::sync::mpsc::Receiver<impl FnOnce()>,
     std::thread::JoinHandle<()>,
 ) {
-    use std::io::{Read, Write};
+    use std::io::Write;
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let routes = serde_json::json!({"default_route":"local", "routes":[{"id":"local", "provider_id":"local", "provider":"chat_completions", "endpoint":format!("http://{}/v1", listener.local_addr().unwrap()), "api_key_env":"PATH", "model":"fixture"}]});
     std::fs::write(
@@ -27,36 +57,23 @@ pub(crate) fn gated_provider(
     .unwrap();
     let (requested, request_seen) = std::sync::mpsc::channel();
     let server = std::thread::spawn(move || {
-        for _ in 0..connections {
+        let mut gated = 0;
+        while gated < connections {
             let (mut socket, _) = listener.accept().unwrap();
-            socket
-                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
-                .unwrap();
-            let mut bytes = Vec::new();
-            let mut buffer = [0; 4096];
-            loop {
-                let count = socket.read(&mut buffer).unwrap();
-                assert_ne!(count, 0);
-                bytes.extend_from_slice(&buffer[..count]);
-                let request = String::from_utf8_lossy(&bytes);
-                if let Some((head, body)) = request.split_once("\r\n\r\n") {
-                    let length = head
-                        .lines()
-                        .find_map(|line| {
-                            line.to_ascii_lowercase()
-                                .strip_prefix("content-length:")?
-                                .trim()
-                                .parse::<usize>()
-                                .ok()
-                        })
-                        .unwrap_or(0);
-                    if body.len() >= length {
-                        break;
-                    }
-                }
+            let request = read_provider_request(&mut socket);
+            // Refuse quick replies to a steered message, so the turn reads the message itself.
+            if request
+                .to_string()
+                .contains("the user has just sent you a message")
+            {
+                socket
+                    .write_all(b"HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+                    .unwrap();
+                continue;
             }
+            gated += 1;
             if let Some(forbidden) = forbidden {
-                assert!(!String::from_utf8_lossy(&bytes).contains(forbidden));
+                assert!(!request.to_string().contains(forbidden));
             }
             let reply = move || {
                 let body = "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
@@ -118,9 +135,9 @@ pub(crate) fn host_without_projects(runtime: Runtime, executor: Handle) -> Runti
         executor,
         route_settings,
         tracker: Arc::new(ReadTracker::new()),
-        user_root: None,
-        shell_environment: None,
+        shell_capture: finished_shell_capture(),
         composer_attachments: ComposerAttachments::default(),
+        composer_drafts: Default::default(),
     }
 }
 
@@ -175,16 +192,22 @@ async fn occupy_tracker_slots(
 }
 
 fn controlled_shell() -> std::io::Result<(tempfile::TempDir, std::path::PathBuf)> {
+    let directory = tempfile::tempdir()?;
+    let shell = controlled_shell_at(directory.path())?;
+    Ok((directory, shell))
+}
+
+fn controlled_shell_at(directory: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
     use std::os::unix::fs::PermissionsExt;
 
-    let directory = tempfile::tempdir()?;
-    let shell = directory.path().join("login-shell");
+    std::fs::create_dir_all(directory)?;
+    let shell = directory.join(".hull-test-login-shell");
     std::fs::write(
         &shell,
         b"#!/bin/sh\n[ \"$1\" = -l ] && [ \"$2\" = -i ] && [ \"$3\" = -c ] || exit 9\nshift\nexec /bin/sh -c \"$3\"\n",
     )?;
     std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o700))?;
-    Ok((directory, shell))
+    Ok(shell)
 }
 
 fn test_environment(root: &std::path::Path) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
@@ -199,8 +222,8 @@ fn test_environment(root: &std::path::Path) -> Vec<(std::ffi::OsString, std::ffi
 pub(crate) fn start_test_host(
     root: std::path::PathBuf,
 ) -> Result<super::RuntimeHost, super::HostStartupError> {
-    let (_directory, shell) =
-        controlled_shell().map_err(|_| super::HostStartupIssue::LoginShellUnknown)?;
+    let shell =
+        controlled_shell_at(&root).map_err(|_| super::HostStartupIssue::LoginShellUnknown)?;
     let environment = test_environment(&root);
     super::RuntimeHost::start_at(
         root,
@@ -310,7 +333,7 @@ pub(crate) fn ask_routed_question(data: &RuntimeProjectData) -> AnswerDecisionIn
                 scope,
                 title: "Choose a route".into(),
                 outcome: "Continue work".into(),
-                done_condition: "Answer received".into(),
+                done_condition: Some("Answer received".into()),
                 owner: seat,
                 input: messages.clone(),
             })
@@ -422,7 +445,9 @@ impl RuntimeProjectData {
     ) -> Self {
         let route_settings = HostProviderRouteSettings::default();
         let mut host = RuntimeHostData::for_test(runtime.clone(), executor, route_settings.clone());
-        host.shell_environment = Some(host.executor.block_on(test_shell_environment(&data_dir)));
+        host.shell_capture
+            .state
+            .replace(host.executor.block_on(test_shell_environment(&data_dir)));
         host.project_contexts = Arc::new(ProjectRuntimeContexts::new(Some(data_dir), runtime));
         Self {
             host,
@@ -445,8 +470,8 @@ impl RuntimeHostData {
             route_settings,
             tracker: Arc::new(ReadTracker::new()),
             composer_attachments: ComposerAttachments::default(),
-            user_root: None,
-            shell_environment: None,
+            composer_drafts: Default::default(),
+            shell_capture: finished_shell_capture(),
         }
     }
 }
@@ -495,14 +520,12 @@ impl ContinuationConflictFixture {
         task: hull_core::TaskId,
     ) -> Runtime {
         use hull_core::{
-            ArtifactRef, ContentHash, CreateWorkInput, Message, ProjectRelativePath, Role, RunId,
-            Scope, WORK_OUTCOME_EVIDENCE_PAGE_SIZE,
+            ArtifactRef, AttemptId, ContentHash, CreateWorkInput, Message, ProjectRelativePath,
+            Role, RunId, RunTarget, Scope, WORK_OUTCOME_EVIDENCE_PAGE_SIZE,
         };
-        use hull_runtime::testing::{ScriptedProvider, text_turn, tool_calls_turn};
-        use hull_runtime::{
-            ProviderId, ProviderRegistration, Route, RouteId, SeatMessageExecution,
-            ToolRegistration,
-        };
+        use hull_runtime::testing::ScriptedProvider;
+        use hull_runtime::{ProviderId, ProviderRegistration, Route, RouteId};
+        use hull_store::{NewRun, Store};
 
         let artifacts = root.join("artifacts");
         std::fs::create_dir_all(artifacts.join(project.to_string())).unwrap();
@@ -519,14 +542,6 @@ impl ContinuationConflictFixture {
                 }
             })
             .collect();
-        let provider = ScriptedProvider::new(vec![
-            tool_calls_turn(&[(
-                "complete",
-                "project.complete_work",
-                serde_json::json!({"result": "Recorded work", "evidence": evidence}),
-            )]),
-            text_turn("Result recorded"),
-        ]);
         let route = RouteId::from("continuation-conflict");
         let provider_id = ProviderId::from("continuation-conflict");
         let runtime = Runtime::open_with_tools(
@@ -539,11 +554,11 @@ impl ContinuationConflictFixture {
                 None,
             )],
             vec![ProviderRegistration {
-                id: provider_id,
+                id: provider_id.clone(),
                 name: "Continuation conflict fixture".into(),
-                adapter: Arc::new(provider),
+                adapter: Arc::new(ScriptedProvider::new(vec![])),
             }],
-            vec![ToolRegistration::project_complete_work(project)],
+            Vec::new(),
             None,
         )
         .await
@@ -568,27 +583,59 @@ impl ContinuationConflictFixture {
                 scope,
                 title: "Current title".into(),
                 outcome: "Initial work".into(),
-                done_condition: "Record the result".into(),
+                done_condition: Some("Record the result".into()),
                 owner: seat,
                 input: vec![message.clone()],
             })
             .await
             .unwrap();
         runtime
-            .generate(
-                seat,
-                SeatMessageExecution {
-                    run: RunId::new(),
-                    work: Some((scope, task)),
-                    route,
-                    max_output_tokens: None,
-                },
-                vec![message],
-                None,
-            )
+            .shutdown(hull_runtime::ShutdownMode::Drain)
             .await
             .unwrap();
-        runtime
+        drop(runtime);
+        // This fixture exercises app continuation paging. Seed its historical multi-evidence
+        // completion through the Store boundary now that ordinary final answers own completion.
+        let store = Store::open(root.join("hull.sqlite")).unwrap();
+        let run = NewRun {
+            id: RunId::new(),
+            target: RunTarget::Project { project, task },
+            seat,
+            route_id: "continuation-conflict".into(),
+            model: "fixture".into(),
+        };
+        store.begin_run(&run).unwrap();
+        store
+            .finish_run_completing_work(
+                run.id,
+                seat,
+                AttemptId::FIRST,
+                task,
+                "Recorded work".into(),
+                &evidence,
+                None,
+            )
+            .unwrap();
+        drop(store);
+        Runtime::open_with_tools(
+            root,
+            vec![Route::new(
+                route,
+                provider_id.clone(),
+                "https://example.invalid",
+                "fixture",
+                None,
+            )],
+            vec![ProviderRegistration {
+                id: provider_id,
+                name: "Continuation conflict fixture".into(),
+                adapter: Arc::new(ScriptedProvider::new(vec![])),
+            }],
+            Vec::new(),
+            None,
+        )
+        .await
+        .unwrap()
     }
 
     fn stale_outcome_error(&self) -> super::ProjectLoadError {
@@ -625,4 +672,15 @@ pub(crate) fn stale_outcome_conflict() -> super::ProjectLoadError {
         .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
     outcome_error
+}
+
+/// A capture that already finished without an environment, as after a failed login shell.
+fn finished_shell_capture() -> super::runtime_host::ShellEnvironmentCapture {
+    let capture = super::runtime_host::ShellEnvironmentCapture::new(
+        PathBuf::from("/bin/false"),
+        Vec::new(),
+        tokio_util::sync::CancellationToken::new(),
+    );
+    capture.state.capture_finished();
+    capture
 }

@@ -1,12 +1,6 @@
 use crate::{Message, MessageId, PodId, ProjectId, RunId, SeatId, TaskId, Timestamp, UsageTotals};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SeatTurnLimit {
-    Limited(usize),
-    Unlimited,
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ViewError {
@@ -62,6 +56,17 @@ pub struct SeatPod {
     pub name: String,
 }
 
+/// A chat holding a reply the user has not seen.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct UnreadChat {
+    /// None is Hull chat.
+    pub project: Option<ProjectId>,
+    pub seat: SeatId,
+    pub failed: bool,
+    /// Nothing the request set in motion is still working or waiting.
+    pub done: bool,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SeatView {
     pub project: ProjectId,
@@ -73,6 +78,8 @@ pub struct SeatView {
     pub attention: SeatAttention,
     pub current_task: Result<Option<SeatTaskSummary>, ViewError>,
     pub current_run: Result<Option<RunId>, ViewError>,
+    /// The run whose background command the seat can still stop after that run ended.
+    pub background_run: Option<RunId>,
     pub route_label: Result<Option<String>, ViewError>,
     pub last_activity: LastActivity,
     pub usage: UsageTotals,
@@ -86,6 +93,14 @@ pub struct SeatViewSnapshot {
     /// Seats are authoritative only when this is `Ok(())`.
     pub availability: Result<(), ViewError>,
     pub seats: Vec<SeatView>,
+}
+
+/// One bounded durable seat projection page.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SeatViewPage {
+    #[serde(flatten)]
+    pub snapshot: SeatViewSnapshot,
+    pub next_cursor: Option<crate::ProjectSeatCursor>,
 }
 
 /// Opaque continuation for a stable, bounded transcript read. The high-water sequence is fixed
@@ -202,4 +217,11 @@ pub struct TranscriptPage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fragment: Option<TranscriptJsonFragment>,
     pub next_cursor: Option<TranscriptCursor>,
+}
+/// The unsent composer state owned by one durable seat.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ComposerDraft {
+    pub text: String,
+    pub schedule: bool,
+    pub token: Option<(usize, usize)>,
 }

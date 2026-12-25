@@ -34,7 +34,8 @@ impl TaskResultPageHarness {
             let next_cursor = response
                 .as_ref()
                 .and_then(|response| response.as_ref())
-                .and_then(|response| response.get("next_cursor"))
+                .and_then(|response| response.get("attempt"))
+                .and_then(|attempt| attempt.get("next_cursor"))
                 .cloned();
             if let Some(cursor) = &next_cursor {
                 let mut first = observed_cursor.lock().unwrap();
@@ -94,9 +95,9 @@ fn initial_turn(
 ) -> Vec<Result<ProviderEvent, ProviderError>> {
     let mut arguments = serde_json::json!({"task_id": task});
     if let Some(cursor) = cursor {
-        arguments["cursor"] = cursor;
+        arguments["result_cursor"] = cursor;
     }
-    tool_turn("page-0", "project.read_task_result", arguments)
+    tool_turn("page-0", "project.read_work_outcome", arguments)
 }
 
 fn cursor_turn(
@@ -109,8 +110,8 @@ fn cursor_turn(
             let call_id = format!("page-{call_number}");
             tool_turn(
                 &call_id,
-                "project.read_task_result",
-                serde_json::json!({"task_id": task, "cursor": cursor}),
+                "project.read_work_outcome",
+                serde_json::json!({"task_id": task, "result_cursor": cursor}),
             )
         }
         None => text_turn("done"),
@@ -165,15 +166,15 @@ fn invalid_cursor_turn(
         .map(|(call_id, task, cursor)| {
             (
                 call_id,
-                "project.read_task_result",
-                serde_json::json!({"task_id": task, "cursor": cursor}),
+                "project.read_work_outcome",
+                serde_json::json!({"task_id": task, "result_cursor": cursor}),
             )
         })
         .collect();
     calls.push((
         "page-1",
-        "project.read_task_result",
-        serde_json::json!({"task_id": task, "cursor": cursor}),
+        "project.read_work_outcome",
+        serde_json::json!({"task_id": task, "result_cursor": cursor}),
     ));
     tool_calls_turn(&calls)
 }

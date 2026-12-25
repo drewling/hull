@@ -6,6 +6,7 @@
 //! app untouched.
 
 use futures_util::StreamExt;
+use hull_core::ContentHash;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -106,7 +107,7 @@ struct ReleaseAsset {
 }
 
 fn parse_version(tag: &str) -> Option<semver::Version> {
-    semver::Version::parse(tag.strip_prefix('v').unwrap_or(tag)).ok()
+    semver::Version::parse(tag.trim_prefix('v')).ok()
 }
 
 /// The newest non-draft release newer than `current` that has a downloadable archive, with the
@@ -170,7 +171,7 @@ fn select_update(
     }))
 }
 
-/// The release workflow adds a `> [!IMPORTANT]` block about data when the store schema changed.
+/// Historical reset releases say explicitly that they start with a fresh database.
 fn notes_reset_data(notes: &str) -> bool {
     let mut lines = notes.lines().map(str::trim);
     while let Some(line) = lines.next() {
@@ -179,10 +180,10 @@ fn notes_reset_data(notes: &str) -> bool {
                 .by_ref()
                 .take_while(|line| line.starts_with('>'))
                 .collect();
-            if block
-                .iter()
-                .any(|line| line.to_ascii_lowercase().contains("data"))
-            {
+            if block.iter().any(|line| {
+                line.to_ascii_lowercase().contains("fresh database")
+                    || line.to_ascii_lowercase().contains("reset your database")
+            }) {
                 return true;
             }
         }
@@ -378,11 +379,9 @@ async fn download_archive(
         file.write_all(&chunk).map_err(io_error("write", path))?;
     }
     file.flush().map_err(io_error("write", path))?;
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
+    Ok(ContentHash::from_sha256_digest(hasher.finalize().into())
+        .as_str()
+        .to_owned())
 }
 
 /// Checks the hash, unpacks the archive and requires a valid signature from the same identity as
@@ -546,7 +545,8 @@ fn swap_bundle(bundle: &Path, new_bundle: &Path) -> Result<(), UpdateError> {
 
 /// Starts a detached helper that opens `bundle` once this process has exited, so the new Hull
 /// gets the data-directory lock. The caller quits right after. When armed before an atomic
-/// exchange, the fixed path opens either the new bundle or the untouched old one.
+/// exchange, the fixed path opens either the new bundle or the untouched old one. It opens through
+/// macOS, as from the Dock, so the bundle's `LSEnvironment` applies.
 ///
 /// # Errors
 /// Returns an error if the helper cannot be spawned.
@@ -555,14 +555,22 @@ pub fn relaunch_after_exit(bundle: &Path) -> Result<(), UpdateError> {
     let mut command = std::process::Command::new("/bin/sh");
     command
         .arg("-c")
-        .arg(r#"pid=$0; bundle=$1; cwd=$2; shift 2; while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done; cd "$cwd" || exit; exec "$bundle/Contents/MacOS/hull-app" "$@""#)
+        .arg(r#"pid=$0; bundle=$1; shift; while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done; exec /usr/bin/open -n "$bundle" --args "$@""#)
         .arg(std::process::id().to_string())
         .arg(bundle)
-        .arg(std::env::current_dir().map_err(io_error("read", Path::new("current directory")))?)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    command.args(std::env::args_os().skip(1));
+    // An app macOS opens starts in `/`, so a relative `--data-dir` has to be made absolute here.
+    let mut is_path = false;
+    for argument in std::env::args_os().skip(1) {
+        if is_path {
+            command.arg(std::path::absolute(&argument).map_err(io_error("read", bundle))?);
+        } else {
+            command.arg(&argument);
+        }
+        is_path = argument == "--data-dir";
+    }
     command
         .process_group(0)
         .spawn()

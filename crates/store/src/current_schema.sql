@@ -25,6 +25,7 @@ CREATE TABLE decisions(
     away_triage_json TEXT CHECK(away_triage_json IS NULL OR json_valid(away_triage_json)),
     ambiguous_triage_json TEXT NOT NULL CHECK(json_valid(ambiguous_triage_json)),
     answer_command_json TEXT CHECK(answer_command_json IS NULL OR json_valid(answer_command_json)),
+    about_seat_id TEXT,
     CHECK((blocker_task_id IS NULL)=(blocker_owner_id IS NULL)),
     CHECK(project_id IS NOT NULL OR (mission_id IS NULL AND slice_id IS NULL)),
     CHECK(slice_id IS NULL OR mission_id IS NOT NULL),
@@ -55,7 +56,9 @@ CREATE TABLE pending_messages(
     display_text TEXT,
     created_at TEXT NOT NULL,
     -- The user's own message with its files, for one typed while its seat was busy.
-    message_json TEXT
+    message_json TEXT,
+    -- Information read without creating work, already framed in message_json.
+    is_notice INTEGER NOT NULL DEFAULT 0 CHECK(is_notice IN (0,1))
 );
 CREATE TABLE pods(
     id TEXT PRIMARY KEY,
@@ -163,6 +166,8 @@ CREATE TABLE runs(
     source_task_id TEXT REFERENCES tasks(id),
     -- Left out of its seat's chat after a rewind to an earlier message; kept for usage and work records.
     rewound INTEGER NOT NULL DEFAULT 0 CHECK(rewound IN (0,1)),
+    -- A message the user typed while the seat was busy joined this turn, so it answers the user.
+    user_joined INTEGER NOT NULL DEFAULT 0 CHECK(user_joined IN (0,1)),
     UNIQUE(project_id,id),
     CHECK((project_id IS NULL)=(task_id IS NULL))
 );
@@ -185,7 +190,12 @@ CREATE TABLE seats(
     context_start_id INTEGER NOT NULL DEFAULT 0,
     max_rounds INTEGER CHECK(max_rounds IS NULL OR max_rounds >= 0),
     todo_revision INTEGER NOT NULL DEFAULT 0 CHECK(todo_revision >= 0),
-    todo_items_json TEXT NOT NULL DEFAULT '[]'
+    todo_items_json TEXT NOT NULL DEFAULT '[]',
+    todo_source_task_id TEXT REFERENCES tasks(id),
+    todo_source_run_id TEXT REFERENCES runs(id),
+    context_reading_after INTEGER NOT NULL DEFAULT 0,
+    -- A reply to the user that they have not seen in this seat's chat.
+    unread_reply TEXT CHECK(unread_reply IN ('reply','failed'))
 );
 CREATE UNIQUE INDEX one_hull_lead ON seats(role) WHERE project_id IS NULL AND role='lead';
 CREATE TABLE chat_resets(
@@ -216,6 +226,7 @@ CREATE TABLE tasks(
     project_id TEXT NOT NULL REFERENCES projects(id),
     title TEXT NOT NULL,
     accepted_at TEXT,
+    delivery_requested INTEGER NOT NULL DEFAULT 0 CHECK(delivery_requested IN (0,1)),
     owner TEXT,
     -- The seat whose message created this task; its final answer goes back to it.
     requester_seat TEXT,
@@ -224,21 +235,25 @@ CREATE TABLE tasks(
     -- The request this task serves for its requester: an answer coming back to that request's
     -- owner continues it, so a delegated request stays open until its result returns.
     origin_task TEXT,
+    -- The first assignment of the chain this one revises; Delivered shows only a chain's latest.
+    revision_root TEXT REFERENCES tasks(id),
     -- The one automatic reply that settled this request, if it has returned.
     reply_message_id TEXT,
+    -- One-way work whose sender wants no answer back.
+    needs_no_answer INTEGER NOT NULL DEFAULT 0 CHECK(needs_no_answer IN (0,1)),
     state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','completed','cancelled')),
     blocked_reason TEXT,
     mission_id TEXT,
     slice_id TEXT,
     outcome TEXT,
     done_condition TEXT,
-    source_revision_json TEXT,
     revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0),
     input_json TEXT,
     evidence_json TEXT NOT NULL DEFAULT '[]',
     outcome_revision INTEGER CHECK(outcome_revision IS NULL OR outcome_revision > 0),
     outcome_source_task_id TEXT REFERENCES tasks(id),
     outcome_result TEXT,
+    outcome_path_context TEXT,
     outcome_actor_json TEXT,
     outcome_declared_at TEXT,
     cancellation_source_task_id TEXT REFERENCES tasks(id),
@@ -250,7 +265,6 @@ CREATE TABLE tasks(
     cancellation_declared_at TEXT,
     FOREIGN KEY(project_id,mission_id) REFERENCES missions(project_id,id),
     FOREIGN KEY(project_id,mission_id,slice_id) REFERENCES slices(project_id,mission_id,id),
-    CHECK((outcome IS NULL)=(done_condition IS NULL)),
     CHECK(json_valid(evidence_json)),
     CHECK(outcome IS NULL OR input_json IS NOT NULL),
     CHECK((outcome_revision IS NULL AND outcome_source_task_id IS NULL AND outcome_result IS NULL AND outcome_actor_json IS NULL AND outcome_declared_at IS NULL ) OR (outcome_revision IS NOT NULL AND outcome_source_task_id IS NOT NULL AND outcome_result IS NOT NULL AND outcome_actor_json IS NOT NULL AND outcome_declared_at IS NOT NULL )),
@@ -275,6 +289,7 @@ CREATE TABLE transcripts(
     attempt INTEGER NOT NULL CHECK(attempt > 0),
     message_id TEXT NOT NULL,
     created_at TEXT NOT NULL,
+    -- Message JSON may include the folders its relative links resolve against.
     message_json TEXT NOT NULL,
     -- Left out of the chat after a rewind; its sequence may be reused by a later message.
     rewound INTEGER NOT NULL DEFAULT 0 CHECK(rewound IN (0,1)),
@@ -295,9 +310,13 @@ CREATE TABLE usage(
     cache_read_tokens INTEGER NOT NULL CHECK(cache_read_tokens >= 0),
     cache_write_tokens INTEGER NOT NULL CHECK(cache_write_tokens >= 0),
     cost_microusd INTEGER CHECK(cost_microusd IS NULL OR cost_microusd >= 0),
-    at TEXT NOT NULL
+    at TEXT NOT NULL,
+    reported_cache_read INTEGER CHECK(reported_cache_read IS NULL OR reported_cache_read >= 0),
+    reported_cache_write INTEGER CHECK(reported_cache_write IS NULL OR reported_cache_write >= 0),
+    context_total INTEGER CHECK(context_total IS NULL OR context_total >= 0)
 );
 CREATE INDEX usage_by_project ON usage(project_id);
+CREATE INDEX usage_context_readings ON usage(seat_id,id) WHERE context_total IS NOT NULL;
 CREATE TABLE user_profile(
     singleton INTEGER PRIMARY KEY CHECK(singleton=1),
     text TEXT NOT NULL,
@@ -328,9 +347,12 @@ CREATE TABLE wake_intents(
     next_attempt_at TEXT,
     last_failure TEXT CHECK(last_failure IS NULL OR last_failure IN ('transient','target_unavailable','stale_owner','cancelled')),
     revision INTEGER NOT NULL DEFAULT 0 CHECK(revision >= 0),
-    stop_reason TEXT CHECK(stop_reason IS NULL OR stop_reason IN ('attempts_exhausted','source_interrupted')),
+    stop_reason TEXT CHECK(stop_reason IS NULL OR stop_reason IN ('attempts_exhausted','cancelled','source_interrupted')),
     continuation_context TEXT,
-    CHECK((project_id IS NOT NULL AND task_id IS NOT NULL) OR (task_id IS NULL AND decision_id IS NOT NULL AND source_run_id IS NOT NULL))
+    -- A shell completion is tied to its source command rather than a decision. The unique
+    -- command id makes persisting a completion idempotent after a transient store failure.
+    shell_task_id TEXT UNIQUE,
+    CHECK((project_id IS NOT NULL AND task_id IS NOT NULL) OR (task_id IS NULL AND decision_id IS NOT NULL AND source_run_id IS NOT NULL) OR (shell_task_id IS NOT NULL AND source_run_id IS NOT NULL))
 );
 CREATE UNIQUE INDEX wake_by_decision ON wake_intents(decision_id) WHERE decision_id IS NOT NULL;
 CREATE INDEX decisions_by_inbox ON decisions(project_id,state,urgency,created_at,decision_id);
@@ -346,6 +368,27 @@ CREATE INDEX routine_occurrences_by_task ON routine_occurrences(project_id,json_
 CREATE INDEX routine_occurrences_by_wake ON routine_occurrences(project_id,json_extract(occurrence_json,'$.wake'));
 CREATE INDEX routines_by_project_updated ON routines(project_id,deleted_at,updated_at,routine_id);
 CREATE INDEX runs_by_project_state ON runs(project_id,state);
+CREATE INDEX runs_by_task_seat ON runs(task_id,seat_id);
+CREATE INDEX runs_by_started_at ON runs(started_at);
 CREATE INDEX transcripts_by_message_id ON transcripts(message_id);
+CREATE INDEX transcripts_by_created_at ON transcripts(created_at);
 CREATE INDEX seats_by_project_created ON seats(project_id,created_at,id);
 CREATE INDEX seats_by_project_pod ON seats(project_id,pod_id,created_at,id);
+CREATE TABLE composer_drafts(
+    seat_id TEXT PRIMARY KEY REFERENCES seats(id) ON DELETE CASCADE,
+    text TEXT NOT NULL,
+    schedule INTEGER NOT NULL CHECK(schedule IN (0,1)),
+    token_start INTEGER,
+    token_end INTEGER,
+    CHECK((token_start IS NULL) = (token_end IS NULL)),
+    CHECK(token_start IS NULL OR (token_start >= 0 AND token_end >= token_start))
+);
+CREATE TABLE work_dismissals(
+    scope_id TEXT NOT NULL,
+    project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+    work_id TEXT NOT NULL,
+    revision INTEGER NOT NULL CHECK(revision > 0),
+    kind TEXT NOT NULL CHECK(kind IN ('inbox','delivered')),
+    CHECK((scope_id = 'host' AND project_id IS NULL) OR (scope_id <> 'host' AND project_id IS NOT NULL)),
+    PRIMARY KEY(scope_id,work_id,revision,kind)
+);

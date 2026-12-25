@@ -381,13 +381,16 @@ impl OpenAiSiwcSessionManager {
         guard: tokio::sync::OwnedMutexGuard<u64>,
         file_lock: CredentialLock,
     ) -> Result<(Secret, Option<String>), OAuthError> {
-        let response: RefreshResponse = self
-            .token_request(&[
+        let started_at = std::time::Instant::now();
+        let response = self
+            .token_request::<RefreshResponse>(&[
                 ("grant_type", "refresh_token"),
                 ("client_id", profile.client_id.as_str()),
                 ("refresh_token", profile.refresh_token.as_str()),
             ])
-            .await?;
+            .await;
+        super::oauth_common::log_renewal(started_at, response.as_ref().err());
+        let response = response?;
         validate_access_token(
             &response.access_token,
             &response.token_type,

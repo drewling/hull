@@ -225,7 +225,9 @@ async fn opening_an_active_external_seat_shows_early_output(cx: &mut gpui::TestA
         .await;
     window.update(|_, cx| {
         shell.update(cx, |shell, cx| {
-            shell.switch_project(project, "Test project".into(), true, cx)
+            shell.switch_project(project, "Test project".into(), true, cx);
+            // The page shows this project loading, never "No project open".
+            assert_eq!(shell.snapshot.project_name.as_deref(), Some("Test project"));
         })
     });
     window
@@ -257,15 +259,15 @@ async fn opening_an_active_external_seat_shows_early_output(cx: &mut gpui::TestA
         futures_util::future::Either::Left((Ok(()), _))
     ));
     let mut observer = host.runtime.observe_live_response(run).unwrap();
-    let mut deadline = Box::pin(window.executor().timer(std::time::Duration::from_secs(10)));
+    let mut deadline = std::pin::pin!(window.executor().timer(std::time::Duration::from_secs(10)));
     while host
         .runtime
         .live_response(run)
         .is_none_or(|output| output.text != "Early external reply")
     {
         assert!(matches!(
-            futures_util::future::select(Box::pin(observer.recv()), deadline.as_mut()).await,
-            futures_util::future::Either::Left((Some(()), _))
+            futures_util::future::select(Box::pin(observer.changed()), deadline.as_mut()).await,
+            futures_util::future::Either::Left((Ok(()), _))
         ));
     }
     drop(observer);

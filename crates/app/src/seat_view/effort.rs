@@ -214,11 +214,18 @@ impl SeatView {
         let owner = self.effort_save_owner.clone();
         self.effort_task = Some(cx.spawn_in(window, async move |view, cx| {
             let result = data
-                .save_provider_route_effort(route.clone(), effort.clone())
+                .save_seat_effort(target.project, target.seat, route.clone(), effort.clone())
                 .await;
             // The seat or window may close while the save finishes.
             drop(view.update_in(cx, |view, window, cx| {
                 view.effort_task = None;
+                // The seat may now be on another saved route of the same model.
+                if result.is_ok()
+                    && view.target == target
+                    && let Some(picker) = &view.model_picker
+                {
+                    picker.update(cx, |picker, cx| picker.refresh_after_change(cx));
+                }
                 if result.is_err()
                     && view.target == target
                     && Rc::ptr_eq(&view.effort_save_owner, &owner)

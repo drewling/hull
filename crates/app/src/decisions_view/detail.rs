@@ -1,6 +1,6 @@
 use super::*;
 use crate::components::CHAT_COLUMN_MAX_WIDTH;
-use crate::components::{ActionSize, ActionVariant, action_button};
+use crate::components::{ActionSize, ActionVariant, action_button, link_action};
 use crate::components::{empty_state, loading_state};
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{
@@ -20,6 +20,19 @@ const INBOX_CHOICE_HEIGHT: f32 = 48.0;
 const INBOX_RETRY_BUTTON_WIDTH: f32 = 100.0;
 const INBOX_PENDING_CHOICE_OPACITY: f32 = 0.65;
 
+fn continuation_stop_message(stop: hull_core::WakeStopReason) -> &'static str {
+    use hull_core::WakeStopReason;
+    match stop {
+        WakeStopReason::SourceInterrupted => {
+            "This question’s earlier run was interrupted, so it can’t resume. Send a message to continue."
+        }
+        WakeStopReason::Cancelled => "This question’s continuation was cancelled.",
+        WakeStopReason::AttemptsExhausted => {
+            "This question’s continuation failed after every retry."
+        }
+    }
+}
+
 mod list;
 mod review_links;
 
@@ -32,17 +45,13 @@ fn requester_icon(
     let icon = project
         .and_then(|project| seats.get(&(project, seat)))
         .and_then(|(_, icon)| icon.as_deref());
-    let (path, tone) = crate::seat_symbol::seat_icon(seat, icon);
-    gpui::svg()
-        .path(path)
-        .size(px(ICON_SIZE))
-        .text_color(crate::seat_symbol::seat_tone(&cx.hull_theme(), tone))
+    crate::seat_symbol::seat_glyph(seat, icon, &cx.hull_theme())
 }
 
 impl DecisionsView {
     pub(super) fn render_inline_answer(
         &self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let content = self.render_inline_answer_content(window, cx);
@@ -82,12 +91,11 @@ impl DecisionsView {
                 }
             }))
             .child(content)
-            .children(self.render_triage_retry(window, cx))
     }
 
     fn render_inline_answer_content(
         &self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let mut content = div()
@@ -129,8 +137,7 @@ impl DecisionsView {
 
     pub(super) fn render_detail(
         &self,
-        narrow: bool,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let theme = cx.hull_theme();
@@ -194,7 +201,6 @@ impl DecisionsView {
         if self.answer_entry_visible() {
             content = content.child(self.render_answer_footer(cx));
         }
-        let show_triage = self.answer_entry_visible() && self.state.can_answer();
         let body = div()
             .id("decision-detail-scroll")
             .track_scroll(&self.detail_scroll)
@@ -208,10 +214,7 @@ impl DecisionsView {
             .flex()
             .flex_col()
             .items_center()
-            .child(content)
-            .when(narrow && show_triage, |body| {
-                body.children(self.render_triage_retry(window, cx))
-            });
+            .child(content);
         div()
             .id("decision-detail")
             .track_focus(&self.detail_focus_handle)
@@ -223,9 +226,6 @@ impl DecisionsView {
             .flex_col()
             .overflow_hidden()
             .child(body)
-            .when(!narrow && show_triage, |detail| {
-                detail.children(self.render_triage_retry(window, cx))
-            })
     }
 
     fn answer_entry_visible(&self) -> bool {
@@ -241,15 +241,24 @@ impl DecisionsView {
         &self,
         mut content: gpui::Stateful<gpui::Div>,
         snapshot: &hull_core::DecisionSnapshot,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let theme = cx.hull_theme();
         let request = &snapshot.request;
-        if self.interrupted_decisions.contains(&request.id) {
-            content = content.child(div().id("question-source-interrupted").debug_selector(|| "question-source-interrupted".to_owned()).text_color(theme.text_muted).child(
-                "This question’s earlier run was interrupted, so it can’t resume. Send a message to continue.",
-            ));
+        if let Some(&stop) = self.continuation_stops.get(&request.id) {
+            let selector = if stop == hull_core::WakeStopReason::SourceInterrupted {
+                "question-source-interrupted"
+            } else {
+                "question-continuation-failed"
+            };
+            content = content.child(
+                div()
+                    .id(selector)
+                    .debug_selector(|| selector.to_owned())
+                    .text_color(theme.text_muted)
+                    .child(continuation_stop_message(stop)),
+            );
         }
         let requester = seat_name(
             request.scope.project(),
@@ -288,7 +297,7 @@ impl DecisionsView {
                     div()
                         .min_w_0()
                         .truncate()
-                        .child(format!("{requester} · {project}")),
+                        .child(source_label(requester, project)),
                 );
             content = if requester_available && !answered {
                 content.child(
@@ -301,7 +310,7 @@ impl DecisionsView {
                     .child(
                         action_button(
                             "open-requesting-seat",
-                            ActionVariant::Quiet,
+                            ActionVariant::Plain,
                             ActionSize::Small,
                         )
                         .accessibility_label(format!("Open {requester}"))
@@ -355,11 +364,11 @@ impl DecisionsView {
                     ))),
             )
             .when(
-                self.inline || !request.blocked.items.is_empty(),
+                self.inline || (!answered && !request.blocked.items.is_empty()),
                 |content| {
                     let mut parts = Vec::new();
                     if self.inline {
-                        parts.push(format!("{requester} · {project}"));
+                        parts.push(source_label(requester, project));
                     }
                     if !request.blocked.items.is_empty() {
                         parts.push(format!("Blocks {} tasks", request.blocked.items.len()));
@@ -382,7 +391,12 @@ impl DecisionsView {
                     .child("Refresh to answer."),
             );
         }
-        if !request.blocked.summary.trim().is_empty() {
+        // Once answered, only the answer and its links still matter.
+        let settled = !self.inline && answered;
+        if settled {
+            content = content.children(self.render_given_answer(snapshot, cx));
+        }
+        if !settled && !request.blocked.summary.trim().is_empty() {
             content = content.child(
                 div()
                     .w_full()
@@ -390,7 +404,7 @@ impl DecisionsView {
                     .child(request.blocked.summary.clone()),
             );
         }
-        for item in &request.blocked.items {
+        for item in request.blocked.items.iter().filter(|_| !settled) {
             content = content.child(
                 div()
                     .w_full()
@@ -398,7 +412,7 @@ impl DecisionsView {
                     .child(item.summary.clone()),
             );
         }
-        for evidence in &request.evidence {
+        for evidence in request.evidence.iter().filter(|_| !settled) {
             content = content.child(
                 div()
                     .w_full()
@@ -429,6 +443,7 @@ impl DecisionsView {
                     .project()
                     .map(|project| (project, request.origin.requester)),
                 &request.review_links,
+                window,
                 cx,
             ));
         }
@@ -442,38 +457,35 @@ impl DecisionsView {
                 .mt(px(spacing::MD))
                 .flex()
                 .child(
-                    action_button(
-                        "open-requesting-seat",
-                        ActionVariant::Default,
-                        ActionSize::Small,
-                    )
-                    .label(if project_id.is_some() {
-                        "Open seat"
-                    } else {
-                        "Open Hull"
-                    })
-                    .w(px(INBOX_RETRY_BUTTON_WIDTH))
-                    .accessibility_label(format!("Open {requester}"))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(OpenRequestingSeat {
-                            project: project_id,
-                            seat: requester_id,
-                        })
-                    })),
+                    link_action("open-requesting-seat", format!("Open {requester}’s chat"))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(OpenRequestingSeat {
+                                project: project_id,
+                                seat: requester_id,
+                            })
+                        })),
                 ),
             );
         }
         let dictation = self.dictation.read(cx);
-        let status = self.state.answer_status.clone().or_else(|| {
-            dictation
-                .message()
-                .or_else(|| dictation.notice())
-                .map(str::to_owned)
-        });
+        let status = self
+            .state
+            .answer_status
+            .clone()
+            .or_else(|| dictation.message().map(str::to_owned));
         if let Some(status) = status.filter(|_| !self.state.can_retry_answer()) {
             content = content.child(self.render_answer_status(&status, cx));
         }
         content.children(self.render_correction(cx))
+    }
+}
+
+/// The seat and project a question came from, once when they are the same.
+fn source_label(requester: &str, project: &str) -> String {
+    if requester == project {
+        requester.to_owned()
+    } else {
+        format!("{requester} · {project}")
     }
 }
 
@@ -514,6 +526,59 @@ impl DecisionsView {
             );
         }
         row
+    }
+
+    /// The answer as given, under its question.
+    fn render_given_answer(
+        &self,
+        snapshot: &hull_core::DecisionSnapshot,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let id = snapshot.request.id;
+        let (_, answer) = self
+            .recorded_answer
+            .as_ref()
+            .filter(|(decision, _)| *decision == id)?;
+        let text = super::correction::answer_text(&snapshot.request, answer)?;
+        let who = if matches!(answer.origin, hull_core::AnswerOrigin::Automatic { .. }) {
+            "Answered for you while you were away"
+        } else {
+            "You answered"
+        };
+        let when = self
+            .answered_at
+            .filter(|(decision, _)| *decision == id)
+            .map(|(_, at)| match crate::format::age_label(at).as_str() {
+                age @ ("Just now" | "Yesterday") => age.to_lowercase(),
+                age => age.to_owned(),
+            });
+        let heading = match when {
+            Some(when) => format!("{who} {when}"),
+            None => who.to_owned(),
+        };
+        let theme = cx.hull_theme();
+        Some(
+            div()
+                .id("inbox-given-answer")
+                .debug_selector(|| "inbox-given-answer".to_owned())
+                .role(gpui::Role::Label)
+                .aria_label(format!("{heading}: {text}"))
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::XXS))
+                .p(px(spacing::SM))
+                .rounded(px(CONTROL_RADIUS))
+                .bg(theme.surface)
+                .child(
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(heading),
+                )
+                .child(div().text_size(px(BODY_SIZE)).child(text))
+                .into_any_element(),
+        )
     }
 
     fn render_answers(
@@ -607,7 +672,8 @@ impl DecisionsView {
                             cx.stop_propagation();
                         }
                     }))
-                    .child(
+                    .child(crate::voice_controls::editor_with_draft_words(
+                        &self.editor,
                         Textarea::new(&self.editor)
                             .appearance(true)
                             .bordered(true)
@@ -618,7 +684,9 @@ impl DecisionsView {
                             .aria_label("Your answer")
                             .readonly(!self.state.can_answer())
                             .h(px(INBOX_ANSWER_INPUT_HEIGHT)),
-                    ),
+                        self.dictation.read(cx).draft_preview(cx),
+                        META_SIZE,
+                    )),
             )
             .child(
                 div()
@@ -780,30 +848,38 @@ impl DecisionsView {
         let id = request.id;
         let aside = self.state.set_aside.contains(&id);
         (crate::decisions::InboxState::can_set_aside(request) && !self.inline).then(|| {
-            action_button("set-aside", ActionVariant::Quiet, ActionSize::Small)
+            action_button("set-aside", ActionVariant::Default, ActionSize::Small)
                 .label(if aside { "Restore" } else { "Set aside" })
                 .disabled(self.state.answer_in_flight || self.state.selected_has_pending_answer())
-                .on_click(cx.listener(move |view, _, window, cx| {
+                .on_click(cx.listener(move |view, _, _, cx| {
                     if !view.state.selected().is_some_and(|row| {
                         row.request.id == id
                             && crate::decisions::InboxState::can_set_aside(&row.request)
                     }) {
                         return;
                     }
-                    let prefs = cx.global_mut::<crate::voice_preferences::VoicePreferences>();
-                    let mut ids = prefs.set_aside.clone();
-                    if aside {
-                        ids.remove(&id);
-                    } else {
-                        ids.insert(id);
-                    }
-                    if let Err(error) = prefs.save_set_aside(ids) {
-                        view.state.answer_status = Some(error);
-                        cx.notify();
+                    let Some(request) = view
+                        .state
+                        .selected()
+                        .filter(|row| row.request.id == id)
+                        .map(|row| row.request.clone())
+                    else {
                         return;
-                    }
-                    view.state.set_aside = prefs.set_aside.clone();
-                    view.sync_aside_selection(window, cx);
+                    };
+                    let data = view.data.clone();
+                    cx.spawn(async move |this, cx| {
+                        let result = data.set_inbox_dismissal(request, !aside).await;
+                        // The view may be gone; nothing is left to show.
+                        this.update(cx, |view, cx| match result {
+                            Ok(()) => view.reload(false, cx),
+                            Err(error) => {
+                                view.state.answer_status = Some(error.to_string());
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                    })
+                    .detach();
                 }))
         })
     }
@@ -866,7 +942,11 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let theme = cx.hull_theme();
-        if !self.history.is_empty() {
+        let settled = !self.inline
+            && self.state.selected().is_some_and(|snapshot| {
+                snapshot.request.state == hull_core::DecisionState::Answered
+            });
+        if !settled && !self.history.is_empty() {
             content = content.child(
                 div()
                     .w_full()
@@ -1088,7 +1168,7 @@ pub(super) fn handle_choice_key(
 fn answer_choice_indicator(checked: bool, cx: &mut Context<DecisionsView>) -> gpui::Div {
     let theme = cx.hull_theme();
     div()
-        .size(px(ICON_SIZE))
+        .size(px(spacing::MD))
         .flex_shrink_0()
         .flex()
         .items_center()

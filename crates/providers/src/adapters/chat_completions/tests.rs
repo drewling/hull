@@ -1,3 +1,5 @@
+use crate::ProviderError;
+
 use super::ChatCompletionsAdapter;
 use crate::{
     Provider, ProviderEvent, ProviderId, ProviderRequest, Route, RouteId,
@@ -198,7 +200,7 @@ fn fixture(body: String) -> (String, mpsc::Receiver<String>, thread::JoinHandle<
                 }
             }
         }
-        send.send(String::from_utf8_lossy(&bytes).into_owned())
+        send.send(String::from_utf8_lossy_owned(bytes))
             .expect("send captured request");
         write!(
             socket,
@@ -326,8 +328,13 @@ async fn streams_text_and_usage_with_bearer_key() {
         panic!("usage event missing");
     };
     assert_eq!(
-        (usage.input, usage.output, usage.cache_read),
-        (5, 3, Some(2))
+        (
+            usage.input,
+            usage.output,
+            usage.cache_read,
+            usage.context_total
+        ),
+        (5, 3, Some(2), Some(7))
     );
     assert!(matches!(events.last(), Some(ProviderEvent::Completed)));
 }
@@ -475,4 +482,78 @@ fn openrouter_requests_carry_app_attribution_headers_and_others_do_not() {
     assert_eq!(openrouter["x-openrouter-title"], "Hull");
     let other = headers("https://api.groq.com/openai/v1");
     assert!(other.get("http-referer").is_none() && other.get("x-openrouter-title").is_none());
+}
+
+#[tokio::test]
+async fn eof_distinguishes_output_and_unfinished_tools() {
+    for (chunks, expected) in [
+        (vec![], 0),
+        (vec![json!({"choices":[{"delta":{"content":"hello"}}]})], 1),
+        (
+            vec![
+                json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"read_file","arguments":"{"}}]}}]}),
+            ],
+            2,
+        ),
+    ] {
+        let body = chunks
+            .iter()
+            .map(|chunk| format!("data: {chunk}\n\n"))
+            .collect();
+        let (endpoint, _received, server) = fixture(body);
+        let events = adapter(&endpoint, false)
+            .stream(
+                request(
+                    &endpoint,
+                    false,
+                    vec![ToolSchema {
+                        name: "read_file".into(),
+                        version: 1,
+                        schema: json!({"type":"object"}),
+                        schema_hash: ContentHash::sha256(b"read_file"),
+                    }],
+                ),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap()
+            .collect::<Vec<_>>()
+            .await;
+        server.join().unwrap();
+        assert!(match expected {
+            0 => matches!(
+                events.last(),
+                Some(Err(ProviderError::StreamEnded {
+                    after_activity: false
+                }))
+            ),
+            1 => matches!(
+                events.last(),
+                Some(Err(ProviderError::StreamEnded {
+                    after_activity: true
+                }))
+            ),
+            _ => matches!(
+                events.last(),
+                Some(Err(ProviderError::StreamEndedDuringToolCall))
+            ),
+        });
+    }
+}
+
+#[tokio::test]
+async fn eof_after_finish_without_sentinel_succeeds() {
+    let body = format!(
+        "data: {}\n\n",
+        json!({"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]})
+    );
+    let (endpoint, _received, server) = fixture(body);
+    let events = adapter(&endpoint, false)
+        .stream(request(&endpoint, false, vec![]), CancellationToken::new())
+        .await
+        .unwrap()
+        .collect::<Vec<_>>()
+        .await;
+    server.join().unwrap();
+    assert!(matches!(events.last(), Some(Ok(ProviderEvent::Completed))));
 }

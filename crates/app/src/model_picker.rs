@@ -15,7 +15,7 @@ use crate::runtime_data::RuntimeModelData;
 /// Heading of the menu's only row when nothing is connected; the menu draws it with a plug mark.
 pub(crate) const NO_PROVIDER_HEADING: &str = "No provider connected";
 
-mod choices;
+pub(crate) mod choices;
 mod discovery;
 mod menu;
 
@@ -244,6 +244,16 @@ impl ModelPicker {
                 self.retry_choice = Some(retry_choice.clone());
                 let retry = cx.weak_entity();
                 let dismissed = cx.weak_entity();
+                // Only a speed change targets the route the seat is already on with a new speed.
+                let message = match &retry_choice {
+                    ModelChoiceTarget::Configured(target)
+                        if self.selected_route_id().map(hull_runtime::RouteId::as_str)
+                            == Some(target.route_id.as_str()) =>
+                    {
+                        "Couldn’t change speed."
+                    }
+                    _ => "Couldn’t change model.",
+                };
                 window.push_toast(
                     crate::toast_stack::Notice::error()
                         .id::<Self>()
@@ -251,7 +261,7 @@ impl ModelPicker {
                         .on_dismiss(move |_, cx| {
                             dismissed.update(cx, |_, cx| cx.notify()).ok();
                         })
-                        .message("Couldn’t change model.")
+                        .message(message)
                         .action(move |_, _| {
                             let (retry, choice) = (retry.clone(), retry_choice.clone());
                             crate::components::toast_retry("model-picker-save-retry").on_click(
@@ -326,6 +336,24 @@ impl ModelPicker {
         )
     }
 
+    pub(crate) fn context_usage(
+        &self,
+        usage: &hull_runtime::ContextUsageState,
+    ) -> hull_runtime::ContextUsageState {
+        use hull_runtime::ContextUsageState;
+        if let ContextUsageState::Reported(snapshot) = usage
+            && !self.saving
+            && let Some(SeatModelRouteStatus::Configured {
+                route_id, model, ..
+            }) = self.selection.as_ref().map(|view| &view.current_route)
+            && *route_id == snapshot.route
+            && *model == snapshot.model
+        {
+            return usage.clone();
+        }
+        ContextUsageState::Unknown
+    }
+
     pub(crate) fn context_window_tokens(&self) -> Option<u32> {
         if self.loading || self.saving {
             return None;
@@ -357,6 +385,28 @@ impl ModelPicker {
     pub(crate) fn effort_levels(&self) -> &[String] {
         self.selected_model()
             .map_or(&[], |model| &model.supported_efforts)
+    }
+
+    /// Faster tiers the provider catalog lists for the selected route's model.
+    pub(crate) fn speeds(&self) -> &[hull_runtime::ProviderSpeed] {
+        self.selected_model().map_or(&[], |model| &model.speeds)
+    }
+
+    fn saved_speed(&self) -> Option<String> {
+        self.selection
+            .as_ref()?
+            .selection
+            .current
+            .as_ref()?
+            .speed
+            .clone()
+    }
+
+    /// The selected route and its saved speed, when there is a speed to choose.
+    pub(crate) fn speed(&self) -> Option<(hull_runtime::RouteId, Option<String>)> {
+        let speed = self.saved_speed();
+        (speed.is_some() || !self.speeds().is_empty())
+            .then(|| Some((self.selected_route_id()?.clone(), speed)))?
     }
 
     pub(super) fn signed_out_model_with_alternative(

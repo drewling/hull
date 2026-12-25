@@ -20,5 +20,20 @@ pub(crate) fn interrupt_unfinished(transaction: &Transaction<'_>) -> Result<(), 
             [&run_text],
         )?;
     }
+    // Shell workers never survive the process, so a reservation still waiting on one is over.
+    // Saved results are kept and still wake their seat.
+    crate::wake_commands::stop_shell_completion_wake(transaction, None)?;
+    // Repair older databases with the same rule, settling children before their requesters.
+    let pending = {
+        let mut statement = transaction.prepare(
+            "SELECT id FROM tasks WHERE state='pending' AND blocked_reason IS NULL ORDER BY rowid DESC",
+        )?;
+        statement
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    for task in pending {
+        crate::runs::close_ended_task(transaction, parse_id(&task)?)?;
+    }
     Ok(())
 }

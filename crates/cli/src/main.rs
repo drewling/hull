@@ -1,6 +1,9 @@
 mod pipe_command;
 #[cfg(any(debug_assertions, feature = "dev-env"))]
 mod startup_env;
+// Only dev builds read `.env`. Naming its parser in the others keeps the unused-dependency lint quiet.
+#[cfg(not(any(debug_assertions, feature = "dev-env")))]
+use dotenvy as _;
 use pipe_command::run_pipe;
 
 use std::{
@@ -183,7 +186,7 @@ async fn run(request: cli::CliRequest, args: Vec<String>) -> Result<(), (String,
         cli::execute(&runtime, project, &artifact_root, &request.command).await
     }
     .map_err(|error| (error.to_string(), json_output));
-    let shutdown = runtime.shutdown(hull_runtime::ShutdownMode::Drain).await;
+    let shutdown = cli::shutdown_command_runtime(&runtime).await;
     let value = value?;
     shutdown.map_err(|error| (error.to_string(), json_output))?;
     println!(

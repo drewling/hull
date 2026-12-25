@@ -48,7 +48,7 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
         scope: Scope::of_project(project),
         title: "One message".into(),
         outcome: "do work once".into(),
-        done_condition: "Done".into(),
+        done_condition: Some("Done".into()),
         owner,
         // The task starts from the framed message the Store derives from the pending message.
         input: vec![framed(&store, &pending)],
@@ -302,6 +302,180 @@ fn host_pending_message_is_consumed_only_by_its_host_run() {
     );
 }
 
+/// A notice to a turn waiting on a tool lands after the tool's result, and once shown it is not
+/// sent to the model again.
+#[test]
+fn notice_to_a_running_turn_never_splits_a_tool_call_from_its_result() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = ProjectId::new();
+    let (sender, recipient, task) = (SeatId::new(), SeatId::new(), TaskId::new());
+    store
+        .create_project(project, "Notices", directory.path())
+        .unwrap();
+    for (seat, name) in [(sender, "Sender"), (recipient, "Recipient")] {
+        store.create_seat(project, seat, name, "worker").unwrap();
+    }
+    store
+        .create_task(project, task, "Receive notice", recipient)
+        .unwrap();
+    let active = NewRun {
+        id: RunId::new(),
+        target: RunTarget::Project { project, task },
+        seat: recipient,
+        route_id: "route".into(),
+        model: "model".into(),
+    };
+    store.begin_run(&active).unwrap();
+    let call_id = hull_core::ToolCallId::new();
+    let call = Message::new(
+        MessageId::new(),
+        Role::Assistant,
+        vec![ContentBlock::ToolCall(
+            hull_core::ToolCall::new(call_id, "shell", serde_json::json!({})).unwrap(),
+        )],
+    );
+    store
+        .append_transcript(active.id, hull_core::AttemptId::FIRST, &call)
+        .unwrap();
+    let notice = PendingMessage {
+        id: MessageId::new(),
+        seat: recipient,
+        work: None,
+        from_seat: sender,
+        text: "Progress".into(),
+        display_text: None,
+        created_at: Timestamp::now(),
+        user_message: None,
+    };
+    let late = PendingMessage {
+        id: MessageId::new(),
+        text: "Arrived after the last model call".into(),
+        ..notice.clone()
+    };
+    assert_eq!(
+        store
+            .insert_notice(&notice, Some(project), None, &[])
+            .unwrap(),
+        None
+    );
+    let result = Message::new(
+        MessageId::new(),
+        Role::Tool,
+        vec![ContentBlock::ToolResult(hull_core::ToolResult::new(
+            call_id,
+            hull_core::ToolOutcome::Success { content: vec![] },
+        ))],
+    );
+    store
+        .append_transcript(active.id, hull_core::AttemptId::FIRST, &result)
+        .unwrap();
+    let claimed = store
+        .claim_waiting_messages(active.id, hull_core::AttemptId::FIRST)
+        .unwrap();
+    assert_eq!(
+        claimed.iter().map(Message::id).collect::<Vec<_>>(),
+        [notice.id]
+    );
+    store
+        .insert_notice(&late, Some(project), None, &[])
+        .unwrap();
+    store
+        .finish_run(active.id, RunState::Completed, recipient, None)
+        .unwrap();
+    assert_eq!(
+        store
+            .transcripts_for_run(active.id)
+            .unwrap()
+            .iter()
+            .map(|entry| entry.message.id())
+            .collect::<Vec<_>>(),
+        [call.id(), result.id(), notice.id, late.id]
+    );
+
+    let next = NewRun {
+        id: RunId::new(),
+        ..active
+    };
+    store
+        .admit_generate(&next, GenerateAdmissionOptions::default())
+        .unwrap();
+    assert!(store.pending_messages(Some(project)).unwrap().is_empty());
+    assert!(store.transcripts_for_run(next.id).unwrap().is_empty());
+}
+
+#[test]
+fn task_bound_interrupt_notice_is_not_consumed_by_another_task() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = ProjectId::new();
+    let (sender, recipient, first_task, second_task) =
+        (SeatId::new(), SeatId::new(), TaskId::new(), TaskId::new());
+    store
+        .create_project(project, "Notices", directory.path())
+        .unwrap();
+    for (seat, name) in [(sender, "Sender"), (recipient, "Recipient")] {
+        store.create_seat(project, seat, name, "worker").unwrap();
+    }
+    store
+        .create_task(project, first_task, "First", recipient)
+        .unwrap();
+    store
+        .create_task(project, second_task, "Second", recipient)
+        .unwrap();
+    let first = NewRun {
+        id: RunId::new(),
+        target: RunTarget::Project {
+            project,
+            task: first_task,
+        },
+        seat: recipient,
+        route_id: "route".into(),
+        model: "model".into(),
+    };
+    store.begin_run(&first).unwrap();
+    let notice = PendingMessage {
+        id: MessageId::new(),
+        seat: recipient,
+        work: None,
+        from_seat: sender,
+        text: "Urgent only for the first task.".into(),
+        display_text: None,
+        created_at: Timestamp::now(),
+        user_message: None,
+    };
+    store
+        .insert_interrupt_notice(&notice, project, None, first.id)
+        .unwrap();
+    store
+        .finish_run(first.id, RunState::Completed, recipient, None)
+        .unwrap();
+
+    let second = NewRun {
+        id: RunId::new(),
+        target: RunTarget::Project {
+            project,
+            task: second_task,
+        },
+        seat: recipient,
+        route_id: "route".into(),
+        model: "model".into(),
+    };
+    store
+        .admit_generate(&second, GenerateAdmissionOptions::default())
+        .unwrap();
+    assert!(store.transcripts_for_run(second.id).unwrap().is_empty());
+    let database = rusqlite::Connection::open(directory.path().join("hull.sqlite3")).unwrap();
+    let bound_task: String = database
+        .query_row(
+            "SELECT task_id FROM pending_messages WHERE id=?1",
+            [notice.id.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(bound_task, first_task.to_string());
+}
+
 #[test]
 fn concurrent_final_replies_settle_a_request_once() {
     let directory = TempDir::new().unwrap();
@@ -331,7 +505,7 @@ fn concurrent_final_replies_settle_a_request_once() {
         scope: Scope::of_project(project),
         title: "One reply".into(),
         outcome: "finish this once".into(),
-        done_condition: "Done".into(),
+        done_condition: Some("Done".into()),
         owner,
         input: vec![framed(&store, &request_message)],
     };
@@ -371,10 +545,32 @@ fn concurrent_final_replies_settle_a_request_once() {
     let pending = store.pending_messages(None).unwrap();
     assert_eq!(pending.len(), 1);
     assert!(replies.iter().any(|reply| reply.id == pending[0].id));
+    // An answer that arrives as a notice after the request was settled is not delivered again.
+    let late = PendingMessage {
+        id: MessageId::new(),
+        seat: requester,
+        text: "third".into(),
+        ..replies[0].clone()
+    };
+    assert_eq!(
+        store
+            .insert_notice(&late, Some(project), None, &[request])
+            .unwrap(),
+        None
+    );
+    let saved: i64 = rusqlite::Connection::open(directory.path().join("hull.sqlite3"))
+        .unwrap()
+        .query_row(
+            "SELECT count(*) FROM pending_messages WHERE id=?1",
+            [late.id.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(saved, 0);
 }
 
 #[test]
-fn waiting_hull_admits_both_final_answers_once_after_reopen() {
+fn waiting_hull_admits_each_final_answer_after_reopen() {
     let dir = TempDir::new().unwrap();
     let store = open_store(&dir);
     let project = ProjectId::new();
@@ -407,7 +603,7 @@ fn waiting_hull_admits_both_final_answers_once_after_reopen() {
             scope: Scope::of_project(project),
             title: format!("Read {name}.csv"),
             outcome: "Answer".into(),
-            done_condition: "Done".into(),
+            done_condition: Some("Done".into()),
             owner,
             input: vec![framed(&store, &request)],
         };
@@ -429,23 +625,8 @@ fn waiting_hull_admits_both_final_answers_once_after_reopen() {
         )
     };
     let (a, quick) = assign(run.id, "Quick");
-    let (c, stopped) = assign(run.id, "Stopped");
-    store
-        .group_hull_assignments(run.id, &[(a, None), (c, None)])
-        .unwrap();
     store
         .finish_run(run.id, RunState::Completed, hull, None)
-        .unwrap();
-
-    // An unrelated request between yields must never block this handoff.
-    let other = NewRun {
-        id: RunId::new(),
-        ..run.clone()
-    };
-    store.begin_run(&other).unwrap();
-    let (unrelated, separate) = assign(other.id, "Other");
-    store
-        .finish_run(other.id, RunState::Completed, hull, None)
         .unwrap();
 
     let edit = NewRun {
@@ -456,40 +637,17 @@ fn waiting_hull_admits_both_final_answers_once_after_reopen() {
     store
         .insert_final_reply_message(&quick, None, &[a])
         .unwrap();
-    assert!(store.waiting_hull_assignment(a).unwrap());
     let (b, slow) = assign(edit.id, "Slow");
-    store
-        .group_hull_assignments(edit.id, &[(b, Some(a))])
-        .unwrap();
-    store
-        .begin_run(&NewRun {
-            id: RunId::new(),
-            target: RunTarget::Project { project, task: c },
-            seat: stopped.from_seat,
-            route_id: "route".into(),
-            model: "model".into(),
-        })
-        .unwrap();
     store
         .finish_run(edit.id, RunState::Completed, hull, None)
         .unwrap();
-    assert_eq!(
-        store.pending_hull_reply(&framed(&store, &quick)).unwrap(),
-        None
-    );
     let update = PendingMessage {
         id: MessageId::new(),
         ..quick.clone()
     };
     store.insert_pending_message(&update, None).unwrap();
-    let plain = framed(&store, &update);
-    assert_eq!(store.pending_hull_reply(&plain).unwrap(), Some(plain));
     drop(store);
     let store = open_store(&dir);
-    assert_eq!(
-        store.waiting_hull_reply(project, c).unwrap(),
-        Some(quick.clone())
-    );
     let sender = RunId::new();
     store
         .begin_run(&NewRun {
@@ -500,22 +658,8 @@ fn waiting_hull_admits_both_final_answers_once_after_reopen() {
             model: "model".into(),
         })
         .unwrap();
-    store
-        .insert_final_reply_message_for_run(&slow, None, (sender, None), &[b])
-        .unwrap();
-    let combined = store
-        .pending_hull_reply(&framed(&store, &slow))
-        .unwrap()
-        .unwrap();
-    assert!(matches!(combined.content(), [ContentBlock::Text { text }]
-        if text.contains(r#"Quick on Group for "Read Quick.csv""#)
-            && text.contains(r#"Slow on Group for "Read Slow.csv""#)
-            && text.contains(&format!("final=true from run_id {sender}"))
-            && text.matches("Same").count() == 2));
-    assert_eq!(
-        combined.display_text(),
-        Some("Group / Quick: Same\n\nGroup / Slow: Same")
-    );
+    store.insert_final_reply_message(&slow, None, &[b]).unwrap();
+    let reply = framed(&store, &slow);
     let next = NewRun {
         id: RunId::new(),
         ..run
@@ -524,26 +668,19 @@ fn waiting_hull_admits_both_final_answers_once_after_reopen() {
         .admit_generate(
             &next,
             GenerateAdmissionOptions {
-                initial_user_turn: Some(&combined),
+                initial_user_turn: Some(&reply),
                 pending_message: Some(&slow),
                 ..Default::default()
             },
         )
         .unwrap();
-    assert_eq!(store.pending_messages(None).unwrap(), vec![update]);
-    assert!(!store.waiting_hull_assignment(a).unwrap());
-    store
-        .insert_final_reply_message(&separate, None, &[unrelated])
-        .unwrap();
-    let plain = framed(&store, &separate);
-    assert_eq!(store.pending_hull_reply(&plain).unwrap(), Some(plain));
     assert_eq!(
-        store.pending_hull_reply(&framed(&store, &quick)).unwrap(),
-        None
+        store.pending_messages(None).unwrap(),
+        vec![quick.clone(), update]
     );
     assert_eq!(
         store.transcripts_for_run(next.id).unwrap()[0].message,
-        combined
+        reply
     );
 }
 
@@ -601,7 +738,8 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
     for (seat, name) in [(asker, "Asker"), (worker, "Worker")] {
         store.create_seat(project, seat, name, "worker").unwrap();
     }
-    let send = |from: Option<SeatId>, to: SeatId, settles: Option<TaskId>| {
+    let mut historical_reply_markers = Vec::new();
+    let mut send = |from: Option<SeatId>, to: SeatId, settles: Option<TaskId>| {
         let task = TaskId::new();
         let pending = PendingMessage {
             id: MessageId::new(),
@@ -619,7 +757,7 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
             scope: Scope::of_project(project),
             title: "Title".into(),
             outcome: "text".into(),
-            done_condition: "Done".into(),
+            done_condition: Some("Done".into()),
             owner: to,
             input: vec![input.clone()],
         };
@@ -634,6 +772,11 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
             (_, None) => store
                 .insert_pending_message(&pending, Some((&work, None)))
                 .unwrap(),
+        }
+        if settles.is_some() {
+            // Before `needs_no_answer`, reply work used its own input message as the settled
+            // marker. Preserve that old persisted shape for this v114 migration fixture.
+            historical_reply_markers.push((task, pending.id));
         }
         (task, to, from.map(|_| pending), input)
     };
@@ -670,12 +813,14 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
     ] {
         let request = send(Some(asker), worker, None);
         run(&request, ended);
-        if ended != RunState::Cancelled {
+        if ended == RunState::Failed {
             assert_eq!(
                 state(request.0),
                 TaskState::Pending,
-                "{ended:?} owes an answer"
+                "the failure can still be delivered"
             );
+        } else if ended == RunState::Completed {
+            assert_eq!(state(request.0), expected, "no answer or handoff exists");
         }
         if ended == RunState::Cancelled {
             assert_eq!(state(request.0), expected, "a stopped request is over");
@@ -687,15 +832,14 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
         run(&reply, ended);
         assert_eq!(state(reply.0), expected, "a read reply leaves nothing");
     }
-    // A seat owes itself no answer. Work with no requester stays open for whoever created it.
+    // Neither a self-request nor a direct user message owes another seat an answer.
     let mut routine_task = None;
     for from in [None, Some(worker)] {
         for ended in [RunState::Completed, RunState::Failed, RunState::Interrupted] {
             let own = send(from, worker, None);
             run(&own, ended);
-            let expected = match (from, ended) {
-                (None, _) => TaskState::Pending,
-                (_, RunState::Completed) => TaskState::Completed,
+            let expected = match ended {
+                RunState::Completed => TaskState::Completed,
                 _ => TaskState::Cancelled,
             };
             assert_eq!(state(own.0), expected, "{from:?} {ended:?}");
@@ -706,11 +850,11 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
     }
     let interrupted = send(Some(asker), worker, None);
     run(&interrupted, RunState::Interrupted);
+    assert_eq!(state(interrupted.0), TaskState::Cancelled);
+    let queued = send(Some(asker), worker, None);
     let page = store.project_work_page(project, None, 100).unwrap();
-    assert_eq!(
-        page.pending_count, 4,
-        "work with no requester and the interrupted request are open"
-    );
+    assert_eq!(page.pending_count, 1, "only the unread request is pending");
+    assert_eq!(state(queued.0), TaskState::Pending);
 
     // Work that ended before tasks closed with their runs is corrected by the upgrade. A routine's
     // answered question whose wake was given up on starts over.
@@ -718,13 +862,40 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
     let routine_task = routine_task.unwrap();
     let database = directory.path().join("hull.sqlite3");
     let connection = rusqlite::Connection::open(&database).unwrap();
+    for (task, message) in historical_reply_markers {
+        connection
+            .execute(
+                "UPDATE tasks SET reply_message_id=?1 WHERE id=?2",
+                rusqlite::params![message.to_string(), task.to_string()],
+            )
+            .unwrap();
+    }
     connection
         .execute_batch(&format!(
-            "PRAGMA foreign_keys=OFF; DROP TABLE chat_resets; UPDATE tasks SET state='pending'; PRAGMA user_version=114;
+            "PRAGMA foreign_keys=OFF; DROP TABLE chat_resets; ALTER TABLE tasks ADD COLUMN source_revision_json TEXT;
+             ALTER TABLE tasks DROP COLUMN revision_root; ALTER TABLE tasks DROP COLUMN outcome_path_context; ALTER TABLE runs DROP COLUMN user_joined; ALTER TABLE seats DROP COLUMN unread_reply; ALTER TABLE decisions DROP COLUMN about_seat_id;
+             ALTER TABLE tasks DROP COLUMN needs_no_answer;
+             ALTER TABLE tasks DROP COLUMN delivery_requested;
+             ALTER TABLE seats DROP COLUMN todo_source_run_id;
+             ALTER TABLE seats DROP COLUMN todo_source_task_id;
+             ALTER TABLE pending_messages DROP COLUMN is_notice;
+             ALTER TABLE seats DROP COLUMN context_reading_after;
+             DROP INDEX runs_by_task_seat;
+             DROP INDEX runs_by_started_at;
+             DROP INDEX transcripts_by_created_at;
+             DROP INDEX usage_context_readings;
+             ALTER TABLE usage DROP COLUMN context_total;
+             ALTER TABLE usage DROP COLUMN reported_cache_write;
+             ALTER TABLE usage DROP COLUMN reported_cache_read;
+             DROP TABLE composer_drafts;
+             DROP TABLE work_dismissals;
+             UPDATE tasks SET state='pending'; PRAGMA user_version=114;
+             INSERT INTO routines(project_id,routine_id,revision,definition_json,updated_at)
+                 VALUES('{project}','r',1,'{{}}','2026-01-01T00:00:00Z');
              INSERT INTO routine_occurrences(project_id,occurrence_id,routine_id,revision,occurrence_key_json,disposition,command_id,occurrence_json,created_at)
                  VALUES('{project}','o','r',1,'k','running','c','{{\"task\":\"{routine_task}\"}}','2026-01-01T00:00:00Z');
              INSERT INTO wake_intents(id,project_id,task_id,target_seat,decision_id,state,attempts,last_failure,stop_reason)
-                 VALUES('w','{project}','{routine_task}','{worker}','d','pending',3,'transient','attempts_exhausted');"
+                 VALUES('w','{project}','{routine_task}','{worker}',NULL,'pending',3,'transient','attempts_exhausted');"
         ))
         .unwrap();
     drop(connection);
@@ -745,5 +916,12 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
             },
         )
         .unwrap();
-    assert_eq!(wake, (0, None, None));
+    assert_eq!(
+        wake,
+        (
+            3,
+            Some("attempts_exhausted".into()),
+            Some("transient".into())
+        )
+    );
 }

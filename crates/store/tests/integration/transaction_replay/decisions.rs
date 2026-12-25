@@ -47,6 +47,7 @@ fn question_without_result() -> (
             actor: Actor::Seat(owner),
             owner,
             request,
+            about_seat: None,
         })
         .unwrap();
     (directory, store, project, owner, run, decision, source)
@@ -160,54 +161,6 @@ fn manual_answer_wins_over_late_hook_completion() {
 }
 
 #[test]
-fn explicit_retry_wins_over_late_hook_completion() {
-    let (_directory, store, project, _owner, _run, decision, source) = question_with_saved_result();
-    let hull = store.hull_seat_id();
-    let message = hull_store::PendingMessage {
-        id: hull_core::MessageId::new(),
-        seat: hull,
-        work: None,
-        from_seat: hull,
-        text: "Review again".into(),
-        display_text: None,
-        created_at: Timestamp::now(),
-        user_message: None,
-    };
-    let id = message.id;
-    let retry = hull_core::AwayTriageRetry {
-        command: CommandId::new(),
-        expected_revision: hull_core::DecisionRevision::FIRST,
-        expected: hull_core::AwayTriageExpectation::Unattributed,
-    };
-    store
-        .claim_away_triage(hull_store::AwayTriageClaim {
-            project: Some(project),
-            decision,
-            message,
-            mode: hull_store::AwayTriageClaimMode::Retry {
-                actor: Actor::User,
-                retry,
-            },
-        })
-        .unwrap()
-        .unwrap();
-    assert!(
-        !store
-            .complete_away_triage_hook(Some(project), decision, source)
-            .unwrap()
-    );
-    assert_eq!(
-        store
-            .pending_messages(None)
-            .unwrap()
-            .iter()
-            .map(|message| message.id)
-            .collect::<Vec<_>>(),
-        vec![id]
-    );
-}
-
-#[test]
 fn canceled_source_cannot_be_promoted_after_its_hook() {
     let (_directory, store, project, owner, run, decision, source) = question_with_saved_result();
     store
@@ -254,9 +207,7 @@ fn away_claim_waits_for_the_exact_successful_question_and_hook_completion() {
         project: Some(project),
         decision,
         message: pending.clone(),
-        mode: hull_store::AwayTriageClaimMode::Automatic {
-            expected_revision: hull_core::DecisionRevision::FIRST,
-        },
+        expected_revision: hull_core::DecisionRevision::FIRST,
     };
     assert_eq!(store.claim_away_triage(claim()).unwrap(), None);
     assert!(
@@ -297,6 +248,7 @@ fn unanswered_run_decision_blocks_new_run_admission_without_writing() {
             actor: Actor::Seat(owner),
             owner,
             request,
+            about_seat: None,
         })
         .unwrap();
     let new_run = hull_store::NewRun {
@@ -337,6 +289,7 @@ fn duplicate_run_question_preserves_the_original_decision_and_blocker() {
         actor: Actor::Seat(owner),
         owner,
         request,
+        about_seat: None,
     };
     let connection = super::reject_decision_activity(&directory);
     let unblocked = store.work_snapshot(project, task, 10).unwrap();
@@ -397,21 +350,9 @@ fn briefing_keeps_pre_interval_waiting_in_the_interval_snapshot() {
             actor: Actor::Seat(owner),
             owner,
             request,
+            about_seat: None,
         })
         .unwrap();
-    assert!(matches!(
-        store.switch_route(
-            run,
-            "route",
-            "model",
-            &hull_core::Message::new(
-                hull_core::MessageId::new(),
-                hull_core::Role::Assistant,
-                vec![]
-            )
-        ),
-        Err(StoreError::Work(hull_store::WorkErrorKind::Blocked))
-    ));
     let interval = hull_core::AwayIntervalId::new();
     store
         .set_presence(hull_core::SetPresenceInput {
@@ -516,6 +457,7 @@ fn live_ask_user_can_be_created_when_cancelled_work_has_no_source_task() {
             actor: Actor::Seat(owner),
             owner,
             request: request.clone(),
+            about_seat: None,
         })
         .unwrap();
 
@@ -576,6 +518,7 @@ fn forged_tool_call_provenance_is_rejected_without_writing() {
                     actor: Actor::Seat(owner),
                     owner,
                     request: request.clone(),
+                    about_seat: None,
                 }),
                 Err(StoreError::Decision(
                     hull_store::DecisionErrorKind::InvalidState
@@ -609,7 +552,7 @@ fn run_bound_decision_rejects_an_unrelated_same_scope_work_origin() {
             scope: Scope::new(project, None, None).unwrap(),
             title: "Unrelated same-scope task".into(),
             outcome: "Complete unrelated work".into(),
-            done_condition: "The unrelated task is complete".into(),
+            done_condition: Some("The unrelated task is complete".into()),
             owner,
             input: crate::work_input(),
         })
@@ -621,6 +564,7 @@ fn run_bound_decision_rejects_an_unrelated_same_scope_work_origin() {
         actor: Actor::Seat(owner),
         owner,
         request,
+        about_seat: None,
     };
 
     assert!(matches!(

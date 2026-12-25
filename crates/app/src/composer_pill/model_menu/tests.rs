@@ -133,6 +133,45 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
     }
 }
 
+#[gpui::test]
+fn duplicate_model_names_use_distinct_compact_suffixes(cx: &mut TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (view, window) = cx.add_window_view(fixture);
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.props.model_choices = [
+                ("claude-sonnet-4-5", "Anthropic 1"),
+                ("claude-sonnet-4-5-20250929", "Anthropic 1"),
+                ("claude-sonnet-4-5", "Anthropic 2"),
+                ("claude-sonnet-4-5-20250929", "Anthropic 2"),
+            ]
+            .into_iter()
+            .map(|(model_id, account)| ModelPickerChoice {
+                label: crate::model_display::name(model_id),
+                route_label: Some(account.to_owned()),
+                model_id: Some(model_id.to_owned()),
+                target: Some(explicit_target()),
+                ..Default::default()
+            })
+            .collect();
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    let menu_id = open_model_menu(&view, window);
+    window.update(|_, cx| {
+        let menu = view.read(cx).props.model_menu.borrow().clone().unwrap();
+        assert_eq!(menu.entity_id(), menu_id);
+        assert_eq!(menu.read(cx).route_suffix(0).as_deref(), Some(" · 1"));
+        assert_eq!(menu.read(cx).route_suffix(1).as_deref(), Some(" · 2"));
+        assert_eq!(menu.read(cx).route_suffix(2).as_deref(), Some(" · 3"));
+        assert_eq!(
+            menu.read(cx).accessible_label(1),
+            "Claude Sonnet 4.5, Anthropic 1, claude-sonnet-4-5-20250929"
+        );
+    });
+}
+
 fn open_model_menu(view: &Entity<ModelMenuHarness>, window: &mut VisualTestContext) -> EntityId {
     let chip = window
         .debug_bounds("model-menu-trigger-button")
@@ -307,4 +346,79 @@ fn retained_model_row_rejects_disabled_or_filtered_target(cx: &mut TestAppContex
         );
         assert!(view.read(cx).props.model_menu_open);
     });
+}
+
+#[gpui::test]
+fn context_popup_survives_pointer_transfer_and_supports_focus_and_escape(cx: &mut TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (view, window) = cx.add_window_view(fixture);
+    window.update(|window, _| window.activate_window());
+    window.run_until_parked();
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.props.context_usage = Some(crate::transcript::ContextUsage::Unknown);
+            cx.notify();
+        })
+    });
+    let settle = |window: &mut VisualTestContext| {
+        window.run_until_parked();
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+    };
+    let shown =
+        |window: &mut VisualTestContext| window.debug_bounds("context-usage-details").is_some();
+    settle(window);
+    let trigger = window.debug_bounds("context-usage-trigger").unwrap();
+    window.simulate_mouse_move(trigger.center(), None, gpui::Modifiers::default());
+    settle(window);
+    let popup = window
+        .debug_bounds("context-usage-details")
+        .expect("hover opens the popup");
+    window.simulate_mouse_move(popup.center(), None, gpui::Modifiers::default());
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_millis(200));
+    settle(window);
+    assert!(shown(window), "the popup stays open under the pointer");
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.props.context_window_tokens = Some(200_000);
+            cx.notify();
+        })
+    });
+    settle(window);
+    assert!(shown(window), "redraw retains the popup");
+    window.simulate_mouse_move(
+        gpui::point(px(0.), px(0.)),
+        None,
+        gpui::Modifiers::default(),
+    );
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_millis(200));
+    settle(window);
+    assert!(!shown(window), "leaving closes the popup");
+
+    let focus_meter = |window: &mut VisualTestContext| {
+        window.update(|window, cx| {
+            let focus = view.read(cx).composer.read(cx).focus.context_usage.clone();
+            focus.focus(window, cx);
+        });
+        settle(window);
+    };
+    focus_meter(window);
+    assert!(shown(window), "keyboard focus opens the popup");
+    window.simulate_keystrokes("escape");
+    settle(window);
+    assert!(!shown(window), "Escape closes the popup");
+    window.update(|window, cx| {
+        let focus = view.read(cx).composer.read(cx).focus.model.clone();
+        focus.focus(window, cx);
+    });
+    settle(window);
+    assert!(!shown(window), "leaving focus keeps it closed");
+    focus_meter(window);
+    assert!(shown(window), "focus reopens after Escape");
 }

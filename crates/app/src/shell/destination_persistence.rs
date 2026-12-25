@@ -54,7 +54,14 @@ pub(super) fn read_destination(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok((None, None)),
         Err(_) => return Err("The last screen could not be read.".to_owned()),
     };
-    match serde_json::from_slice(&bytes) {
+    let saved = serde_json::from_slice::<serde_json::Value>(&bytes).and_then(|mut saved| {
+        // Earlier versions had mission and slice pages; their project's page lists missions now.
+        if saved["destination"].get("ProjectScope").is_some() {
+            saved["destination"] = "ProjectHome".into();
+        }
+        serde_json::from_value(saved)
+    });
+    match saved {
         Ok(saved) => Ok((Some(saved), None)),
         Err(_) => {
             let backup = format!("last-destination.invalid-{}.json", uuid::Uuid::now_v7());
@@ -135,7 +142,17 @@ impl AppShell {
             let outcome = match read {
                 Some(read) => match read.await {
                     Ok(Ok((Some(saved), notice))) => {
-                        let result = validate_destination(&host, saved).await;
+                        // Project reads eventually admit tracked Store work, which must run on
+                        // the host's Tokio executor rather than GPUI's task executor.
+                        let validation_host = host.clone();
+                        let result = host
+                            .executor()
+                            .spawn(
+                                async move { validate_destination(&validation_host, saved).await },
+                            )
+                            .await
+                            .map_err(|_| "The last screen could not be restored.".to_owned())
+                            .and_then(std::convert::identity);
                         validation_failed = result.is_err();
                         result.map(|saved| (Some(saved), notice))
                     }

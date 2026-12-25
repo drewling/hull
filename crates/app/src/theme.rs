@@ -101,6 +101,9 @@ pub(crate) fn inset_focus_shadow(cx: &gpui::App, width: gpui::Pixels) -> gpui::B
 pub struct Theme {
     pub dark: bool,
     pub increase_contrast: bool,
+    /// The sidebar and buttons are solid.
+    pub reduce_transparency: bool,
+    sidebar_material: bool,
     pub bg: Rgba,
     pub surface: Rgba,
     pub raised: Rgba,
@@ -139,10 +142,24 @@ impl ActiveHullTheme for gpui::App {
 }
 
 impl Theme {
-    /// Make `appearance` and contrast the active theme and push it into the kit.
+    /// Make `appearance`, contrast and transparency the active theme and push it into the kit.
     /// This is the only place the global changes.
-    pub fn set_active(appearance: WindowAppearance, increase_contrast: bool, cx: &mut gpui::App) {
-        let theme = Self::for_appearance(appearance, increase_contrast);
+    pub fn set_active(
+        appearance: WindowAppearance,
+        increase_contrast: bool,
+        reduce_transparency: bool,
+        cx: &mut gpui::App,
+    ) {
+        let mut theme = Self::for_appearance(appearance, increase_contrast);
+        theme.reduce_transparency = reduce_transparency;
+        theme.sidebar_material = cfg!(target_os = "macos") && !reduce_transparency;
+        #[cfg(feature = "offscreen-capture")]
+        if cx
+            .try_global::<crate::offscreen_capture::CaptureScenario>()
+            .is_some()
+        {
+            theme.sidebar_material = false;
+        }
         cx.set_global(theme);
         theme.apply_to_kit(cx);
         cx.refresh_windows();
@@ -173,6 +190,31 @@ impl Theme {
             .active(move |style| style.bg(self.selected))
     }
 
+    /// Hover and selected tints for rows on the see-through sidebar, so the blur shows through
+    /// them. Over the solid surface they land on the solid hover and selected colours.
+    pub(crate) fn sidebar_tints(self) -> (Rgba, Rgba) {
+        if self.dark {
+            (rgba(0xffff_ff0e), rgba(0xffff_ff20))
+        } else {
+            (rgba(0x0000_000a), rgba(0x0000_0013))
+        }
+    }
+
+    /// The theme for rows in a sidebar: tinted fills, or the solid ones under Increase contrast and
+    /// Reduce transparency.
+    pub(crate) fn on_sidebar(mut self) -> Self {
+        if !self.increase_contrast && self.sidebar_material() {
+            (self.hover, self.selected) = self.sidebar_tints();
+        }
+        self
+    }
+
+    /// Whether the sidebar shows the native window material. Offscreen captures cannot render it;
+    /// they show the solid surface FigCraft draws.
+    pub(crate) fn sidebar_material(self) -> bool {
+        self.sidebar_material
+    }
+
     /// Fill for loading placeholder bars. Dark mode uses a distinct neutral
     /// shade, with the stronger border token for increased-contrast displays.
     pub fn skeleton_fill(self) -> Rgba {
@@ -195,6 +237,8 @@ impl Theme {
             Self {
                 dark,
                 increase_contrast,
+                reduce_transparency: false,
+                sidebar_material: cfg!(target_os = "macos"),
                 bg: rgb(0x000f_0f10),
                 surface: rgb(0x0016_1618),
                 raised: rgb(0x001c_1c1f),
@@ -232,6 +276,8 @@ impl Theme {
             Self {
                 dark,
                 increase_contrast,
+                reduce_transparency: false,
+                sidebar_material: cfg!(target_os = "macos"),
                 bg: rgb(0x00ff_ffff),
                 surface: rgb(0x00f4_f4f5),
                 raised: rgb(0x00ff_ffff),
@@ -298,10 +344,12 @@ impl Theme {
             colors.muted = self.hover.into();
             colors.muted_foreground = self.text_muted.into();
             colors.border = self.border.into();
-            // The kit derives the dark input fill from this token as well as the border.
-            if !self.dark {
-                colors.input = self.border.into();
-            }
+            // Borders inputs and Default buttons; the kit also derives the dark input fill from it.
+            colors.input = self.border.into();
+            colors.button = self.raised.into();
+            colors.button_foreground = self.text.into();
+            colors.button_hover = self.hover.into();
+            colors.button_active = self.selected.into();
             colors.popover = self.raised.into();
             colors.popover_foreground = self.text.into();
             colors.overlay = gpui::hsla(0., 0., 0., if self.dark { 0.65 } else { 0.55 });
@@ -389,6 +437,8 @@ impl Theme {
 // The kit type defaults (14/16 px) are web sized. Keep Hull on the macOS scale
 // below, which sits between Zed's Small (12) and Default (14) like Finder and Mail.
 
+/// White at 85% behind the window controls where they sit on artwork, in both themes.
+pub(crate) const WINDOW_CONTROLS_PILL: u32 = 0xffff_ffd9;
 pub const BODY_SIZE: f32 = 13.0;
 pub const META_SIZE: f32 = 12.0;
 pub(crate) const BUTTON_HOVER_BASE_WEIGHT: f32 = 0.92;
@@ -396,6 +446,8 @@ pub(crate) const BUTTON_ACTIVE_BASE_WEIGHT: f32 = 0.84;
 pub(crate) const META_LINE_HEIGHT: f32 = 14.0;
 pub(crate) const SETTINGS_ROW_META_LINE_HEIGHT: f32 = 15.0;
 pub(crate) const SETTINGS_ROW_TEXT_GAP: f32 = 5.0;
+pub(crate) const SETTINGS_ROW_MIN_HEIGHT: f32 = 40.0;
+pub(crate) const SETTINGS_GROUP_RADIUS: f32 = 10.0;
 pub const LABEL_SIZE: f32 = 11.0;
 pub(crate) const LARGE_BODY_SIZE: f32 = 14.0;
 pub(crate) const LABEL_LINE_HEIGHT: f32 = 13.0;
@@ -412,6 +464,8 @@ pub const COMPOSER_RADIUS: f32 = 12.0;
 
 pub const WELCOME_CARD_HEIGHT: f32 = 59.0;
 pub const WELCOME_CARD_PADDING: f32 = 14.0;
+/// The composer's context usage popup, as FigCraft draws it.
+pub const CONTEXT_USAGE_POPUP_WIDTH: f32 = 284.0;
 
 pub const FILE_DIVIDER_HIT_WIDTH: f32 = 8.0;
 
@@ -431,9 +485,6 @@ pub const CONTROL_HEIGHT_SM: f32 = 24.0;
 /// Single-line list rows (palette, menus, compact lists).
 pub const LIST_ROW_HEIGHT: f32 = 32.0;
 
-/// Label column of a detail sheet's label and value rows.
-pub(crate) const DETAIL_LABEL_WIDTH: f32 = 112.0;
-
 /// Menu drop shadow: black at 7.84%, 2 px down, 6 px blur.
 pub(crate) fn menu_shadow() -> gpui::BoxShadow {
     gpui::BoxShadow::new(px(0.0), px(2.0), rgba(0x0000_0014).into()).blur_radius(px(6.0))
@@ -448,8 +499,10 @@ pub(crate) fn follow_latest_shadow() -> gpui::BoxShadow {
     gpui::BoxShadow::new(px(0.0), px(3.0), rgba(0x0000_001f).into()).blur_radius(px(10.0))
 }
 
-pub const ICON_SIZE: f32 = 16.0;
-pub const INLINE_ICON_SIZE: f32 = 14.0;
+/// Every icon that leads a row or is a control. `Icon` and the kit's buttons, menus and inputs draw
+/// at this size by themselves; name it only to lay out around one or to size a plain `svg()`.
+pub const ICON_SIZE: f32 = gpui_component::ICON_SIZE;
+/// A mark that annotates smaller text: a disclosure chevron or status mark beside meta or label text.
 pub const ICON_SIZE_SM: f32 = 12.0;
 /// The coloured status dot in chips and rows.
 pub const STATUS_DOT_SIZE: f32 = 6.0;
@@ -473,8 +526,6 @@ pub mod spacing {
     pub const MD: f32 = 16.0;
     pub const LG: f32 = 24.0;
     pub const XL: f32 = 32.0;
-    /// Spacious page inset for broad desktop content.
-    pub const XXXL: f32 = 64.0;
 }
 
 /// Window threshold shared by the shell and Settings.
@@ -502,7 +553,7 @@ pub(crate) fn init_test_app(cx: &mut gpui::App) {
     cx.bind_keys(crate::seat_view::file_preview::file_tree_bindings());
     cx.bind_keys(crate::seat_view::file_preview::pdf_viewer_bindings());
     cx.bind_keys(crate::components::error_row_bindings());
-    Theme::set_active(WindowAppearance::Light, false, cx);
+    Theme::set_active(WindowAppearance::Light, false, false, cx);
 }
 
 #[cfg(test)]

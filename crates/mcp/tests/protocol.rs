@@ -100,6 +100,71 @@ async fn start_http_fixture(
 }
 
 #[tokio::test]
+async fn stop_ends_only_the_dispatched_runs_worker() {
+    if !python_available() {
+        eprintln!("skipped: python3 not found on PATH");
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let server = StdioServer {
+        program: PathBuf::from("python3"),
+        arguments: vec![fixture().into_os_string(), "stdio".into()],
+        working_directory: root.path().to_owned(),
+        environment: vec![(
+            "MCP_CALL_LOG".into(),
+            root.path().join("calls.jsonl").into_os_string(),
+        )],
+    };
+    let environment = std::env::vars_os().collect::<Vec<_>>();
+    let connect = |worker, stop| {
+        McpSession::connect_stdio(
+            session_key(project),
+            server.clone(),
+            &environment,
+            worker,
+            stop,
+        )
+    };
+    let catalog = connect(Some(server.clone()), CancellationToken::new())
+        .await
+        .unwrap();
+    let tools = catalog.discover_tools().await.unwrap();
+    let call = make_call(
+        project,
+        tools.revision,
+        tool_schema(&tools.tools, "echo"),
+        "hello",
+    );
+    let stop = CancellationToken::new();
+    let other_stop = CancellationToken::new();
+    let first = connect(None, stop.clone()).await.unwrap();
+    let second = connect(None, other_stop.clone()).await.unwrap();
+    first.discover_tools().await.unwrap();
+    second.discover_tools().await.unwrap();
+
+    let cancel = CancellationToken::new();
+    catalog
+        .invoke_on(&first, &call, &cancel, || cancel.cancel())
+        .await
+        .unwrap_err();
+    tokio::time::timeout(Duration::from_secs(1), first.stopped())
+        .await
+        .unwrap();
+    catalog
+        .invoke_on(&second, &call, &CancellationToken::new(), || ())
+        .await
+        .unwrap();
+    assert_eq!(log_lines(&root.path().join("calls.jsonl")), 1);
+    catalog.retire().unwrap();
+    catalog
+        .invoke_on(&second, &call, &CancellationToken::new(), || ())
+        .await
+        .unwrap_err();
+    assert_eq!(log_lines(&root.path().join("calls.jsonl")), 1);
+}
+
+#[tokio::test]
 async fn stdio_discovery_does_not_clear_a_failed_call_but_a_successful_call_does() {
     if !python_available() {
         eprintln!("skipped: python3 not found on PATH");
@@ -125,7 +190,8 @@ async fn stdio_discovery_does_not_clear_a_failed_call_but_a_successful_call_does
     let session = McpSession::connect_stdio(
         session_key(project),
         server,
-        std::env::vars_os().collect(),
+        &std::env::vars_os().collect::<Vec<_>>(),
+        None,
         CancellationToken::new(),
     )
     .await
@@ -222,6 +288,31 @@ async fn stdio_discovery_does_not_clear_a_failed_call_but_a_successful_call_does
         hull_mcp::McpCallOutcome::Failed
     );
 
+    // The reread after a list change counts against the call, so a server that never answers
+    // it cannot hold the call, and nothing is sent.
+    let mut change = call.clone();
+    change.call =
+        ToolCall::new(ToolCallId::new(), "echo", json!({"text": "change tools"})).unwrap();
+    session
+        .invoke_with_dispatch_hook(&change, &CancellationToken::new(), || ())
+        .await
+        .unwrap();
+    let logged = log_lines(&call_log);
+    let mut unread = call.clone();
+    for _ in 0..2 {
+        unread.deadline =
+            Timestamp::from_utc(Timestamp::now().as_utc() + Duration::from_millis(150)).unwrap();
+        let error = tokio::time::timeout(
+            Duration::from_secs(10),
+            session.invoke_with_dispatch_hook(&unread, &CancellationToken::new(), || ()),
+        )
+        .await
+        .expect("the reread must end with the call's deadline")
+        .unwrap_err();
+        assert!(matches!(error, hull_mcp::McpError::DeadlineBeforeDispatch));
+    }
+    assert_eq!(log_lines(&call_log), logged);
+
     session.close().await.unwrap();
     session.close().await.unwrap();
     tokio::time::timeout(Duration::from_secs(10), exit_notification.accept())
@@ -260,7 +351,8 @@ async fn close_reports_timeout_when_server_cleanup_is_still_blocked() {
     let session = McpSession::connect_stdio(
         session_key(ProjectId::new()),
         server,
-        std::env::vars_os().collect(),
+        &std::env::vars_os().collect::<Vec<_>>(),
+        None,
         CancellationToken::new(),
     )
     .await
@@ -316,7 +408,8 @@ async fn stdio_server_is_found_by_bare_name_through_the_inherited_path() {
     let session = McpSession::connect_stdio(
         session_key(project),
         server,
-        vec![("PATH".into(), bin.into_os_string())],
+        &[("PATH".into(), bin.into_os_string())],
+        None,
         CancellationToken::new(),
     )
     .await
@@ -484,6 +577,8 @@ async fn a_legacy_http_sse_server_is_discovered_and_called() {
         ("MCP_TRANSPORT", "sse".as_ref()),
         ("MCP_LIFECYCLE", "initialize".as_ref()),
         ("MCP_CALL_LOG", call_log.as_os_str()),
+        // Legacy servers reject the Streamable HTTP POST with any 4xx, not only 405.
+        ("MCP_LEGACY_POST_STATUS", "404".as_ref()),
     ])
     .await;
 
@@ -501,6 +596,42 @@ async fn a_legacy_http_sse_server_is_discovered_and_called() {
     let call = discover_and_call(port, "/sse", headers, &call_log).await;
 
     assert_eq!(call["arguments"]["text"], "hello");
+}
+
+#[tokio::test]
+async fn http_connection_error_does_not_probe_legacy_sse() {
+    let root = temp_root();
+    let requests = root.join("requests.log");
+    let (_child, port) = start_http_fixture(&[
+        ("MCP_REFUSE_POST", "503".as_ref()),
+        ("MCP_REQUEST_LOG", requests.as_os_str()),
+    ])
+    .await;
+
+    let error = McpSession::connect_http(
+        session_key(ProjectId::new()),
+        format!("http://127.0.0.1:{port}/mcp"),
+        hull_mcp::HttpHeaders::default(),
+        None,
+        CancellationToken::new(),
+    )
+    .await
+    .err()
+    .expect("the server rejected the connection");
+
+    assert_eq!(
+        error.cause(),
+        Some(hull_mcp::FailureCause::HttpStatus(
+            http::StatusCode::SERVICE_UNAVAILABLE.as_u16()
+        ))
+    );
+    assert_eq!(
+        fs::read_to_string(requests)
+            .unwrap()
+            .lines()
+            .collect::<Vec<_>>(),
+        ["POST"]
+    );
 }
 
 /// Opens `url` the way a browser would: follows the authorization server's redirect back to

@@ -17,7 +17,7 @@ use hull_core::{AttentionReason, SeatAttention, TodoItem, TodoStatus};
 use crate::{
     runtime_data::{RuntimeHostData, RuntimeProjectData},
     seat_view::SeatViewTarget,
-    theme::{BODY_SIZE, ICON_SIZE_SM, INLINE_ICON_SIZE, LABEL_SIZE, META_SIZE, spacing},
+    theme::{BODY_SIZE, ICON_SIZE, ICON_SIZE_SM, LABEL_SIZE, META_SIZE, spacing},
 };
 use paging::{TodoPlanLoadState, TodoPlanPages};
 use std::rc::Rc;
@@ -230,8 +230,8 @@ impl SeatTodoView {
                     .child(
                         crate::components::action_button(
                             "close-seat-work-plan",
-                            crate::components::ActionVariant::QuietIcon,
-                            crate::components::ActionSize::Default,
+                            crate::components::ActionVariant::Default,
+                            crate::components::ActionSize::Icon,
                         )
                         .accessibility_label("Close work plan")
                         .tooltip("Close work plan")
@@ -368,7 +368,7 @@ fn is_seat_recovery_wait(item: &TodoItem, needs_restart: bool) -> bool {
 }
 
 fn plan_item_copy(item: &TodoItem, needs_restart: bool) -> (&str, Option<&str>) {
-    let title = item.title.strip_prefix("Blocked: ").unwrap_or(&item.title);
+    let title = item.title.trim_prefix("Blocked: ");
     if is_seat_recovery_wait(item, needs_restart) {
         (title, Some(SEAT_RECOVERY_WAIT))
     } else {
@@ -390,7 +390,6 @@ fn todo_item_row(item: &TodoItem, needs_restart: bool, cx: &gpui::App) -> impl I
     let (title, reason) = plan_item_copy(item, needs_restart);
     let status_icon = if item.blocked_reason.is_some() {
         Icon::new(IconName::TriangleAlert)
-            .size(px(INLINE_ICON_SIZE))
             .text_color(theme.status_waiting)
             .into_any_element()
     } else {
@@ -409,11 +408,9 @@ fn todo_item_row(item: &TodoItem, needs_restart: bool, cx: &gpui::App) -> impl I
                 .bg(theme.status_running)
                 .into_any_element(),
             TodoStatus::Completed => Icon::new(IconName::CircleCheck)
-                .size(px(INLINE_ICON_SIZE))
                 .text_color(theme.text_muted)
                 .into_any_element(),
             TodoStatus::Cancelled => Icon::new(IconName::CircleX)
-                .size(px(INLINE_ICON_SIZE))
                 .text_color(theme.text_faint)
                 .into_any_element(),
         }
@@ -478,7 +475,7 @@ fn todo_item_row(item: &TodoItem, needs_restart: bool, cx: &gpui::App) -> impl I
         .id(format!("seat-plan-item-{}", item.id))
         .child(
             div()
-                .w(px(INLINE_ICON_SIZE))
+                .w(px(ICON_SIZE))
                 .pt(px(if item.blocked_reason.is_some() {
                     spacing::XXXS / 2.
                 } else {

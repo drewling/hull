@@ -128,9 +128,43 @@ impl SourceRevision {
     }
 }
 
+/// The media type of an image models are shown, read from its first 12 bytes. `None` for any
+/// other file.
+#[must_use]
+pub fn image_media_type(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ArtifactRef {
     pub path: ProjectRelativePath,
     pub content_hash: ContentHash,
     pub media_type: Option<String>,
+}
+
+impl ArtifactRef {
+    /// Marks a durable attachment the model reads through the local file tool, never inline.
+    pub const LOCAL_FILE_MEDIA_TYPE: &str = "application/x-hull-local-file";
+
+    /// Whether the stored file is one of the images [`image_media_type`] names.
+    #[must_use]
+    pub fn is_image(&self) -> bool {
+        matches!(
+            self.media_type.as_deref(),
+            Some("image/png" | "image/jpeg" | "image/webp")
+        )
+    }
+
+    #[must_use]
+    pub fn is_local_file(&self) -> bool {
+        self.media_type.as_deref() == Some(Self::LOCAL_FILE_MEDIA_TYPE)
+    }
 }

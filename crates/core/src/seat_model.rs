@@ -5,6 +5,10 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SeatModelRoute {
     pub route_id: String,
+    /// The faster service tier the user chose for this seat. Only the user's picker sets it, so
+    /// choosing a model in any other way returns the seat to the standard speed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<String>,
 }
 
 impl SeatModelRoute {
@@ -21,7 +25,10 @@ impl SeatModelRoute {
         {
             return Err(InvalidSeatModelRoute);
         }
-        Ok(Self { route_id })
+        Ok(Self {
+            route_id,
+            speed: None,
+        })
     }
 }
 

@@ -5,14 +5,18 @@ use hull_core::{
 };
 use hull_core::{ProjectFolders, ProjectRecord};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
 mod generation;
 mod instruction_file;
-pub(super) use generation::{is_instruction_warning, prepare_generation_instructions};
+pub(super) use generation::prepare_generation_instructions;
 use instruction_file::read_instruction_file;
 
-pub const MAX_INSTRUCTION_BYTES: usize = 32 * 1024;
+/// Instructions from every file together, a memory bound rather than a model limit: a
+/// repository's instruction files fit many times over.
+pub const MAX_INSTRUCTION_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct PromptContextOptions {
@@ -85,7 +89,6 @@ impl Runtime {
         seat: SeatId,
         options: PromptContextOptions,
     ) -> Result<PromptContextSnapshot, RuntimeError> {
-        let roster = self.project_roster_internal(project, 1).await?;
         let seat_record = self
             .store_call(move |store| store.project_seat(project, seat))
             .await
@@ -95,29 +98,9 @@ impl Runtime {
                 ))) => RuntimeError::PromptContextSeatUnavailable,
                 error => error,
             })?;
-        let root = project_root(self, &roster.project).await?;
-        let (folders, working_directory) =
-            self.resolved_seat_working_directory(project, seat).await?;
-        let seat_source = self.seat_instruction_source(project, seat).await?;
-        let data_dir = self.global_instructions_dir();
-        let mut instructions = load_prompt_instructions(
-            Some(root.as_path()),
-            Some((
-                folder_root(&folders, &working_directory),
-                &working_directory,
-            )),
-            data_dir.as_deref(),
-            seat_source.as_ref(),
-        )
-        .await?;
         let role_prompt = self
             .store_call(move |store| store.seat_role_prompt(Some(project), seat))
             .await?;
-        if let Some(text) = role_prompt {
-            instructions
-                .layers
-                .insert(0, layer(PromptLayerKind::SeatRole, None, text, false));
-        }
         let base = options
             .system_prompt
             .unwrap_or_else(|| super::DEFAULT_SEAT_SYSTEM_PROMPT.to_owned());
@@ -125,16 +108,10 @@ impl Runtime {
             Some(append) if !append.is_empty() => format!("{base}\n\n{append}"),
             _ => base,
         };
-        let skill_index = self
-            .skill_model_index(Some(project))
-            .await
-            .filter(|value| !value.is_empty());
-        let layers = ordered_layers(
-            layer(PromptLayerKind::Base, None, base, false),
-            instructions.layers,
-            skill_index,
-            Some(environment_layer(&folders, &working_directory, &root).await),
-        );
+        let instructions = self
+            .project_instruction_layers(project, seat, base, role_prompt)
+            .await?;
+        let layers = instructions.layers;
         let combined_prompt = layers
             .iter()
             .filter(|item| !item.content.is_empty())
@@ -156,19 +133,20 @@ impl Runtime {
         })
     }
 
-    pub(super) async fn prompt_instruction_messages(
+    async fn project_instruction_layers(
         &self,
         project: ProjectId,
         seat: SeatId,
-        include_skills: bool,
-    ) -> Result<(Vec<Message>, Vec<String>), RuntimeError> {
+        base: String,
+        role_prompt: Option<String>,
+    ) -> Result<LoadedPromptInstructions, RuntimeError> {
         let roster = self.project_roster_internal(project, 1).await?;
         let project_root = project_root(self, &roster.project).await?;
         let (folders, working_directory) =
             self.resolved_seat_working_directory(project, seat).await?;
         let seat_source = self.seat_instruction_source(project, seat).await?;
         let data_dir = self.global_instructions_dir();
-        let instructions = load_prompt_instructions(
+        let mut instructions = load_prompt_instructions(
             Some(project_root.as_path()),
             Some((
                 folder_root(&folders, &working_directory),
@@ -178,34 +156,22 @@ impl Runtime {
             seat_source.as_ref(),
         )
         .await?;
-        let warnings = instructions
-            .layers
-            .iter()
-            .filter(|layer| layer.truncated)
-            .map(generation::truncation_warning)
-            .collect::<Vec<_>>();
-        let skill_index = if include_skills {
-            self.skill_model_index(Some(project))
-                .await
-                .filter(|value| !value.is_empty())
-        } else {
-            None
-        };
-        let layers = ordered_layers(
-            layer(PromptLayerKind::Base, None, String::new(), false),
+        if let Some(text) = role_prompt {
+            instructions
+                .layers
+                .insert(0, layer(PromptLayerKind::SeatRole, None, text, false));
+        }
+        let skill_index = self
+            .skill_model_index(Some(project))
+            .await
+            .filter(|value| !value.is_empty());
+        instructions.layers = ordered_layers(
+            layer(PromptLayerKind::Base, None, base, false),
             instructions.layers,
             skill_index,
             Some(environment_layer(&folders, &working_directory, &project_root).await),
         );
-        Ok((
-            system_messages(
-                &layers
-                    .into_iter()
-                    .filter(|item| item.kind != PromptLayerKind::Base)
-                    .collect::<Vec<_>>(),
-            ),
-            warnings,
-        ))
+        Ok(instructions)
     }
 
     async fn seat_instruction_source(
@@ -219,7 +185,7 @@ impl Runtime {
 
     /// The project's folders and the folder a seat works in: its saved working directory, else
     /// the registered root.
-    pub(crate) async fn resolved_seat_working_directory(
+    pub async fn resolved_seat_working_directory(
         &self,
         project: ProjectId,
         seat: SeatId,
@@ -298,7 +264,7 @@ pub(crate) async fn load_prompt_instructions(
     };
     let mut layers = Vec::new();
     let mut diagnostics = Vec::new();
-    let mut byte_budget = 0usize;
+    let mut loading = InstructionLoading::default();
 
     if let Some(source) = seat_source {
         let loaded = load_project_instruction_source(
@@ -306,7 +272,7 @@ pub(crate) async fn load_prompt_instructions(
                 .ok_or(RuntimeError::ContextSourceUnavailable)?,
             &source.path,
             &source.content_hash,
-            &mut byte_budget,
+            &mut loading,
         )
         .await?;
         if loaded.truncated {
@@ -326,7 +292,7 @@ pub(crate) async fn load_prompt_instructions(
             let boundary = tokio::fs::canonicalize(data_dir)
                 .await
                 .map_err(context_source_error)?;
-            if let Some(loaded) = load_instruction_path(&path, &boundary, &mut byte_budget).await? {
+            if let Some(loaded) = load_instruction_path(&path, &boundary, &mut loading).await? {
                 if loaded.truncated {
                     diagnostics.push(truncation_diagnostic(&loaded.path));
                 }
@@ -354,7 +320,7 @@ pub(crate) async fn load_prompt_instructions(
             append_project_instruction_layers(
                 project_root,
                 project_root,
-                &mut byte_budget,
+                &mut loading,
                 &mut layers,
                 &mut diagnostics,
             )
@@ -363,7 +329,7 @@ pub(crate) async fn load_prompt_instructions(
         append_project_instruction_layers(
             folder,
             working_directory,
-            &mut byte_budget,
+            &mut loading,
             &mut layers,
             &mut diagnostics,
         )
@@ -378,7 +344,7 @@ pub(crate) async fn load_prompt_instructions(
 async fn append_project_instruction_layers(
     root: &Path,
     working_directory: &Path,
-    byte_budget: &mut usize,
+    loading: &mut InstructionLoading,
     layers: &mut Vec<PromptContextLayer>,
     diagnostics: &mut Vec<String>,
 ) -> Result<(), RuntimeError> {
@@ -411,7 +377,7 @@ async fn append_project_instruction_layers(
             None
         };
         if let Some(path) = selected
-            && let Some(loaded) = load_instruction_path(&path, root, byte_budget).await?
+            && let Some(loaded) = load_instruction_path(&path, root, loading).await?
         {
             if loaded.truncated {
                 diagnostics.push(truncation_diagnostic(&loaded.path));
@@ -427,12 +393,56 @@ async fn append_project_instruction_layers(
     Ok(())
 }
 
-pub(crate) fn system_messages(layers: &[PromptContextLayer]) -> Vec<Message> {
+pub(super) fn system_messages(
+    layers: impl IntoIterator<Item = PromptContextLayer>,
+) -> Vec<Message> {
     layers
-        .iter()
+        .into_iter()
         .filter(|item| !item.content.is_empty())
-        .map(|item| Message::from_text(Role::System, item.content.clone()))
+        .map(|item| Message::from_text(Role::System, item.content))
         .collect()
+}
+
+/// Names the instruction source files to shorten once the provider reports its system
+/// instructions are over its limit. Hull's own prompt and saved role are not blamed; with no
+/// source file there is nothing to name, so the provider's own error stands.
+pub(super) fn system_instruction_limit_error(
+    layers: &[PromptContextLayer],
+) -> Option<RuntimeError> {
+    let files = layers
+        .iter()
+        .filter_map(|layer| layer.source.as_ref())
+        .map(|path| path.display().to_string())
+        .collect::<Vec<_>>();
+    (!files.is_empty()).then(|| RuntimeError::SystemInstructionsExceedLimit {
+        files: files.join(", "),
+    })
+}
+
+/// Only measured after a failed turn. History, tool definitions and the skill index must not be
+/// blamed on the user's instruction files.
+pub(super) fn instruction_budget_error(
+    layers: Vec<PromptContextLayer>,
+    parts: &crate::context_compaction::RequestParts,
+    budget: u32,
+) -> Option<RuntimeError> {
+    let mut files = Vec::new();
+    let messages = system_messages(layers.into_iter().filter(|layer| {
+        if let Some(path) = &layer.source
+            && !layer.content.is_empty()
+        {
+            files.push(path.display().to_string());
+            true
+        } else {
+            false
+        }
+    }));
+    let tokens = parts.message_tokens(&messages);
+    (tokens > budget).then(|| RuntimeError::InstructionsExceedBudget {
+        files: files.join(", "),
+        budget,
+        tokens,
+    })
 }
 
 fn layer(
@@ -474,10 +484,28 @@ async fn path_exists(path: &Path) -> Result<bool, RuntimeError> {
     }
 }
 
+/// What the instruction files loaded so far hold: their bytes, and each file's identity, so a file
+/// reached by two paths (a symlink, or one folder inside another) loads once.
+#[derive(Default)]
+struct InstructionLoading {
+    bytes: usize,
+    files: HashSet<(u64, u64)>,
+}
+
+impl InstructionLoading {
+    /// Records the file at `canonical`; false when it is already loaded.
+    async fn first_load(&mut self, canonical: &Path) -> Result<bool, RuntimeError> {
+        let metadata = tokio::fs::metadata(canonical)
+            .await
+            .map_err(context_source_error)?;
+        Ok(self.files.insert((metadata.dev(), metadata.ino())))
+    }
+}
+
 async fn load_instruction_path(
     path: &Path,
     boundary: &Path,
-    budget: &mut usize,
+    loading: &mut InstructionLoading,
 ) -> Result<Option<LoadedText>, RuntimeError> {
     let canonical = match tokio::fs::canonicalize(path).await {
         Ok(path) => path,
@@ -487,7 +515,10 @@ async fn load_instruction_path(
     if !canonical.starts_with(boundary) {
         return Err(RuntimeError::ContextSourceUnavailable);
     }
-    read_instruction_file(canonical, None, budget)
+    if !loading.first_load(&canonical).await? {
+        return Ok(None);
+    }
+    read_instruction_file(canonical, None, &mut loading.bytes)
         .await
         .map(Some)
 }
@@ -496,7 +527,7 @@ async fn load_project_instruction_source(
     root: &Path,
     relative: &hull_core::ProjectRelativePath,
     expected_hash: &ContentHash,
-    budget: &mut usize,
+    loading: &mut InstructionLoading,
 ) -> Result<LoadedText, RuntimeError> {
     let candidate = root.join(relative.as_str());
     let canonical = tokio::fs::canonicalize(candidate)
@@ -505,7 +536,8 @@ async fn load_project_instruction_source(
     if !canonical.starts_with(root) {
         return Err(RuntimeError::ContextSourceUnavailable);
     }
-    read_instruction_file(canonical, Some(expected_hash), budget).await
+    loading.first_load(&canonical).await?;
+    read_instruction_file(canonical, Some(expected_hash), &mut loading.bytes).await
 }
 
 async fn environment_layer(
@@ -529,12 +561,12 @@ async fn environment_layer(
         "Date: {}\nOS: {}\nCWD: {}\n{branch}",
         hull_core::Timestamp::now()
             .as_utc()
-            .to_zoned(jiff::tz::TimeZone::system())
+            .to_zoned_datetime(jiff::tz::TimeZone::system())
             .strftime("%Y-%m-%d"),
         std::env::consts::OS,
         working_directory.display()
     );
-    text.push_str("\nFor an assigned file in this project, call project.read_file first with the path exactly as given. A filename alone is a path relative to the CWD. Do not prefix the project name or check with list_projects, project.glob or project.list_dir first. Search when the path is ambiguous or the read reports it missing.");
+    text.push_str("\nFor an assigned file in this project, call project.read_file first with the path exactly as given. A filename alone is a path relative to the CWD; in messages and results, write a file outside the CWD as its absolute or ~/ path so links open it. Do not prefix the project name or check with list_projects, project.glob or project.list_dir first. Search when the path is ambiguous or the read reports it missing.");
     if folders.is_multiple() {
         text.push_str("\nProject folders (a relative path that starts with a folder name means that folder; write paths that way in messages so links open the right file):");
         for folder in folders.folders() {
@@ -572,7 +604,7 @@ pub(crate) async fn resolve_working_directory(
 
 fn truncation_diagnostic(path: &Path) -> String {
     format!(
-        "{} was truncated at the combined {MAX_INSTRUCTION_BYTES}-byte instruction limit.",
+        "{} was truncated at the combined 1 MiB instruction limit.",
         path.display()
     )
 }

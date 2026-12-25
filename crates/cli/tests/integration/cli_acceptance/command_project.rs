@@ -93,7 +93,6 @@ async fn only_a_prompt_starts_a_project_and_commands_use_their_folders_project()
             &["seat", &seat, "transcript"],
             &["seat", &seat, "send", "/help"],
             &["seat", &seat, "send", "hello"],
-            &["seat", &seat, "turn-limit", "7"],
             &["work", "list"],
             &["work", "status", &task],
             &["work", "accept", &task],

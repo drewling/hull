@@ -46,11 +46,6 @@ mod validation_tests {
         let task = json!({"task_id": TaskId::new().to_string()});
         for (registration, name, arguments) in [
             (
-                ToolRegistration::project_create_own_routine(project),
-                "project.create_own_routine",
-                json!({}),
-            ),
-            (
                 ToolRegistration::project_read_routine_status(project),
                 "project.read_routine_status",
                 json!({"routine_id":hull_core::RoutineId::new()}),
@@ -59,11 +54,6 @@ mod validation_tests {
                 ToolRegistration::project_read_work_outcome(project),
                 "project.read_work_outcome",
                 task.clone(),
-            ),
-            (
-                ToolRegistration::project_read_task_result(project),
-                "project.read_task_result",
-                task,
             ),
         ] {
             let call = ToolCall::new(ToolCallId::new(), name, arguments).unwrap();

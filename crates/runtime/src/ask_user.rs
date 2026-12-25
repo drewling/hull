@@ -33,9 +33,12 @@ const MAX_OPTION_LABEL_BYTES: usize = 256;
 #[serde(deny_unknown_fields)]
 struct AskUserArguments {
     question: String,
+    #[serde(default)]
     options: Vec<String>,
     #[serde(default)]
     references: Vec<ReviewReferenceInput>,
+    #[serde(default)]
+    about_seat: Option<hull_core::SeatId>,
 }
 
 #[derive(Deserialize)]
@@ -69,7 +72,7 @@ struct AskUserTool {
 pub(super) fn tool_registration() -> Result<ToolRegistration, RuntimeError> {
     let schema_value = json!({
         "type": "object",
-        "description": "Ask the user for a decision needed to continue this work. Creates an Inbox question and ends this turn; an answer can resume the work. If you settle it another way, withdraw it with withdraw_question. Provide at least two distinct options and optional inert review references. This does not open a reference, deliver externally, or imply an answer.",
+        "description": "Ask the user for a decision or missing fact needed to continue this work. Creates an Inbox question and ends this turn; an answer can resume the work. If you settle it another way, withdraw it with withdraw_question. Options are optional; omit them when the user needs to write a fact. This does not open a reference, deliver externally, or imply an answer.",
         "properties": {
             "question": {
                 "type": "string",
@@ -79,7 +82,7 @@ pub(super) fn tool_registration() -> Result<ToolRegistration, RuntimeError> {
             },
             "options": {
                 "type": "array",
-                "description": "Give at least two short, distinct actions. Name the outcome and any material tradeoff. Omit option numbers.",
+                "description": "Optional short, distinct actions. Name the outcome and any material tradeoff. Omit option numbers.",
                 "maxItems": MAX_OPTIONS,
                 "items": {
                     "type": "string",
@@ -132,9 +135,13 @@ pub(super) fn tool_registration() -> Result<ToolRegistration, RuntimeError> {
                         }
                     ]
                 }
+            },
+            "about_seat": {
+                "type": "string",
+                "description": "ID of a seat, only when the answer stops mattering once that seat is removed. The question is then withdrawn with the seat."
             }
         },
-        "required": ["question", "options"],
+        "required": ["question"],
         "additionalProperties": false
     });
     let schema_hash = ContentHash::sha256(
@@ -198,6 +205,7 @@ impl RuntimeTool for AskUserTool {
                     "Could not load the references for this Inbox question.",
                 ));
             };
+            let about_seat = arguments.about_seat;
             let request =
                 match build_decision_request(&context, call.id(), arguments, &run_artifacts) {
                     Ok(request) => request,
@@ -209,6 +217,7 @@ impl RuntimeTool for AskUserTool {
                 actor: Actor::Seat(context.run.owner),
                 owner: context.run.owner,
                 request,
+                about_seat,
             };
             let run = context.run.run;
             let project = context.run.project();
@@ -302,8 +311,8 @@ fn build_decision_request(
     {
         return Err("Question text may contain line breaks, but no other control characters.");
     }
-    if !(2..=MAX_OPTIONS).contains(&arguments.options.len()) {
-        return Err("Provide between 2 and 8 answer options.");
+    if arguments.options.len() > MAX_OPTIONS {
+        return Err("A question may have at most 8 answer options.");
     }
     if arguments
         .options
@@ -396,6 +405,7 @@ fn build_decision_request(
 
     let (scope, task) = match context.run.target {
         hull_core::RunTarget::Host => (hull_core::DecisionScope::Host, None),
+        // The store narrows this to the source task's mission or slice.
         hull_core::RunTarget::Project { project, task } => (
             hull_core::DecisionScope::Project(hull_core::Scope::of_project(project)),
             Some(task),
@@ -449,6 +459,11 @@ fn store_error(error: &StoreError) -> ToolOutcome {
         (
             "request_conflict",
             "This tool call conflicts with an existing Inbox request.",
+        )
+    } else if error.is_kind(&StoreError::Team(hull_store::TeamErrorKind::SeatNotFound)) {
+        (
+            "invalid_arguments",
+            "about_seat must be the ID of a seat on this team.",
         )
     } else if error.is_kind(&Decision(InvalidPayload)) || error.is_kind(&Decision(InvalidState)) {
         (

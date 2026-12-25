@@ -2,10 +2,15 @@
 
 use std::{
     collections::{BTreeMap, VecDeque},
-    time::SystemTime,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::{Duration, Instant, SystemTime},
 };
 
 use base64::Engine as _;
+use bytes::Bytes;
 use futures_util::{
     StreamExt,
     future::{Either, select},
@@ -16,13 +21,112 @@ use reqwest::{RequestBuilder, Response, StatusCode};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
 
-use crate::{FailureKind, ProviderError, SseDecoder};
+use crate::{FailureKind, ProviderError, ProviderEvent, SseDecoder};
 use hull_core::{ContentBlock, ToolOutcome, ToolSchema};
 
 const MAX_ERROR_BODY_BYTES: usize = 8 * 1024;
 pub(crate) const MAX_PROVIDER_RESPONSE_BYTES: usize = 1024 * 1024;
 const MAX_PROVIDER_TOOL_NAME_BYTES: usize = 64;
+
+/// Timing information retained only for the lifetime of a provider response.
+///
+/// The request identifier is accepted only from an exact, first-party HTTPS provider endpoint.
+/// Configurable endpoints keep the local call ID but never emit a response header as an ID.
+#[derive(Clone)]
+struct ProviderCallLog {
+    call_id: String,
+    started_at: Instant,
+    headers_at: Instant,
+    request_id: Option<String>,
+    request_id_candidate: Option<String>,
+    protocol: Option<&'static str>,
+    first_event_seen: bool,
+}
+
+impl ProviderCallLog {
+    fn response_headers(started_at: Instant, call_id: String, response: &Response) -> Self {
+        Self {
+            call_id,
+            started_at,
+            headers_at: Instant::now(),
+            request_id: None,
+            request_id_candidate: provider_request_id(response),
+            protocol: response_protocol(response.version()),
+            first_event_seen: false,
+        }
+    }
+
+    fn log_response_headers(&mut self, secret: Option<&str>) {
+        self.request_id = self
+            .request_id_candidate
+            .take()
+            .filter(|id| safe_provider_request_id(id, secret));
+        tracing::info!(name: "hull.timing.provider_response_headers",
+            provider_call_id = self.call_id,
+            request_id = self.request_id.as_deref(),
+            protocol = self.protocol,
+            elapsed_ms = self.headers_at.duration_since(self.started_at).as_millis(),
+            "provider response headers received"
+        );
+    }
+
+    fn first_event(&mut self) {
+        if self.first_event_seen {
+            return;
+        }
+        self.first_event_seen = true;
+        tracing::info!(name: "hull.timing.provider_first_event",
+            provider_call_id = self.call_id,
+            request_id = self.request_id.as_deref(),
+            protocol = self.protocol,
+            elapsed_ms = self.started_at.elapsed().as_millis(),
+            response_to_first_event_ms = self.headers_at.elapsed().as_millis() as u64,
+            "provider first stream event received"
+        );
+    }
+}
+
+/// A short opaque identifier, safe to log, that does not echo the request's secret.
+pub(crate) fn safe_provider_request_id(value: &str, secret: Option<&str>) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+        && secret.is_none_or(|secret| secret.is_empty() || !value.contains(secret))
+}
+
+fn response_protocol(version: reqwest::Version) -> Option<&'static str> {
+    match version {
+        reqwest::Version::HTTP_09 => Some("HTTP/0.9"),
+        reqwest::Version::HTTP_10 => Some("HTTP/1.0"),
+        reqwest::Version::HTTP_11 => Some("HTTP/1.1"),
+        reqwest::Version::HTTP_2 => Some("HTTP/2"),
+        reqwest::Version::HTTP_3 => Some("HTTP/3"),
+        _ => None,
+    }
+}
+
+fn trusted_provider_endpoint(url: &reqwest::Url) -> bool {
+    url.scheme() == "https"
+        && matches!(
+            url.host_str(),
+            Some("api.anthropic.com" | "api.openai.com" | "chatgpt.com")
+        )
+}
+
+fn provider_request_id(response: &Response) -> Option<String> {
+    if !trusted_provider_endpoint(response.url()) {
+        return None;
+    }
+    // Anthropic uses request-id; OpenAI uses x-request-id.
+    ["request-id", "x-request-id"].into_iter().find_map(|name| {
+        let value = response.headers().get(name)?.to_str().ok()?;
+        safe_provider_request_id(value, None).then(|| value.to_owned())
+    })
+}
 
 pub(super) fn parse_scope_tokens(scopes: &str) -> Vec<String> {
     scopes.split_ascii_whitespace().map(str::to_owned).collect()
@@ -167,6 +271,108 @@ pub(super) fn tool_result_text(outcome: &ToolOutcome) -> String {
     }
 }
 
+/// How often an unfinished upload is checked, and the least it must move in that time. A healthy
+/// upload moves far more; a stuck one stops, or crawls at a few kilobytes a second.
+const UPLOAD_WINDOW: Duration = Duration::from_secs(5);
+const UPLOAD_WINDOW_BYTES: usize = 256 * 1024;
+const UPLOAD_CHUNK_BYTES: usize = 16 * 1024;
+
+/// Sends a request with a large body, and sends it once more on a new connection if the upload
+/// stops moving. The server cannot have replied to a body it has not fully received, so this
+/// never repeats a reply. The second send is left to finish however slow the line is.
+///
+/// Progress is what the connection has taken from the body, which runs a few hundred kilobytes
+/// ahead of the wire, so a body smaller than that is never resent.
+///
+/// The body is given apart from the request, so both sends share the one copy of it.
+pub(crate) async fn send_upload(
+    request: RequestBuilder,
+    body: Vec<u8>,
+    fresh_client: impl FnOnce() -> Result<reqwest::Client, ProviderError>,
+    cancellation: &CancellationToken,
+) -> Result<Response, ProviderError> {
+    let resend = request.try_clone().ok_or(ProviderError::InvalidRequest)?;
+    let (client, mut request) = request.build_split();
+    let request = request
+        .as_mut()
+        .map_err(|_| ProviderError::InvalidRequest)?;
+    let body = Bytes::from(body);
+    let total = body.len();
+    let taken = Arc::new(AtomicUsize::new(0));
+    let started_at = Instant::now();
+    let mut first = request.try_clone().ok_or(ProviderError::InvalidRequest)?;
+    first
+        .headers_mut()
+        .insert(reqwest::header::CONTENT_LENGTH, total.into());
+    *first.body_mut() = Some(counted_body(body.clone(), Arc::clone(&taken), started_at));
+    let first = RequestBuilder::from_parts(client, first);
+    let stuck = upload_stuck(total, || taken.load(Ordering::Relaxed));
+    {
+        let first = send_cancellable(first, cancellation);
+        pin_mut!(first, stuck);
+        match select(first, stuck).await {
+            Either::Left((response, _)) => return response,
+            Either::Right((taken, _)) => tracing::warn!(
+                name: "hull.timing.provider_upload_resent",
+                upload_bytes = total,
+                taken_bytes = taken,
+                elapsed_ms = started_at.elapsed().as_millis(),
+                "provider upload stopped moving; sending again on a new connection"
+            ),
+        }
+    }
+    // The stuck connection stays pooled in the old client, so only a new client avoids it.
+    let mut request = resend.build().map_err(map_transport_error)?;
+    request
+        .headers_mut()
+        .insert(reqwest::header::CONTENT_LENGTH, total.into());
+    *request.body_mut() = Some(counted_body(body, Arc::default(), started_at));
+    let client = fresh_client()?;
+    send_cancellable(
+        reqwest::RequestBuilder::from_parts(client, request),
+        cancellation,
+    )
+    .await
+}
+
+/// `body` in chunks, counting what the connection has taken and logging when it has all of it.
+fn counted_body(body: Bytes, taken: Arc<AtomicUsize>, started_at: Instant) -> reqwest::Body {
+    // The connection reads the body on its own task, outside the run's span.
+    let span = tracing::Span::current();
+    let total = body.len();
+    let chunks = (0..total).step_by(UPLOAD_CHUNK_BYTES).map(move |start| {
+        let end = total.min(start + UPLOAD_CHUNK_BYTES);
+        taken.store(end, Ordering::Relaxed);
+        if end == total {
+            tracing::info!(name: "hull.timing.provider_upload_finished",
+                parent: &span,
+                upload_bytes = total,
+                elapsed_ms = started_at.elapsed().as_millis(),
+                "provider request body handed to the connection"
+            );
+        }
+        Ok::<_, std::convert::Infallible>(body.slice(start..end))
+    });
+    reqwest::Body::wrap_stream(futures_util::stream::iter(chunks))
+}
+
+/// Returns once an upload of `total` bytes stops moving, with how many had gone. Waits for ever
+/// once all of it has.
+pub(crate) async fn upload_stuck(total: usize, taken: impl Fn() -> usize) -> usize {
+    let mut before = 0;
+    loop {
+        tokio::time::sleep(UPLOAD_WINDOW).await;
+        let now = taken();
+        if now >= total {
+            return std::future::pending().await;
+        }
+        if now - before < UPLOAD_WINDOW_BYTES {
+            return now;
+        }
+        before = now;
+    }
+}
+
 /// Sends a provider request while making cancellation interrupt connection setup and response wait.
 pub(crate) async fn send_cancellable(
     request: RequestBuilder,
@@ -176,6 +382,9 @@ pub(crate) async fn send_cancellable(
         return Err(ProviderError::Cancelled);
     }
 
+    let started_at = Instant::now();
+    let call_id = Uuid::now_v7().to_string();
+    tracing::info!(provider_call_id = call_id, "provider request started");
     let send = request.send();
     pin_mut!(send);
     let cancellation_wait = cancellation.clone();
@@ -183,17 +392,29 @@ pub(crate) async fn send_cancellable(
     pin_mut!(cancelled);
     match select(cancelled, send).await {
         Either::Left(_) => Err(ProviderError::Cancelled),
-        Either::Right((response, _)) => response.map_err(map_transport_error),
+        Either::Right((response, _)) => {
+            let mut response = response.map_err(map_transport_error)?;
+            let log = ProviderCallLog::response_headers(started_at, call_id, &response);
+            response.extensions_mut().insert(log);
+            Ok(response)
+        }
+    }
+}
+
+pub(crate) fn log_response_headers(response: &mut Response, secret: Option<&str>) {
+    if let Some(log) = response.extensions_mut().get_mut::<ProviderCallLog>() {
+        log.log_response_headers(secret);
     }
 }
 
 /// Checks HTTP status and retry semantics. The provider's own error text is shown unless it
 /// echoes the request's secret.
 pub(crate) async fn checked_response(
-    response: Response,
+    mut response: Response,
     cancellation: &CancellationToken,
     secret: Option<&str>,
 ) -> Result<Response, ProviderError> {
+    log_response_headers(&mut response, secret);
     let status = response.status();
     if status.is_success() {
         return Ok(response);
@@ -208,13 +429,14 @@ pub(crate) async fn checked_response(
         .and_then(|value| value.to_str().ok())
         .and_then(|value| crate::parse_retry_after(value, SystemTime::now()))
         .or_else(|| subscription_limit_reset(response.headers(), SystemTime::now()));
-    let mut response = response;
     let body = consume_error_body_prefix(&mut response, cancellation).await?;
-    let mut message = provider_message(&body, secret);
+    let error = serde_json::from_slice::<Value>(&body).ok();
+    let mut message = error
+        .as_ref()
+        .and_then(|event| provider_message(event, secret));
     let source = match status {
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => ProviderError::Authentication,
         StatusCode::TOO_MANY_REQUESTS => {
-            // ponytail: say when to retry; Hull never retries a rate limit by itself.
             let wait = retry_after.map_or_else(
                 || "Wait a moment, then try again.".to_owned(),
                 |wait| format!("Try again in {}.", wait_text(wait)),
@@ -225,12 +447,26 @@ pub(crate) async fn checked_response(
             });
             ProviderError::RateLimited { retry_after }
         }
+        StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY
+            if error.as_ref().is_some_and(is_context_limit) =>
+        {
+            ProviderError::ContextWindowExceeded
+        }
         StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND | StatusCode::UNPROCESSABLE_ENTITY => {
             ProviderError::InvalidRequest
         }
-        StatusCode::REQUEST_TIMEOUT | StatusCode::CONFLICT | StatusCode::SERVICE_UNAVAILABLE => {
-            ProviderError::Transient
+        StatusCode::SERVICE_UNAVAILABLE => retry_after
+            .map_or(ProviderError::Transient, |retry_after| {
+                ProviderError::ServiceUnavailable { retry_after }
+            }),
+        StatusCode::REQUEST_TIMEOUT | StatusCode::GATEWAY_TIMEOUT => {
+            message = Some(match message {
+                Some(text) => format!("Request timed out. {text}"),
+                None => "Request timed out. Try again in a moment.".to_owned(),
+            });
+            ProviderError::TimedOut { source: None }
         }
+        StatusCode::CONFLICT => ProviderError::Transient,
         status if status.is_server_error() => ProviderError::Transient,
         _ => ProviderError::Protocol,
     };
@@ -286,10 +522,36 @@ pub(super) fn unsafe_character(character: char) -> bool {
         || matches!(character, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
+pub(super) fn is_context_limit(event: &Value) -> bool {
+    event.pointer("/error/code").and_then(Value::as_str) == Some("context_length_exceeded")
+        || (event.get("type").and_then(Value::as_str) == Some("error")
+            && event.pointer("/error/type").and_then(Value::as_str)
+                == Some("invalid_request_error")
+            && event
+                .pointer("/error/message")
+                .and_then(Value::as_str)
+                .is_some_and(|message| {
+                    message == "prompt is too long" || message.starts_with("prompt is too long:")
+                }))
+}
+
 /// Scrub the provider's message before applying the display limit.
-fn provider_message(body: &[u8], secret: Option<&str>) -> Option<String> {
-    let value: Value = serde_json::from_slice(body).ok()?;
+fn provider_message(value: &Value, secret: Option<&str>) -> Option<String> {
     scrub_message(value.pointer("/error/message")?.as_str()?, secret)
+}
+
+/// Whether a streamed event shows the model has started answering.
+pub(super) fn is_answer_activity(event: &Result<ProviderEvent, ProviderError>) -> bool {
+    event.as_ref().is_ok_and(ProviderEvent::starts_answer)
+}
+
+/// The error for a stream that closed before its finish event.
+pub(super) fn unfinished_stream_error(tool_call_open: bool, after_activity: bool) -> ProviderError {
+    if tool_call_open {
+        ProviderError::StreamEndedDuringToolCall
+    } else {
+        ProviderError::StreamEnded { after_activity }
+    }
 }
 
 /// Attaches the provider's scrubbed message from a stream error event to its category.
@@ -481,13 +743,18 @@ pub(crate) async fn response_json_with_budget(
 }
 
 pub(crate) fn map_transport_error(error: reqwest::Error) -> ProviderError {
-    // A connection cut part-way through a reply arrives as a decode error.
-    let kind = if error.is_timeout() || error.is_connect() || error.is_body() || error.is_decode() {
-        FailureKind::Transient
-    } else {
-        FailureKind::Other
-    };
-    ProviderError::with_source(kind, error)
+    if error.is_timeout() {
+        return ProviderError::timed_out_with_source(error);
+    }
+    if error.is_connect() {
+        return ProviderError::with_source(FailureKind::Transient, error);
+    }
+    // A request error is a connection that dropped before the reply started. A connection cut
+    // part-way through a reply arrives as a body or decode error.
+    if error.is_request() || error.is_body() || error.is_decode() {
+        return ProviderError::connection_dropped(error);
+    }
+    ProviderError::with_source(FailureKind::Other, error)
 }
 
 async fn consume_error_body_prefix(
@@ -526,11 +793,13 @@ pub(crate) struct SseResponseStream {
     cancellation: CancellationToken,
     decoder: SseDecoder,
     pending: VecDeque<String>,
+    call_log: Option<ProviderCallLog>,
     done: bool,
 }
 
 impl SseResponseStream {
-    pub(crate) fn new(response: Response, cancellation: CancellationToken) -> Self {
+    pub(crate) fn new(mut response: Response, cancellation: CancellationToken) -> Self {
+        let call_log = response.extensions_mut().remove::<ProviderCallLog>();
         Self {
             body: response
                 .bytes_stream()
@@ -539,6 +808,7 @@ impl SseResponseStream {
             cancellation,
             decoder: SseDecoder::default(),
             pending: VecDeque::new(),
+            call_log,
             done: false,
         }
     }
@@ -551,6 +821,9 @@ impl SseResponseStream {
             return Err(ProviderError::Cancelled);
         }
         if let Some(data) = self.pending.pop_front() {
+            if let Some(call_log) = &mut self.call_log {
+                call_log.first_event();
+            }
             return Ok(Some(data));
         }
         if self.done {
@@ -600,6 +873,9 @@ impl SseResponseStream {
                 }
             }
             if let Some(data) = self.pending.pop_front() {
+                if let Some(call_log) = &mut self.call_log {
+                    call_log.first_event();
+                }
                 return Ok(Some(data));
             }
         }
@@ -646,7 +922,39 @@ pub(super) fn wire_name_replay_fixture() -> (
 mod tests {
     use std::error::Error as _;
 
-    use super::{map_transport_error, provider_message, subscription_limit_reset, wait_text};
+    use super::{
+        map_transport_error, provider_message, response_protocol, safe_provider_request_id,
+        subscription_limit_reset, trusted_provider_endpoint, wait_text,
+    };
+
+    #[test]
+    fn request_ids_are_limited_to_trusted_provider_endpoints() {
+        assert!(trusted_provider_endpoint(
+            &reqwest::Url::parse("https://api.anthropic.com/v1/messages").unwrap()
+        ));
+        assert!(trusted_provider_endpoint(
+            &reqwest::Url::parse("https://api.openai.com/v1/responses").unwrap()
+        ));
+        assert!(trusted_provider_endpoint(
+            &reqwest::Url::parse("https://chatgpt.com/backend-api/codex/responses").unwrap()
+        ));
+        assert!(!trusted_provider_endpoint(
+            &reqwest::Url::parse("https://api.openai.com.example/v1/responses").unwrap()
+        ));
+        assert!(!trusted_provider_endpoint(
+            &reqwest::Url::parse("http://api.anthropic.com/v1/messages").unwrap()
+        ));
+        assert!(!safe_provider_request_id(
+            "credential-value",
+            Some("credential-value")
+        ));
+    }
+
+    #[test]
+    fn response_protocol_is_normalized_for_safe_logging() {
+        assert_eq!(response_protocol(reqwest::Version::HTTP_2), Some("HTTP/2"));
+        assert_eq!(response_protocol(reqwest::Version::HTTP_3), Some("HTTP/3"));
+    }
 
     #[test]
     fn a_used_up_subscription_window_says_when_it_resets() {
@@ -694,7 +1002,38 @@ mod tests {
         );
         assert_eq!(
             error.to_string(),
-            "The provider returned an unexpected response. Try again in a moment."
+            "The provider returned an unexpected response. Check the transcript, then send a message here to continue."
+        );
+    }
+
+    #[tokio::test]
+    async fn a_provider_timeout_explains_the_failure() {
+        use std::{io::Read, time::Duration};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            assert_ne!(socket.read(&mut [0; 4096]).unwrap(), 0);
+            wait.recv().unwrap();
+        });
+        let source = reqwest::Client::builder()
+            .timeout(Duration::from_millis(250))
+            .build()
+            .unwrap()
+            .get(url)
+            .send()
+            .await
+            .expect_err("provider did not respond");
+        release.send(()).unwrap();
+        server.join().unwrap();
+
+        let error = map_transport_error(source);
+        assert_eq!(error.failure_kind(), crate::FailureKind::Transient);
+        assert_eq!(
+            error.to_string(),
+            "The provider request timed out. Check the transcript, then send a message here to continue."
         );
     }
 
@@ -729,10 +1068,9 @@ mod tests {
     fn provider_message_scrubs_credential_headers_and_assignments() {
         let body = serde_json::json!({"error": {"message":
             "Request failed with x-api-key: secret-value and password=another-secret Authorization: Bearer auth-secret API key: exposed-secret api_key = spaced-secret password = spaced-password-secret x-api-key : spaced-header-secret More at https://user:password@provider.example/path"
-        }})
-        .to_string();
+        }});
 
-        let message = provider_message(body.as_bytes(), None).expect("message");
+        let message = provider_message(&body, None).expect("message");
 
         assert!(!message.contains("secret-value"));
         assert!(!message.contains("another-secret"));
@@ -749,8 +1087,8 @@ mod tests {
 
     #[test]
     fn provider_message_strips_controls_before_detecting_credentials() {
-        let body = serde_json::json!({"error": {"message": "Credit\u{0} low\napi_\u{202e}key=synthetic-secret\u{7} See https://example.test/path?token=private#fragment"}}).to_string();
-        let message = provider_message(body.as_bytes(), None).unwrap();
+        let body = serde_json::json!({"error": {"message": "Credit\u{0} low\napi_\u{202e}key=synthetic-secret\u{7} See https://example.test/path?token=private#fragment"}});
+        let message = provider_message(&body, None).unwrap();
         assert!(message.contains("Credit low"));
         assert!(!message.contains("synthetic-secret"));
         assert!(!message.contains("private"));
@@ -761,24 +1099,18 @@ mod tests {
     fn provider_message_scrubs_keys_and_query_strings() {
         let body = serde_json::json!({"error": {"message":
             "Credit balance too low (key=abc). Bearer eyJtoken sk-ant-secret see https://console.example.com/plans?token=private#top for plans"
-        }})
-        .to_string();
+        }});
 
-        let message = provider_message(body.as_bytes(), None).expect("message");
+        let message = provider_message(&body, None).expect("message");
 
         assert_eq!(
             message,
             "Credit balance too low [redacted] Bearer [redacted] [redacted] see https://console.example.com/plans for plans"
         );
-        let long = serde_json::json!({"error": {"message": "x".repeat(900)}}).to_string();
-        assert_eq!(
-            provider_message(long.as_bytes(), None).map(|m| m.len()),
-            Some(300)
-        );
+        let long = serde_json::json!({"error": {"message": "x".repeat(900)}});
+        assert_eq!(provider_message(&long, None).map(|m| m.len()), Some(300));
         let boundary =
-            serde_json::json!({"error": {"message": format!("{} sample", "x".repeat(297))}})
-                .to_string();
-        assert_eq!(provider_message(boundary.as_bytes(), Some("sample")), None);
-        assert_eq!(provider_message(b"not json", None), None);
+            serde_json::json!({"error": {"message": format!("{} sample", "x".repeat(297))}});
+        assert_eq!(provider_message(&boundary, Some("sample")), None);
     }
 }

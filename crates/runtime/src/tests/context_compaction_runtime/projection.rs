@@ -62,7 +62,8 @@ async fn persist_history_with_filtered_target(
     let target = Message::from_text(
         Role::System,
         "Hull instruction warning: test fixture warning",
-    );
+    )
+    .with_diagnostic(hull_core::MessageDiagnostic::InstructionWarning);
     let summary = Message::from_text(
         Role::System,
         "Summary that cannot replace the filtered target.",
@@ -120,4 +121,62 @@ async fn persist_completed_run(
         })
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn assistant_message_survives_missing_working_directory() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    std::fs::create_dir(&project_root).unwrap();
+    let runtime = test_runtime_with(
+        root.path(),
+        Arc::new(ManualSummaryProvider {
+            calls: Arc::new(AtomicUsize::new(0)),
+            observed_requests: Arc::new(Mutex::new(Vec::new())),
+        }),
+    );
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    runtime
+        .create_project(project, "Project".into(), project_root.clone())
+        .await
+        .unwrap();
+    create_test_seat(&runtime, project, seat).await;
+    runtime
+        .create_task(project, task, "Task".into(), seat)
+        .await
+        .unwrap();
+    runtime
+        .store_call(move |store| {
+            store.begin_run(&hull_store::NewRun {
+                id: run,
+                target: hull_core::RunTarget::Project { project, task },
+                seat,
+                route_id: "route".into(),
+                model: "model".into(),
+            })
+        })
+        .await
+        .unwrap();
+    std::fs::remove_dir_all(&project_root).unwrap();
+    runtime
+        .persist_transcript(
+            run,
+            AttemptId::FIRST,
+            Message::from_text(Role::Assistant, "saved"),
+        )
+        .await
+        .unwrap();
+    let rows = runtime
+        .store_call(move |store| store.transcripts_for_run(run))
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert!(
+        matches!(&rows[0].message.content()[0], ContentBlock::Text { text } if text == "saved")
+    );
+    assert!(rows[0].message.path_context().is_none());
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }

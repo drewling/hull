@@ -12,7 +12,6 @@ mod loading;
 mod workspace_count;
 pub(crate) use workspace_count::WorkspaceInboxCount;
 pub(crate) mod presentation;
-mod triage;
 use crate::dictation::Dictation;
 #[cfg(test)]
 use keyboard::voice_capture_blocks_key;
@@ -55,10 +54,7 @@ use crate::{
     notices::Notices,
     runtime_data::{AnswerSubmissionError, ProjectLoadError, ProjectSelection, RuntimeHostData},
     seat_view::file_preview::FilePreview,
-    theme::{
-        BODY_SIZE, CONTROL_HEIGHT_SM, LIST_ROW_HEIGHT, META_SIZE, PAGE_TITLE_LINE, TITLE_SIZE,
-        spacing,
-    },
+    theme::{BODY_SIZE, CONTROL_HEIGHT_SM, LIST_ROW_HEIGHT, META_SIZE, TITLE_SIZE, spacing},
 };
 
 actions!(
@@ -97,7 +93,7 @@ const INBOX_SKELETON_ROW_HEIGHT: f32 = 45.0;
 const INBOX_SKELETON_LINE_HEIGHT: f32 = 10.0;
 const INBOX_ANSWER_INPUT_HEIGHT: f32 = 58.0;
 
-fn join_question_punctuation(question: String) -> String {
+pub(crate) fn join_question_punctuation(question: String) -> String {
     let mut joined = String::with_capacity(question.len());
     let mut previous = None;
     let mut characters = question.chars().peekable();
@@ -173,13 +169,11 @@ pub(crate) struct DecisionsView {
         hull_core::ToolCallId,
     )>,
     inline_refresh_pending: bool,
-    interrupted_decisions: HashSet<DecisionId>,
+    /// Why each loaded question's continuation stopped, when it did.
+    continuation_stops: HashMap<DecisionId, hull_core::WakeStopReason>,
     submitted_decisions: HashMap<DecisionId, Option<ProjectId>>,
     pending_continuation_reads: HashMap<DecisionId, Option<ProjectId>>,
     continuation_read_task: Option<Task<()>>,
-    triage_retry_task: Option<Task<()>>,
-    triage_retry_error: Option<(DecisionId, hull_core::DecisionRevision)>,
-    triage_toast_invalidating: bool,
     focus_handle: FocusHandle,
     escape_key_down: bool,
     _escape_focus_out: Subscription,
@@ -214,6 +208,7 @@ pub(crate) struct DecisionsView {
     _editor_key_interceptor: Subscription,
     history: Vec<String>,
     recorded_answer: Option<(DecisionId, DecisionAnswer)>,
+    answered_at: Option<(DecisionId, hull_core::Timestamp)>,
     correction: Option<correction::CorrectionState>,
     correction_drafts: HashMap<DecisionId, String>,
     history_for: Option<DecisionId>,
@@ -222,6 +217,8 @@ pub(crate) struct DecisionsView {
     detail_open: bool,
     detail_visible: bool,
     detail_active: bool,
+    /// Something changed while the Inbox was hidden, so its rows are read again when it shows.
+    reload_pending: bool,
     detail_read_error: Option<Rc<str>>,
     detail_read_dismissed: bool,
     direct_decision_target: Option<(Option<ProjectId>, DecisionId)>,
@@ -244,7 +241,7 @@ impl gpui::EventEmitter<OpenRequestingSeat> for DecisionsView {}
 impl DecisionsView {
     pub(crate) fn set_project_scope(
         &mut self,
-        project_scope: Option<ProjectId>,
+        project_scope: Option<hull_core::ProjectId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -444,13 +441,10 @@ impl DecisionsView {
             inline: false,
             inline_source: None,
             inline_refresh_pending: false,
-            interrupted_decisions: HashSet::new(),
+            continuation_stops: HashMap::new(),
             submitted_decisions: HashMap::new(),
             pending_continuation_reads: HashMap::new(),
             continuation_read_task: None,
-            triage_retry_task: None,
-            triage_retry_error: None,
-            triage_toast_invalidating: false,
             focus_handle,
             escape_key_down: false,
             _escape_focus_out: escape_focus_out,
@@ -484,6 +478,7 @@ impl DecisionsView {
             _editor_key_interceptor: editor_key_interceptor,
             history: Vec::new(),
             recorded_answer: None,
+            answered_at: None,
             correction: None,
             correction_drafts: HashMap::new(),
             history_for: None,
@@ -492,6 +487,7 @@ impl DecisionsView {
             detail_open: false,
             detail_visible: window.bounds().size.width >= px(INBOX_DETAIL_BREAKPOINT),
             detail_active: true,
+            reload_pending: false,
             detail_read_error: None,
             detail_read_dismissed: false,
             direct_decision_target: None,
@@ -565,7 +561,11 @@ impl DecisionsView {
         {
             self.load_direct_decision(project, decision, cx);
         }
-        self.reload(false, cx);
+        if self.detail_active {
+            self.reload(false, cx);
+        } else {
+            self.reload_pending = true;
+        }
     }
 
     pub(crate) fn refresh_external_projects(
@@ -588,7 +588,11 @@ impl DecisionsView {
             self.load_direct_decision(project, decision, cx);
         }
         let (completion, receiver) = oneshot::channel();
-        self.reload_with_completion(false, Some(completion), cx);
+        if self.detail_active {
+            self.reload_with_completion(false, Some(completion), cx);
+        } else {
+            self.reload_pending = true;
+        }
         receiver
     }
 
@@ -777,7 +781,13 @@ impl DecisionsView {
             if preview.origin() != Some(origin) {
                 preview.retarget(data, Some(origin), name, cx);
             }
-            preview.request_file(std::path::PathBuf::from(path.as_str()), None, window, cx);
+            preview.request_file(
+                std::path::PathBuf::from(path.as_str()),
+                None,
+                None,
+                window,
+                cx,
+            );
         });
     }
 

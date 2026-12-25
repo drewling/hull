@@ -1,6 +1,7 @@
 use crate::{
     ProjectFolderImport, ProjectFolderImportError, Runtime, RuntimeChange, RuntimeError,
-    project_file_write, project_root::BoundProjectRoot,
+    project_file_write::{self, ProjectMutationEntryIdentity},
+    project_root::BoundProjectRoot,
 };
 use hull_core::{
     ContentHash, DecisionId, MissionId, PodId, ProjectId, ProjectRelativePath, SeatId,
@@ -377,11 +378,11 @@ pub(crate) fn write_project_team_file(
     let target = project_file_write::ProjectMutationTarget {
         absolute_path: PathBuf::from(bound.path()).join(relative.as_str()),
         display_path: TEAM_DEFINITION_FILE_PATH.to_owned(),
-        identity: project_file_write::ProjectMutationEntryIdentity {
-            parent_device: metadata.dev(),
-            parent_inode: metadata.ino(),
-            leaf_name_hex: hex(leaf.as_bytes()),
-        },
+        identity: ProjectMutationEntryIdentity::new(
+            metadata.dev(),
+            metadata.ino(),
+            leaf.as_bytes(),
+        ),
     };
     project_file_write::atomic_replace_project_file(
         &target,
@@ -457,11 +458,8 @@ fn map_atomic_write_error(
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
 mod runtime_sync;
+pub(crate) use runtime_sync::{name_team_file_write, watch_team_file_write};
 
 #[cfg(test)]
 mod tests;

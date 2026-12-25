@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use hull_providers::{ProviderEvent, RouteId};
 use hull_runtime::{
-    Runtime, RuntimeError, ShutdownMode,
-    testing::{ScriptedProvider, text_turn, tool_turn},
+    ProfileUpdate, Runtime, RuntimeError, ShutdownMode,
+    testing::{ScriptedProvider, create_question, text_turn, tool_turn},
 };
 use hull_store::Store;
 use tokio_util::sync::CancellationToken;
@@ -21,20 +21,34 @@ pub(super) async fn profile_runtime(
     (runtime, route_id)
 }
 
+/// A written profile with one newer answer it does not yet reflect.
+fn seed_stale_profile(root: &std::path::Path, text: &str) {
+    let store = Store::open(root.join("hull.sqlite")).unwrap();
+    let (project, seat, _) = super::profile_cadence::seed_profile(&store, root, text);
+    store
+        .answer_decision(create_question(&store, project, seat).unwrap())
+        .unwrap();
+}
+
+async fn update(runtime: &Runtime, route: &RouteId) -> Result<(), RuntimeError> {
+    runtime
+        .update_user_profile(
+            Some(route.clone()),
+            ProfileUpdate::WhenStale,
+            CancellationToken::new(),
+        )
+        .await
+}
+
 #[tokio::test]
 async fn profile_rewrite_uses_one_tool_free_call_without_a_chat_run() {
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-    super::profile_cadence::seed_profile(&store, root.path(), "Prefer careful releases");
-    drop(store);
+    seed_stale_profile(root.path(), "Prefer careful releases");
     let provider = Arc::new(ScriptedProvider::new(vec![text_turn(
         "Prefers careful releases.",
     )]));
     let (runtime, route_id) = profile_runtime(root.path(), provider.clone()).await;
-    runtime
-        .rewrite_user_profile(route_id, CancellationToken::new())
-        .await
-        .unwrap();
+    update(&runtime, &route_id).await.unwrap();
     let profile = runtime.user_profile().await.unwrap();
     assert_eq!(profile.text, "Prefers careful releases.");
     assert!(!profile.rewrite_required);
@@ -55,9 +69,7 @@ async fn profile_rewrite_uses_one_tool_free_call_without_a_chat_run() {
 async fn rejected_profile_rewrites_never_publish_or_dispatch_tools() {
     use hull_core::USER_PROFILE_MAX_BYTES;
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-    super::profile_cadence::seed_profile(&store, root.path(), "Original profile");
-    drop(store);
+    seed_stale_profile(root.path(), "Original profile");
     let provider = Arc::new(ScriptedProvider::new(vec![
         vec![
             Ok(ProviderEvent::TextDelta(
@@ -76,19 +88,20 @@ async fn rejected_profile_rewrites_never_publish_or_dispatch_tools() {
     ]));
     let (runtime, route) = profile_runtime(root.path(), provider.clone()).await;
     assert!(matches!(
-        runtime
-            .rewrite_user_profile(route.clone(), CancellationToken::new())
-            .await,
+        update(&runtime, &route).await,
         Err(RuntimeError::ProviderOutputLimitExceeded)
     ));
-    assert_eq!(
-        runtime.user_profile().await.unwrap().text,
-        "Original profile"
-    );
+    // Opening the profile again does not pay for the same failed revision.
+    update(&runtime, &route).await.unwrap();
+    assert_eq!(provider.request_count(), 1);
+    let profile = runtime.user_profile().await.unwrap();
+    assert_eq!(profile.text, "Original profile");
+    runtime
+        .set_profile_learning(profile.revision, true)
+        .await
+        .unwrap();
     assert!(matches!(
-        runtime
-            .rewrite_user_profile(route, CancellationToken::new())
-            .await,
+        update(&runtime, &route).await,
         Err(RuntimeError::InvalidUserModelRewriteOutput)
     ));
     assert_eq!(

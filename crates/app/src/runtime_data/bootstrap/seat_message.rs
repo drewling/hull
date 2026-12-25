@@ -1,13 +1,19 @@
 use super::{
-    QueuedMessage, QueuedSeatMessage, RunProvisionalReceiver, RuntimeProjectData,
-    SeatMessageResult, StartedRun, TakenBackMessage, message_blocks,
+    QueuedMessage, QueuedSeatMessage, RuntimeProjectData, SeatMessageResult, StartedRun,
+    TakenBackMessage, message_blocks,
 };
 use hull_core::{Message, MessageId, Role, RunId, ViewError};
 use hull_runtime::{DeliverSeatMessageInput, SeatMessageExecution};
 use tokio::sync::oneshot;
 
-type StartedSeatMessage =
-    Result<(hull_runtime::RunAdmitted, RunProvisionalReceiver), hull_runtime::RuntimeError>;
+/// The admitted run and the wakes for its live reply.
+type StartedSeatMessage = Result<
+    (
+        hull_runtime::RunAdmitted,
+        Option<tokio::sync::watch::Receiver<u64>>,
+    ),
+    hull_runtime::RuntimeError,
+>;
 type SeatMessageCompletion = Result<hull_core::RunState, hull_runtime::RuntimeError>;
 
 impl RuntimeProjectData {
@@ -17,6 +23,7 @@ impl RuntimeProjectData {
         text: String,
         message: Message,
         run: RunId,
+        steer_busy: bool,
     ) -> Result<SeatMessageResult, String> {
         let text = text.trim().to_owned();
         let has_attachment = message.content().iter().any(|block| {
@@ -45,7 +52,8 @@ impl RuntimeProjectData {
             return self.start_seat_work(seat, text, message, run).await;
         }
 
-        self.send_active_task_message(seat, message, run).await
+        self.send_active_task_message(seat, message, run, steer_busy)
+            .await
     }
 
     async fn send_active_task_message(
@@ -53,6 +61,7 @@ impl RuntimeProjectData {
         seat: hull_core::SeatView,
         message: Message,
         run: RunId,
+        steer_busy: bool,
     ) -> Result<SeatMessageResult, String> {
         let Ok(Some(task)) = seat.current_task else {
             return Err("This seat has no current task. Try again after it reloads.".to_owned());
@@ -79,12 +88,35 @@ impl RuntimeProjectData {
                 route: route.route,
                 max_output_tokens: None,
             },
+            steer_busy,
         };
         self.host_data().dispatch_seat_message(input).await
     }
 }
 
 impl super::RuntimeHostData {
+    /// The saved bytes of an image a message cites, to show it in chat.
+    pub(crate) async fn message_image(
+        &self,
+        message: MessageId,
+        artifact: hull_core::ArtifactRef,
+    ) -> Result<std::sync::Arc<[u8]>, String> {
+        let runtime = self.runtime.clone();
+        let one = Message::new(
+            message,
+            Role::User,
+            vec![hull_core::ContentBlock::Image { artifact }],
+        );
+        self.executor
+            .spawn(async move { runtime.load_image_attachments(&[one]).await })
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .and_then(|files| files.into_iter().next())
+            .map(|(_, bytes)| bytes)
+            .ok_or_else(|| "This image is no longer saved.".to_owned())
+    }
+
     async fn write_image_attachment(
         &self,
         bytes: impl AsRef<[u8]> + Send + 'static,
@@ -96,7 +128,8 @@ impl super::RuntimeHostData {
             .await
             .map_err(|_| "Hull stopped before the image could be attached.".to_owned())?
             .map_err(|_| {
-                "The image could not be attached. Choose a PNG or JPEG of at most 5 MiB.".to_owned()
+                "The image could not be attached. Choose a PNG, JPEG or WebP of at most 32 MiB."
+                    .to_owned()
             })
     }
 
@@ -111,7 +144,7 @@ impl super::RuntimeHostData {
             .map_err(|_| "Hull stopped before the file could be attached.".to_owned())?
             .map_err(|error| match error {
                 hull_runtime::RuntimeError::FileTooLarge => {
-                    "File exceeds 5 MiB. Choose a smaller file.".to_owned()
+                    "File exceeds 32 MiB. Choose a smaller file.".to_owned()
                 }
                 _ => "The file could not be attached.".to_owned(),
             })
@@ -150,6 +183,7 @@ impl super::RuntimeHostData {
         text: String,
         run: RunId,
         attachments: Vec<hull_core::ContentBlock>,
+        steer_busy: bool,
     ) -> Result<SeatMessageResult, String> {
         match (target.project, project_seat) {
             (Some(project), Some((data, seat)))
@@ -158,7 +192,8 @@ impl super::RuntimeHostData {
                     && seat.project == project
                     && seat.seat == target.seat =>
             {
-                data.send_seat_message(seat, text, run, attachments).await
+                data.send_seat_message(seat, text, run, attachments, steer_busy)
+                    .await
             }
             (None, None) if target.seat == self.hull_seat_id() => {
                 let text = text.trim().to_owned();
@@ -175,6 +210,13 @@ impl super::RuntimeHostData {
                 let route = super::RuntimeModelData::new(self.clone(), None)
                     .resolve_seat_route(target.seat)
                     .await?;
+                if attachments.is_empty()
+                    && let Some(compact) = hull_runtime::commands::parse_compact_command(&text)
+                {
+                    self.compact_context(None, target.seat, compact, route)
+                        .await?;
+                    return Ok(SeatMessageResult::Compacted);
+                }
                 let mut blocks = if text.is_empty() {
                     Vec::new()
                 } else {
@@ -190,19 +232,11 @@ impl super::RuntimeHostData {
                         route: route.route,
                         max_output_tokens: None,
                     },
+                    steer_busy,
                 })
                 .await
             }
             _ => Err("This chat no longer matches the selected seat.".to_owned()),
-        }
-    }
-
-    pub(crate) fn steer_if_queued(&self, result: &Result<SeatMessageResult, String>) {
-        if let Ok(SeatMessageResult::Queued(queued)) = result
-            && let Err(error) = self.steer_queued_seat_message(queued.run)
-        {
-            // The message is already saved. Reporting a failed send would invite a duplicate.
-            tracing::warn!(%error, "Message queued but steering failed");
         }
     }
 
@@ -229,30 +263,12 @@ impl super::RuntimeHostData {
             .collect())
     }
 
-    pub(crate) fn steer_queued_seat_message(&self, run: RunId) -> Result<bool, String> {
-        self.runtime
-            .steer_queued_seat_message(run)
-            .map_err(|error| error.to_string())
-    }
-
-    /// Takes back a message still waiting for its busy seat and returns what the user wrote; None
-    /// once the seat has read it.
-    pub(crate) async fn take_back_seat_message(
-        &self,
-        run: RunId,
-    ) -> Result<Option<TakenBackMessage>, String> {
+    pub(crate) async fn steer_queued_seat_message(&self, run: RunId) -> Result<bool, String> {
         let runtime = self.runtime.clone();
         self.executor
-            .spawn(async move {
-                Ok::<_, hull_runtime::RuntimeError>(
-                    match runtime.take_back_seat_message(run).await? {
-                        Some(message) => Some(composer_message(&runtime, &message).await),
-                        None => None,
-                    },
-                )
-            })
+            .spawn(async move { runtime.steer_queued_seat_message(run).await })
             .await
-            .map_err(|_| "Hull stopped before the message could be taken back.".to_owned())?
+            .map_err(|_| "Hull stopped before the message could be steered.".to_owned())?
             .map_err(|error| error.to_string())
     }
 
@@ -302,8 +318,7 @@ impl super::RuntimeHostData {
     fn spawn_seat_message_delivery(
         &self,
         input: DeliverSeatMessageInput,
-        cancellation: tokio_util::sync::CancellationToken,
-        guard: impl Send + 'static,
+        guard: hull_runtime::ReadGuard,
         channels: (
             oneshot::Sender<()>,
             oneshot::Sender<StartedSeatMessage>,
@@ -313,22 +328,17 @@ impl super::RuntimeHostData {
         let (queued_tx, started_tx, completion_tx) = channels;
         let runtime = self.runtime.clone();
         self.executor.spawn(async move {
-            let _guard = guard;
             let delivery = async {
-                let handle = runtime
-                    .send_to_seat_with_cancellation(input, cancellation)
-                    .await;
-                let (started_receipt, run_completion, provisional) = match handle {
+                let handle = runtime.send_to_seat(input).await;
+                // Quitting waits until Hull has the message, not for its turn.
+                drop(guard);
+                let (started_receipt, run_completion) = match handle {
                     Ok(handle) => {
                         if handle.queued {
                             // The sender's caller may have stopped waiting; it then needs no notice.
                             queued_tx.send(()).ok();
                         }
-                        (
-                            handle.admitted,
-                            handle.completion,
-                            RunProvisionalReceiver::PerRun(handle.deltas),
-                        )
+                        (handle.admitted, handle.completion)
                     }
                     Err(error) => {
                         drop(started_tx.send(Err(error)));
@@ -346,7 +356,9 @@ impl super::RuntimeHostData {
                         return Err(hull_runtime::RuntimeError::StoreWorkerFailed);
                     }
                 };
-                drop(started_tx.send(Ok((admitted, provisional))));
+                // A run that already ended has nothing live; completion loads what it saved.
+                let live_changes = runtime.observe_live_response(admitted.run).ok();
+                drop(started_tx.send(Ok((admitted, live_changes))));
                 run_completion
                     .await
                     .map_err(|_| hull_runtime::RuntimeError::StoreWorkerFailed)?
@@ -361,10 +373,9 @@ impl super::RuntimeHostData {
         &self,
         input: DeliverSeatMessageInput,
     ) -> Result<SeatMessageResult, String> {
-        let cancellation = tokio_util::sync::CancellationToken::new();
         let guard = self
             .tracker
-            .begin_cancellable_operation(cancellation.clone())
+            .begin_operation()
             .ok_or_else(|| "Hull is shutting down. Reopen Hull to send a message.".to_owned())?;
         let project = input.execution.work.map(|(scope, _)| scope.project());
         let task = input.execution.work.map(|(_, task)| task);
@@ -375,18 +386,10 @@ impl super::RuntimeHostData {
             .prepare_tool_activity(run)
             .inspect_err(|error| tracing::warn!(%error, "Could not prepare seat tool activity"))
             .ok();
-        if let Some(activity) = &tool_activity {
-            activity.expect_skill_install_presenter();
-        }
         let (queued_tx, queued) = oneshot::channel();
         let (started_tx, started) = oneshot::channel::<StartedSeatMessage>();
         let (completion_tx, completion) = oneshot::channel();
-        self.spawn_seat_message_delivery(
-            input,
-            cancellation,
-            guard,
-            (queued_tx, started_tx, completion_tx),
-        );
+        self.spawn_seat_message_delivery(input, guard, (queued_tx, started_tx, completion_tx));
         receive_seat_message(
             (project, task, owner, run),
             queued,
@@ -448,9 +451,9 @@ async fn await_admission(
     let (project, task, owner, run) = expected;
     tokio::select! {
         receipt = &mut started => match receipt {
-            Ok(Ok((event, provisional))) if event.project == project && event.task == task && event.owner == owner && event.run == run => {
+            Ok(Ok((event, live_changes))) if event.project == project && event.task == task && event.owner == owner && event.run == run => {
                 Ok(Some(StartedRun {
-                    project, task, owner, run, attempt: event.attempt, tool_activity, provisional, completion,
+                    project, task, owner, run, attempt: event.attempt, tool_activity, live_changes, completion,
                 }))
             }
             Ok(Ok(_)) => Err("Hull stopped before the run could be observed.".to_owned()),
@@ -460,8 +463,8 @@ async fn await_admission(
         },
         result = &mut completion => {
             let result = result.map_err(|_| "Hull stopped before the message could be confirmed.".to_owned())?;
-            let (event, provisional) = match started.try_recv() {
-                Ok(Ok((event, provisional))) if event.project == project && event.task == task && event.owner == owner && event.run == run => (event, provisional),
+            let (event, live_changes) = match started.try_recv() {
+                Ok(Ok((event, live_changes))) if event.project == project && event.task == task && event.owner == owner && event.run == run => (event, live_changes),
                 Ok(Err(hull_runtime::RuntimeError::RunSteered)) => return Ok(None),
                 Ok(Err(error)) => return Err(unconfirmed(&error)),
                 _ => return Err(UNCONFIRMED.to_owned()),
@@ -475,7 +478,7 @@ async fn await_admission(
                 run,
                 attempt: event.attempt,
                 tool_activity,
-                provisional,
+                live_changes,
                 completion,
             }))
         }
@@ -514,7 +517,10 @@ fn user_text(message: &Message) -> String {
 
 /// A user message as the composer takes it back: its text and the files it cited. The action that
 /// returned the message is already done, so a file that cannot be loaded is named, not fatal.
-async fn composer_message(runtime: &hull_runtime::Runtime, message: &Message) -> TakenBackMessage {
+pub(super) async fn composer_message(
+    runtime: &hull_runtime::Runtime,
+    message: &Message,
+) -> TakenBackMessage {
     let mut attachments = Vec::new();
     let mut missing_files = Vec::new();
     for block in message.content() {
@@ -523,15 +529,19 @@ async fn composer_message(runtime: &hull_runtime::Runtime, message: &Message) ->
             hull_core::ContentBlock::File { artifact, name } => (artifact, Some(name)),
             _ => continue,
         };
-        let one = Message::new(message.id(), Role::User, vec![block.clone()]);
         let display_name = name.cloned().unwrap_or_else(|| "image".to_owned());
-        let Some(bytes) = runtime
-            .load_image_attachments(&[one], &[])
-            .await
-            .ok()
-            .and_then(|files| files.into_iter().find(|(file, _)| file == artifact))
-            .map(|(_, bytes)| bytes)
-        else {
+        let bytes = if artifact.is_local_file() {
+            runtime.load_attachment_bytes(artifact.clone()).await.ok()
+        } else {
+            let one = Message::new(message.id(), Role::User, vec![block.clone()]);
+            runtime
+                .load_image_attachments(&[one])
+                .await
+                .ok()
+                .and_then(|files| files.into_iter().find(|(file, _)| file == artifact))
+                .map(|(_, bytes)| bytes)
+        };
+        let Some(bytes) = bytes else {
             missing_files.push(display_name);
             continue;
         };

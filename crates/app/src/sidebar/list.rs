@@ -1,14 +1,16 @@
-use crate::view_model::app_seat_status_for_view;
+use crate::view_model::{AppSeatStatus, app_seat_status_for_view};
 use gpui::{
     Animation, AnimationExt as _, AnyElement, Context, ElementId, FocusHandle, FontWeight,
     InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, WeakEntity,
     Window, div, prelude::*, px,
 };
+use gpui_component::button::ButtonVariants as _;
 use gpui_component::menu::ContextMenuExt as _;
 use gpui_component::{ActiveTheme as _, Disableable, Icon, IconName, Sizable, h_flex};
 use gpui_kit::TestSupportExt;
 use hull_core::ProjectListItem;
 use hull_core::SeatView;
+use std::rc::Rc;
 
 use super::menu::{ProjectMenu, project_actions_button, project_actions_menu};
 use super::rail::SeatIcons;
@@ -17,9 +19,10 @@ use crate::components::error_state_with_button;
 use crate::hull_row::HullRow;
 use crate::sidebar::{
     PROJECT_LIST_ROW_HEIGHT, SEAT_ROW_HEIGHT, SIDEBAR_ROW_PAD_X, SIDEBAR_STATUS_GAP,
+    SIDEBAR_TRAILING_BUTTON_INSET, SIDEBAR_TRAILING_INSET,
 };
 use crate::theme::{
-    ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, ICON_SIZE_SM, INLINE_ICON_SIZE, LABEL_SIZE,
+    ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, ICON_SIZE, ICON_SIZE_SM, LABEL_SIZE,
     META_SIZE, spacing,
 };
 
@@ -235,7 +238,7 @@ impl Sidebar {
             message,
             crate::components::action_button(
                 id,
-                crate::components::ActionVariant::Quiet,
+                crate::components::ActionVariant::Default,
                 crate::components::ActionSize::Small,
             )
             .label("Retry")
@@ -274,8 +277,18 @@ impl Sidebar {
         let active = project.archived_at.is_none();
         let current = active && props.selected_project == Some(id);
         let selected = current && props.active == Active::Project;
-        let label = if active {
-            accessibility_label(&project.name, props.root_issue.filter(|_| current))
+        let working = active && !current && project.running;
+        // An open project shows the dot on the seat instead.
+        let unread = active && !current && !working && props.unread_projects.contains(&id);
+        let label = if working {
+            format!("Project {}. Working", project.name)
+        } else if active {
+            let label = accessibility_label(&project.name, props.root_issue.filter(|_| current));
+            if unread {
+                format!("{label}. Unread reply")
+            } else {
+                label
+            }
         } else {
             format!("Project {}. Archived", project.name)
         };
@@ -306,7 +319,50 @@ impl Sidebar {
                 _ => None,
             },
         };
-        let row = HullRow::new(format!("project-row-container-{id:?}"))
+        // The one thing a project row says at its trailing edge.
+        let mark = if unread {
+            Some(super::rows::unread_dot(cx))
+        } else {
+            status.map(|status| {
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(status)
+            })
+        };
+        let activate = Rc::new(
+            move |event: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
+                let Some(sidebar) = select.upgrade() else {
+                    return;
+                };
+                let sidebar_event = {
+                    let sidebar = sidebar.read(cx);
+                    if !sidebar.matches_rendered_host(host.as_ref()) {
+                        return;
+                    }
+                    let Some(project) = sidebar.projects.iter().find(|project| {
+                        project.id == id && project.archived_at.is_none() == active
+                    }) else {
+                        return;
+                    };
+                    if event.click_count() == 2 {
+                        SidebarEvent::RenameProject(id)
+                    } else if active {
+                        SidebarEvent::OpenProject {
+                            id,
+                            name: project.name.clone(),
+                        }
+                    } else {
+                        return;
+                    }
+                };
+                sidebar.update(cx, |_, cx| cx.emit(sidebar_event));
+            },
+        );
+        let mark_activate = activate.clone();
+        let name_button =
+            gpui_component::button::Button::new(format!("project-row-{id:?}")).ghost();
+        let row = HullRow::sidebar(format!("project-row-container-{id:?}"))
             .selected(selected)
             .group(group.clone())
             .w(px(width))
@@ -314,82 +370,59 @@ impl Sidebar {
             .items_center()
             .rounded(px(CONTROL_RADIUS))
             .child(
-                crate::components::variant_button(
-                    format!("project-row-{id:?}"),
-                    crate::components::ActionVariant::Quiet,
-                )
-                .rounded(px(CONTROL_RADIUS))
-                .h(px(PROJECT_LIST_ROW_HEIGHT))
-                .flex_1()
-                .min_w_0()
-                .px(px(SIDEBAR_ROW_PAD_X - spacing::XXXS / 2.0))
-                .text_size(px(BODY_SIZE))
-                .justify_start()
-                .focus_visible(crate::theme::inset_focus_ring(cx))
-                .accessibility_label(label)
-                .child(
-                    h_flex()
-                        .w_full()
-                        .min_w_0()
-                        .gap(px(SIDEBAR_STATUS_GAP + spacing::XXXS / 2.0))
-                        .child(
-                            Icon::new(IconName::Folder)
-                                .size(px(INLINE_ICON_SIZE))
-                                .text_color(theme.text_faint),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .font_weight(FontWeight::NORMAL)
-                                .child(project.name.clone())
-                                .when(!active, |name| name.text_color(theme.text_muted)),
-                        )
-                        .when_some(status, |row, status| {
-                            row.child(
+                super::row_button(name_button, gpui::transparent_black().into(), cx)
+                    .rounded(px(CONTROL_RADIUS))
+                    .h(px(PROJECT_LIST_ROW_HEIGHT))
+                    .flex_1()
+                    .min_w_0()
+                    .pl(px(SIDEBAR_ROW_PAD_X - spacing::XXXS / 2.0))
+                    .pr(px(spacing::XXS))
+                    .justify_start()
+                    .accessibility_label(label)
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .gap(px(SIDEBAR_STATUS_GAP + spacing::XXXS / 2.0))
+                            .child(
                                 div()
+                                    .relative()
                                     .flex_none()
-                                    .text_size(px(META_SIZE))
-                                    .text_color(theme.text_muted)
-                                    .child(status),
+                                    .size(px(ICON_SIZE))
+                                    .child(Icon::new(IconName::Folder).text_color(theme.text_faint))
+                                    .when(working, |icon| icon.child(super::rows::running_dot(cx))),
                             )
-                        }),
-                )
-                .on_click(move |event, _, cx| {
-                    let Some(sidebar) = select.upgrade() else {
-                        return;
-                    };
-                    let sidebar_event = {
-                        let sidebar = sidebar.read(cx);
-                        if !sidebar.matches_rendered_host(host.as_ref()) {
-                            return;
-                        }
-                        let Some(project) = sidebar.projects.iter().find(|project| {
-                            project.id == id && project.archived_at.is_none() == active
-                        }) else {
-                            return;
-                        };
-                        if event.click_count() == 2 {
-                            SidebarEvent::RenameProject(id)
-                        } else if active {
-                            SidebarEvent::OpenProject {
-                                id,
-                                name: project.name.clone(),
-                            }
-                        } else {
-                            return;
-                        }
-                    };
-                    sidebar.update(cx, |_, cx| cx.emit(sidebar_event));
-                }),
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    // The button's own content size is smaller than the other rows'.
+                                    .text_size(px(BODY_SIZE))
+                                    .font_weight(FontWeight::NORMAL)
+                                    .child(project.name.clone())
+                                    .when(!active, |name| name.text_color(theme.text_muted)),
+                            ),
+                    )
+                    .on_click(move |event, window, cx| activate(event, window, cx)),
             )
             .child(
                 div()
                     .flex_none()
-                    .mr(px(spacing::XXXS))
+                    .when(mark.is_none(), |actions| {
+                        actions.mr(px(SIDEBAR_TRAILING_BUTTON_INSET))
+                    })
                     .child(project_actions_button(menu.clone(), &group, &weak, cx)),
-            );
+            )
+            .children(mark.map(|mark| {
+                div()
+                    .id("project-row-mark")
+                    .flex_none()
+                    .pl(px(spacing::XXS))
+                    .pr(px(SIDEBAR_TRAILING_INSET))
+                    .child(mark)
+                    .on_click(move |event, window, cx| mark_activate(event, window, cx))
+            }));
         let context = weak.clone();
         let owner = focus.clone();
         let press_focus = focus.clone();
@@ -432,7 +465,8 @@ fn project_header(
         .mt(px(spacing::XXS))
         .mb(px(spacing::XXXS))
         .pt(px(spacing::XS))
-        .px(px(SIDEBAR_GROUP_PAD_X))
+        .pl(px(SIDEBAR_GROUP_PAD_X))
+        .pr(px(SIDEBAR_TRAILING_BUTTON_INSET))
         .items_center()
         .justify_between()
         .text_size(px(LABEL_SIZE))
@@ -441,35 +475,36 @@ fn project_header(
         .child("PROJECTS")
         .when(!loading, |header| {
             let add = weak.clone();
+            let button = crate::components::action_button(
+                "new-project",
+                crate::components::ActionVariant::Quiet,
+                crate::components::ActionSize::Small,
+            );
             header.child(
-                crate::components::action_button(
-                    "new-project",
-                    crate::components::ActionVariant::QuietIcon,
-                    crate::components::ActionSize::Small,
-                )
-                .small()
-                .icon(IconName::Plus)
-                .accessibility_label("Add project")
-                .tooltip("Add project")
-                .when(!empty, |button| {
-                    button
-                        .opacity(0.)
-                        .group_hover("projects-header", |style| style.opacity(1.))
-                        .focus(|style| style.opacity(1.))
-                })
-                .disabled(busy)
-                .on_click(move |_, _, cx| {
-                    add.update(cx, |sidebar, cx| {
-                        if sidebar
-                            .props
-                            .as_ref()
-                            .is_some_and(|props| !props.command_busy)
-                        {
-                            cx.emit(SidebarEvent::AddProject);
-                        }
+                super::row_button(button, cx.hull_theme().on_sidebar().selected, cx)
+                    .small()
+                    .icon(IconName::Plus)
+                    .accessibility_label("Add project")
+                    .tooltip("Add project")
+                    .when(!empty, |button| {
+                        button
+                            .opacity(0.)
+                            .group_hover("projects-header", |style| style.opacity(1.))
+                            .focus(|style| style.opacity(1.))
                     })
-                    .ok();
-                }),
+                    .disabled(busy)
+                    .on_click(move |_, _, cx| {
+                        add.update(cx, |sidebar, cx| {
+                            if sidebar
+                                .props
+                                .as_ref()
+                                .is_some_and(|props| !props.command_busy)
+                            {
+                                cx.emit(SidebarEvent::AddProject);
+                            }
+                        })
+                        .ok();
+                    }),
             )
         })
 }
@@ -521,8 +556,12 @@ fn project_tree(
                 let selected = props.selected_seat == Some(seat.seat);
                 let focused = ring && props.rail_index == index;
                 let handle = (focused && !props.overlay).then_some(&props.roster_focus);
-                let content =
-                    div().child(seat_row(seat, selected, focused, handle, icons, weak, cx));
+                let state = SeatRowState {
+                    selected,
+                    keyboard_focused: focused,
+                    unread: props.unread_seats.contains(&seat.seat),
+                };
+                let content = div().child(seat_row(seat, state, handle, icons, weak, cx));
                 let row = div()
                     .w_full()
                     .when(index + 1 < seats.len(), |row| row.mb(px(spacing::XXXS)))
@@ -554,10 +593,15 @@ fn seat_entrance(row: gpui::Div, seat: hull_core::SeatId, cx: &gpui::App) -> Any
         .into_any_element()
 }
 
-fn seat_row(
-    seat: &SeatView,
+struct SeatRowState {
     selected: bool,
     keyboard_focused: bool,
+    unread: bool,
+}
+
+fn seat_row(
+    seat: &SeatView,
+    state: SeatRowState,
     focus: Option<&FocusHandle>,
     icons: &SeatIcons,
     weak: &WeakEntity<Sidebar>,
@@ -568,25 +612,33 @@ fn seat_row(
         Ok(Some(task)) => Some(task.title.trim()).filter(|title| !title.is_empty()),
         _ => None,
     };
-    let (_, activity_detail) =
+    let (age, activity_detail) =
         crate::view_model::format_last_activity(seat.last_activity, hull_core::Timestamp::now());
     let mut label = vec![seat.display_name.as_str()];
     label.extend(task);
-    label.extend([
-        app_seat_status_for_view(seat).label(),
-        activity_detail.as_str(),
-    ]);
+    let status = app_seat_status_for_view(seat);
+    // Working wins while the seat is working.
+    let unread = state.unread && status != AppSeatStatus::Running;
+    label.extend([status.label(), activity_detail.as_str()]);
+    label.extend(unread.then_some("Unread reply"));
     let label = label.join(", ");
+    // Only what the row does not already show: its status and how long ago it was active.
+    let word = status.label();
+    let tooltip = match age.as_str() {
+        "" | "now" => word.to_owned(),
+        "Not started" => age,
+        _ => format!("{word}, {age}"),
+    };
     let open = weak.clone();
     let seat_id = seat.seat;
-    let mut row = HullRow::new(format!("seat-row-{seat_id}"))
-        .selected(selected)
-        .keyboard_focused(keyboard_focused)
-        .accessibility_label(label.clone())
-        .tooltip(label)
+    let mut row = HullRow::sidebar(format!("seat-row-{seat_id}"))
+        .selected(state.selected)
+        .keyboard_focused(state.keyboard_focused)
+        .accessibility_label(label)
+        .tooltip(tooltip)
         .h(px(SIDEBAR_DETAIL_ROW_HEIGHT))
         .pl(px(SIDEBAR_TREE_PAD_LEFT))
-        .pr(px(spacing::XS))
+        .pr(px(SIDEBAR_TRAILING_INSET))
         .py_0()
         .rounded(px(CONTROL_RADIUS))
         .items_center()
@@ -617,6 +669,9 @@ fn seat_row(
                             .text_color(theme.text_muted)
                             .child(task.to_owned()),
                     )
+                })
+                .when(unread, |line| {
+                    line.child(super::rows::unread_dot(cx).ml_auto())
                 }),
         )
         .on_click(move |_, _, cx| Sidebar::send(&open, SidebarEvent::OpenSeat(seat_id), cx));

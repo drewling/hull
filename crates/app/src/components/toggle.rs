@@ -63,7 +63,6 @@ pub(crate) fn checkbox(
                         } else {
                             IconName::Check
                         })
-                        .size(px(crate::theme::INLINE_ICON_SIZE))
                         .text_color(if disabled {
                             theme.text_muted
                         } else {
@@ -141,10 +140,8 @@ impl RenderOnce for Thumb {
             (self.id.clone(), "thumb"),
             px(if self.checked {
                 TRACK_WIDTH - TRACK_HEIGHT
-            } else if self.disabled {
-                0.
             } else {
-                1.
+                0.
             }),
             cx.theme().motion_tokens().spring_move,
             window,

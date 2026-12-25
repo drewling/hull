@@ -142,9 +142,10 @@ impl Store {
     /// Returns an error if validation or persistence fails.
     pub fn create_routine(&self, input: CreateRoutineInput) -> Result<(), StoreError> {
         self.create_routine_inner(input, RoutineCreationAuthority::User)
+            .map(|_| ())
     }
 
-    /// Persists a routine created by a project member's live run.
+    /// Persists a routine created by a project member's live run and returns its committed definition.
     ///
     /// # Errors
     /// Returns an error when the run owner or target membership is invalid, or persistence fails.
@@ -153,7 +154,7 @@ impl Store {
         input: CreateRoutineInput,
         run: RunId,
         seat: SeatId,
-    ) -> Result<(), StoreError> {
+    ) -> Result<RoutineDefinition, StoreError> {
         self.create_routine_inner(input, RoutineCreationAuthority::Seat { run, seat })
     }
 
@@ -161,7 +162,7 @@ impl Store {
         &self,
         mut input: CreateRoutineInput,
         authority: RoutineCreationAuthority,
-    ) -> Result<(), StoreError> {
+    ) -> Result<RoutineDefinition, StoreError> {
         if !input.definition.enabled {
             if !matches!(authority, RoutineCreationAuthority::User)
                 || !input.definition.paused_ranges.is_empty()
@@ -180,6 +181,11 @@ impl Store {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let RoutineCreationAuthority::Seat { run, seat } = authority {
                 super::runs::validate_live_run_owner(&transaction, run, seat)?;
+                if input.definition.report_requested
+                    && !run_serves_requested_delivery(&transaction, run)?
+                {
+                    return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
+                }
             }
             if input.definition.revision != RoutineRevision::FIRST {
                 return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
@@ -208,7 +214,7 @@ impl Store {
                 ],
             )?;
             transaction.commit()?;
-            Ok(())
+            Ok(input.definition)
         })
     }
 
@@ -401,6 +407,24 @@ impl Store {
     }
 }
 
+/// A seat may request a recurring delivery only while serving a user-requested assignment.
+/// This follows task provenance rather than trusting the model to classify its own routine.
+fn run_serves_requested_delivery(
+    transaction: &Transaction<'_>,
+    run: RunId,
+) -> Result<bool, StoreError> {
+    transaction
+        .query_row(
+            "SELECT EXISTS(
+             SELECT 1 FROM runs JOIN tasks ON tasks.id=runs.source_task_id
+             WHERE runs.id=?1 AND tasks.delivery_requested=1
+         )",
+            [run.to_string()],
+            |row| row.get(0),
+        )
+        .map_err(StoreError::from)
+}
+
 fn occurrence_disposition_label(disposition: &OccurrenceDisposition) -> &'static str {
     match disposition {
         OccurrenceDisposition::Pending => "pending",
@@ -458,9 +482,13 @@ fn latest_terminal_run(
              FROM routine_occurrences o
              JOIN runs r ON r.id=json_extract(o.occurrence_json,'$.run')
              WHERE o.project_id=?1 AND o.routine_id=?2
-               AND o.disposition IN ('completed','cancelled','failed')
-               AND json_extract(o.occurrence_json,'$.finished_at') IS NOT NULL
-             ORDER BY json_extract(o.occurrence_json,'$.finished_at') DESC, o.occurrence_id DESC
+               AND ((o.disposition IN ('completed','cancelled','failed')
+                     AND json_extract(o.occurrence_json,'$.finished_at') IS NOT NULL)
+                    OR (o.disposition='interrupted'
+                        AND json_extract(o.occurrence_json,'$.started_at') IS NOT NULL))
+             ORDER BY COALESCE(json_extract(o.occurrence_json,'$.finished_at'),
+                               json_extract(o.occurrence_json,'$.started_at')) DESC,
+                      o.occurrence_id DESC
              LIMIT 1",
             params![project.to_string(), routine.to_string()],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
@@ -474,15 +502,20 @@ fn latest_terminal_run(
                 OccurrenceDisposition::Cancelled | OccurrenceDisposition::Failed { .. } => {
                     RoutineLastRunState::Failed
                 }
+                OccurrenceDisposition::Interrupted => RoutineLastRunState::Interrupted,
                 _ => {
                     return Err(StoreError::Persistence(
                         crate::PersistenceError::MalformedRecord,
                     ));
                 }
             };
-            let at = occurrence.finished_at.ok_or(StoreError::Persistence(
-                crate::PersistenceError::MalformedRecord,
-            ))?;
+            let at =
+                occurrence
+                    .finished_at
+                    .or(occurrence.started_at)
+                    .ok_or(StoreError::Persistence(
+                        crate::PersistenceError::MalformedRecord,
+                    ))?;
             Ok(RoutineLastRun {
                 project,
                 routine,
@@ -497,6 +530,62 @@ fn latest_terminal_run(
             })
         })
         .transpose()
+}
+
+fn has_unfinished_occurrence(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    routine: RoutineId,
+) -> Result<bool, StoreError> {
+    transaction
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM routine_occurrences
+             WHERE project_id=?1 AND routine_id=?2
+               AND disposition IN ('pending','running'))",
+            params![project.to_string(), routine.to_string()],
+            |row| row.get(0),
+        )
+        .map_err(StoreError::from)
+}
+
+fn has_active_manual_run(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    routine: RoutineId,
+) -> Result<bool, StoreError> {
+    transaction
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM routine_occurrences
+             WHERE project_id=?1 AND routine_id=?2
+               AND disposition IN ('pending','running')
+               AND command_id NOT LIKE 'scheduled:%')",
+            params![project.to_string(), routine.to_string()],
+            |row| row.get(0),
+        )
+        .map_err(StoreError::from)
+}
+
+fn has_scheduled_occurrence(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    routine: RoutineId,
+    revision: RoutineRevision,
+) -> Result<bool, StoreError> {
+    let revision = i64::try_from(revision.get()).map_err(|source| {
+        StoreError::caused(
+            StoreError::Read(crate::ReadErrorKind::LimitExceeded),
+            source,
+        )
+    })?;
+    transaction
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM routine_occurrences
+             WHERE project_id=?1 AND routine_id=?2 AND revision=?3
+               AND command_id LIKE 'scheduled:%')",
+            params![project.to_string(), routine.to_string(), revision],
+            |row| row.get(0),
+        )
+        .map_err(StoreError::from)
 }
 
 fn load_routine_optional(
@@ -524,9 +613,17 @@ fn decode_routine(
     definition: &str,
     deleted_at: Option<&str>,
 ) -> Result<RoutineListItem, StoreError> {
+    let definition = serde_json::from_str::<RoutineDefinition>(definition)?;
     Ok(RoutineListItem {
         last_run: latest_terminal_run(transaction, project, routine)?,
-        definition: serde_json::from_str(definition)?,
+        has_active_manual_run: has_active_manual_run(transaction, project, routine)?,
+        has_scheduled_occurrence: has_scheduled_occurrence(
+            transaction,
+            project,
+            routine,
+            definition.revision,
+        )?,
+        definition,
         deleted_at: deleted_at.map(parse_timestamp).transpose()?,
     })
 }

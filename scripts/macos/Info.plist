@@ -26,12 +26,18 @@
 	<string>0.1.0</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.developer-tools</string>
+	<key>LSEnvironment</key>
+	<dict>
+		<!-- Return freed large blocks to macOS instead of caching them (#7672). -->
+		<key>MallocLargeCache</key>
+		<string>0</string>
+	</dict>
 	<key>LSMinimumSystemVersion</key>
 	<string>26.0</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>Hull's computer and browser use control other apps only when an agent you run asks to.</string>
+	<string>Hull's computer use controls other apps only when an agent you run asks to.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Hull uses the microphone only after you choose to start voice capture. Audio is processed on this Mac.</string>
 	<key>NSServices</key>

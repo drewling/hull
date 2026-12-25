@@ -27,6 +27,10 @@ with tempfile.TemporaryDirectory() as root:
     (main_dev / "debug" / "blob").unlink()
     oversized = make(targets / "dev-branch", OLD)
     (oversized / "CACHEDIR.TAG").write_text("hull cache\n")
+    (oversized / "debug" / ".cargo-lock").touch()
+    (oversized / "debug" / ".cargo-build-lock").touch()
+    stamp = os.stat(oversized).st_mtime - OLD
+    os.utime(oversized / "debug", (stamp, stamp))
     (oversized / "signed-abc123").mkdir()
     (oversized / "signed-abc123" / "hull-app").write_bytes(b"app")
     (oversized / "signed").symlink_to("signed-abc123")
@@ -52,7 +56,8 @@ with tempfile.TemporaryDirectory() as root:
 
     assert unknown.exists(), "unknown folders are never deleted"
     assert legacy.exists(), "legacy folders are never deleted"
-    assert not (oversized / "debug").exists(), "a kept target over the cap is wiped"
+    assert not (oversized / "debug" / "blob").exists(), "a kept target over the cap is wiped"
+    assert (oversized / "debug" / ".cargo-build-lock").exists(), "a wipe keeps Cargo's locks"
     assert (oversized / "signed" / "hull-app").exists(), "a wipe keeps the published signed app"
     assert busy.exists(), "a target with a running build is never wiped"
     assert (busy / "debug" / "blob").exists(), "a busy target keeps its build output"

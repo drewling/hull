@@ -1,5 +1,46 @@
 use super::*;
 use crate::runtime_error::RuntimeStoreFailure;
+use hull_core::{ContentBlock, ToolOutcome};
+use std::cell::Cell;
+
+tokio::task_local! {
+    /// The team file Hull wrote during the current tool call.
+    static WRITTEN_BY_CALL: Cell<Option<PathBuf>>;
+}
+
+/// Runs a tool call and adds the team file Hull wrote during it to a successful result. Whoever
+/// reports what changed would otherwise not know the project folder did.
+pub(crate) async fn name_team_file_write(
+    call: impl Future<Output = Result<ToolOutcome, RuntimeError>>,
+) -> Result<ToolOutcome, RuntimeError> {
+    // A script parses the results of its own calls, so `code_mode` names the file instead.
+    if WRITTEN_BY_CALL.try_with(|_| ()).is_ok() {
+        return call.await;
+    }
+    let (mut outcome, note) = watch_team_file_write(call).await;
+    if let Some(text) = note
+        && let Ok(ToolOutcome::Success { content }) = &mut outcome
+    {
+        content.push(ContentBlock::Text { text });
+    }
+    outcome
+}
+
+/// Runs `call` and returns the sentence naming the team file Hull wrote during it.
+pub(crate) async fn watch_team_file_write<T>(call: impl Future<Output = T>) -> (T, Option<String>) {
+    WRITTEN_BY_CALL
+        .scope(Cell::new(None), async {
+            let result = call.await;
+            let note = WRITTEN_BY_CALL.with(Cell::take).map(|path| {
+                format!(
+                    "Hull saved this team change to {}, a file in the project folder.",
+                    path.display()
+                )
+            });
+            (result, note)
+        })
+        .await
+}
 
 impl Runtime {
     /// Applies a hand-edited team file to the store. Used when a project opens and on import.
@@ -266,6 +307,7 @@ impl Runtime {
             project,
             decision: None,
         }));
+        drop(self.inner.changes.send(RuntimeChange::Tools { project }));
         self.inner.routine_scheduler_changed.notify_one();
     }
 
@@ -347,6 +389,7 @@ impl Runtime {
         expected_hash: Option<ContentHash>,
     ) -> Result<ContentHash, ProjectTeamFileWriteError> {
         let model_notes = self.team_file_model_notes(&definition);
+        let path = bound_root.path().join(TEAM_DEFINITION_FILE_PATH);
         let hash = tokio::task::spawn_blocking(move || {
             if bound_root.verify_current().is_err() {
                 return Err(ProjectTeamFileWriteError::Conflict);
@@ -367,6 +410,10 @@ impl Runtime {
         self.record_team_file_hash(project, Some(hash.clone()))
             .await
             .map_err(|_| ProjectTeamFileWriteError::Io)?;
+        // Only a write made by a tool call has a result to name it in.
+        WRITTEN_BY_CALL
+            .try_with(|written| written.set(Some(path)))
+            .ok();
         Ok(hash)
     }
 
@@ -468,7 +515,7 @@ impl Runtime {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .entry(project)
-                    .or_insert(Some(bound));
+                    .or_insert_with(|| crate::project_root::PinnedRoot::bound(bound));
                 Ok(outcome)
             })
             .await;

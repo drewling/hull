@@ -1,4 +1,4 @@
-//! Export setup… and Import setup… at the foot of the Settings sidebar, and the Import setup review.
+//! Export setup and Import setup at the end of General, and the Import setup review.
 
 use std::{path::PathBuf, rc::Rc};
 
@@ -7,17 +7,16 @@ use gpui::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
     Styled as _, div, px,
 };
-use gpui_component::{Disableable as _, Icon, v_flex};
+use gpui_component::{Disableable as _, v_flex};
 use hull_runtime::{
     SetupChange, SetupFolderUse, SetupImportChoices, SetupImportPlan, SetupMcpNeed, SetupSignIn,
     SetupValueKind, auth::AuthProvider,
 };
 
 use super::{SettingsEvent, SettingsView, safe_path_text};
-use crate::components::{ActionSize, ActionVariant, action_button};
+use crate::components::{ActionSize, ActionVariant, action_button, settings_group, settings_row};
 use crate::dialogs::WindowDialogExt as _;
-use crate::hull_row::HullRow;
-use crate::theme::{ActiveHullTheme as _, BODY_SIZE, INLINE_ICON_SIZE, META_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing};
 use crate::toast_stack::{Notice, ToastWindowExt as _};
 
 /// The review sheet's width in the approved frame.
@@ -42,70 +41,41 @@ pub(super) struct SetupReview {
 }
 
 impl SettingsView {
-    pub(super) fn render_setup_actions(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.hull_theme();
+    /// The "Move your setup" rows at the end of General.
+    pub(super) fn render_setup_actions(&self, cx: &mut Context<Self>) -> gpui::Div {
         let busy = self.setup_task.is_some() || self.runtime_data.is_none();
         let row = |id: &'static str,
-                   icon: gpui_kit::assets::IconName,
+                   title: &'static str,
                    label: &'static str,
+                   run: fn(&mut Self, &mut gpui::Window, &mut Context<Self>),
                    cx: &mut Context<Self>| {
-            let run: fn(&mut Self, &mut gpui::Window, &mut Context<Self>) = if id == "export" {
-                Self::export_setup
-            } else {
-                Self::import_setup
-            };
-            div()
-                .debug_selector(move || format!("settings-setup-{id}"))
-                .w_full()
-                .px(px(crate::sidebar::SIDEBAR_ROW_INSET))
-                .child(
-                    HullRow::new(format!("settings-setup-{id}"))
-                        .focusable()
-                        .items_center()
-                        .gap(px(crate::sidebar::SIDEBAR_STATUS_GAP))
-                        .h(px(crate::sidebar::SIDEBAR_NAV_ROW_HEIGHT))
-                        .px(px(crate::sidebar::SIDEBAR_ROW_PAD_X))
-                        .rounded(px(crate::theme::CONTROL_RADIUS))
-                        .text_size(px(BODY_SIZE))
-                        .text_color(if busy { theme.text_muted } else { theme.text })
-                        .accessibility_label(label)
-                        .child(
-                            Icon::new(icon)
-                                .size(px(INLINE_ICON_SIZE))
-                                .text_color(theme.text_faint),
-                        )
-                        .child(label)
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            if view.setup_task.is_none() {
-                                run(view, window, cx);
-                            }
-                        })),
-                )
-        };
-        v_flex()
-            .w_full()
-            .gap(px(spacing::XXS))
-            .py(px(spacing::SM))
-            .child(
-                div()
-                    .mx(px(crate::sidebar::SIDEBAR_ROW_INSET))
-                    .mb(px(spacing::XS))
-                    .h(px(1.0))
-                    .bg(theme.border),
+            settings_row(title, None::<&str>, cx).child(
+                action_button(id, ActionVariant::Default, ActionSize::Default)
+                    .label(label)
+                    .accessibility_label(format!("{title}…"))
+                    .disabled(busy)
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        if view.setup_task.is_none() {
+                            run(view, window, cx);
+                        }
+                    })),
             )
+        };
+        settings_group(cx)
             .child(row(
-                "export",
-                gpui_kit::assets::IconName::FileOutput,
-                "Export setup…",
+                "settings-setup-export",
+                "Export setup",
+                "Export…",
+                Self::export_setup,
                 cx,
             ))
             .child(row(
-                "import",
-                gpui_kit::assets::IconName::FileInput,
-                "Import setup…",
+                "settings-setup-import",
+                "Import setup",
+                "Import…",
+                Self::import_setup,
                 cx,
             ))
-            .into_any_element()
     }
 
     fn export_setup(&mut self, _: &mut gpui::Window, cx: &mut Context<Self>) {
@@ -114,8 +84,7 @@ impl SettingsView {
         };
         let directory = data
             .user_root()
-            .or(data.data_dir())
-            .map(PathBuf::from)
+            .or_else(|| data.data_dir().map(PathBuf::from))
             .unwrap_or_default();
         let response = cx.prompt_for_new_path(&directory, Some("hull-setup.json"));
         self.setup_task = Some(cx.spawn(async move |this, cx| {
@@ -535,16 +504,10 @@ fn summary_row(
     trailing: Option<AnyElement>,
     cx: &App,
 ) -> AnyElement {
-    use super::tools::{
-        settings_row_meta, settings_row_shell, settings_row_stack, settings_row_title,
-    };
-    settings_row_shell(0., cx)
+    // In a dialog, the row lines up with the dialog's own text.
+    settings_row(title, Some(detail), cx)
+        .px_0()
         .id(id)
-        .child(
-            settings_row_stack()
-                .child(settings_row_title(title, cx))
-                .child(settings_row_meta(detail, cx)),
-        )
         .children(trailing)
         .into_any_element()
 }
@@ -559,11 +522,11 @@ fn review_body(
     let home = weak
         .upgrade()
         .and_then(|view| view.read(cx).runtime_data.clone())
-        .and_then(|data| data.user_root().map(PathBuf::from));
+        .and_then(|data| data.user_root());
     let exported = plan
         .exported_at()
         .as_utc()
-        .to_zoned(jiff::tz::TimeZone::system())
+        .to_zoned_datetime(jiff::tz::TimeZone::system())
         .strftime("%b %-d")
         .to_string();
     let mut body = v_flex().w_full().gap(px(spacing::XS)).child(
@@ -600,7 +563,7 @@ fn review_body(
             let detail = match (&chosen, &folder.used_by) {
                 (Some(path), _) => format!("Uses {}.", home_relative(path, home.as_deref())),
                 (None, SetupFolderUse::SkillSource) => {
-                    "This skill source folder isn’t on this Mac.".to_owned()
+                    "This skill folder isn’t on this Mac.".to_owned()
                 }
                 (None, SetupFolderUse::McpServer(name)) => {
                     format!("{name} runs in this folder, which isn’t on this Mac.")

@@ -224,7 +224,7 @@ fn redact_private_key_pem(text: &str) -> Option<String> {
     let mut inside_private_key: Option<String> = None;
     let mut redacted = false;
     for line in text.split_inclusive('\n') {
-        let content = line.strip_suffix('\n').unwrap_or(line);
+        let content = line.trim_suffix('\n');
         let mut remainder = content;
         loop {
             if let Some(expected_label) = inside_private_key.as_deref() {
@@ -261,7 +261,7 @@ fn redact_plain(text: &str) -> String {
     let text = private_key_redacted.as_deref().unwrap_or(text);
     let mut output = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
-        let content = line.strip_suffix('\n').unwrap_or(line);
+        let content = line.trim_suffix('\n');
         let mut remainder = content;
         loop {
             let Some((prefix, value, delimiter)) = sensitive_assignment(remainder) else {

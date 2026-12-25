@@ -11,11 +11,9 @@ pub(super) struct GenerationActivation {
     pub(super) effort: Option<ProviderEffort>,
     pub(super) route: Route,
     pub(super) provider: ProviderRegistration,
-    pub(super) fallbacks: std::vec::IntoIter<(Route, ProviderRegistration)>,
     pub(super) context: RunContext,
     pub(super) transcript_history: Vec<Message>,
     pub(super) prior_chat_history: Vec<Message>,
-    pub(super) prior_transcript_sequence: u64,
     pub(super) default_system_message: Message,
     pub(super) cancellation: CancellationToken,
 }
@@ -40,7 +38,7 @@ pub(super) fn transcript_without_builtin_prompt(transcript_history: &[Message]) 
     transcript_history
         .iter()
         .filter(|message| !is_default_seat_system_message(message))
-        .filter(|message| !crate::prompt_context::is_instruction_warning(message))
+        .filter(|message| message.diagnostic().is_none())
         .cloned()
         .collect()
 }

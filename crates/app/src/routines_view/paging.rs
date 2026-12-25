@@ -4,7 +4,7 @@ use crate::toast_stack::{Notice, ToastWindowExt as _};
 pub(super) const TOAST_ID: &str = "routine-load-more";
 
 impl RoutinesView {
-    pub(crate) fn set_paging_visible(
+    pub(super) fn set_paging_visible(
         &mut self,
         visible: bool,
         window: &mut Window,

@@ -1,6 +1,4 @@
-use crate::{
-    CommandId, DecisionRequest, DecisionRevision, DecisionSource, MessageId, SeatId, TaskId,
-};
+use crate::{DecisionRequest, DecisionSource, MessageId, SeatId, TaskId};
 use serde::{Deserialize, Serialize};
 
 /// Immutable work version captured when a decision asks to resolve a blocker.
@@ -21,7 +19,8 @@ pub struct DecisionSnapshot {
     /// Missing on older decisions whose earlier Away handling cannot be attributed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub away_triage: Option<AwayTriage>,
-    /// Superseded IDs whose pending rows could not be safely removed.
+    /// IDs an earlier Hull superseded without removing their pending rows; those rows stay
+    /// undelivered. Nothing adds to the list now.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ambiguous_triage_messages: Vec<MessageId>,
 }
@@ -32,29 +31,11 @@ pub struct DecisionSnapshot {
 pub enum AwayTriage {
     /// The question is eligible for a future Away triage claim.
     Ready,
-    /// The message and claim were saved atomically; older links are no longer retained.
+    /// The message and claim were saved atomically. A claimed question is never claimed again.
     Claimed {
         message: MessageId,
         message_fingerprint: [u8; 32],
-        retry: Option<AwayTriageRetry>,
-        retry_payload_hash: Option<[u8; 32]>,
     },
-}
-
-/// The most recent explicit retry, retained to recognize its exact resubmission.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct AwayTriageRetry {
-    pub command: CommandId,
-    pub expected_revision: DecisionRevision,
-    pub expected: AwayTriageExpectation,
-}
-
-/// The state the user saw before choosing a fresh triage attempt.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case")]
-pub enum AwayTriageExpectation {
-    Unattributed,
-    Claimed { message: MessageId },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -73,4 +54,29 @@ pub enum RunState {
     Completed,
     Failed,
     Cancelled,
+}
+
+impl RunState {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Interrupted => "interrupted",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "running" => Some(Self::Running),
+            "interrupted" => Some(Self::Interrupted),
+            "completed" => Some(Self::Completed),
+            "failed" => Some(Self::Failed),
+            "cancelled" => Some(Self::Cancelled),
+            _ => None,
+        }
+    }
 }

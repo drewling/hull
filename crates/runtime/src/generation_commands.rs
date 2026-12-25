@@ -1,8 +1,9 @@
 use super::{Runtime, RuntimeError};
-use crate::{ProvisionalOutput, RunAdmitted, generation_payload};
+use crate::{RunAdmitted, generation_payload};
 use hull_core::{Message, RunId, Scope, SeatId, TaskId};
 use hull_providers::{ProviderEffort, RouteId};
-use tokio::sync::{mpsc, oneshot};
+use std::mem::DropGuard;
+use tokio::sync::oneshot;
 
 struct FinalizationNotification {
     sender: tokio::sync::broadcast::Sender<crate::RuntimeChange>,
@@ -20,14 +21,12 @@ impl Drop for FinalizationNotification {
     }
 }
 
-/// Runtime-owned admission, completion, and provisional output for a prepared work run.
+/// Runtime-owned admission and completion for a prepared work run.
 pub struct PreparedWorkDelivery {
     /// Sent after durable admission; closure before this receipt is not an admission signal.
     pub admitted: oneshot::Receiver<RunAdmitted>,
-    /// Authoritative run completion. Closing the provisional stream does not complete the run.
+    /// Authoritative run completion.
     pub completion: oneshot::Receiver<Result<(), RuntimeError>>,
-    /// Bounded provisional output for this run only.
-    pub handle: mpsc::Receiver<ProvisionalOutput>,
 }
 
 /// Why a run could not be confirmed as admitted.
@@ -140,17 +139,15 @@ impl Runtime {
             pending_message: None,
             admission_receipt: None,
             submission_receipt: None,
-            provisional_events: None,
         })
         .await
     }
 
-    /// Generates a persisted work turn with durable admission, completion, and bounded
-    /// per-run provisional output. The caller must observe the completion receipt separately.
+    /// Generates a persisted work turn with durable admission and completion. The caller must observe the completion receipt separately.
     ///
     /// # Errors
     /// Returns an error if Runtime is shutting down before the run is registered.
-    pub fn generate_prepared_work_with_stream(
+    pub fn generate_prepared_work_delivery(
         &self,
         run: RunId,
         work: (Scope, TaskId),
@@ -160,7 +157,6 @@ impl Runtime {
         let operation = self.begin_public_operation()?;
         let (admission_receipt, admitted) = oneshot::channel();
         let (completion_sender, completion) = oneshot::channel();
-        let (provisional_events, provisional_receiver) = mpsc::channel(64);
         let input = generation_payload::GenerateInnerInput {
             run,
             work: Some(work),
@@ -176,7 +172,6 @@ impl Runtime {
             pending_message: None,
             admission_receipt: Some(admission_receipt),
             submission_receipt: None,
-            provisional_events: Some(provisional_events),
         };
         let runtime = self.clone();
         drop(tokio::spawn(async move {
@@ -187,7 +182,6 @@ impl Runtime {
         Ok(PreparedWorkDelivery {
             admitted,
             completion,
-            handle: provisional_receiver,
         })
     }
 
@@ -221,7 +215,6 @@ impl Runtime {
             pending_message: None,
             admission_receipt: None,
             submission_receipt: None,
-            provisional_events: None,
         })
         .await?;
         self.inner.routine_scheduler_changed.notify_one();
@@ -238,21 +231,45 @@ impl Runtime {
         let submission_receipt = input.submission_receipt.take();
         let run = input.run;
         let done = tokio_util::sync::CancellationToken::new();
+        let cancellation = tokio_util::sync::CancellationToken::new();
         let active = std::sync::Arc::new(crate::ActiveRun {
-            cancellation: tokio_util::sync::CancellationToken::new(),
+            replies: cancellation.child_token(),
+            cancellation,
+            quit: Default::default(),
+            #[cfg(target_os = "macos")]
+            desktop_worker: Default::default(),
             steering_gate: tokio::sync::Mutex::new(true),
             owner: input.owner,
             project: input.project(),
             task: input.work.map(|(_, task)| task),
             done: done.clone(),
             hook_diagnostics: std::sync::Mutex::new(Vec::new()),
-            provisional_events: input.provisional_events.clone(),
-            response_wakeup: std::sync::Mutex::new(None),
-            response_committed: std::sync::atomic::AtomicBool::new(false),
+            response_changed: tokio::sync::watch::Sender::new(0),
             live_response: std::sync::Arc::new(std::sync::Mutex::new(None)),
             output_sequence: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
         });
         {
+            // A manual compaction makes the owner busy. Holding its lock while registering
+            // keeps a compaction from starting in between.
+            let compactions = self
+                .inner
+                .compactions
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+            if matches!(
+                compactions.get(&input.owner).map(|entry| &**entry),
+                Some(crate::manual_compaction::CompactionEntry::Manual(_))
+            ) {
+                let busy = || {
+                    RuntimeError::from_store(hull_store::StoreError::Run(
+                        hull_store::RunErrorKind::OwnerBusy,
+                    ))
+                };
+                if let Some(receipt) = submission_receipt {
+                    drop(receipt.send(Err(busy())));
+                }
+                return Err(busy());
+            }
             let mut runs = self
                 .inner
                 .active
@@ -279,9 +296,12 @@ impl Runtime {
         let runtime = self.clone();
         tokio::spawn(async move {
             let _turn = turn;
-            let _active_guard = active_guard;
+            let active_guard = active_guard;
             let _done = done.drop_guard();
-            let _tool_activity = runtime.inner.tool_activity.finish_guard(run);
+            let _tool_activity =
+                DropGuard::new(runtime.inner.tool_activity.clone(), move |activity| {
+                    activity.finish(run)
+                });
             let mut notification = FinalizationNotification {
                 sender: runtime.inner.changes.clone(),
                 change: crate::RunChange {
@@ -300,15 +320,27 @@ impl Runtime {
                 Some(hull_core::RunState::Cancelled | hull_core::RunState::Interrupted)
             );
             runtime.inner.shell_tasks.finish_run(run, stopped).await;
-            runtime.inner.shell_tasks.run_ended(run, stopped);
+            // Store already stopped a stopped run's shell wakes when it recorded the run's end.
+            let had_wakes = runtime.inner.shell_tasks.run_ended(run, stopped);
+            // Completion wakes are admitted only after this run releases the seat. Dropping the
+            // guard before announcing them makes the existing scheduler notification deterministic.
+            drop(active_guard);
             runtime
-                .announce_shell_completions(
-                    notification.change.project,
-                    notification.change.owner,
-                    Some(run),
-                )
+                .announce_shell_completions(notification.change.project, notification.change.owner)
                 .await;
+            // A result saved while this turn was active was not due then, so its end must wake
+            // the scheduler even with nothing left to save here.
+            if had_wakes {
+                runtime.start_shell_completion_scheduler();
+            }
             runtime.release_file_claims(run);
+            runtime.forget_displayed_todo_revisions(run);
+            runtime
+                .inner
+                .code_outputs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .finish_run(run);
             notification.finalized = true;
             result
         })

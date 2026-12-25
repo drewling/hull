@@ -43,6 +43,28 @@ fn skill_unavailable_explains_disabled_and_invalid_definitions_without_leaking_c
     assert!(message.contains("invalid definition"));
 }
 
+#[test]
+fn missing_skill_suggests_available_matches_without_loading_them() {
+    let project = tempfile::tempdir().expect("temporary project root");
+    let user = tempfile::tempdir().expect("temporary user root");
+    let skill = project.path().join(".agents/skills/review/SKILL.md");
+    fs::create_dir_all(skill.parent().expect("skill directory")).expect("create skill folder");
+    fs::write(
+        skill,
+        "---\nname: review\ndescription: Review a pull request.\n---\nprivate body",
+    )
+    .expect("write skill");
+
+    let outcome = load(Some(project.path()), Some(user.path()), "pull");
+    let ToolOutcome::Error { code, message } = outcome else {
+        panic!("expected a skill load error");
+    };
+    assert_eq!(code, "skill_unavailable");
+    assert!(message.contains("review"));
+    assert!(message.contains("exact name"));
+    assert!(!message.contains("private body"));
+}
+
 #[tokio::test]
 async fn cancelled_skill_worker_stays_accounted_until_shutdown_drain() {
     let root = tempfile::tempdir().expect("temporary runtime root");
@@ -139,7 +161,7 @@ fn skill_listing_continues_until_every_skill_has_been_shown() {
     let mut shown = Vec::new();
     let mut offset = 0;
     loop {
-        let (names, text) = listed_names(&invoke_registry(&registry, false, None, offset));
+        let (names, text) = listed_names(&invoke_registry(&registry, false, None, None, offset));
         assert!(!names.is_empty());
         offset += names.len();
         shown.extend(names);
@@ -160,21 +182,70 @@ fn skill_listing_continues_until_every_skill_has_been_shown() {
     assert_eq!(shown, expected);
 }
 
+#[test]
+fn skill_search_finds_a_fuzzy_match_without_listing_the_catalog() {
+    let project = tempfile::tempdir().expect("temporary project root");
+    let skill = project.path().join(".agents/skills/review/SKILL.md");
+    fs::create_dir_all(skill.parent().expect("skill directory")).expect("create skill folder");
+    fs::write(
+        skill,
+        "---\nname: review\ndescription: Review a pull request for correctness.\n---\nbody",
+    )
+    .expect("write skill");
+    let registry = SkillRegistry::discover(Some(project.path()), None);
+
+    let (_, text) = listed_names(&invoke_registry(
+        &registry,
+        false,
+        None,
+        Some("pull request"),
+        0,
+    ));
+
+    assert!(text.contains("review [project]"));
+    assert!(!text.contains("hull-app [Hull]"));
+}
+
+#[test]
+fn skill_search_continues_with_the_same_query() {
+    let project = tempfile::tempdir().expect("temporary project root");
+    write_skills(project.path(), 120);
+    let registry = SkillRegistry::discover(Some(project.path()), None);
+
+    let (first, first_text) =
+        listed_names(&invoke_registry(&registry, false, None, Some("skill"), 0));
+    let (second, second_text) = listed_names(&invoke_registry(
+        &registry,
+        false,
+        None,
+        Some("skill"),
+        first.len(),
+    ));
+
+    assert_eq!(first.len(), 50);
+    assert_eq!(second.len(), 50);
+    assert!(first.iter().all(|name| !second.contains(name)));
+    assert!(first_text.contains("same query and offset 50"));
+    assert!(second_text.contains("same query and offset 100"));
+}
+
 #[tokio::test]
 #[expect(
     clippy::await_holding_lock,
     reason = "The held configuration lock proves a plain message never waits for it."
 )]
-async fn plain_message_looks_up_no_skill_while_a_named_skill_still_resolves() {
+async fn plain_message_looks_up_no_skill_while_every_named_skill_resolves() {
     let root = tempfile::tempdir().expect("temporary runtime root");
     let user = root.path().join("user-skills");
-    let dir = user.join(".agents/skills/review");
-    fs::create_dir_all(&dir).expect("create skill folder");
-    fs::write(
-        dir.join("SKILL.md"),
-        "---\nname: review\ndescription: Review work.\n---\nbody",
-    )
-    .expect("write skill");
+    for name in ["review", "tidy"] {
+        let dir = user.join(".agents/skills").join(name);
+        fs::create_dir_all(&dir).expect("create skill folder");
+        fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: Do {name} work.\n---\nbody"),
+        )
+        .expect("write skill");
+    }
     let runtime = crate::Runtime::open_with_tools(
         root.path(),
         Vec::new(),
@@ -192,15 +263,17 @@ async fn plain_message_looks_up_no_skill_while_a_named_skill_still_resolves() {
         .expect("configuration lock");
     let plain = tokio::time::timeout(
         std::time::Duration::from_secs(5),
-        runtime.invoked_skill(None, "look at https://example.com/review please"),
+        runtime.invoked_skills(None, "look at https://example.com/review please"),
     )
     .await
     .expect("a plain message must not wait for skill discovery");
     drop(guard);
 
-    assert_eq!(plain, None);
+    assert!(plain.is_empty());
     assert_eq!(
-        runtime.invoked_skill(None, "please /review this").await,
-        Some("review".to_owned())
+        runtime
+            .invoked_skills(None, "please /review this, /tidy it and /review again")
+            .await,
+        ["review", "tidy"]
     );
 }

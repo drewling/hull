@@ -3,8 +3,8 @@ use super::{
     credential_file::{CredentialFile, CredentialLock},
     oauth_callback::wait_for_callback,
     oauth_common::{
-        OAuthError, ProfileLock, pkce_challenge, profile_lock as shared_profile_lock, random_value,
-        token_expiry,
+        OAuthError, ProfileLock, log_renewal, pkce_challenge, profile_lock as shared_profile_lock,
+        random_value, token_expiry,
     },
     shared::parse_scope_tokens,
     unix_now,
@@ -312,7 +312,10 @@ impl AnthropicOAuthSessionManager {
         file_lock: CredentialLock,
     ) -> Result<Secret, OAuthError> {
         log_session_lifetime(tokens.expires_at, true);
-        let rotated = self.refresh(&tokens.refresh_token).await?;
+        let started_at = std::time::Instant::now();
+        let rotated = self.refresh(&tokens.refresh_token).await;
+        log_renewal(started_at, rotated.as_ref().err());
+        let rotated = rotated?;
         if !rotated.token_type.eq_ignore_ascii_case("bearer") || rotated.expires_in == 0 {
             return Err(OAuthError::Other);
         }
@@ -390,7 +393,7 @@ impl AnthropicOAuthSessionManager {
             .await
             .map_err(OAuthError::with_source)?;
         let response = checked_response(response).await?;
-        serde_json::from_slice(&response).map_err(OAuthError::with_source)
+        serde_json::from_slice(&response).map_err(|error| OAuthError::NotAToken(Arc::new(error)))
     }
 
     async fn load(&self, reference: &CredentialRef) -> Result<Option<StoredTokens>, OAuthError> {

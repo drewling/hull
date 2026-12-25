@@ -48,7 +48,7 @@ pub(crate) fn schema() -> ToolSchema {
         TOOL_NAME,
         serde_json::json!({
             "type": "object",
-            "description": "List and manage the MCP servers Hull shares with every agent (the same list as Settings > MCP). `list` returns each server's name, transport, enabled flag, discovery status, last call outcome and revision; configured values are never shown. The discovery status is what Hull saw when it last connected, so `not_observed` means no connection was recorded, not that the server is down. `last_call` is independent: `unknown` means no completed call was observed, while `succeeded`, `failed`, and `needs_sign_in` report the latest call this session. `test` connects once, as Settings > MCP Test does, and returns the live result with the tool names without changing `last_call`. `add` saves a new stdio server (command, args, env, optional cwd) or HTTP server (url, headers) and connects it; its tools then become available to every agent through code_mode. `set_enabled` and `remove` need the revision from the latest `list`. Tool arguments are kept in the transcript: stdio servers already inherit the user's login-shell environment, so do not copy secrets into env; ${VAR} references are not expanded and are rejected. An HTTP server whose discovery status or last call is needs_sign_in must be signed in from Settings > MCP.",
+            "description": "List and manage the MCP servers Hull shares with every agent (the same list as Settings > MCP servers). `list` returns each server's name, transport, enabled flag, discovery status, last call outcome and revision; configured values are never shown. The discovery status is what Hull saw when it last connected, so `not_observed` means no connection was recorded, not that the server is down. `connecting` means it has not answered yet: its tools join code_mode once it does. `last_call` is independent: `unknown` means no completed call was observed, while `succeeded`, `failed`, and `needs_sign_in` report the latest call this session. `test` connects once, as Settings > MCP servers Test does, and returns the live result with the tool names without changing `last_call`. `add` saves a new stdio server (command, args, env, optional cwd) or HTTP server (url, headers) and connects it; its tools then become available to every agent through code_mode. `set_enabled` and `remove` need the revision from the latest `list`. Tool arguments are kept in the transcript: stdio servers already inherit the user's login-shell environment, so do not copy secrets into env; ${VAR} references are not expanded and are rejected. An HTTP server whose discovery status or last call is needs_sign_in must be signed in from Settings > MCP servers.",
             "properties": {
                 "action": {"type": "string", "enum": ["list", "add", "set_enabled", "remove", "test"]},
                 "name": text("Server name. Required except for list."),
@@ -149,12 +149,23 @@ fn non_empty<T: Default + PartialEq>(value: T) -> McpFieldChange<T> {
 }
 
 async fn list(runtime: &Runtime, only: Option<&str>) -> ToolOutcome {
-    match runtime.host_mcp_servers().await {
+    // Read first: a server that finishes meanwhile still reads as connecting, never as unseen.
+    let connecting = runtime.connecting_host_mcp();
+    match runtime.host_mcp_summaries().await {
         Ok(servers) => {
             let rows = servers
                 .iter()
                 .filter(|server| only.is_none_or(|name| server.name == name))
-                .map(summary_json)
+                .map(|server| {
+                    let mut row = summary_json(server);
+                    if server.enabled
+                        && server.status != HostMcpRecordedStatus::ToolsListed
+                        && connecting.contains(&server.name)
+                    {
+                        row["status"] = "connecting".into();
+                    }
+                    row
+                })
                 .collect::<Vec<_>>();
             tool_success(serde_json::Value::Array(rows).to_string())
         }
@@ -235,9 +246,7 @@ fn failure(error: &RuntimeError) -> ToolOutcome {
             "invalid_mcp_server",
             "The request or server settings are invalid. add needs a name and transport; stdio needs a command and an existing absolute cwd; http needs an http(s) url; the two cannot be mixed; ${VAR} references are not supported. Nothing was changed.",
         ),
-        RuntimeError::McpSavedRefreshFailed | RuntimeError::McpRefreshUnavailable => {
-            tool_error("mcp_refresh_failed", error.to_string())
-        }
+        RuntimeError::McpSavedRefreshFailed => tool_error("mcp_refresh_failed", error.to_string()),
         _ => tool_error(
             "mcp_servers_failed",
             "The MCP servers could not be read or changed.",

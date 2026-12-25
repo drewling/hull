@@ -331,6 +331,30 @@ fn schema_shape(connection: &Connection) -> Vec<String> {
 }
 
 #[test]
+fn migration_rolls_back_foreign_key_violations() {
+    let mut connection = Connection::open_in_memory().unwrap();
+    connection.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE parent(id INTEGER PRIMARY KEY); CREATE TABLE child(parent_id INTEGER REFERENCES parent(id));").unwrap();
+    let error = migrate(
+        &mut connection,
+        &["INSERT INTO child VALUES (1)"],
+        BASELINE_SCHEMA_VERSION,
+    )
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        StoreError::Persistence(PersistenceError::MigrationForeignKeyViolation)
+    ));
+    let count: i64 = connection
+        .query_row("SELECT COUNT(*) FROM child", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, 0);
+    let enabled: bool = connection
+        .pragma_query_value(None, "foreign_keys", |row| row.get(0))
+        .unwrap();
+    assert!(enabled);
+}
+
+#[test]
 fn current_version_is_the_baseline_plus_one_per_migration() {
     assert_eq!(
         CURRENT_SCHEMA_VERSION,
@@ -352,6 +376,227 @@ fn baseline_plus_migrations_equals_the_fresh_install_schema() {
         .execute_batch(include_str!("../current_schema.sql"))
         .unwrap();
     assert_eq!(schema_shape(&upgraded), schema_shape(&fresh));
+}
+
+#[test]
+fn instruction_warning_migration_marks_only_historical_warning_text() {
+    let connection = Connection::open_in_memory().unwrap();
+    connection
+        .execute_batch("CREATE TABLE transcripts(message_json TEXT NOT NULL);")
+        .unwrap();
+    let stored = |text| {
+        serde_json::to_string(&hull_core::Message::from_text(
+            hull_core::Role::System,
+            text,
+        ))
+        .unwrap()
+    };
+    connection
+        .execute(
+            "INSERT INTO transcripts(message_json) VALUES(?1),(?2)",
+            [
+                stored("Hull instruction warning: project instructions (AGENTS.md) was truncated at the combined 32 KiB (32768-byte) instruction budget. Generation uses only the retained UTF-8 prefix. Shorten the instruction files to include omitted content."),
+                stored("Hull instruction warning: always write tests."),
+            ],
+        )
+        .unwrap();
+    let migration = MIGRATIONS
+        .iter()
+        .find(|step| step.contains("'$.diagnostic','instruction_warning'"))
+        .unwrap();
+    connection.execute_batch(migration).unwrap();
+
+    let diagnostics: Vec<_> = connection
+        .prepare("SELECT message_json FROM transcripts ORDER BY rowid")
+        .unwrap()
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .map(|json| {
+            serde_json::from_str::<hull_core::Message>(&json.unwrap())
+                .unwrap()
+                .diagnostic()
+        })
+        .collect();
+    assert_eq!(
+        diagnostics,
+        [Some(hull_core::MessageDiagnostic::InstructionWarning), None]
+    );
+}
+
+#[test]
+fn delivery_inheritance_backfill_marks_existing_descendants() {
+    let connection = Connection::open_in_memory().unwrap();
+    let backfill = MIGRATIONS
+        .iter()
+        .position(|step| step.contains("WITH RECURSIVE descendants(id)"))
+        .unwrap();
+    connection
+        .execute_batch(include_str!("../baseline_schema.sql"))
+        .unwrap();
+    for step in &MIGRATIONS[..backfill] {
+        connection.execute_batch(step).unwrap();
+    }
+    connection
+        .execute_batch(
+            "INSERT INTO projects(id,name,created_at,root) VALUES('project','Project','now','/project');
+             INSERT INTO tasks(id,project_id,title,delivery_requested) VALUES('root','project','Root',1);
+             INSERT INTO tasks(id,project_id,title,delivery_requested,origin_task) VALUES
+                ('child','project','Child',0,'root'),
+                ('grandchild','project','Grandchild',0,'child');",
+        )
+        .unwrap();
+
+    connection.execute_batch(MIGRATIONS[backfill]).unwrap();
+
+    let flags: Vec<(String, bool)> = connection
+        .prepare("SELECT id,delivery_requested FROM tasks ORDER BY id")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(
+        flags,
+        [
+            ("child".to_owned(), true),
+            ("grandchild".to_owned(), true),
+            ("root".to_owned(), true),
+        ]
+    );
+}
+
+#[test]
+fn task_rebuild_migration_preserves_preexisting_task_fields() {
+    let mut connection = Connection::open_in_memory().unwrap();
+    connection
+        .execute_batch(include_str!("../baseline_schema.sql"))
+        .unwrap();
+    // Start before `delivery_requested` exists, so the upgrade must backfill it.
+    let delivery_step = MIGRATIONS
+        .iter()
+        .position(|step| step.contains("delivery_requested INTEGER"))
+        .unwrap();
+    let column_drop = MIGRATIONS
+        .iter()
+        .position(|step| step.contains("DROP COLUMN source_revision_json"))
+        .unwrap();
+    for step in &MIGRATIONS[..delivery_step] {
+        connection.execute_batch(step).unwrap();
+    }
+    connection
+        .execute(
+            "INSERT INTO projects(id,name,created_at,root) VALUES('project','Project','now','/project')",
+            [],
+        )
+        .unwrap();
+    // Delivered showed the unaccepted user result and hid the team-only one.
+    for (id, audience) in [("task", "user"), ("team", "team")] {
+        connection
+            .execute(
+                "INSERT INTO tasks(
+                    id,project_id,title,owner,revision_root,needs_no_answer,state,
+                    outcome,done_condition,input_json,evidence_json,outcome_path_context,
+                    outcome_audience,outcome_revision,outcome_source_task_id,outcome_result,
+                    outcome_actor_json,outcome_declared_at
+                 ) VALUES(?1,'project','title','owner',?1,1,'completed','outcome','done','[]','[]',
+                          'path context',?2,1,?1,'Report','{}','now')",
+                [id, audience],
+            )
+            .unwrap();
+    }
+    for step in &MIGRATIONS[delivery_step..column_drop] {
+        connection.execute_batch(step).unwrap();
+    }
+    connection
+        .execute(
+            "INSERT INTO runs(id,project_id,task_id,seat_id,state,route_id,model,started_at)
+             VALUES('run','project','task','owner','completed','route','model','now')",
+            [],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO task_outcome_evidence(task_id,kind,ordinal,artifact_json)
+             VALUES('task','completion',0,'{}')",
+            [],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO seats(id,project_id,name,role,created_at,todo_source_task_id,todo_source_run_id)
+             VALUES('worker','project','Worker','worker','now','task','run')",
+            [],
+        )
+        .unwrap();
+
+    connection
+        .pragma_update(
+            None,
+            "user_version",
+            BASELINE_SCHEMA_VERSION + column_drop as i64,
+        )
+        .unwrap();
+    migrate(
+        &mut connection,
+        MIGRATIONS,
+        BASELINE_SCHEMA_VERSION + column_drop as i64,
+    )
+    .unwrap();
+
+    let values: (bool, String, bool, String, String) = connection
+        .query_row(
+            "SELECT delivery_requested,owner,needs_no_answer,outcome_path_context,done_condition
+             FROM tasks WHERE id='task'",
+            [],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        values,
+        (
+            true,
+            "owner".into(),
+            true,
+            "path context".into(),
+            "done".into()
+        )
+    );
+    let team_delivery_requested: bool = connection
+        .query_row(
+            "SELECT delivery_requested FROM tasks WHERE id='team'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!team_delivery_requested);
+    for (table, column, value) in [
+        ("runs", "task_id", "task"),
+        ("task_outcome_evidence", "task_id", "task"),
+        ("seats", "todo_source_task_id", "task"),
+    ] {
+        let count: i64 = connection
+            .query_row(
+                &format!("SELECT COUNT(*) FROM {table} WHERE {column}=?1"),
+                [value],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1, "{table} retains its task reference");
+    }
+    let foreign_key_violations: i64 = connection
+        .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(foreign_key_violations, 0);
 }
 
 #[test]
@@ -450,15 +695,35 @@ fn opening_a_baseline_database_keeps_its_data() {
     let previous = directory
         .path()
         .join(format!("hull.sqlite3.pre-v{BASELINE_SCHEMA_VERSION}.bak"));
+    // Older upgrade copies, oldest first, and a moved-aside database older than all of them.
+    let file = |name: &str| directory.path().join(format!("hull.sqlite3.{name}.bak"));
+    for (age, name) in ["v1", "pre-v100", "pre-v101", "pre-v102"]
+        .iter()
+        .enumerate()
+    {
+        std::fs::write(file(name), b"older").unwrap();
+        let modified = std::time::UNIX_EPOCH + Duration::from_secs(1 + age as u64);
+        File::options()
+            .write(true)
+            .open(file(name))
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+    }
     std::fs::write(&previous, b"previous backup").unwrap();
     let store = Store::open(&path).unwrap();
-    assert_eq!(store.moved_aside_as(), None);
+    assert_eq!(store.moved_aside_as(), Some("hull.sqlite3.v1.bak"));
     drop(store);
     assert_eq!(std::fs::read(&previous).unwrap(), b"previous backup");
+    assert!(file("v1").exists() && file("pre-v102").exists());
+    assert!(!file("pre-v100").exists() && !file("pre-v101").exists());
     let copy = std::fs::read_dir(directory.path())
         .unwrap()
         .map(|entry| entry.unwrap().path())
-        .find(|file| file != &previous && file.extension().is_some_and(|ext| ext == "bak"))
+        .find(|file| {
+            let name = file.to_string_lossy();
+            file != &previous && name.contains(&format!(".pre-v{BASELINE_SCHEMA_VERSION}."))
+        })
         .unwrap();
     let original = Connection::open(copy).unwrap();
     let version: i64 = original

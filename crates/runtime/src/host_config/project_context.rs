@@ -101,18 +101,14 @@ impl Runtime {
             )));
         }
 
-        let tools = self.project_tools(project, &root, data_dir)?;
+        let tools = self.project_tools(project, data_dir)?;
 
         let context = crate::ProjectHostContext {
             root: root.clone(),
             tools,
             hooks: crate::hooks::HookConfigPaths {
                 user_data_dir: data_dir.to_path_buf(),
-                user_root: self
-                    .inner
-                    .shell_environment
-                    .as_ref()
-                    .and_then(|env| env.user_root.clone()),
+                user_root: None,
                 scope: crate::hooks::HookScope::Project { root },
             },
         };
@@ -167,14 +163,13 @@ impl Runtime {
     fn project_tools(
         &self,
         project: ProjectId,
-        root: &Path,
         data_dir: &Path,
     ) -> Result<HashMap<String, ToolRegistration>, OpenHostRuntimeError> {
         let mut tools = HashMap::new();
         let user_root = self
             .inner
             .shell_environment
-            .as_ref()
+            .current()
             .and_then(|env| env.user_root.clone());
         // Share only trusted built-ins, keeping one set of provider cooldowns across seats.
         let shared_web = ["web_search", "web_fetch"].map(|name| {
@@ -185,7 +180,7 @@ impl Runtime {
                 .cloned()
         });
         let registrations = crate::tools::host_tool_registrations_with_user_root(
-            project, root, data_dir, user_root, shared_web,
+            project, data_dir, user_root, shared_web,
         );
         for registration in registrations {
             if registration

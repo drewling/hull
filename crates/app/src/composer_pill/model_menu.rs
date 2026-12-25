@@ -1,11 +1,12 @@
 //! The one model menu: provider-grouped rows, search and keyboard selection. Actions (refresh,
 //! manage providers) are ordinary rows; the picker decides what to offer.
 use crate::components::MenuStyle as _;
-use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT, ICON_SIZE, LABEL_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT, LABEL_SIZE, spacing};
 use gpui::{
     App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
     ListAlignment, ListState, Render, Window, div, list, prelude::*, px,
 };
+use gpui_component::button::ButtonVariants as _;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, Sizable};
@@ -20,6 +21,7 @@ const MODEL_HEADING_HEIGHT: f32 = 30.0;
 const MODEL_RESULTS_MAX_HEIGHT: f32 = 340.0;
 // Model labels align with the provider headings: heading icon, gap and inset.
 const MODEL_LABEL_INDENT: f32 = 24.0;
+const MODEL_SUFFIX_MAX_WIDTH: f32 = 88.0;
 
 /// One scrollable entry: the empty-search message, or a model row with the heading it opens.
 #[derive(Clone, PartialEq)]
@@ -33,9 +35,9 @@ enum Item {
 
 pub(crate) struct ModelMenu {
     choices: Vec<ModelPickerChoice>,
-    /// Lowercase search text and duplicate-label flag per choice, built once per `choices`.
+    /// Lowercase search text and disambiguating details per choice, built once per `choices`.
     keys: Vec<String>,
-    duplicate: Vec<bool>,
+    suffixes: Vec<Option<(String, String)>>,
     /// The lowercase search box text the items were filtered with.
     query: String,
     items: Vec<Item>,
@@ -69,7 +71,7 @@ impl ModelMenu {
         let mut menu = Self {
             selected: choices.len(),
             keys: Vec::new(),
-            duplicate: Vec::new(),
+            suffixes: Vec::new(),
             query: String::new(),
             items: Vec::new(),
             choices,
@@ -144,16 +146,40 @@ impl ModelMenu {
         .unwrap_or(self.choices.len())
     }
 
-    /// Builds the search keys and duplicate-name flags once for the current choices.
+    /// Builds the search keys and duplicate-name details once for the current choices.
     fn index_choices(&mut self) {
-        let mut names: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+        let mut names = std::collections::HashMap::new();
+        let mut routes: std::collections::HashMap<(&str, Option<&str>), usize> =
+            std::collections::HashMap::new();
         for choice in self.choices.iter().filter(|choice| choice.is_model()) {
-            *names.entry(&choice.label).or_default() += 1;
+            names.entry(choice.label.as_str()).or_insert((0, 0)).0 += 1;
+            *routes
+                .entry((&choice.label, choice.route_label.as_deref()))
+                .or_default() += 1;
         }
-        self.duplicate = self
+        self.suffixes = self
             .choices
             .iter()
-            .map(|choice| choice.is_model() && names[choice.label.as_str()] > 1)
+            .map(|choice| {
+                let (count, index) = names.get_mut(choice.label.as_str())?;
+                if !choice.is_model() || *count == 1 {
+                    return None;
+                }
+                let route = choice.route_label.as_deref();
+                if *routes.get(&(choice.label.as_str(), route))? > 1 {
+                    // Number across accounts so two accounts with the same pair stay distinct.
+                    *index += 1;
+                    let full = match (route, choice.model_id.as_deref()) {
+                        (Some(route), Some(model)) => format!("{route}, {model}"),
+                        (_, Some(model)) => model.to_owned(),
+                        (Some(route), None) => route.to_owned(),
+                        (None, None) => return None,
+                    };
+                    Some((format!(" · {index}"), full))
+                } else {
+                    route.map(|route| (format!(" · {route}"), route.to_owned()))
+                }
+            })
             .collect();
         self.keys = self
             .choices
@@ -316,20 +342,16 @@ impl ModelMenu {
         }
     }
 
-    /// Show the safe route label only for duplicate model names.
     fn route_suffix(&self, index: usize) -> Option<String> {
-        self.choices
-            .get(index)?
-            .route_label
-            .as_deref()
-            .filter(|_| self.duplicate.get(index) == Some(&true))
-            .map(|route| format!(" · {route}"))
+        self.suffixes
+            .get(index)
+            .and_then(|suffix| suffix.as_ref().map(|(shown, _)| shown.clone()))
     }
 
     fn accessible_label(&self, index: usize) -> String {
         let choice = &self.choices[index];
-        match self.route_suffix(index) {
-            Some(route) => format!("{}, {}", choice.label, route.trim_start_matches(" · ")),
+        match self.suffixes.get(index).and_then(Option::as_ref) {
+            Some((_, detail)) => format!("{}, {detail}", choice.label),
             None => choice.label.clone(),
         }
     }
@@ -364,9 +386,7 @@ impl ModelMenu {
             })
             .when(self.footer() == Some(index), |row| {
                 row.child(
-                    Icon::new(gpui_kit::assets::IconName::Settings2)
-                        .size(px(ICON_SIZE))
-                        .text_color(theme.text_muted),
+                    Icon::new(gpui_kit::assets::IconName::Settings2).text_color(theme.text_muted),
                 )
             })
             .child(
@@ -382,18 +402,23 @@ impl ModelMenu {
                     .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx)),
             )
             .when_some(self.route_suffix(index), |row, suffix| {
-                row.child(div().flex_none().text_color(theme.text_muted).child(suffix))
+                row.child(
+                    div()
+                        .flex_none()
+                        .max_w(px(MODEL_SUFFIX_MAX_WIDTH))
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .whitespace_nowrap()
+                        .text_color(theme.text_muted)
+                        .child(suffix),
+                )
             })
             .when(model && choice.selected, |row| {
                 row.child(
                     div()
                         .flex_none()
                         .debug_selector(|| "model-selected-check".to_owned())
-                        .child(
-                            Icon::new(IconName::Check)
-                                .size(px(ICON_SIZE))
-                                .text_color(theme.text),
-                        ),
+                        .child(Icon::new(IconName::Check).text_color(theme.text)),
                 )
             })
             .when(
@@ -407,7 +432,6 @@ impl ModelMenu {
                 |row| {
                     row.child(
                         Icon::new(IconName::ChevronRight)
-                            .size(px(ICON_SIZE))
                             .text_color(theme.text_muted)
                             .flex_shrink_0(),
                     )
@@ -628,20 +652,18 @@ impl ModelMenu {
                     .child(div().min_w_0().truncate().child(message)),
             )
             .child(
-                crate::components::variant_button(
-                    "model-search-clear",
-                    crate::components::ActionVariant::Quiet,
-                )
-                .accessibility_label("Clear search")
-                .w_full()
-                .h(px(CONTROL_HEIGHT))
-                .menu_row_style()
-                .child(div().w_full().child("Clear search"))
-                .text_color(cx.hull_theme().accent)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.search
-                        .update(cx, |search, cx| search.set_value("", window, cx));
-                })),
+                gpui_component::button::Button::new("model-search-clear")
+                    .ghost()
+                    .accessibility_label("Clear search")
+                    .w_full()
+                    .h(px(CONTROL_HEIGHT))
+                    .menu_row_style()
+                    .child(div().w_full().child("Clear search"))
+                    .text_color(cx.hull_theme().accent)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.search
+                            .update(cx, |search, cx| search.set_value("", window, cx));
+                    })),
             )
             .test_support()
     }

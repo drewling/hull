@@ -1,6 +1,6 @@
 ---
 title: MCP servers
-description: Add MCP servers in Settings, how seats call their tools and Hull's built-in computer use and browser use.
+description: Add MCP servers in Settings, how seats call their tools and Hull's built-in computer use.
 ---
 
 ## Add a server
@@ -20,21 +20,19 @@ Hull does not read or run a project's `.mcp.json`; add its servers here.
 
 ## How seats use MCP tools
 
-MCP tools are not offered to the model directly. `code_mode` lists each one as a short signature, and the model calls them from JavaScript as `await tools.get_screen_size({})`. That lets it chain calls and keep only what it needs from the results.
+MCP tools are not offered to the model directly. `code_mode` lists each one as a short signature, and the model calls them from JavaScript as `await tools["mcp__computer-use__list_windows"]({})`. That lets it chain calls and keep only what it needs from the results.
 
 An `mcp.json` server can limit the tools it offers with `"tools": ["name", "prefix*", "!left_out*"]`.
 
-## Computer use and browser use
+## Computer use
 
-Hull has two built-in MCP servers: `computer-use` for native apps and `browser-use` for its `browser_*`, `get_browser_state` and `page` tools. Both run the [Cua Driver](https://github.com/trycua/cua/tree/main/libs/cua-driver) that ships inside Hull.app, in embedded mode with Cua's telemetry off. macOS asks for Accessibility and Screen Recording in Hull's name and lists only Hull in System Settings.
+Hull includes one server, **computer-use**, which works with native Mac windows. Agents reach it through Code Mode. Each turn starts its own worker when it first needs one. Stop ends that turn’s actions and removes its cursor. Other seats keep working.
 
-Hull asks when computer use is on. Turn it off in **Settings > MCP** to stop asking.
+Enable or test it in **Settings > MCP servers** to request Accessibility and Screen Recording access for Hull. An agent can press a button in the background, show a labelled cursor during a demonstration and check the resulting window without moving your mouse. Screenshots and text recognition run locally.
 
-Hull also downloads Cua Perception once, in the background. It is the driver's signed, AGPL-licensed screenshot parser behind `parse_visual_regions`, and the driver verifies its signature before installing it.
+For web pages, agents use your default browser. They open the page there, then read, click, type and scroll in its window. Pages can’t be narrower than the browser’s smallest window, and downloads and file choices go through the browser’s own dialogs.
 
-An `mcp.json` entry with the same name and its own `command` or `url` replaces a built-in. The Settings switch saves only `{"enabled": false}`.
-
-Development builds get the driver with `scripts/macos/fetch-cua-driver target/debug`.
+An `mcp.json` entry with the same name and its own `command` or `url` replaces the built-in. The Settings switch saves only `{"enabled": false}`.
 
 ## Use Hull from another MCP client
 

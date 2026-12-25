@@ -1,4 +1,4 @@
-use super::{image_artifacts, write_artifact};
+use super::{MAX_INLINE_FILE_BYTES, image_artifacts, write_artifact};
 use crate::{Runtime, RuntimeError};
 use hull_core::{
     ArtifactRef, ContentBlock, ContentHash, Message, MessageId, ProjectRelativePath, Role,
@@ -56,7 +56,7 @@ async fn image_attachment_is_verified_before_provider_dispatch() {
     );
     assert_eq!(
         runtime
-            .load_image_attachments(std::slice::from_ref(&message), &[])
+            .load_image_attachments(std::slice::from_ref(&message))
             .await
             .unwrap(),
         vec![(artifact.clone(), bytes.into())]
@@ -69,12 +69,7 @@ async fn image_attachment_is_verified_before_provider_dispatch() {
         b"changed",
     )
     .unwrap();
-    assert!(
-        runtime
-            .load_image_attachments(&[message], &[])
-            .await
-            .is_err()
-    );
+    assert!(runtime.load_image_attachments(&[message]).await.is_err());
     let jpeg = vec![0xff, 0xd8, 0xff, 0];
     let artifact = runtime
         .write_image_attachment(jpeg.clone(), "image/jpeg".into())
@@ -88,10 +83,7 @@ async fn image_attachment_is_verified_before_provider_dispatch() {
         }],
     );
     assert_eq!(
-        runtime
-            .load_image_attachments(&[message], &[])
-            .await
-            .unwrap(),
+        runtime.load_image_attachments(&[message]).await.unwrap(),
         vec![(artifact, jpeg.into())]
     );
     assert!(
@@ -122,7 +114,7 @@ async fn file_attachment_preserves_and_verifies_original_bytes() {
     );
     assert_eq!(
         runtime
-            .load_image_attachments(std::slice::from_ref(&message), &[])
+            .load_image_attachments(std::slice::from_ref(&message))
             .await
             .unwrap(),
         vec![(artifact.clone(), bytes.into())]
@@ -135,20 +127,30 @@ async fn file_attachment_preserves_and_verifies_original_bytes() {
         b"changed",
     )
     .unwrap();
-    assert!(
-        runtime
-            .load_image_attachments(&[message], &[])
-            .await
-            .is_err()
-    );
+    assert!(runtime.load_image_attachments(&[message]).await.is_err());
     let error = runtime
-        .write_file_attachment(vec![0; 5 * 1024 * 1024 + 1])
+        .write_file_attachment(vec![0; crate::MAX_FILE_BYTES + 1])
         .await
         .unwrap_err();
     assert!(matches!(error, RuntimeError::FileTooLarge));
     assert_eq!(
         error.to_string(),
-        "File exceeds 5 MiB. Choose a smaller file."
+        "File exceeds 32 MiB. Choose a smaller file."
+    );
+}
+
+#[tokio::test]
+async fn large_file_attachment_stays_local_at_its_durable_path() {
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = crate::tests::test_runtime(directory.path());
+    let bytes = vec![b'x'; MAX_INLINE_FILE_BYTES + 1];
+
+    let artifact = runtime.write_file_attachment(bytes.clone()).await.unwrap();
+
+    assert!(artifact.is_local_file());
+    assert_eq!(
+        std::fs::read(runtime.attachment_path(&artifact)).unwrap(),
+        bytes
     );
 }
 

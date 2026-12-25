@@ -5,9 +5,8 @@ use super::presentation::{
     tool_name_display, tool_result_details_text, transcript_display_message, transcript_segments,
 };
 use super::{
-    ProvisionalOutputEvent, TranscriptHistoryLoadState, TranscriptMessageKey,
-    TranscriptPageLoadState, TranscriptRow, TranscriptRowKind, TranscriptView,
-    append_provisional_output, apply_activity_attempt_change, merge_run_descriptor,
+    TranscriptHistoryLoadState, TranscriptMessageKey, TranscriptPageLoadState, TranscriptRow,
+    TranscriptRowKind, TranscriptView, apply_activity_attempt_change, merge_run_descriptor,
     transcript_message_for_display, transcript_message_without_paired_results,
     transcript_tool_pairs,
 };
@@ -80,7 +79,7 @@ pub(crate) fn diagnostic(view: &TranscriptView, expected: Option<&str>) -> Strin
             )),
             !view.pending_run_refreshes.is_empty(),
             view.history_reload_pending,
-            view.load_task.is_some(),
+            !view.load_tasks.is_empty(),
             view.stream_task.is_some(),
             view.error.is_some(),
             view.provisional_text == expected,
@@ -103,7 +102,7 @@ pub(crate) fn diagnostic(view: &TranscriptView, expected: Option<&str>) -> Strin
         view.copied.get().is_some(),
         view.rows
             .iter()
-            .map(|row| row.message().role())
+            .filter_map(|row| row.message().map(Message::role))
             .collect::<Vec<_>>()
     )
 }
@@ -138,7 +137,9 @@ pub(crate) fn has_load_error(view: &TranscriptView) -> bool {
 
 pub(crate) fn has_user_prompt_display_text(view: &TranscriptView, expected: &str) -> bool {
     view.rows.iter().any(|row| {
-        row.message().role() == Role::User && row.message().display_text() == Some(expected)
+        row.message().is_some_and(|message| {
+            message.role() == Role::User && message.display_text() == Some(expected)
+        })
     })
 }
 

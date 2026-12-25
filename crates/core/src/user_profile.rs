@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 /// The complete learned profile and its evidence share this byte budget.
 pub const USER_PROFILE_MAX_BYTES: usize = 16 * 1024;
 pub const USER_PROFILE_MAX_EVIDENCE: usize = 64;
+/// The most a rewritten profile text may take, in UTF-8 bytes after JSON escaping.
+pub const USER_PROFILE_MAX_TEXT_BYTES: usize = 2048;
 /// An explicit user action against one previously automatic answer.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UserCorrection {

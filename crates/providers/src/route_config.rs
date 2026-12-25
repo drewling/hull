@@ -6,8 +6,13 @@ use std::{
 };
 use url::Url;
 
-pub(super) const DEFAULT_CONNECT_TIMEOUT_SECONDS: u64 = 10;
-pub(super) const DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS: u64 = 600;
+pub const DEFAULT_CONNECT_TIMEOUT_SECONDS: u64 = 10;
+/// How long a stream may send nothing before it is retried, for providers whose silences are not
+/// measured. Older Hull also copied this into route files.
+pub const DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS: u64 = 600;
+/// The same for OpenAI and Anthropic. No successful call in run history was silent this long:
+/// the longest short reply took 238 s from Anthropic and 98 s from OpenAI.
+pub(crate) const MEASURED_STREAM_IDLE_TIMEOUT_SECONDS: u64 = 300;
 pub const DEFAULT_OPENAI_API_ENDPOINT: &str = "https://api.openai.com/v1";
 pub const DEFAULT_ANTHROPIC_API_ENDPOINT: &str = "https://api.anthropic.com";
 pub const DEFAULT_OPENROUTER_API_ENDPOINT: &str = "https://openrouter.ai/api/v1";
@@ -15,6 +20,10 @@ pub const DEFAULT_OPENROUTER_API_ENDPOINT: &str = "https://openrouter.ai/api/v1"
 #[derive(Deserialize)]
 pub struct RouteFile {
     pub default_route: String,
+    #[serde(default)]
+    pub seat_preference: Option<String>,
+    #[serde(default)]
+    pub auto_compact_percent: Option<u8>,
     pub routes: Vec<RouteEntry>,
 }
 
@@ -39,6 +48,12 @@ impl RouteFile {
         if self.routes.is_empty() {
             return Err(crate::ProviderError::InvalidRequest);
         }
+        if self
+            .auto_compact_percent
+            .is_some_and(|percent| !(1..=100).contains(&percent))
+        {
+            return Err(crate::ProviderError::InvalidRequest);
+        }
 
         let mut route_ids = HashSet::new();
         let mut provider_ids = HashSet::new();
@@ -56,7 +71,7 @@ impl RouteFile {
                 return Err(crate::ProviderError::InvalidRequest);
             }
             configured_connect_timeout(route.connect_timeout_seconds)?;
-            configured_stream_idle_timeout(route.stream_idle_timeout_seconds)?;
+            route.stream_idle_timeout()?;
 
             let auth = route.auth.unwrap_or(RouteAuth::ApiKey);
             let credential_ref_valid = match (route.credential_ref.as_deref(), auth) {
@@ -184,11 +199,22 @@ pub struct RouteEntry {
     pub max_output_tokens: Option<u32>,
     #[serde(default = "default_connect_timeout_seconds")]
     pub connect_timeout_seconds: u64,
-    #[serde(default = "default_stream_idle_timeout_seconds")]
-    pub stream_idle_timeout_seconds: Option<u64>,
+    /// Omitted takes the provider's default; `null` turns the limit off.
+    #[serde(default, deserialize_with = "explicit")]
+    stream_idle_timeout_seconds: Option<Option<u64>>,
 }
 
 impl RouteEntry {
+    pub(super) fn stream_idle_timeout(&self) -> Result<Option<Duration>, crate::ProviderError> {
+        let default = match self.provider {
+            ProviderKind::Openai | ProviderKind::Anthropic => MEASURED_STREAM_IDLE_TIMEOUT_SECONDS,
+            ProviderKind::Openrouter | ProviderKind::ChatCompletions => {
+                DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS
+            }
+        };
+        configured_stream_idle_timeout(self.stream_idle_timeout_seconds.unwrap_or(Some(default)))
+    }
+
     fn apply_preset(&mut self) -> Result<(), crate::ProviderError> {
         let Some(name) = &self.preset else {
             return Ok(());
@@ -238,12 +264,11 @@ pub(super) fn configured_connect_timeout(seconds: u64) -> Result<Duration, crate
     Ok(timeout)
 }
 
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "Serde uses Option to preserve explicit null while this default covers only an omitted field."
-)]
-fn default_stream_idle_timeout_seconds() -> Option<u64> {
-    Some(DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS)
+/// Keeps a written `null` apart from an omitted field.
+fn explicit<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<u64>>, D::Error> {
+    Option::<u64>::deserialize(deserializer).map(Some)
 }
 
 pub(super) fn configured_stream_idle_timeout(
@@ -348,6 +373,17 @@ fn is_openrouter_endpoint(value: &str, allow_loopback: bool) -> bool {
         && matches!(endpoint.host_str(), Some("localhost" | "127.0.0.1"))
         && endpoint.port().is_some()
         && path == "/v1"
+}
+
+/// Whether the endpoint is on this Mac, so reaching it needs no network.
+#[must_use]
+pub fn loopback_endpoint(value: &str) -> bool {
+    Url::parse(value).is_ok_and(|endpoint| match endpoint.host() {
+        Some(url::Host::Domain(domain)) => domain == "localhost",
+        Some(url::Host::Ipv4(address)) => address.is_loopback(),
+        Some(url::Host::Ipv6(address)) => address.is_loopback(),
+        None => false,
+    })
 }
 
 pub fn valid_endpoint(value: &str) -> bool {

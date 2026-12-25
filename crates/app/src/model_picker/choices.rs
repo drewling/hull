@@ -1,9 +1,9 @@
-//! Turns the saved selection, enabled Settings models and safe live OpenAI candidates into menu
-//! rows.
+//! Turns the saved route, enabled Settings models and safe live OpenAI candidates into menu rows,
+//! for the chat picker and the Default model menu.
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use hull_core::SeatModelRoute;
-use hull_runtime::{ConfiguredRouteSummary, HostProviderRouteSettings, SeatModelSelectionView};
+use hull_runtime::{ConfiguredRouteSummary, HostProviderRouteSettings, RouteId};
 
 use super::DiscoveredModel;
 use crate::composer_pill::{ModelChoiceTarget, ModelPickerChoice};
@@ -20,33 +20,69 @@ fn signed_out(route: &ConfiguredRouteSummary) -> bool {
     route.oauth_provider.is_some() && !route.has_credential_metadata
 }
 
-fn route_display_names(settings: &HostProviderRouteSettings) -> HashMap<String, String> {
-    let mut ordinals = BTreeMap::new();
+/// "OpenAI 1", "OpenAI 2": one number for each account a provider is signed in to.
+fn account_names(settings: &HostProviderRouteSettings) -> HashMap<String, String> {
+    let mut accounts = HashMap::<_, Vec<&str>>::new();
     settings
         .route_summaries
         .iter()
         .map(|route| {
-            let ordinal = ordinals.entry(route.provider_name).or_insert(0_usize);
-            *ordinal += 1;
+            let source = route
+                .credential_route
+                .as_ref()
+                .unwrap_or(&route.id)
+                .as_str();
+            let known = accounts.entry(route.provider_name).or_default();
+            let index = known
+                .iter()
+                .position(|id| *id == source)
+                .unwrap_or_else(|| {
+                    known.push(source);
+                    known.len() - 1
+                });
             (
                 route.id.as_str().to_owned(),
-                format!("{} {ordinal}", route.provider_name),
+                format!("{} {}", route.provider_name, index + 1),
             )
         })
         .collect()
 }
 
-pub(super) fn choices(
+/// The saved copy of a model that picking it uses. Each effort is saved as its own route, so the
+/// copy at the current effort wins, and switching model keeps how hard Hull thinks. Without one,
+/// the first saved copy applies.
+fn copy_to_pick<'a>(
+    settings: &'a HostProviderRouteSettings,
+    first: &'a ConfiguredRouteSummary,
+    current_effort: Option<&str>,
+) -> &'a ConfiguredRouteSummary {
+    let key = identity(first, &first.model);
+    settings
+        .route_summaries
+        .iter()
+        .find(|route| {
+            route.enabled
+                && identity(route, &route.model) == key
+                && effort(settings, &route.id) == current_effort
+        })
+        .unwrap_or(first)
+}
+
+fn effort<'a>(settings: &'a HostProviderRouteSettings, route: &RouteId) -> Option<&'a str> {
+    settings
+        .request_defaults
+        .iter()
+        .find(|(id, _)| id == route)
+        .and_then(|(_, defaults)| defaults.effort.as_deref())
+}
+
+pub(crate) fn choices(
     settings: &HostProviderRouteSettings,
-    selection: Option<&SeatModelSelectionView>,
+    selected: Option<&str>,
     discovered: &[DiscoveredModel],
 ) -> Vec<ModelPickerChoice> {
-    let saved = selection.map(|view| &view.selection);
-    let selected = saved.and_then(|saved| saved.current.as_ref());
     let summaries = &settings.route_summaries;
-    let is_route = |target: Option<&SeatModelRoute>, route: &ConfiguredRouteSummary| {
-        target.is_some_and(|target| target.route_id == route.id.as_str())
-    };
+    let is_selected_route = |route: &ConfiguredRouteSummary| selected == Some(route.id.as_str());
     // Nothing connected and nothing saved: the only useful row says how to connect.
     if !settings.provider_config_unavailable
         && selected.is_none()
@@ -59,7 +95,7 @@ pub(super) fn choices(
             ..Default::default()
         }];
     }
-    let names = route_display_names(settings);
+    let names = account_names(settings);
     let mut groups: BTreeMap<(bool, &'static str), Vec<ModelPickerChoice>> = BTreeMap::new();
     let mut seen = HashSet::new();
     let configured: HashSet<_> = summaries
@@ -69,33 +105,40 @@ pub(super) fn choices(
     seen.extend(
         summaries
             .iter()
-            .find(|route| is_route(selected, route))
+            .find(|route| is_selected_route(route))
             .map(|route| identity(route, &route.model)),
     );
     // Settings → Providers decides which models are offered: a route exists and is enabled for
     // each model checked there. The saved model stays listed, even when it is no longer enabled.
+    let current_effort = summaries
+        .iter()
+        .find(|route| is_selected_route(route))
+        .and_then(|route| effort(settings, &route.id));
     for route in summaries {
-        let is_selected = is_route(selected, route);
+        let is_selected = is_selected_route(route);
         let key = identity(route, &route.model);
         let listed =
             is_selected || (route.enabled && !signed_out(route) && seen.insert(key.clone()));
         if !listed {
             continue;
         }
-        let display_name = discovered
-            .iter()
-            .find(|found| found.route_id.as_str() == key.0 && found.model.id == key.1)
-            .and_then(|found| found.model.display_name.as_deref());
+        let target = if is_selected {
+            route
+        } else {
+            copy_to_pick(settings, route, current_effort)
+        };
         groups
             .entry((signed_out(route), route.provider_name))
             .or_default()
             .push(ModelPickerChoice {
-                label: crate::model_display::label(&route.model, display_name),
+                label: crate::model_display::name(&route.model),
                 route_label: names.get(route.id.as_str()).cloned(),
+                model_id: Some(crate::format::without_control_and_bidi(&route.model)),
                 selected: is_selected,
                 disabled: !route.enabled || signed_out(route),
                 target: Some(ModelChoiceTarget::Configured(SeatModelRoute {
-                    route_id: route.id.as_str().to_owned(),
+                    route_id: target.id.as_str().to_owned(),
+                    speed: None,
                 })),
                 ..Default::default()
             });
@@ -125,10 +168,9 @@ pub(super) fn choices(
             continue;
         }
         candidates.push(ModelPickerChoice {
-            label: crate::model_display::label(
-                &found.model.id,
-                found.model.display_name.as_deref(),
-            ),
+            label: crate::model_display::name(&found.model.id),
+            route_label: names.get(source.as_str()).cloned(),
+            model_id: Some(crate::format::without_control_and_bidi(&found.model.id)),
             target: Some(ModelChoiceTarget::ManageDiscovered {
                 route: source.as_str().to_owned(),
                 model: found.model.id.clone(),

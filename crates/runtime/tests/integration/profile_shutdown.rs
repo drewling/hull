@@ -15,8 +15,8 @@ async fn shutdown_cancels_and_joins_a_pending_forget_rebuild() {
     let (project, seat, first) =
         super::profile_cadence::seed_profile(&store, root.path(), "Original");
     let revision = store.user_profile().unwrap().revision;
-    let answer = super::profile_cadence::create_question(&store, project, seat);
-    let later_answer = super::profile_cadence::create_question(&store, project, seat);
+    let answer = hull_runtime::testing::create_question(&store, project, seat).unwrap();
+    let later_answer = hull_runtime::testing::create_question(&store, project, seat).unwrap();
     drop(store);
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());

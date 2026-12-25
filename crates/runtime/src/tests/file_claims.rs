@@ -78,8 +78,8 @@ async fn run_kit_then_rowan(kit: Vec<Call>, rowan: Vec<Call>, hold_kit: bool) ->
         root.path(),
         Arc::new(provider),
         vec![
-            ToolRegistration::project_file_read(project, project_root.clone()),
-            ToolRegistration::project_edit(project, project_root.clone()),
+            ToolRegistration::project_file_read(project),
+            ToolRegistration::project_edit(project),
             ToolRegistration::project_claim_file(project),
         ],
     );

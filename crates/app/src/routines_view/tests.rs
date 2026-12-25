@@ -1,5 +1,8 @@
 use super::{RoutinePagingState, one_off_schedule, run_now_blocked_reason};
-use hull_core::{Recurrence, Timestamp};
+use hull_core::{
+    MissedRunPolicy, PinnedRoutineWork, ProjectId, Recurrence, RoutineDefinition, RoutineId,
+    RoutineRevision, Scope, SeatId, Timestamp,
+};
 
 async fn wait_for_routine_view_idle(
     window: &mut gpui::VisualTestContext,
@@ -104,7 +107,7 @@ async fn submitted_routine_create_stays_in_its_original_project(
                         target: seat,
                         work: PinnedRoutineWork {
                             outcome: "Daily review".into(),
-                            done_condition: "Done".into(),
+                            done_condition: Some("Done".into()),
                             instruction: "Review the work".into(),
                         },
                         recurrence: Recurrence::Daily {
@@ -115,6 +118,7 @@ async fn submitted_routine_create_stays_in_its_original_project(
                         missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
                         paused_ranges: Vec::new(),
                         next_due: None,
+                        report_requested: false,
                     },
                 }),
                 cx,
@@ -160,12 +164,12 @@ async fn submitted_routine_create_stays_in_its_original_project(
 }
 
 #[test]
-fn run_now_is_blocked_while_a_command_or_accepted_run_is_pending() {
+fn run_now_is_blocked_while_a_routine_change_or_manual_run_is_pending() {
     assert_eq!(run_now_blocked_reason(false, false), None);
     assert!(run_now_blocked_reason(true, false).is_some());
     assert_eq!(
         run_now_blocked_reason(false, true),
-        Some("A Run now request is already waiting for this routine.")
+        Some("This routine is already queued or running.")
     );
 }
 
@@ -184,5 +188,36 @@ fn one_off_schedule_rejects_dst_gaps_and_uses_the_earlier_fold() {
         Ok(Recurrence::OneOff {
             at: Timestamp::from_utc("2027-11-07T05:30:00Z".parse().unwrap()).unwrap(),
         })
+    );
+}
+
+#[test]
+fn one_off_next_label_distinguishes_a_scheduled_occurrence_from_an_expired_deadline() {
+    let project = ProjectId::new();
+    let routine = RoutineId::new();
+    let definition = RoutineDefinition {
+        id: routine,
+        revision: RoutineRevision::FIRST,
+        scope: Scope::of_project(project),
+        target: SeatId::new(),
+        work: PinnedRoutineWork {
+            outcome: "One-time review".into(),
+            done_condition: Some("Done".into()),
+            instruction: "Review".into(),
+        },
+        recurrence: hull_core::Recurrence::OneOff {
+            at: Timestamp::from_utc(jiff::Timestamp::now() - jiff::SignedDuration::from_hours(48))
+                .unwrap(),
+        },
+        enabled: true,
+        missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+        paused_ranges: Vec::new(),
+        next_due: None,
+        report_requested: false,
+    };
+    assert_eq!(super::presentation::next_run_label(&definition, true), "—");
+    assert_eq!(
+        super::presentation::next_run_label(&definition, false),
+        "Expired"
     );
 }

@@ -94,7 +94,7 @@ impl PageError {
                     "Offset {offset} is past the end of this {total_bytes}-byte file. Retry at offset {total_bytes}, or an earlier UTF-8 byte boundary."
                 ),
             ),
-            Self::InvalidUtf8 => ("file_not_utf8", "The file is not valid UTF-8 text.".into()),
+            Self::InvalidUtf8 => ("file_not_utf8", "The file is not valid UTF-8 text. Use a format-aware reader; a shell file-type inspection can help identify it. For PNG, JPEG or WebP, call project.read_file with only the path to view the image.".into()),
             Self::Changed => (
                 "file_version_changed",
                 "Observed file content changed. Restart the read at offset 0 without a version.".into(),

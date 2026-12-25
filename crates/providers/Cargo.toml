@@ -9,6 +9,8 @@ license.workspace = true
 test-support = []
 
 [dependencies]
+bytes = { workspace = true }
+flate2 = "1"
 hull-core = { path = "../core" }
 libc = { workspace = true }
 futures-util = { workspace = true }
@@ -25,11 +27,15 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 reqwest = { workspace = true }
 tokio = { workspace = true }
+tokio-tungstenite = { workspace = true }
 tokio-util = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+# A server whose flow control and pace the upload tests set, as the real ones do.
+h2 = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber = { workspace = true }
 
 [lints]

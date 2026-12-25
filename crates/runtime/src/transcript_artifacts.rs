@@ -3,7 +3,7 @@
 use crate::{Runtime, RuntimeError};
 use hull_core::{
     ArtifactRef, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath,
-    Role, RunId, ToolOutcome,
+    Role, RunId, ToolOutcome, image_media_type,
 };
 use hull_store::ChatHistory;
 use std::{
@@ -14,45 +14,75 @@ use std::{
     sync::Arc,
 };
 
-pub(crate) const MAX_ATTACHMENT_BYTES: usize = 5 * 1024 * 1024;
+/// Most an image may hold. Each provider gets a copy resized to its own limits.
+pub const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
+/// Most any other attached file may hold. Providers receive it unchanged.
+pub const MAX_FILE_BYTES: usize = 32 * 1024 * 1024;
+/// Attached files at or below this size go directly into a provider request; larger ones stay
+/// local for the model to read.
+pub(crate) const MAX_INLINE_FILE_BYTES: usize = 64 * 1024;
 
 pub(crate) type LoadedAttachment = (ArtifactRef, Arc<[u8]>);
 
 impl Runtime {
-    /// Stores a PNG or JPEG attachment for a user message. The bytes are borrowed from the caller's
+    /// Stores a PNG, JPEG or WebP attachment for a user message. The bytes are borrowed from the caller's
     /// owner, so a shared buffer is written without a copy.
     ///
     /// # Errors
-    /// Returns an error if the image is invalid, exceeds 5 MiB, or cannot be stored.
+    /// Returns an error if the image is invalid, exceeds `MAX_IMAGE_BYTES`, or cannot be stored.
     pub async fn write_image_attachment(
         &self,
         bytes: impl AsRef<[u8]> + Send + 'static,
         media_type: String,
     ) -> Result<ArtifactRef, RuntimeError> {
-        let valid = match media_type.as_str() {
-            "image/png" => bytes.as_ref().starts_with(b"\x89PNG\r\n\x1a\n"),
-            "image/jpeg" => bytes.as_ref().starts_with(&[0xff, 0xd8, 0xff]),
-            _ => false,
-        };
-        if !valid || bytes.as_ref().len() > MAX_ATTACHMENT_BYTES {
+        let valid = image_media_type(bytes.as_ref()) == Some(media_type.as_str());
+        if !valid || bytes.as_ref().len() > MAX_IMAGE_BYTES {
             return Err(RuntimeError::ArtifactWrite);
         }
-        let mut artifact = self.write_file_attachment(bytes).await?;
+        let mut artifact = self.store_attachment(bytes).await?;
         artifact.media_type = Some(media_type);
         Ok(artifact)
     }
 
-    /// Stores a user-selected file as an opaque attachment.
+    /// Stores a user-selected file as an opaque attachment. Larger files remain local and the
+    /// message projects their immutable path for `project.read_file`.
     ///
     /// # Errors
-    /// Returns an error if the file exceeds 5 MiB or cannot be stored.
+    /// Returns an error if the file exceeds `MAX_FILE_BYTES` or cannot be stored.
     pub async fn write_file_attachment(
         &self,
         bytes: impl AsRef<[u8]> + Send + 'static,
     ) -> Result<ArtifactRef, RuntimeError> {
-        if bytes.as_ref().len() > MAX_ATTACHMENT_BYTES {
+        if bytes.as_ref().len() > MAX_FILE_BYTES {
             return Err(RuntimeError::FileTooLarge);
         }
+        let local = bytes.as_ref().len() > MAX_INLINE_FILE_BYTES;
+        let mut artifact = self.store_attachment(bytes).await?;
+        if local {
+            artifact.media_type = Some(ArtifactRef::LOCAL_FILE_MEDIA_TYPE.into());
+        }
+        Ok(artifact)
+    }
+
+    pub(super) fn attachment_path(&self, artifact: &ArtifactRef) -> std::path::PathBuf {
+        self.inner.artifact_root.join(artifact.path.as_str())
+    }
+
+    pub async fn load_attachment_bytes(
+        &self,
+        artifact: ArtifactRef,
+    ) -> Result<Arc<[u8]>, RuntimeError> {
+        let root = self.inner.artifact_root.clone();
+        self.blocking_call(move || {
+            read_attachment(&root, &artifact).ok_or(RuntimeError::AttachmentUnavailable)
+        })
+        .await
+    }
+
+    async fn store_attachment(
+        &self,
+        bytes: impl AsRef<[u8]> + Send + 'static,
+    ) -> Result<ArtifactRef, RuntimeError> {
         let path = ProjectRelativePath::new(format!("attachments/{}", uuid::Uuid::now_v7()))
             .map_err(artifact_write_cause)?;
         let content_hash = ContentHash::sha256(bytes.as_ref());
@@ -68,81 +98,59 @@ impl Runtime {
 
     /// Reads back the files and images the messages cite, validating each against its hash.
     ///
-    /// Attachments already in `loaded` are reused instead of read again, so one provider request
-    /// reads each artifact once; ones the messages no longer cite are dropped.
-    ///
     /// # Errors
     /// Returns an error if an attachment is missing, changed or cannot be read.
     pub async fn load_image_attachments(
         &self,
         messages: &[Message],
-        loaded: &[LoadedAttachment],
     ) -> Result<Vec<LoadedAttachment>, RuntimeError> {
-        let (attachments, missing) = self.read_attachments(messages, loaded).await?;
-        if !missing.is_empty() {
-            return Err(RuntimeError::AttachmentUnavailable);
-        }
-        Ok(attachments)
+        let artifacts = cited_attachments(messages);
+        let root = self.inner.artifact_root.clone();
+        self.blocking_call(move || {
+            artifacts
+                .into_iter()
+                .map(|artifact| {
+                    let bytes = read_attachment(&root, &artifact)
+                        .ok_or(RuntimeError::AttachmentUnavailable)?;
+                    Ok((artifact, bytes))
+                })
+                .collect()
+        })
+        .await
     }
 
-    /// Only finished turns can continue without their files. New input is checked strictly.
-    pub(super) async fn load_history_attachments(
+    /// Only finished turns can continue without their files. New input is checked strictly. Each
+    /// file is checked and dropped, so a long chat's images are not all held at once.
+    pub(super) async fn leave_out_missing_attachments(
         &self,
         history: &mut [Message],
-    ) -> Result<Vec<LoadedAttachment>, RuntimeError> {
-        let (attachments, missing) = self.read_attachments(history, &[]).await?;
+    ) -> Result<(), RuntimeError> {
+        let artifacts = cited_attachments(history);
+        let root = self.inner.artifact_root.clone();
+        let missing: Vec<ArtifactRef> = self
+            .blocking_call(move || {
+                Ok(artifacts
+                    .into_iter()
+                    .filter(|artifact| read_attachment(&root, artifact).is_none())
+                    .collect())
+            })
+            .await?;
         if !missing.is_empty() {
             for message in history
                 .iter_mut()
                 .filter(|m| matches!(m.role(), Role::User | Role::Tool))
             {
-                message.mark_unavailable_attachments(&missing);
+                message.project_attachments(|block| match block {
+                    ContentBlock::Image { artifact } | ContentBlock::File { artifact, .. }
+                        if missing.contains(artifact) =>
+                    {
+                        Some("[Earlier attachment unavailable. Ask for it again if needed.]".into())
+                    }
+                    _ => None,
+                });
             }
         }
-        Ok(attachments)
-    }
-
-    async fn read_attachments(
-        &self,
-        messages: &[Message],
-        loaded: &[LoadedAttachment],
-    ) -> Result<(Vec<LoadedAttachment>, Vec<ArtifactRef>), RuntimeError> {
-        let mut artifacts = image_artifacts(messages);
-        for message in messages
-            .iter()
-            .filter(|message| message.role() == Role::User)
-        {
-            for block in message.content() {
-                if let ContentBlock::File { artifact, .. } = block
-                    && !artifacts.contains(artifact)
-                {
-                    artifacts.push(artifact.clone());
-                }
-            }
-        }
-        let mut attachments = Vec::new();
-        artifacts.retain(|artifact| {
-            let reused = loaded.iter().find(|(candidate, _)| candidate == artifact);
-            if let Some(attachment) = reused {
-                attachments.push(attachment.clone());
-            }
-            reused.is_none()
-        });
-        if artifacts.is_empty() {
-            return Ok((attachments, Vec::new()));
-        }
-        let root = self.inner.artifact_root.clone();
-        self.blocking_call(move || {
-            let mut missing = Vec::new();
-            for artifact in artifacts {
-                match read_attachment(&root, &artifact) {
-                    Some(bytes) => attachments.push((artifact, bytes)),
-                    None => missing.push(artifact),
-                }
-            }
-            Ok((attachments, missing))
-        })
-        .await
+        Ok(())
     }
 
     pub(super) async fn load_completed_chat_history(
@@ -173,15 +181,23 @@ impl Runtime {
             .store_call(move |store| store.chat_history_from_summary(project, seat))
             .await?;
         if let Some((summary_id, covered_up_to, history)) = candidate {
-            let history = Self::chat_history_messages(history);
+            let mut history = Self::chat_history_messages(history);
             if summary_projection_resolves(&history, summary_id, covered_up_to) {
                 let projected = crate::context_compaction::covered_summary_projection(&history);
                 if projected.iter().any(|message| message.id() == summary_id) {
-                    return Ok(projected.into_owned());
+                    history = projected.into_owned();
+                    history
+                        .iter_mut()
+                        .for_each(Message::clear_provider_reasoning);
+                    return Ok(history);
                 }
             }
         }
-        self.load_completed_chat_history(project, seat).await
+        let mut history = self.load_completed_chat_history(project, seat).await?;
+        history
+            .iter_mut()
+            .for_each(Message::clear_provider_reasoning);
+        Ok(history)
     }
 
     pub(super) fn chat_history_messages(entries: Vec<ChatHistory>) -> Vec<Message> {
@@ -196,10 +212,35 @@ impl Runtime {
                 .filter(|message| {
                     message.role() != hull_core::Role::System || message.covered_up_to().is_some()
                 })
-                .filter(|message| !crate::prompt_context::is_instruction_warning(message))
                 .collect(),
         );
         answer_unfinished_tool_calls(history)
+    }
+
+    /// The folders and working directory a new message's relative links resolve against: the
+    /// seat's folders in a project, the user's home in Hull chat. None when they cannot be read.
+    pub(crate) async fn message_path_context(
+        &self,
+        project: Option<ProjectId>,
+        seat: hull_core::SeatId,
+    ) -> Option<hull_core::MessagePathContext> {
+        let Some(project) = project else {
+            let home = self.inner.shell_environment.current()?.user_root.clone()?;
+            return Some(hull_core::MessagePathContext {
+                folders: hull_core::ProjectFolders::new(home.clone(), Vec::new()),
+                working_directory: home,
+            });
+        };
+        match self.resolved_seat_working_directory(project, seat).await {
+            Ok((folders, working_directory)) => Some(hull_core::MessagePathContext {
+                folders,
+                working_directory,
+            }),
+            Err(error) => {
+                tracing::warn!(%project, %seat, %error, "message path context unavailable");
+                None
+            }
+        }
     }
 
     pub(super) async fn persist_transcript(
@@ -208,6 +249,23 @@ impl Runtime {
         attempt: hull_core::AttemptId,
         message: Message,
     ) -> Result<(), RuntimeError> {
+        // Links in what a seat or its user wrote resolve against the folders in effect now.
+        let message = if matches!(message.role(), Role::Assistant | Role::User)
+            && message.path_context().is_none()
+        {
+            let context = self
+                .store_call(move |store| store.transcript_run_context(run))
+                .await?;
+            match self
+                .message_path_context(context.project(), context.owner)
+                .await
+            {
+                Some(path_context) => message.with_path_context(path_context),
+                None => message,
+            }
+        } else {
+            message
+        };
         let changes = self.inner.changes.clone();
         let active = self
             .inner
@@ -223,18 +281,17 @@ impl Runtime {
                 if let Ok(mut response) = active.live_response.lock() {
                     *response = None;
                 }
-                active
-                    .response_committed
-                    .store(true, std::sync::atomic::Ordering::Release);
-                active.wake_response_observer();
+                active.response_changed.send_modify(|saved| *saved += 1);
             }
             // Publish inside the tracked worker so a dropped waiter cannot lose the hint.
-            drop(changes.send(crate::RuntimeChange::Run(crate::RunChange {
-                project: context.project(),
-                owner: context.owner,
-                run,
-                state: None,
-            })));
+            drop(
+                changes.send(crate::RuntimeChange::Transcript(crate::RunChange {
+                    project: context.project(),
+                    owner: context.owner,
+                    run,
+                    state: None,
+                })),
+            );
             Ok(())
         })
         .await
@@ -278,15 +335,40 @@ fn answer_unfinished_tool_calls(history: Vec<Message>) -> Vec<Message> {
         })
         .collect::<HashSet<_>>();
     let mut repaired = Vec::with_capacity(history.len());
+    // A message and its answer can be saved while a call runs; they go after its result.
+    let mut open = HashSet::new();
+    let mut held = Vec::new();
     for message in history {
-        let unfinished_calls = message
+        if message.role() == hull_core::Role::Tool {
+            for block in message.content() {
+                if let ContentBlock::ToolResult(result) = block {
+                    open.remove(&result.call_id());
+                }
+            }
+            repaired.push(message);
+            if open.is_empty() {
+                repaired.append(&mut held);
+            }
+            continue;
+        }
+        if !open.is_empty()
+            && matches!(
+                message.role(),
+                hull_core::Role::User | hull_core::Role::Assistant
+            )
+        {
+            held.push(message);
+            continue;
+        }
+        let (unfinished_calls, running): (Vec<_>, Vec<_>) = message
             .content()
             .iter()
             .filter_map(|block| match block {
-                ContentBlock::ToolCall(call) if !answered.contains(&call.id()) => Some(call.id()),
+                ContentBlock::ToolCall(call) => Some(call.id()),
                 _ => None,
             })
-            .collect::<Vec<_>>();
+            .partition(|call| !answered.contains(call));
+        open.extend(running);
         let unfinished = unfinished_calls
             .iter()
             .map(|&call| {
@@ -308,6 +390,7 @@ fn answer_unfinished_tool_calls(history: Vec<Message>) -> Vec<Message> {
             repaired.push(Message::new(id, Role::Tool, unfinished));
         }
     }
+    repaired.append(&mut held);
     repaired
 }
 
@@ -333,6 +416,26 @@ pub(super) fn unique_messages_by_id(messages: Vec<Message>) -> Vec<Message> {
         .collect()
 }
 
+/// Every attachment a request for these messages loads, once each: their images, and the files
+/// a user sent that are small enough to go inline.
+pub(super) fn cited_attachments(messages: &[Message]) -> Vec<ArtifactRef> {
+    let mut artifacts = image_artifacts(messages);
+    for message in messages
+        .iter()
+        .filter(|message| message.role() == Role::User)
+    {
+        for block in message.content() {
+            if let ContentBlock::File { artifact, .. } = block
+                && !artifact.is_local_file()
+                && !artifacts.contains(artifact)
+            {
+                artifacts.push(artifact.clone());
+            }
+        }
+    }
+    artifacts
+}
+
 pub(super) fn image_artifacts(messages: &[Message]) -> Vec<ArtifactRef> {
     let mut artifacts = Vec::new();
     for message in messages {
@@ -343,46 +446,32 @@ pub(super) fn image_artifacts(messages: &[Message]) -> Vec<ArtifactRef> {
 
 /// Adds the images a user or tool message cites that `artifacts` does not hold yet.
 pub(super) fn push_image_artifacts(message: &Message, artifacts: &mut Vec<ArtifactRef>) {
-    fn collect(blocks: &[ContentBlock], artifacts: &mut Vec<ArtifactRef>) {
-        for block in blocks {
-            let artifact = match block {
-                ContentBlock::Image { artifact } => Some(artifact),
-                ContentBlock::ToolResult(result) => {
-                    if let ToolOutcome::Success { content } = result.outcome() {
-                        collect(content, artifacts);
-                    }
-                    None
-                }
-                ContentBlock::Text { .. }
-                | ContentBlock::File { .. }
-                | ContentBlock::ToolCall(_) => None,
-            };
-            if let Some(artifact) = artifact
-                && !artifacts.contains(artifact)
-            {
-                artifacts.push(artifact.clone());
-            }
-        }
-    }
-
     if matches!(message.role(), Role::User | Role::Tool) {
-        collect(message.content(), artifacts);
+        for block in message.content() {
+            block.visit_images(&mut |artifact| {
+                if !artifacts.contains(artifact) {
+                    artifacts.push(artifact.clone());
+                }
+            });
+        }
     }
 }
 
-fn read_attachment(root: &Path, artifact: &ArtifactRef) -> Option<Arc<[u8]>> {
-    if !matches!(
-        artifact.media_type.as_deref(),
-        Some("image/png" | "image/jpeg" | "application/octet-stream")
-    ) {
+pub(super) fn read_attachment(root: &Path, artifact: &ArtifactRef) -> Option<Arc<[u8]>> {
+    if !artifact.is_image()
+        && !matches!(
+            artifact.media_type.as_deref(),
+            Some("application/octet-stream" | ArtifactRef::LOCAL_FILE_MEDIA_TYPE)
+        )
+    {
         return None;
     }
     let file = crate::workflows::open_artifact_file(root, artifact).ok()?;
     let mut bytes = Vec::new();
-    file.take((MAX_ATTACHMENT_BYTES + 1) as u64)
+    file.take((MAX_IMAGE_BYTES + 1) as u64)
         .read_to_end(&mut bytes)
         .ok()?;
-    if bytes.len() > MAX_ATTACHMENT_BYTES || ContentHash::sha256(&bytes) != artifact.content_hash {
+    if bytes.len() > MAX_IMAGE_BYTES || ContentHash::sha256(&bytes) != artifact.content_hash {
         return None;
     }
     Some(Arc::from(bytes))

@@ -81,19 +81,17 @@ async fn rejects_redirect(change_project: bool) {
     seed(&runtime, root.path(), [project, other], seats).await;
     let run = RunId::new();
     let result = runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                seat: runtime.hull_seat_id(),
-                message: Message::from_text(Role::User, "Rename the seat"),
-                execution: SeatMessageExecution {
-                    run,
-                    work: None,
-                    route: RouteId::from("local"),
-                    max_output_tokens: Some(64),
-                },
+        .send_to_seat(DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: runtime.hull_seat_id(),
+            message: Message::from_text(Role::User, "Rename the seat"),
+            execution: SeatMessageExecution {
+                run,
+                work: None,
+                route: RouteId::from("local"),
+                max_output_tokens: Some(64),
             },
-            tokio_util::sync::CancellationToken::new(),
-        )
+        })
         .await
         .unwrap()
         .wait_for_completion()

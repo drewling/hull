@@ -46,6 +46,10 @@ pub struct RoutineListItem {
     pub definition: RoutineDefinition,
     pub deleted_at: Option<Timestamp>,
     pub last_run: Option<RoutineLastRun>,
+    /// A manual Run now occurrence that has not reached a terminal state.
+    pub has_active_manual_run: bool,
+    /// A scheduled occurrence for this exact routine revision.
+    pub has_scheduled_occurrence: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -53,6 +57,7 @@ pub struct RoutineListItem {
 pub enum RoutineLastRunState {
     Ok,
     Failed,
+    Interrupted,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

@@ -24,6 +24,7 @@ pub enum PersistenceError {
     Serialization(serde_json::Error),
     Poisoned,
     MalformedRecord,
+    MigrationForeignKeyViolation,
 }
 
 impl std::fmt::Display for PersistenceError {
@@ -39,6 +40,9 @@ impl std::fmt::Display for PersistenceError {
             Self::MalformedRecord => {
                 "Hull could not read some saved project data. Check that the data folder is available, then try again."
             }
+            Self::MigrationForeignKeyViolation => {
+                "Hull could not upgrade its local data because it contains invalid references."
+            }
         })
     }
 }
@@ -49,7 +53,7 @@ impl std::error::Error for PersistenceError {
             Self::Sqlite(source) => Some(source),
             Self::Io(source) => Some(source),
             Self::Serialization(source) => Some(source),
-            Self::Poisoned | Self::MalformedRecord => None,
+            Self::Poisoned | Self::MalformedRecord | Self::MigrationForeignKeyViolation => None,
         }
     }
 }
@@ -157,7 +161,7 @@ impl Store {
             connection.execute_batch(
                 "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;",
             )?;
-            initialize_schema(&mut connection, path)?;
+            let upgraded = initialize_schema(&mut connection, path)?;
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let (id, count): (Option<String>, i64) = transaction.query_row(
@@ -172,7 +176,12 @@ impl Store {
             };
             let hull_seat = parse_id(&id)?;
             crate::restart_interrupt::interrupt_unfinished(&transaction)?;
+            crate::pending_messages::release_held_progress(&transaction, hull_seat)?;
             transaction.commit()?;
+            // Only now is the upgraded database known to open, so older copies can go.
+            if upgraded && let Err(error) = remove_old_upgrade_backups(path) {
+                tracing::warn!(%error, "could not remove old database backups");
+            }
             Ok(hull_seat)
         })();
         let hull_seat = result.map_err(|source| match moved_aside_as.as_ref() {
@@ -205,6 +214,9 @@ impl Store {
         self.inner.moved_aside_as.as_deref()
     }
 }
+
+/// Copies taken before schema upgrades that are kept; each is the size of the database.
+const KEPT_UPGRADE_BACKUPS: usize = 3;
 
 /// Opens the database file, first moving any other non-empty file at that path aside.
 ///
@@ -403,16 +415,206 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     shown_from INTEGER
 );
 CREATE INDEX chat_resets_by_seat ON chat_resets(seat_id,id);",
+    "ALTER TABLE tasks ADD COLUMN outcome_audience TEXT CHECK(outcome_audience IN ('user','team'))",
+    "ALTER TABLE tasks ADD COLUMN revision_root TEXT REFERENCES tasks(id)",
+    // Message JSON and work outcomes now carry optional originating path context.
+    "ALTER TABLE tasks ADD COLUMN outcome_path_context TEXT",
+    "ALTER TABLE pending_messages ADD COLUMN is_notice INTEGER NOT NULL DEFAULT 0 CHECK(is_notice IN (0,1))",
+    "ALTER TABLE tasks ADD COLUMN needs_no_answer INTEGER NOT NULL DEFAULT 0 CHECK(needs_no_answer IN (0,1))",
+    // Shell completions are durable wakes too. Unlike decision continuations, their source is a
+    // command, so retain its unique id and permit project-chat and host routes without a decision.
+    "ALTER TABLE wake_intents RENAME TO wake_intents_before_shell_wakes;
+CREATE TABLE wake_intents(
+    id TEXT PRIMARY KEY,
+    project_id TEXT REFERENCES projects(id),
+    task_id TEXT REFERENCES tasks(id),
+    target_seat TEXT NOT NULL,
+    decision_id TEXT REFERENCES decisions(decision_id),
+    source_run_id TEXT REFERENCES runs(id),
+    delivered_run_id TEXT UNIQUE REFERENCES runs(id),
+    state TEXT NOT NULL CHECK(state IN ('pending','delivered')),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TEXT,
+    last_failure TEXT CHECK(last_failure IS NULL OR last_failure IN ('transient','target_unavailable','stale_owner','cancelled')),
+    revision INTEGER NOT NULL DEFAULT 0 CHECK(revision >= 0),
+    stop_reason TEXT CHECK(stop_reason IS NULL OR stop_reason IN ('attempts_exhausted','source_interrupted')),
+    continuation_context TEXT,
+    shell_task_id TEXT UNIQUE,
+    CHECK((project_id IS NOT NULL AND task_id IS NOT NULL) OR (task_id IS NULL AND decision_id IS NOT NULL AND source_run_id IS NOT NULL) OR (shell_task_id IS NOT NULL AND source_run_id IS NOT NULL))
+);
+INSERT INTO wake_intents(id,project_id,task_id,target_seat,decision_id,source_run_id,delivered_run_id,state,attempts,next_attempt_at,last_failure,revision,stop_reason,continuation_context)
+ SELECT id,project_id,task_id,target_seat,decision_id,source_run_id,delivered_run_id,state,attempts,next_attempt_at,last_failure,revision,stop_reason,continuation_context FROM wake_intents_before_shell_wakes;
+DROP TABLE wake_intents_before_shell_wakes;
+CREATE UNIQUE INDEX wake_by_decision ON wake_intents(decision_id) WHERE decision_id IS NOT NULL;",
+    // Delivered used to infer which unaccepted results the user wanted; keep each one it showed.
+    "ALTER TABLE tasks ADD COLUMN delivery_requested INTEGER NOT NULL DEFAULT 0 CHECK(delivery_requested IN (0,1));
+UPDATE tasks SET delivery_requested=1
+ WHERE state='completed' AND outcome_revision IS NOT NULL AND accepted_at IS NULL
+   AND outcome_audience IS NOT 'team'
+   AND (EXISTS(SELECT 1 FROM tasks request
+                WHERE request.id=tasks.origin_task AND request.project_id=tasks.project_id
+                  AND request.owner=tasks.owner AND request.outcome_revision IS NULL
+                  AND request.requester_seat='00000000-0000-4000-8000-000000000001')
+        OR ((requester_seat IS NULL OR requester_seat='00000000-0000-4000-8000-000000000001'
+             OR outcome_audience='user')
+            AND NOT (reply_message_id IS NOT NULL
+                     AND reply_message_id IS json_extract(input_json,'$[0].id'))))",
+    "ALTER TABLE seats ADD COLUMN todo_source_task_id TEXT REFERENCES tasks(id);
+ALTER TABLE seats ADD COLUMN todo_source_run_id TEXT REFERENCES runs(id);",
+    // A work outcome may be described without a separate done condition. Rebuild the table to
+    // remove the obsolete paired-null constraint while preserving all task records and indexes.
+    "CREATE TABLE tasks_rebuilt(
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    title TEXT NOT NULL,
+    accepted_at TEXT,
+    delivery_requested INTEGER NOT NULL DEFAULT 0 CHECK(delivery_requested IN (0,1)),
+    owner TEXT,
+    requester_seat TEXT,
+    requester_run TEXT REFERENCES runs(id),
+    origin_task TEXT,
+    revision_root TEXT REFERENCES tasks_rebuilt(id),
+    reply_message_id TEXT,
+    needs_no_answer INTEGER NOT NULL DEFAULT 0 CHECK(needs_no_answer IN (0,1)),
+    state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','completed','cancelled')),
+    blocked_reason TEXT,
+    mission_id TEXT,
+    slice_id TEXT,
+    outcome TEXT,
+    done_condition TEXT,
+    source_revision_json TEXT,
+    revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0),
+    input_json TEXT,
+    evidence_json TEXT NOT NULL DEFAULT '[]',
+    outcome_revision INTEGER CHECK(outcome_revision IS NULL OR outcome_revision > 0),
+    outcome_source_task_id TEXT REFERENCES tasks_rebuilt(id),
+    outcome_result TEXT,
+    outcome_path_context TEXT,
+    outcome_actor_json TEXT,
+    outcome_declared_at TEXT,
+    outcome_audience TEXT CHECK(outcome_audience IN ('user','team')),
+    cancellation_source_task_id TEXT REFERENCES tasks_rebuilt(id),
+    cancellation_source_run_id TEXT REFERENCES runs(id),
+    cancellation_source_attempt INTEGER CHECK(cancellation_source_attempt IS NULL OR cancellation_source_attempt > 0),
+    cancellation_revision INTEGER CHECK(cancellation_revision IS NULL OR cancellation_revision > 0),
+    cancellation_reason TEXT,
+    cancellation_actor_json TEXT,
+    cancellation_declared_at TEXT,
+    FOREIGN KEY(project_id,mission_id) REFERENCES missions(project_id,id),
+    FOREIGN KEY(project_id,mission_id,slice_id) REFERENCES slices(project_id,mission_id,id),
+    CHECK(json_valid(evidence_json)),
+    CHECK(outcome IS NULL OR input_json IS NOT NULL),
+    CHECK((outcome_revision IS NULL AND outcome_source_task_id IS NULL AND outcome_result IS NULL AND outcome_actor_json IS NULL AND outcome_declared_at IS NULL ) OR (outcome_revision IS NOT NULL AND outcome_source_task_id IS NOT NULL AND outcome_result IS NOT NULL AND outcome_actor_json IS NOT NULL AND outcome_declared_at IS NOT NULL )),
+    CHECK((cancellation_revision IS NULL AND cancellation_source_task_id IS NULL AND cancellation_source_run_id IS NULL AND cancellation_source_attempt IS NULL AND cancellation_reason IS NULL AND cancellation_actor_json IS NULL AND cancellation_declared_at IS NULL ) OR (cancellation_revision IS NOT NULL AND cancellation_source_task_id IS NOT NULL AND cancellation_source_run_id IS NOT NULL AND cancellation_source_attempt IS NOT NULL AND cancellation_reason IS NOT NULL AND cancellation_actor_json IS NOT NULL AND cancellation_declared_at IS NOT NULL ))
+);
+INSERT INTO tasks_rebuilt(
+    id,project_id,title,accepted_at,delivery_requested,owner,requester_seat,requester_run,
+    origin_task,revision_root,reply_message_id,needs_no_answer,state,blocked_reason,mission_id,
+    slice_id,outcome,done_condition,source_revision_json,revision,input_json,evidence_json,
+    outcome_revision,outcome_source_task_id,outcome_result,outcome_path_context,outcome_actor_json,
+    outcome_declared_at,outcome_audience,cancellation_source_task_id,cancellation_source_run_id,
+    cancellation_source_attempt,cancellation_revision,cancellation_reason,cancellation_actor_json,
+    cancellation_declared_at
+)
+SELECT
+    id,project_id,title,accepted_at,delivery_requested,owner,requester_seat,requester_run,
+    origin_task,revision_root,reply_message_id,needs_no_answer,state,blocked_reason,mission_id,
+    slice_id,outcome,done_condition,source_revision_json,revision,input_json,evidence_json,
+    outcome_revision,outcome_source_task_id,outcome_result,outcome_path_context,outcome_actor_json,
+    outcome_declared_at,outcome_audience,cancellation_source_task_id,cancellation_source_run_id,
+    cancellation_source_attempt,cancellation_revision,cancellation_reason,cancellation_actor_json,
+    cancellation_declared_at
+FROM tasks;
+DROP TABLE tasks;
+ALTER TABLE tasks_rebuilt RENAME TO tasks;
+CREATE INDEX tasks_by_requester_run ON tasks(requester_run,reply_message_id) WHERE requester_run IS NOT NULL;
+CREATE INDEX tasks_by_project_owner_state ON tasks(project_id,owner,state,id);
+CREATE INDEX tasks_by_project_id ON tasks(project_id,id);",
+    // The task table already changed in this release, so remove these unused columns while
+    // preserving every remaining task field in SQLite's native column-drop migration.
+    "ALTER TABLE tasks DROP COLUMN source_revision_json;
+ALTER TABLE tasks DROP COLUMN outcome_audience;",
+    // Readers now use the stored delivery flag, so preserve visibility for descendants that
+    // were created before task creation inherited it.
+    "WITH RECURSIVE descendants(id) AS (
+         SELECT child.id FROM tasks child JOIN tasks parent ON parent.id=child.origin_task
+          WHERE parent.delivery_requested=1
+         UNION
+         SELECT child.id FROM tasks child JOIN descendants parent ON parent.id=child.origin_task
+     )
+     UPDATE tasks SET delivery_requested=1 WHERE id IN descendants",
+    "ALTER TABLE wake_intents RENAME TO wake_intents_before_cancelled_stop_reason;
+CREATE TABLE wake_intents(
+    id TEXT PRIMARY KEY, project_id TEXT REFERENCES projects(id), task_id TEXT REFERENCES tasks(id),
+    target_seat TEXT NOT NULL, decision_id TEXT REFERENCES decisions(decision_id),
+    source_run_id TEXT REFERENCES runs(id), delivered_run_id TEXT UNIQUE REFERENCES runs(id),
+    state TEXT NOT NULL CHECK(state IN ('pending','delivered')), attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TEXT,
+    last_failure TEXT CHECK(last_failure IS NULL OR last_failure IN ('transient','target_unavailable','stale_owner','cancelled')),
+    revision INTEGER NOT NULL DEFAULT 0 CHECK(revision >= 0),
+    stop_reason TEXT CHECK(stop_reason IS NULL OR stop_reason IN ('attempts_exhausted','cancelled','source_interrupted')),
+    continuation_context TEXT, shell_task_id TEXT UNIQUE,
+    CHECK((project_id IS NOT NULL AND task_id IS NOT NULL) OR (task_id IS NULL AND decision_id IS NOT NULL AND source_run_id IS NOT NULL) OR (shell_task_id IS NOT NULL AND source_run_id IS NOT NULL))
+);
+INSERT INTO wake_intents SELECT * FROM wake_intents_before_cancelled_stop_reason;
+DROP TABLE wake_intents_before_cancelled_stop_reason;
+CREATE UNIQUE INDEX wake_by_decision ON wake_intents(decision_id) WHERE decision_id IS NOT NULL;
+UPDATE wake_intents SET stop_reason='cancelled'
+ WHERE stop_reason='attempts_exhausted' AND last_failure='cancelled';",
+    "CREATE TABLE work_dismissals(
+        scope_id TEXT NOT NULL,
+        project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+        work_id TEXT NOT NULL,
+        revision INTEGER NOT NULL CHECK(revision > 0),
+        kind TEXT NOT NULL CHECK(kind IN ('inbox','delivered')),
+        CHECK((scope_id = 'host' AND project_id IS NULL) OR (scope_id <> 'host' AND project_id IS NOT NULL)),
+        PRIMARY KEY(scope_id,work_id,revision,kind)
+    );",
+    "CREATE TABLE composer_drafts(
+        seat_id TEXT PRIMARY KEY REFERENCES seats(id) ON DELETE CASCADE,
+        text TEXT NOT NULL,
+        schedule INTEGER NOT NULL CHECK(schedule IN (0,1)),
+        token_start INTEGER,
+        token_end INTEGER,
+        CHECK((token_start IS NULL) = (token_end IS NULL)),
+        CHECK(token_start IS NULL OR (token_start >= 0 AND token_end >= token_start))
+    );",
+    // Mark the formerly prose-identified display-only instruction warnings so real system
+    // instructions sharing their opening words remain model input.
+    "UPDATE transcripts
+     SET message_json=json_set(message_json,'$.diagnostic','instruction_warning')
+     WHERE json_extract(message_json,'$.role')='system'
+       AND json_extract(message_json,'$.content[0].type')='text'
+       AND json_extract(message_json,'$.content[0].value.text') LIKE 'Hull instruction warning: % was truncated at the combined % instruction budget. Generation uses only the retained UTF-8 prefix. Shorten the instruction files to include omitted content.'",
+    // cache_*_tokens store an omitted count as 0 so totals can sum them; reported_cache_* keep
+    // NULL, so a context reading can say a count is unknown. A row with context_total is a
+    // reading; context_reading_after is the last usage row from before the context changed.
+    "ALTER TABLE usage ADD COLUMN reported_cache_read INTEGER CHECK(reported_cache_read IS NULL OR reported_cache_read >= 0);
+ALTER TABLE usage ADD COLUMN reported_cache_write INTEGER CHECK(reported_cache_write IS NULL OR reported_cache_write >= 0);
+ALTER TABLE usage ADD COLUMN context_total INTEGER CHECK(context_total IS NULL OR context_total >= 0);
+CREATE INDEX usage_context_readings ON usage(seat_id,id) WHERE context_total IS NOT NULL;
+ALTER TABLE seats ADD COLUMN context_reading_after INTEGER NOT NULL DEFAULT 0;",
+    // Finding a task's runs, and paging chat history newest first, must not scan the history.
+    "CREATE INDEX runs_by_task_seat ON runs(task_id,seat_id);
+CREATE INDEX runs_by_started_at ON runs(started_at);
+CREATE INDEX transcripts_by_created_at ON transcripts(created_at);",
+    // Unread replies: the sidebar's dot and the finished-work notification read them.
+    "ALTER TABLE runs ADD COLUMN user_joined INTEGER NOT NULL DEFAULT 0 CHECK(user_joined IN (0,1));
+ALTER TABLE seats ADD COLUMN unread_reply TEXT CHECK(unread_reply IN ('reply','failed'));",
+    // The seat a question only matters for, so removing that seat takes the question with it.
+    "ALTER TABLE decisions ADD COLUMN about_seat_id TEXT",
 ];
 
-fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<(), StoreError> {
+/// Creates the schema or upgrades it; `true` when an existing database was upgraded.
+fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<bool, StoreError> {
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if version == CURRENT_SCHEMA_VERSION {
-        return Ok(());
+        return Ok(false);
     }
     if version >= BASELINE_SCHEMA_VERSION {
         backup_before_migration(connection, path, version)?;
-        return migrate(connection, MIGRATIONS, version);
+        migrate(connection, MIGRATIONS, version)?;
+        return Ok(true);
     }
 
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
@@ -421,18 +623,35 @@ fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<(), Sto
     transaction.pragma_update(None, "application_id", HULL_APPLICATION_ID)?;
     transaction.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
     transaction.commit()?;
-    Ok(())
+    Ok(false)
 }
 
 /// Applies each step after `version` in its own transaction and bumps `user_version` with it.
 fn migrate(connection: &mut Connection, steps: &[&str], version: i64) -> Result<(), StoreError> {
     let first = usize::try_from(version - BASELINE_SCHEMA_VERSION).unwrap_or(steps.len());
     for (index, sql) in steps.iter().enumerate().skip(first) {
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
-        transaction.execute_batch(sql)?;
-        let next = BASELINE_SCHEMA_VERSION + index as i64 + 1;
-        transaction.pragma_update(None, "user_version", next)?;
-        transaction.commit()?;
+        connection.pragma_update(None, "foreign_keys", false)?;
+        let result = (|| -> Result<(), StoreError> {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+            transaction.execute_batch(sql)?;
+            let has_violation: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
+                [],
+                |row| row.get(0),
+            )?;
+            if has_violation {
+                return Err(StoreError::Persistence(
+                    PersistenceError::MigrationForeignKeyViolation,
+                ));
+            }
+            let next = BASELINE_SCHEMA_VERSION + index as i64 + 1;
+            transaction.pragma_update(None, "user_version", next)?;
+            transaction.commit()?;
+            Ok(())
+        })();
+        connection.pragma_update(None, "foreign_keys", true)?;
+        result?;
     }
     Ok(())
 }
@@ -462,6 +681,34 @@ fn backup_before_migration(
             tracing::warn!(%cleanup, "could not remove incomplete migration backup");
         }
         return Err(error.into());
+    }
+    Ok(())
+}
+
+/// Removes all but the newest pre-upgrade copies. Databases moved aside are named
+/// `<name>.v<N>.bak`, not `<name>.pre-v<N>.bak`, and are never removed.
+fn remove_old_upgrade_backups(path: &Path) -> std::io::Result<()> {
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return Ok(());
+    };
+    let parent = if parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        parent
+    };
+    let prefix = format!("{}.pre-v", name.to_string_lossy());
+    let mut backups = Vec::new();
+    for entry in std::fs::read_dir(parent)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(&prefix) && name.ends_with(".bak") {
+            backups.push((entry.metadata()?.modified()?, entry.path()));
+        }
+    }
+    backups.sort_by(|a, b| b.cmp(a));
+    for (_, backup) in backups.into_iter().skip(KEPT_UPGRADE_BACKUPS) {
+        std::fs::remove_file(backup)?;
     }
     Ok(())
 }

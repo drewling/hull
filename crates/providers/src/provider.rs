@@ -27,9 +27,19 @@ pub struct ProviderModel {
     pub pricing: Option<ProviderModelPricing>,
     #[serde(default)]
     pub supported_efforts: Vec<String>,
+    /// Faster service tiers the provider offers this account for the model.
+    #[serde(default)]
+    pub speeds: Vec<ProviderSpeed>,
     /// Whether the model takes image input, when the provider lists its input types.
     #[serde(default)]
     pub accepts_images: Option<bool>,
+}
+
+/// One faster service tier: the wire value and the provider's name for it.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct ProviderSpeed {
+    pub id: String,
+    pub name: String,
 }
 
 /// Exact provider-reported USD per-token prices, when available.
@@ -63,7 +73,6 @@ pub type ProviderStream = Pin<Box<dyn Stream<Item = Result<ProviderEvent, Provid
 pub enum RateLimitWindowKind {
     Requests,
     Tokens,
-    ProjectTokens,
     InputTokens,
     OutputTokens,
 }
@@ -75,7 +84,6 @@ impl RateLimitWindowKind {
         match self {
             Self::Requests => "request rate limit",
             Self::Tokens => "token rate limit",
-            Self::ProjectTokens => "project token rate limit",
             Self::InputTokens => "input token rate limit",
             Self::OutputTokens => "output token rate limit",
         }
@@ -101,21 +109,40 @@ pub struct ProviderSearchResult {
 /// What a provider accepts for each image in one request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ImageLimits {
-    /// Longest side in pixels.
-    pub max_side: u32,
     /// Image size in bytes, before base64.
     pub max_bytes: usize,
+    /// Combined raw bytes of all images and files, before base64.
+    pub attachment_budget: Option<usize>,
+    /// How an image's input tokens follow from its size: it is scaled to at most `MAX_SIDE`
+    /// pixels, costs one patch per started `patch_side` square up to `max_patches`, and each
+    /// patch costs `percent_per_patch` hundredths of a token.
+    patch_side: u32,
+    max_patches: u32,
+    percent_per_patch: u32,
 }
 
-// The largest square OpenAI gets is inside its limit, so every other shape is too.
-const _: () = assert!(ImageLimits::OPENAI.max_side.div_ceil(32).pow(2) <= 30_000);
+/// Serialized body bytes Claude accepts in one request.
+pub(crate) const CLAUDE_REQUEST_BYTES: usize = 32_000_000;
+/// Raw attachment bytes one Claude request may carry: about 29 MB as base64.
+const CLAUDE_ATTACHMENT_BUDGET: usize = 22_000_000;
+// However many images a request carries, together they stay inside the budget, and the budget
+// as base64 leaves room in the request for text.
+const _: () = assert!(ImageLimits::claude(4).max_bytes * 4 <= CLAUDE_ATTACHMENT_BUDGET);
+const _: () = assert!(CLAUDE_ATTACHMENT_BUDGET.div_ceil(3) * 4 < CLAUDE_REQUEST_BYTES);
+const _: () = assert!(ImageLimits::claude(1).max_bytes == 7_500_000);
 
 impl ImageLimits {
-    /// `OpenAI` refuses an image of more than 30,000 patches of 32 by 32 pixels.
+    /// The longest side sent to any provider. Claude scales larger images down to this before
+    /// the model sees them, and it is inside every provider's own limit.
+    pub const MAX_SIDE: u32 = 2_576;
+
     /// <https://developers.openai.com/api/docs/guides/images-vision>
     pub const OPENAI: Self = Self {
-        max_side: 5_500,
         max_bytes: usize::MAX,
+        attachment_budget: None,
+        patch_side: 32,
+        max_patches: 10_000,
+        percent_per_patch: 120,
     };
 
     /// Claude's limits for each image in a request that sends `image_count` of them. Images from
@@ -123,11 +150,34 @@ impl ImageLimits {
     /// <https://platform.claude.com/docs/en/build-with-claude/vision#request-limits>
     #[must_use]
     pub const fn claude(image_count: usize) -> Self {
+        // 10 MB as base64 each, and together under the 32 MB request limit with room for text.
+        // The share changes only as the count passes a power of two: resizing an earlier image
+        // changes its bytes, and the provider then rereads the conversation instead of its cache.
+        let share = CLAUDE_ATTACHMENT_BUDGET / image_count.next_power_of_two();
         Self {
-            max_side: if image_count > 20 { 3_000 } else { 8_000 },
-            // 10 MB as base64.
-            max_bytes: 7_500_000,
+            attachment_budget: Some(CLAUDE_ATTACHMENT_BUDGET),
+            max_bytes: if share < 7_500_000 { share } else { 7_500_000 },
+            // The high-resolution tier, which costs no less than the standard one.
+            patch_side: 28,
+            max_patches: 4_784,
+            percent_per_patch: 100,
         }
+    }
+
+    /// The input tokens one image of this size costs, by the provider's published rule.
+    /// <https://platform.claude.com/docs/en/build-with-claude/vision#evaluate-image-size>
+    /// <https://developers.openai.com/api/docs/guides/images-vision>
+    #[must_use]
+    pub fn image_tokens(&self, width: u32, height: u32) -> u32 {
+        let long = width.max(height).max(1);
+        let billed = long.min(Self::MAX_SIDE);
+        let patches = |side: u32| {
+            (u64::from(side) * u64::from(billed))
+                .div_ceil(u64::from(long) * u64::from(self.patch_side))
+        };
+        let patches = (patches(width) * patches(height)).min(u64::from(self.max_patches));
+        u32::try_from((patches * u64::from(self.percent_per_patch)).div_ceil(100))
+            .unwrap_or(u32::MAX)
     }
 }
 
@@ -135,10 +185,11 @@ impl ImageLimits {
 ///
 /// This type deliberately does not implement `Debug`: message content and tool schemas may be
 /// sensitive. The route's custom Debug implementation redacts its endpoint and credential.
+#[derive(Clone)]
 pub struct ProviderRequest {
     route: Route,
     messages: Vec<Message>,
-    /// Shared so a request, its token count and each retry do not copy every tool schema.
+    /// Shared so a request and each retry do not copy every tool schema.
     tools: Arc<[ToolSchema]>,
     max_output_tokens: Option<u32>,
     effort: Option<ProviderEffort>,
@@ -195,9 +246,10 @@ impl ProviderRequest {
         &self,
         artifact: &hull_core::ArtifactRef,
     ) -> Result<(&str, &[u8]), ProviderError> {
-        let media_type = match artifact.media_type.as_deref() {
+        let stored = match artifact.media_type.as_deref() {
             Some("image/png") => "image/png",
             Some("image/jpeg") => "image/jpeg",
+            Some("image/webp") => "image/webp",
             _ => return Err(ProviderError::UnsupportedCapability),
         };
         let bytes = self
@@ -206,6 +258,8 @@ impl ProviderRequest {
             .find(|(candidate, _)| candidate == artifact)
             .map(|(_, bytes)| &**bytes)
             .ok_or(ProviderError::InvalidRequest)?;
+        // The bytes may be a smaller WebP copy of the stored file, so they name the type.
+        let media_type = hull_core::image_media_type(bytes).unwrap_or(stored);
         Ok((media_type, bytes))
     }
 
@@ -295,6 +349,19 @@ pub enum ProviderEvent {
     Incomplete,
 }
 
+impl ProviderEvent {
+    /// Whether this event has started visible output or a tool call.
+    pub fn starts_answer(&self) -> bool {
+        match self {
+            Self::TextDelta(delta) | Self::ReasoningSummaryDelta(delta) => !delta.is_empty(),
+            Self::ToolCallStarted { .. }
+            | Self::ToolCallArgumentsDelta { .. }
+            | Self::ToolCallComplete { .. } => true,
+            _ => false,
+        }
+    }
+}
+
 /// Safe, provider-neutral failure classes for routing and retry decisions.
 #[derive(Clone, Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -313,8 +380,52 @@ pub enum ProviderError {
     CredentialStateUnavailable,
     #[error("The provider is receiving too many requests. Wait a moment, then try again.")]
     RateLimited { retry_after: Option<Duration> },
-    #[error("The provider could not complete the request. Try again in a moment.")]
+    #[error(
+        "The provider could not complete the request. Check the transcript, then send a message here to continue."
+    )]
     Transient,
+    #[error(
+        "The provider request timed out. Check the transcript, then send a message here to continue."
+    )]
+    TimedOut {
+        #[source]
+        source: Option<Box<ProviderErrorSource>>,
+    },
+    /// The connection closed or was reset before the provider's response was complete.
+    #[error(
+        "The connection to the provider dropped. Check your network, then send a message here to continue."
+    )]
+    ConnectionDropped {
+        #[source]
+        source: Box<ProviderErrorSource>,
+    },
+    #[error("The provider is temporarily unavailable. Try again in {} seconds.", .retry_after.as_secs().max(1))]
+    ServiceUnavailable { retry_after: Duration },
+    #[error(
+        "The provider connection ended {}. Check the transcript, then send a message here to continue.",
+        if *after_activity { "before the response was complete" } else { "before it sent output" }
+    )]
+    StreamEnded { after_activity: bool },
+    #[error(
+        "The provider connection ended during a tool call. Check the transcript, then send a message here to continue."
+    )]
+    StreamEndedDuringToolCall,
+    #[error(
+        "The provider sent a malformed event while streaming the response. Check the transcript, then send a message here to continue."
+    )]
+    MalformedResponse,
+    #[error(
+        "The provider sent an invalid tool call while streaming the response. Check earlier tool results, then send a message here to continue."
+    )]
+    MalformedToolCall,
+    #[error(
+        "The provider marked the response incomplete. Check the transcript, then send a message here to continue."
+    )]
+    IncompleteResponse,
+    #[error(
+        "The provider ended the response with an unfinished tool call. Check the transcript, then send a message here to continue."
+    )]
+    UnfinishedToolCall,
     #[error(
         "The provider could not accept this request. Check your provider settings, then try again."
     )]
@@ -338,13 +449,13 @@ pub enum ProviderError {
         limit = if *max_output_tokens == 0 { "output limit".to_owned() } else { format!("{max_output_tokens}-token limit") }
     )]
     MaxTokens { max_output_tokens: u32 },
-    #[error("The provider returned an unexpected response. Try again in a moment.")]
+    #[error(
+        "The provider returned an unexpected response. Check the transcript, then send a message here to continue."
+    )]
     Protocol,
     #[error("Hull could not identify the ChatGPT account. Sign in again.")]
     CodexAccountUnavailable,
-    #[error(
-        "The model catalog exceeds Hull’s limit of 10,000 pages or 16 MiB of model IDs and page links."
-    )]
+    #[error("This provider’s model list is too long for Hull to load.")]
     ModelCatalogLimit,
     /// An HTTP error response with the provider's own message, scrubbed and dropped when it
     /// echoes the request's secret. HTTP 429 also says when to try again.
@@ -387,9 +498,11 @@ const fn caused_message(kind: FailureKind) -> &'static str {
             "The provider could not accept this request. Check your provider settings, then try again."
         }
         FailureKind::Transient => {
-            "The provider could not complete the request. Try again in a moment."
+            "The provider could not complete the request. Check the transcript, then send a message here to continue."
         }
-        _ => "The provider returned an unexpected response. Try again in a moment.",
+        _ => {
+            "The provider returned an unexpected response. Check the transcript, then send a message here to continue."
+        }
     }
 }
 
@@ -428,6 +541,73 @@ impl StdError for ProviderErrorSource {
 struct OAuthRefreshFailure;
 
 impl ProviderError {
+    /// Keep the status and guidance in chat history, never provider-supplied prose.
+    #[must_use]
+    pub fn response_reason(&self) -> String {
+        let cause = self.response_cause();
+        let reason = match cause {
+            Self::RateLimited {
+                retry_after: Some(wait),
+            } => format!(
+                "Rate limited. Try again in {} seconds.",
+                wait.as_secs().max(1)
+            ),
+            // An error event Hull cannot classify, such as spent credit, is not an unreadable
+            // response: carrying on is no way past it.
+            Self::Protocol if matches!(self, Self::Reported { .. }) => {
+                "The provider reported an error Hull does not recognize. Check your provider account, then try again.".to_owned()
+            }
+            _ => cause.to_string(),
+        };
+        match self {
+            Self::HttpResponse { status, .. } => {
+                format!("The provider returned HTTP {status}. {reason}")
+            }
+            _ => reason,
+        }
+    }
+
+    /// Whether sending "Continue" can get past the failure with this
+    /// [`Self::response_reason`]. Runs keep only the reason, so deciding from it gives live and
+    /// reopened chats the same answer.
+    #[must_use]
+    pub fn reason_continues(reason: &str) -> bool {
+        let http = reason
+            .strip_prefix("The provider returned HTTP ")
+            .and_then(|rest| rest.split_once(". "));
+        let cause = http.map_or(reason, |(_, cause)| cause);
+        cause.starts_with("Rate limited.")
+            || cause.starts_with("The provider is temporarily unavailable.")
+            // With a status, this text is a refusal such as HTTP 402.
+            || (http.is_none() && cause == Self::Protocol.to_string())
+            || [
+                Self::RateLimited { retry_after: None },
+                Self::Transient,
+                Self::TimedOut { source: None },
+                Self::connection_dropped(fmt::Error),
+                Self::StreamEnded { after_activity: false },
+                Self::StreamEnded { after_activity: true },
+                Self::StreamEndedDuringToolCall,
+                Self::MalformedResponse,
+                Self::MalformedToolCall,
+                Self::IncompleteResponse,
+                Self::UnfinishedToolCall,
+            ]
+            .iter()
+            .any(|error| cause == error.to_string())
+    }
+
+    /// The typed cause, without HTTP or stream text supplied by the provider.
+    #[must_use]
+    pub fn response_cause(&self) -> &Self {
+        match self {
+            Self::HttpResponse { source, .. } | Self::Reported { source, .. } => {
+                source.response_cause()
+            }
+            _ => self,
+        }
+    }
+
     /// Marks an HTTP response as an error from an OAuth token refresh.
     #[must_use]
     pub fn oauth_refresh_error(status: u16, message: Option<String>) -> Self {
@@ -468,6 +648,44 @@ impl ProviderError {
             source: Box::new(ProviderErrorSource::new(source)),
         }
     }
+
+    /// How a connection failed, from the error types alone: never the URL, request or
+    /// credentials.
+    #[must_use]
+    pub fn connection_failure(&self) -> Option<&'static str> {
+        let Self::ConnectionDropped { source } = self else {
+            return None;
+        };
+        let mut cause = source.source();
+        while let Some(error) = cause {
+            match error
+                .downcast_ref::<std::io::Error>()
+                .map(std::io::Error::kind)
+            {
+                Some(std::io::ErrorKind::ConnectionReset) => return Some("connection_reset"),
+                _ => cause = error.source(),
+            }
+        }
+        Some("connection_closed")
+    }
+
+    pub(crate) fn connection_dropped<E>(source: E) -> Self
+    where
+        E: StdError + Send + Sync + 'static,
+    {
+        Self::ConnectionDropped {
+            source: Box::new(ProviderErrorSource::new(source)),
+        }
+    }
+
+    pub(crate) fn timed_out_with_source<E>(source: E) -> Self
+    where
+        E: StdError + Send + Sync + 'static,
+    {
+        Self::TimedOut {
+            source: Some(Box::new(ProviderErrorSource::new(source))),
+        }
+    }
 }
 
 pub trait Provider: Send + Sync {
@@ -494,6 +712,21 @@ pub trait Provider: Send + Sync {
         None
     }
 
+    /// Whether `messages` exceed the provider's limit on a separate system-instructions field.
+    fn system_instructions_too_long(&self, _messages: &[Message]) -> bool {
+        false
+    }
+
+    /// Chooses the output limit sent to this provider. `model_max_output_tokens` comes from
+    /// Hull's built-in or saved route catalog and is absent for an unknown model.
+    fn request_output_limit(
+        &self,
+        configured: Option<u32>,
+        _model_max_output_tokens: Option<u32>,
+    ) -> Option<u32> {
+        configured
+    }
+
     /// Validates route-local readiness without sending a provider request or reading credentials.
     /// Runtime calls this before admitting a run so deterministic local configuration failures do
     /// not leave a run whose provider outcome appears ambiguous. Implementations should only
@@ -510,18 +743,6 @@ pub trait Provider: Send + Sync {
     /// Window kinds this OAuth route can report. `None` means the route is not OAuth-backed.
     fn oauth_rate_limit_window_kinds(&self, _route: &Route) -> Option<Vec<RateLimitWindowKind>> {
         None
-    }
-
-    /// Counts the exact model input for a request when the provider offers a trusted preflight.
-    ///
-    /// Implementations without an exact provider-side counter fail closed. Callers must not
-    /// substitute a character or byte heuristic for this result.
-    fn count_input_tokens(
-        &self,
-        _request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<u32, ProviderError>> {
-        Box::pin(async { Err(ProviderError::UnsupportedCapability) })
     }
 
     /// Lists models exposed by this configured route and reports only guaranteed pagination
@@ -555,7 +776,12 @@ impl ProviderError {
             Self::Authentication | Self::MissingOAuthProfile => FailureKind::Authentication,
             Self::CredentialStateUnavailable => FailureKind::Other,
             Self::RateLimited { .. } => FailureKind::RateLimited,
-            Self::Transient => FailureKind::Transient,
+            Self::Transient
+            | Self::ConnectionDropped { .. }
+            | Self::TimedOut { .. }
+            | Self::ServiceUnavailable { .. }
+            | Self::StreamEnded { .. }
+            | Self::StreamEndedDuringToolCall => FailureKind::Transient,
             Self::InvalidRequest => FailureKind::InvalidRequest,
             Self::ContextWindowExceeded => FailureKind::ContextWindowExceeded,
             Self::UnsupportedCapability | Self::UnsupportedFile => {
@@ -564,6 +790,10 @@ impl ProviderError {
             Self::Cancelled => FailureKind::Cancelled,
             Self::MaxTokens { .. }
             | Self::Protocol
+            | Self::MalformedResponse
+            | Self::MalformedToolCall
+            | Self::IncompleteResponse
+            | Self::UnfinishedToolCall
             | Self::CodexAccountUnavailable
             | Self::ModelCatalogLimit
             | Self::Refused => FailureKind::Other,

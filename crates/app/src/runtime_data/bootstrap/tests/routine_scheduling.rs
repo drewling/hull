@@ -1,8 +1,5 @@
 use super::super::{RuntimeHostData, RuntimeProjectData, SeatMessageResult};
-use hull_core::{
-    ProjectId, Recurrence, RoutineId, RoutineLastRunState, RunId, RunState, SeatId, Timestamp,
-    WakeIntent,
-};
+use hull_core::{ProjectId, Recurrence, RoutineLastRunState, RunId, RunState, SeatId, Timestamp};
 use hull_runtime::testing::{ScriptedProvider, text_turn, tool_turn};
 use hull_runtime::{
     ConfiguredRouteSummary, CredentialRef, HostProviderRouteSettings, ProviderId,
@@ -99,14 +96,11 @@ fn scripted_provider(target: SeatId, scheduled_at: Timestamp) -> Arc<ScriptedPro
         "schedule_kind": "one_off",
         "at": rendered_at,
     });
-    Arc::new(
-        ScriptedProvider::new(vec![
-            tool_turn(&call_id, "project.create_routine", arguments),
-            text_turn("Routine saved."),
-            text_turn("Scheduled work completed."),
-        ])
-        .with_input_tokens(1),
-    )
+    Arc::new(ScriptedProvider::new(vec![
+        tool_turn(&call_id, "project.create_routine", arguments),
+        text_turn("Routine saved."),
+        text_turn("Scheduled work completed."),
+    ]))
 }
 
 async fn runtime_with_routine_tool(
@@ -157,51 +151,16 @@ fn route_settings(route: RouteId) -> HostProviderRouteSettings {
     }
 }
 
-async fn prepare_due_wake(fixture: &RoutineProofFixture, routine: RoutineId) -> WakeIntent {
-    let now = Timestamp::now();
-    let candidate = fixture
-        .runtime
-        .prepare_scheduled_occurrence(fixture.project, routine, now)
-        .await
-        .expect("prepare scheduled occurrence")
-        .expect("persisted one-off routine is due");
-    let occurrence = fixture
-        .runtime
-        .admit_scheduled_occurrence(fixture.project, candidate)
-        .await
-        .expect("admit due one-off occurrence")
-        .expect("due one-off starts a run");
-    assert_eq!(occurrence.routine, routine);
-    let task = occurrence.task.expect("scheduled occurrence has task");
-    let wake_id = occurrence.wake.expect("scheduled occurrence has wake");
-    fixture
-        .runtime
-        .pending_wakes_due(fixture.project, now, 25)
-        .await
-        .expect("read admitted scheduled wake")
-        .into_iter()
-        .find(|wake| wake.id == wake_id && matches!(wake.target, hull_core::WakeTarget::Project { task: target_task, .. } if target_task == task))
-        .expect("admitted wake is durably due")
-}
-
 async fn scheduled_admission(
-    runtime: &Runtime,
     admitted: &mut hull_runtime::testing::RunStarts,
     project: ProjectId,
-    wake: &WakeIntent,
     target: SeatId,
 ) -> RunChange {
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             match admitted.recv().await {
-                Ok(event)
-                    if event.project == Some(project)
-                        && event.owner == target =>
-                {
-                    let task = runtime.run_record(event.project, event.run).await.unwrap().unwrap().context.task();
-                    if matches!(wake.target, hull_core::WakeTarget::Project { task: expected, .. } if task == Some(expected)) {
-                        return event;
-                    }
+                Ok(event) if event.project == Some(project) && event.owner == target => {
+                    return event;
                 }
                 Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => {
@@ -265,12 +224,13 @@ fn lead_one_off_routine_runs_through_the_app_scheduler_once() {
         let submitted_run = RunId::new();
         let (sent_to, result) = fixture
             .data
-            .send_routine_intent_to_lead(
+            .send_routine_intent_to_lead_with_busy_delivery(
                 "Review support tickets once now".into(),
                 Some(fixture.target),
                 Some(fixture.lead),
                 submitted_run,
                 Vec::new(),
+                false,
             )
             .await
             .expect("routine intent reaches current project lead");
@@ -285,19 +245,17 @@ fn lead_one_off_routine_runs_through_the_app_scheduler_once() {
             .expect("project-lead tool result completes")
             .expect("project-lead completion channel")
             .expect("project-lead run completes");
-        let routine = assert_persisted_one_off(&fixture).await;
-        let wake = prepare_due_wake(&fixture, routine).await;
-        assert!(matches!(wake.target, hull_core::WakeTarget::Project { project, seat, .. } if project == fixture.project && seat == fixture.target));
+        assert_persisted_one_off(&fixture).await;
 
         let contexts = fixture.data.host.project_contexts.clone();
-        // Exercise the app's production scheduler path instead of dispatching through Runtime directly.
+        // Finishing the lead turn may have already started the Runtime-owned scheduler. The
+        // app's normal startup call supplies its contexts to that same task rather than racing a
+        // second manual occurrence admission.
         fixture
             .runtime
-            .register_host_project_context(fixture._directory.path(), fixture.project)
-            .await
-            .expect("register the project context");
-        fixture.runtime.start_routine_scheduler(Some(&contexts)).expect("start the app scheduler");
-        let run = scheduled_admission(&fixture.runtime, &mut admitted, fixture.project, &wake, fixture.target).await;
+            .start_routine_scheduler(Some(&contexts))
+            .expect("start the app scheduler");
+        let run = scheduled_admission(&mut admitted, fixture.project, fixture.target).await;
         assert_ne!(run.run, submitted_run);
         assert_eq!(
             wait_for_terminal_run(&mut changes, run.run).await,
@@ -313,7 +271,7 @@ fn lead_one_off_routine_runs_through_the_app_scheduler_once() {
     });
 }
 
-async fn assert_persisted_one_off(fixture: &RoutineProofFixture) -> RoutineId {
+async fn assert_persisted_one_off(fixture: &RoutineProofFixture) {
     let page = fixture
         .runtime
         .list_routines(fixture.project, 0, 25)
@@ -329,7 +287,6 @@ async fn assert_persisted_one_off(fixture: &RoutineProofFixture) -> RoutineId {
         Recurrence::OneOff { at } if *at == fixture.scheduled_at
     ));
     assert!(routine.deleted_at.is_none());
-    routine.definition.id
 }
 
 #[test]
@@ -342,7 +299,7 @@ fn quick_entry_request_reaches_the_project_lead() {
             .send_to_lead(
                 "Selected text from Mail:\n\n> Invoice 0423 is overdue.\n\nDraft a reply".into(),
                 run,
-                Vec::new(),
+                Vec::new(), false,
             )
             .await
             .expect("quick entry reaches the project lead");

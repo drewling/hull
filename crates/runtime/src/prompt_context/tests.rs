@@ -1,6 +1,29 @@
 use super::*;
 use crate::tests::canonical_tempfile as tempfile;
 
+#[test]
+fn system_instruction_limit_names_only_source_files() {
+    let layers = vec![
+        layer(
+            PromptLayerKind::ProjectInstructions,
+            Some("AGENTS.md".into()),
+            "x".into(),
+            false,
+        ),
+        layer(
+            PromptLayerKind::ProjectInstructions,
+            None,
+            "built-in".into(),
+            false,
+        ),
+    ];
+    assert!(matches!(
+        system_instruction_limit_error(&layers),
+        Some(RuntimeError::SystemInstructionsExceedLimit { files }) if files == "AGENTS.md"
+    ));
+    assert!(system_instruction_limit_error(&layers[1..]).is_none());
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn instruction_loaders_do_not_adopt_a_replaced_project_root() {
@@ -15,7 +38,7 @@ async fn instruction_loaders_do_not_adopt_a_replaced_project_root() {
     std::fs::write(outside.join("AGENTS.md"), "outside secret").unwrap();
     std::fs::rename(&root, scratch.path().join("original")).unwrap();
     symlink(&outside, &root).unwrap();
-    let mut budget = 0;
+    let mut budget = InstructionLoading::default();
     assert!(
         load_instruction_path(&root.join("AGENTS.md"), &root, &mut budget)
             .await
@@ -34,35 +57,46 @@ async fn instruction_loaders_do_not_adopt_a_replaced_project_root() {
     );
 }
 
+/// Instructions earlier files already used, so one file within the per-file bound reaches the
+/// combined budget.
+const SPENT: usize = 1_000;
+const REMAINING: usize = MAX_INSTRUCTION_BYTES - SPENT;
+
 #[tokio::test]
 async fn instruction_files_obey_combined_byte_budget_and_pinned_hash() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("seat.md");
-    let content = format!("{}end", "x".repeat(MAX_INSTRUCTION_BYTES));
+    let content = format!("{}end", "x".repeat(REMAINING));
     tokio::fs::write(&path, content.as_bytes()).await.unwrap();
-    let mut budget = 0;
+    let mut budget = SPENT;
     let loaded = read_instruction_file(path.clone(), None, &mut budget)
         .await
         .unwrap();
     assert!(loaded.truncated);
-    assert_eq!(loaded.text.len(), MAX_INSTRUCTION_BYTES);
+    assert_eq!(loaded.text.len(), REMAINING);
     assert_eq!(budget, MAX_INSTRUCTION_BYTES);
 
     let seat_path = hull_core::ProjectRelativePath::new("seat.md").unwrap();
     let expected = ContentHash::sha256(content.as_bytes());
-    let mut pinned_budget = 0;
+    let mut pinned_budget = InstructionLoading {
+        bytes: SPENT,
+        ..InstructionLoading::default()
+    };
     let loaded =
         load_project_instruction_source(root.path(), &seat_path, &expected, &mut pinned_budget)
             .await
             .unwrap();
     assert!(loaded.truncated);
-    assert_eq!(loaded.text.len(), MAX_INSTRUCTION_BYTES);
+    assert_eq!(loaded.text.len(), REMAINING);
 
-    let changed_tail = format!("{}new", "x".repeat(MAX_INSTRUCTION_BYTES));
+    let changed_tail = format!("{}new", "x".repeat(REMAINING));
     tokio::fs::write(&path, changed_tail.as_bytes())
         .await
         .unwrap();
-    let mut stale_budget = 0;
+    let mut stale_budget = InstructionLoading {
+        bytes: SPENT,
+        ..InstructionLoading::default()
+    };
     assert!(matches!(
         load_project_instruction_source(root.path(), &seat_path, &expected, &mut stale_budget)
             .await,
@@ -74,19 +108,19 @@ async fn instruction_files_obey_combined_byte_budget_and_pinned_hash() {
 async fn instruction_truncation_preserves_utf8_without_hiding_malformed_bytes() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("AGENTS.md");
-    let content = format!("{}é", "x".repeat(MAX_INSTRUCTION_BYTES - 1));
+    let content = format!("{}é", "x".repeat(REMAINING - 1));
     tokio::fs::write(&path, content.as_bytes()).await.unwrap();
-    let loaded = read_instruction_file(path.clone(), None, &mut 0)
+    let loaded = read_instruction_file(path.clone(), None, &mut { SPENT })
         .await
         .unwrap();
     assert!(loaded.truncated);
-    assert_eq!(loaded.text.len(), MAX_INSTRUCTION_BYTES - 1);
+    assert_eq!(loaded.text.len(), REMAINING - 1);
 
-    let mut invalid = vec![b'x'; MAX_INSTRUCTION_BYTES + 1];
+    let mut invalid = vec![b'x'; REMAINING + 1];
     invalid[1] = 0xff;
     tokio::fs::write(&path, invalid).await.unwrap();
     assert!(matches!(
-        read_instruction_file(path, None, &mut 0).await,
+        read_instruction_file(path, None, &mut { SPENT }).await,
         Err(RuntimeError::ContextSourceUnavailable)
     ));
 }
@@ -180,7 +214,7 @@ async fn pinned_seat_instruction_cannot_escape_project_root_through_symlink() {
         .unwrap();
     let relative = hull_core::ProjectRelativePath::new("seat.md").unwrap();
     let expected = ContentHash::sha256(b"outside");
-    let mut budget = 0;
+    let mut budget = InstructionLoading::default();
     assert!(matches!(
         load_project_instruction_source(root.path(), &relative, &expected, &mut budget).await,
         Err(RuntimeError::ContextSourceUnavailable)
@@ -207,4 +241,88 @@ async fn working_directory_resolution_rejects_invalid_saved_paths() {
         resolve_working_directory(&folders, Some(&relative)).await,
         Err(RuntimeError::ContextSourceUnavailable)
     ));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn same_physical_instruction_is_loaded_once_across_ancestors() {
+    let root = tempfile::tempdir().unwrap();
+    let root = tokio::fs::canonicalize(root.path()).await.unwrap();
+    tokio::fs::create_dir(root.join("sub")).await.unwrap();
+    tokio::fs::write(root.join("AGENTS.md"), "unique rule")
+        .await
+        .unwrap();
+    std::os::unix::fs::symlink(root.join("AGENTS.md"), root.join("sub/AGENTS.md")).unwrap();
+    let loaded =
+        load_prompt_instructions(Some(&root), Some((&root, &root.join("sub"))), None, None)
+            .await
+            .unwrap();
+    assert_eq!(
+        loaded
+            .layers
+            .iter()
+            .filter(|layer| layer.content == "unique rule")
+            .count(),
+        1
+    );
+    std::fs::remove_file(root.join("sub/AGENTS.md")).unwrap();
+    std::fs::hard_link(root.join("AGENTS.md"), root.join("sub/AGENTS.md")).unwrap();
+    let loaded =
+        load_prompt_instructions(Some(&root), Some((&root, &root.join("sub"))), None, None)
+            .await
+            .unwrap();
+    assert_eq!(
+        loaded
+            .layers
+            .iter()
+            .filter(|layer| layer.content == "unique rule")
+            .count(),
+        1
+    );
+    std::fs::remove_file(root.join("sub/AGENTS.md")).unwrap();
+    std::fs::write(root.join("sub/AGENTS.md"), "unique rule").unwrap();
+    let loaded =
+        load_prompt_instructions(Some(&root), Some((&root, &root.join("sub"))), None, None)
+            .await
+            .unwrap();
+    assert_eq!(
+        loaded
+            .layers
+            .iter()
+            .filter(|layer| layer.content == "unique rule")
+            .count(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn pinned_instruction_is_verified_and_not_loaded_twice() {
+    let root = tempfile::tempdir().unwrap();
+    let root = tokio::fs::canonicalize(root.path()).await.unwrap();
+    tokio::fs::write(root.join("AGENTS.md"), "pinned rule")
+        .await
+        .unwrap();
+    let source = SourceRevision::new(
+        hull_core::ProjectRelativePath::new("AGENTS.md").unwrap(),
+        ContentHash::sha256(b"pinned rule"),
+    );
+    let loaded = load_prompt_instructions(Some(&root), Some((&root, &root)), None, Some(&source))
+        .await
+        .unwrap();
+    assert_eq!(
+        loaded
+            .layers
+            .iter()
+            .filter(|layer| layer.content == "pinned rule")
+            .count(),
+        1
+    );
+    tokio::fs::write(root.join("AGENTS.md"), "changed")
+        .await
+        .unwrap();
+    assert!(
+        load_prompt_instructions(Some(&root), Some((&root, &root)), None, Some(&source))
+            .await
+            .is_err()
+    );
 }

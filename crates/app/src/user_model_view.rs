@@ -5,7 +5,10 @@ mod tests;
 use crate::dialogs::WindowDialogExt as _;
 use gpui::{AppContext as _, Context, FocusHandle, Task, Window};
 use hull_core::{EventId, UserProfileSnapshot};
-use std::{collections::HashMap, rc::Rc};
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 use crate::runtime_data::{
     RuntimeHostData,
@@ -18,6 +21,9 @@ fn profile_change_error_copy(error: ProfileChangeError, change: ProfileChange) -
     match error {
         ProfileChangeError::Closing => "Hull is closing.".to_owned(),
         ProfileChangeError::Runtime => "Couldn’t change the profile.".to_owned(),
+        ProfileChangeError::RevisionConflict => {
+            "The profile changed. Refresh and try again.".to_owned()
+        }
         ProfileChangeError::RebuildRoute | ProfileChangeError::Rebuild if forgotten => {
             "Evidence forgotten; profile not updated.".to_owned()
         }
@@ -45,12 +51,16 @@ pub(crate) struct UserModelView {
     busy: bool,
     notice: Option<String>,
     active: bool,
+    /// Set when the page opens: an out-of-date profile is updated once, as soon as it has loaded.
+    update_on_load: bool,
     dismissed: bool,
     failure: Rc<()>,
     confirmation: Option<Rc<u64>>,
     focus: FocusHandle,
     evidence_focus: HashMap<EventId, FocusHandle>,
-    evidence_was_focused: HashMap<EventId, std::rc::Rc<std::cell::Cell<bool>>>,
+    /// Per row: keeps a focused row, or its Forget, on screen.
+    evidence_reveal: HashMap<EventId, (FocusHandle, std::rc::Rc<std::cell::Cell<bool>>)>,
+    expanded_evidence: HashSet<EventId>,
     pub(crate) scroll: gpui::ScrollHandle,
     reset_was_focused: std::rc::Rc<std::cell::Cell<bool>>,
     confirm_focus: FocusHandle,
@@ -58,6 +68,8 @@ pub(crate) struct UserModelView {
     reset_focus: FocusHandle,
     load_task: Option<Task<()>>,
     change_task: Option<Task<()>>,
+    /// The automatic update, which leaves the page's controls usable.
+    update_task: Option<Task<()>>,
     /// Why the last read failed. Kept apart from `notice` so a change's own outcome is not overwritten.
     reload_error: Option<Rc<str>>,
 }
@@ -76,12 +88,14 @@ impl UserModelView {
             busy: false,
             notice: None,
             active: false,
+            update_on_load: false,
             dismissed: false,
             failure: Rc::new(()),
             confirmation: None,
             focus: cx.focus_handle().tab_stop(true),
             evidence_focus: HashMap::new(),
-            evidence_was_focused: HashMap::new(),
+            evidence_reveal: HashMap::new(),
+            expanded_evidence: HashSet::new(),
             scroll: gpui::ScrollHandle::new(),
             reset_was_focused: std::rc::Rc::default(),
             confirm_focus: cx.focus_handle().tab_stop(true),
@@ -89,6 +103,7 @@ impl UserModelView {
             reset_focus: cx.focus_handle().tab_stop(true),
             load_task: None,
             change_task: None,
+            update_task: None,
             reload_error: None,
         };
         view.reload(None, cx);
@@ -134,6 +149,10 @@ impl UserModelView {
         }
         self.active = active;
         self.failure = Rc::new(());
+        if active && !self.busy {
+            self.update_on_load = true;
+            self.reload(None, cx);
+        }
         let handle = self.window_handle;
         let view = cx.weak_entity();
         cx.defer(move |cx| {
@@ -274,14 +293,16 @@ impl UserModelView {
                             this.evidence_focus.retain(|id, _| {
                                 profile.evidence.iter().any(|evidence| evidence.id == *id)
                             });
-                            this.evidence_was_focused.retain(|id, _| {
+                            this.evidence_reveal.retain(|id, _| {
                                 profile.evidence.iter().any(|evidence| evidence.id == *id)
                             });
                             for evidence in &profile.evidence {
                                 this.evidence_focus
                                     .entry(evidence.id)
                                     .or_insert_with(|| cx.focus_handle().tab_stop(true));
-                                this.evidence_was_focused.entry(evidence.id).or_default();
+                                this.evidence_reveal
+                                    .entry(evidence.id)
+                                    .or_insert_with(|| (cx.focus_handle(), Default::default()));
                             }
                             if let Some(focus_after) = focus_after {
                                 let evidence = match focus_after {
@@ -315,7 +336,17 @@ impl UserModelView {
                             if retrying {
                                 this.notice = None;
                             }
+                            let stale = profile.learning_enabled
+                                && profile.rewrite_required
+                                && !profile.evidence.is_empty();
                             this.profile = Some(profile);
+                            if std::mem::take(&mut this.update_on_load)
+                                && stale
+                                && this.active
+                                && !this.busy
+                            {
+                                this.update_profile(cx);
+                            }
                             #[cfg(feature = "offscreen-capture")]
                             if capture_first_read {
                                 cx.on_next_frame(window, |this, _, cx| this.reload(None, cx));
@@ -340,37 +371,24 @@ impl UserModelView {
         cx.notify();
     }
 
-    pub(crate) fn move_evidence_focus(
-        &self,
-        backwards: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(profile) = &self.profile else {
-            return false;
-        };
-        let mut order = Vec::new();
-        for evidence in &profile.evidence {
-            if let Some(focus) = self.evidence_focus.get(&evidence.id) {
-                order.push(focus.clone());
-            }
-        }
-        let Some(index) = order.iter().position(|focus| focus.is_focused(window)) else {
-            return false;
-        };
-        let next = if backwards {
-            index.checked_sub(1)
-        } else {
-            index.checked_add(1).filter(|next| *next < order.len())
-        };
-        if let Some(focus) = next.and_then(|index| order.get(index)) {
-            focus.focus(window, cx);
-        } else if backwards {
-            window.focus_prev(cx);
-        } else {
-            window.focus_next(cx);
-        }
-        true
+    /// Brings an out-of-date profile up to date without locking the page.
+    fn update_profile(&mut self, cx: &mut Context<Self>) {
+        let data = self.data.clone();
+        self.update_task = Some(cx.spawn(async move |this, cx| {
+            let result = data.change_user_profile(ProfileChange::Rewrite).await;
+            // The view may have closed while the provider was answering.
+            this.update(cx, |this, cx| {
+                // A change in flight reports and reloads when it finishes.
+                if this.busy {
+                    return;
+                }
+                if let Err(error) = result {
+                    this.notice = Some(profile_change_error_copy(error, ProfileChange::Rewrite));
+                }
+                this.reload(None, cx);
+            })
+            .ok();
+        }));
     }
 
     fn forget(&mut self, evidence: EventId, window: &mut Window, cx: &mut Context<Self>) {

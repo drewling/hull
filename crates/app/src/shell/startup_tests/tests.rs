@@ -1,38 +1,10 @@
 use super::*;
-use std::io::{Read, Write};
+use crate::runtime_data::test_support::read_provider_request as read_request;
+use std::io::Write;
 
 mod away_return;
 mod first_run_provider_attach;
 mod live_messages;
-
-fn read_request(socket: &mut std::net::TcpStream) -> serde_json::Value {
-    socket
-        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
-        .unwrap();
-    let mut bytes = Vec::new();
-    let mut buffer = [0; 4096];
-    loop {
-        let count = socket.read(&mut buffer).unwrap();
-        assert_ne!(count, 0, "provider request ended early");
-        bytes.extend_from_slice(&buffer[..count]);
-        let request = String::from_utf8_lossy(&bytes);
-        if let Some((head, body)) = request.split_once("\r\n\r\n") {
-            let length = head
-                .lines()
-                .find_map(|line| {
-                    line.to_ascii_lowercase()
-                        .strip_prefix("content-length:")?
-                        .trim()
-                        .parse::<usize>()
-                        .ok()
-                })
-                .unwrap_or(0);
-            if body.len() >= length {
-                return serde_json::from_str(body).unwrap();
-            }
-        }
-    }
-}
 
 fn serve_question(listener: &std::net::TcpListener, release: &std::sync::mpsc::Receiver<()>) {
     let (mut socket, _) = listener.accept().unwrap();

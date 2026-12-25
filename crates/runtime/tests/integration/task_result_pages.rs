@@ -41,7 +41,7 @@ async fn runtime(
             name: "fixture".into(),
             adapter: provider,
         }],
-        vec![ToolRegistration::project_read_task_result(project)],
+        vec![ToolRegistration::project_read_work_outcome(project)],
         None,
     )
     .await
@@ -50,19 +50,17 @@ async fn runtime(
 
 async fn send(runtime: &Runtime, project: ProjectId, work: (SeatId, TaskId, RunId), text: &str) {
     runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                seat: work.0,
-                execution: SeatMessageExecution {
-                    run: work.2,
-                    work: Some((Scope::of_project(project), work.1)),
-                    route: RouteId::from("fixture"),
-                    max_output_tokens: None,
-                },
-                message: Message::from_text(Role::User, text),
+        .send_to_seat(DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: work.0,
+            execution: SeatMessageExecution {
+                run: work.2,
+                work: Some((Scope::of_project(project), work.1)),
+                route: RouteId::from("fixture"),
+                max_output_tokens: None,
             },
-            tokio_util::sync::CancellationToken::new(),
-        )
+            message: Message::from_text(Role::User, text),
+        })
         .await
         .unwrap()
         .wait_for_completion()
@@ -90,7 +88,7 @@ async fn setup(root: &std::path::Path, result: &str) -> (Target, SeatId, SeatId,
     let first = runtime(
         root,
         project,
-        Arc::new(ScriptedProvider::new(vec![text_turn(result)]).with_input_tokens(1)),
+        Arc::new(ScriptedProvider::new(vec![text_turn(result)])),
     )
     .await;
     first
@@ -175,8 +173,8 @@ fn assert_pages(provider: &TaskResultPageHarness, result: &str) {
         };
         assert!(text.len() < 65_536 && !text.contains("PRIVATE-USER-MESSAGE"));
         let page: serde_json::Value = serde_json::from_str(text).unwrap();
-        if page["result"].is_string() {
-            actual_pages.push((page["result"].as_str().unwrap().to_owned(), page));
+        if page["attempt"]["result"].is_string() {
+            actual_pages.push((page["attempt"]["result"].as_str().unwrap().to_owned(), page));
         }
     }
     assert_eq!(actual_pages.len(), expected.len());
@@ -185,13 +183,13 @@ fn assert_pages(provider: &TaskResultPageHarness, result: &str) {
         assert_eq!(actual, expected);
         assembled.push_str(actual);
         let has_next = index + 1 < actual_pages.len();
-        assert_eq!(page.get("next_cursor").is_some(), has_next);
+        assert_eq!(page["attempt"].get("next_cursor").is_some(), has_next);
     }
     assert_eq!(assembled, result);
 }
 
 #[tokio::test]
-async fn task_result_continuation_rejects_project_archived_between_pages() {
+async fn work_outcome_continuation_reports_archived_project_between_pages() {
     let root = tempfile::tempdir().unwrap();
     let result = format!("RESULT-BEGIN:{}:RESULT-END", "é\\\"\n".repeat(115_000));
     let (target, _worker, lead, lead_task) = setup(root.path(), &result).await;
@@ -230,7 +228,7 @@ async fn task_result_continuation_rejects_project_archived_between_pages() {
     ));
     assert!(matches!(
         outcomes.get(1),
-        Some(ToolOutcome::Error { code, .. }) if code == "task_result_unavailable"
+        Some(ToolOutcome::Error { code, .. }) if code == "work_outcome_read_failed"
     ));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
@@ -271,7 +269,7 @@ async fn write_newer_task_result(root: &std::path::Path, target: Target, worker:
     let runtime = runtime(
         root,
         target.project,
-        Arc::new(ScriptedProvider::new(vec![text_turn("newer result")]).with_input_tokens(1)),
+        Arc::new(ScriptedProvider::new(vec![text_turn("newer result")])),
     )
     .await;
     send(
@@ -330,7 +328,7 @@ async fn task_result_pages_reconstruct_utf8_and_reject_forged_and_cross_run_curs
 }
 
 #[tokio::test]
-async fn malformed_cursor_key_only_disables_paged_task_result_reads() {
+async fn malformed_cursor_key_only_disables_paged_work_outcome_reads() {
     let root = tempfile::tempdir().unwrap();
     let (target, _worker, lead, lead_task) = setup(root.path(), &"x".repeat(20_000)).await;
     let database_path = fs::canonicalize(root.path()).unwrap().join("hull.sqlite");
@@ -357,7 +355,7 @@ async fn malformed_cursor_key_only_disables_paged_task_result_reads() {
     let [ToolOutcome::Error { code, message }] = outcomes.as_slice() else {
         panic!("expected a sanitized cursor-signing failure");
     };
-    assert_eq!(code, "task_result_unavailable");
+    assert_eq!(code, "work_outcome_read_failed");
     assert!(!message.contains("cursor-key"));
     assert!(!message.contains("not-a-valid-cursor-key"));
     assert_eq!(fs::read(&key_path).unwrap(), b"not-a-valid-cursor-key");

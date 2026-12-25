@@ -1,7 +1,7 @@
 use crate::{RouteRegistry, RuntimeError};
 use hull_core::{Message, ProjectId, RunId, RunTarget, Scope, SeatId, TaskId};
 use hull_providers::{ProviderEffort, RouteId};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::oneshot;
 
 use crate::RunAdmitted;
 
@@ -10,7 +10,7 @@ pub(super) struct GenerateInnerInput {
     /// None for the Hull lead, which runs with no project and no task.
     pub(super) work: Option<(Scope, TaskId)>,
     pub(super) owner: SeatId,
-    /// A supplied or resolved route; absent before saved-selection resolution without a fallback.
+    /// A supplied or resolved route; absent before saved-selection resolution.
     pub(super) route_id: Option<RouteId>,
     pub(super) messages: Vec<Message>,
     pub(super) max_output_tokens: Option<u32>,
@@ -22,7 +22,6 @@ pub(super) struct GenerateInnerInput {
     pub(super) pending_message: Option<hull_store::PendingMessage>,
     pub(super) admission_receipt: Option<oneshot::Sender<RunAdmitted>>,
     pub(super) submission_receipt: Option<oneshot::Sender<Result<(), RuntimeError>>>,
-    pub(super) provisional_events: Option<mpsc::Sender<crate::ProvisionalOutput>>,
 }
 
 impl GenerateInnerInput {

@@ -201,7 +201,13 @@ impl AppShell {
                             project,
                             seat,
                             task,
-                        } => shell.open_handoff(*project, *seat, *task, window, cx),
+                        } => shell.open_seat_link(
+                            *project,
+                            *seat,
+                            super::seat_selection::SeatLink::Handoff(*task),
+                            window,
+                            cx,
+                        ),
                         crate::seat_view::SeatViewEvent::Back => {
                             shell.return_from_handoff(window, cx);
                         }
@@ -219,30 +225,8 @@ impl AppShell {
                 {
                     self.handoff_return = None;
                 }
-                cx.observe(&view, |shell, view, cx| {
-                    if shell.outgoing_seat_view.is_some()
-                        && shell.seat_view.as_ref() == Some(&view)
-                        && view.read(cx).is_history_settled(cx)
-                    {
-                        shell.outgoing_seat_view = None;
-                        cx.notify();
-                    }
-                })
-                .detach();
                 if let Some(previous) = self.seat_view.replace(view.clone()) {
-                    if self.team_tiles.is_some() {
-                        // The split around the shared grid stays; the old file shuts inside it.
-                        SeatViewEntity::hand_file_viewer(&previous, &view, cx);
-                    }
                     previous.update(cx, |view, cx| view.set_active(false, cx));
-                    // Keep the last fully drawn view; a half-loaded one is no better than the new one.
-                    // Tiled chats keep their transcripts, so the new recipient shows at once.
-                    if self.team_tiles.is_none()
-                        && self.outgoing_seat_view.is_none()
-                        && previous.read(cx).is_history_settled(cx)
-                    {
-                        self.outgoing_seat_view = Some(previous);
-                    }
                 }
                 view
             }
@@ -296,7 +280,6 @@ impl AppShell {
             )
             .detach();
             self.team_tiles = Some(tiles);
-            self.outgoing_seat_view = None;
         }
         self.sync_seat_view(window, cx);
         // Typing after the toggle reaches the selected seat, not the toolbar button.
@@ -306,90 +289,146 @@ impl AppShell {
         cx.notify();
     }
 
-    /// Opens a handoff's recipient at the prompt it created, keeping the sender's chat so Back
-    /// returns to the same place.
-    pub(super) fn open_handoff(
+    /// Resolve the seat before leaving the sender. Old receipts can omit the project.
+    pub(super) fn open_seat_link(
         &mut self,
         project: Option<hull_core::ProjectId>,
         seat: hull_core::SeatId,
-        task: Option<hull_core::TaskId>,
+        link: SeatLink,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let back = match self.destination {
-            AppDestination::HullConversation => None,
-            AppDestination::Seats => {
-                let Some(view) = self.active_seat_view(cx).cloned() else {
-                    return;
-                };
-                self.seat_view = None;
-                view.update(cx, |view, cx| view.set_active(false, cx));
-                Some(view)
-            }
-            _ => return,
+        self.abandon_seat_navigation(cx);
+        let Some(host) = self.host_runtime_data() else {
+            Self::show_seat_notice("Couldn’t open the conversation.", window, cx);
+            return;
         };
-        let back_label = back
-            .as_ref()
-            .and_then(|view| view.read(cx).seat().map(|seat| seat.display_name.clone()))
-            .unwrap_or_else(|| "Hull lead".to_owned());
-        self.handoff_return = Some(HandoffReturn {
-            opened: SeatViewTarget { project, seat },
-            back,
-            back_label: back_label.clone(),
-            task,
-        });
-        self.open_requesting_seat(project, seat, window, cx);
-        if project.is_none()
-            && let Some(view) = &self.hull_conversation
-        {
-            view.update(cx, |view, cx| view.set_back_to(Some(back_label), cx));
+        if seat == host.hull_seat_id() && project.is_none() {
+            self.prepare_seat_link(SeatViewTarget { project, seat }, link, cx);
+            self.open_hull_conversation(window, cx);
+            if let (Some(view), Some(back)) = (&self.hull_conversation, &self.handoff_return) {
+                view.update(cx, |view, cx| {
+                    view.set_back_to(Some(back.back_label.clone()), cx)
+                });
+            }
+            return;
+        }
+        self.seat_navigation_task = Some(cx.spawn_in(window, async move |shell, cx| {
+            let result = host
+                .submit_project_command(move |runtime| async move {
+                    let Some(owner) = runtime.seat_project(seat).await? else {
+                        return Ok(None);
+                    };
+                    if project.is_some_and(|id| id != owner) {
+                        return Ok(None);
+                    }
+                    runtime
+                        .seat_view_snapshot(owner, crate::runtime_data::PROJECT_SEAT_LIMIT)
+                        .await
+                        .map(Some)
+                })
+                .await;
+            // A later navigation cancels this task, and the window may have closed.
+            shell
+                .update_in(cx, |shell, window, cx| {
+                    shell.seat_navigation_task = None;
+                    let snapshot = match result {
+                        Ok(Some(snapshot)) if snapshot.availability.is_ok() => snapshot,
+                        Ok(None) => {
+                            Self::show_seat_notice("That seat is no longer available.", window, cx);
+                            return;
+                        }
+                        _ => {
+                            Self::show_seat_notice("Couldn’t load the conversation.", window, cx);
+                            return;
+                        }
+                    };
+                    let project = snapshot.project;
+                    if !snapshot.seats.iter().any(|item| item.seat == seat) {
+                        Self::show_seat_notice("That seat is no longer available.", window, cx);
+                        return;
+                    }
+                    shell.prepare_seat_link(
+                        SeatViewTarget {
+                            project: Some(project),
+                            seat,
+                        },
+                        link,
+                        cx,
+                    );
+                    let name = shell.project_name(project, cx);
+                    shell.selection_epochs.select(project);
+                    shell.load_pending = false;
+                    if shell
+                        .runtime_data
+                        .as_ref()
+                        .is_none_or(|data| data.project() != project)
+                    {
+                        shell.runtime_data = Some(host.for_project(project, name.clone()));
+                        shell.request_project_entry_load(cx);
+                    }
+                    shell.set_roster(SeatRoster::from_runtime(name, snapshot), cx);
+                    shell.sync_routines_roster(cx);
+                    shell.open_seat(seat, None, window, cx);
+                })
+                .ok();
+        }));
+    }
+
+    fn prepare_seat_link(
+        &mut self,
+        opened: SeatViewTarget,
+        link: SeatLink,
+        cx: &mut Context<Self>,
+    ) {
+        match link {
+            SeatLink::Inbox => self.handoff_return = None,
+            SeatLink::Back => {
+                if let Some(view) = self.handoff_return.take().and_then(|handoff| handoff.back) {
+                    if let Some(previous) = self.seat_view.replace(view.clone()) {
+                        previous.update(cx, |view, cx| view.set_active(false, cx));
+                    }
+                    view.update(cx, |view, cx| view.set_active(true, cx));
+                }
+            }
+            SeatLink::Handoff(task) => {
+                let back = self.active_seat_view(cx).cloned();
+                let back_label = back
+                    .as_ref()
+                    .and_then(|view| view.read(cx).seat().map(|seat| seat.display_name.clone()))
+                    .unwrap_or_else(|| "Hull lead".to_owned());
+                if let Some(view) = &back {
+                    self.seat_view = None;
+                    view.update(cx, |view, cx| view.set_active(false, cx));
+                }
+                self.handoff_return = Some(HandoffReturn {
+                    opened,
+                    back,
+                    back_label,
+                    task,
+                });
+            }
         }
     }
 
     pub(super) fn return_from_handoff(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(handoff) = self.handoff_return.take() else {
+        let Some(handoff) = &self.handoff_return else {
             return;
         };
-        if let Some(view) = &self.hull_conversation {
-            view.update(cx, |view, cx| view.set_back_to(None, cx));
-        }
-        let Some(view) = handoff.back else {
+        if let Some(view) = &handoff.back {
+            let target = view.read(cx).target();
+            self.open_seat_link(target.project, target.seat, SeatLink::Back, window, cx);
+        } else {
+            self.handoff_return = None;
             self.open_hull_conversation(window, cx);
-            return;
-        };
-        let target = view.read(cx).target();
-        if let Some(project) = target.project
-            && self
-                .runtime_data
-                .as_ref()
-                .is_none_or(|data| data.project() != project)
-        {
-            if let Some(previous) = self.seat_view.replace(view.clone()) {
-                previous.update(cx, |view, cx| view.set_active(false, cx));
-            }
-            self.switch_project(project, self.project_name(project, cx), false, cx);
-            self.pending_inbox_seat = Some((project, target.seat));
-            self.request_project_load(cx);
-            return;
         }
-        let Some(index) = self
-            .snapshot
-            .seats
-            .iter()
-            .position(|item| Some(item.project) == target.project && item.seat == target.seat)
-        else {
-            Self::show_seat_notice("That seat is no longer available.", window, cx);
-            return;
-        };
-        if let Some(previous) = self.seat_view.replace(view.clone()) {
-            previous.update(cx, |view, cx| view.set_active(false, cx));
-        }
-        view.update(cx, |view, cx| view.set_active(true, cx));
-        self.selected_index = Some(index);
-        self.set_destination(AppDestination::Seats, cx);
-        self.sync_seat_view(window, cx);
-        cx.notify();
     }
+}
+
+pub(super) enum SeatLink {
+    Inbox,
+    Handoff(Option<hull_core::TaskId>),
+    Back,
 }
 
 pub(super) struct HandoffReturn {

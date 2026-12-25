@@ -2,13 +2,14 @@ use super::*;
 use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::{
     components::{
-        CHAT_COLUMN_MAX_WIDTH, empty_state, focus_reveal_region, loading_state, page_title,
+        ListRow, empty_state, focus_reveal_region, loading_state, page_column, page_title,
+        question_row, row_list,
     },
     theme::{ActiveHullTheme as _, BODY_SIZE, META_LINE_HEIGHT, META_SIZE, spacing},
     toast_stack::ToastWindowExt as _,
 };
 use gpui::{Entity, FontWeight, IntoElement, Render, StatefulInteractiveElement, Window, div, px};
-use gpui_component::{Disableable, Icon, IconName, Sizable, button::Button};
+use gpui_component::{Disableable, Icon, IconName, button::Button};
 use hull_core::BriefingKind;
 
 const BRIEFING_ROW_GAP: f32 = 5.0;
@@ -17,7 +18,6 @@ const BRIEFING_ACTION_WIDTH: f32 = 64.0;
 impl Render for AwayView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
-        let narrow = window.bounds().size.width < px(crate::theme::NARROW_WINDOW_BREAKPOINT);
         let failure = self
             .briefing_failure
             .clone()
@@ -52,19 +52,7 @@ impl Render for AwayView {
             .h_full()
             .overflow_y_scroll()
             .bg(theme.bg)
-            .child(
-                div().w_full().flex().justify_center().child(
-                    div()
-                        .w_full()
-                        .max_w(px(CHAT_COLUMN_MAX_WIDTH))
-                        .when(narrow, |column| {
-                            column.px(px(spacing::XXS)).pr(px(spacing::SM))
-                        })
-                        .when(!narrow, |column| column.px(px(spacing::LG)))
-                        .py(px(spacing::XL + spacing::XS - spacing::XXXS))
-                        .child(content),
-                ),
-            )
+            .child(page_column(None, content))
     }
 }
 
@@ -195,14 +183,13 @@ impl AwayView {
             let items = self
                 .items
                 .iter()
-                .filter(|item| {
-                    matches!(item.kind, BriefingKind::Waiting | BriefingKind::Blocked) == waiting
-                })
+                .filter(|item| is_question(item) == waiting)
                 .collect::<Vec<_>>();
             if items.is_empty() {
                 continue;
             }
             let mut cards = div().flex().flex_col().gap(px(spacing::SM));
+            let mut questions = Vec::new();
             for item in items {
                 let project = item
                     .project
@@ -216,6 +203,11 @@ impl AwayView {
                     })
                 });
                 let row_focus = focus.read(cx).0.clone();
+                if let Some(decision) = item.decision.filter(|_| waiting) {
+                    questions.push(briefing_question(
+                        item, decision, &view, project, &row_focus, cx,
+                    ));
+                }
                 if self.page_first_new.as_deref() == Some(item.id.as_str())
                     && let Some(previous) = self.page_focus.take()
                     && previous.is_focused(window)
@@ -237,13 +229,18 @@ impl AwayView {
                         }
                     });
                 }
-                cards = cards.child(briefing_item(
-                    item,
-                    &view,
-                    project,
-                    (&self.scroll, focus.read(cx)),
-                    cx,
-                ));
+                if !waiting {
+                    cards = cards.child(briefing_item(
+                        item,
+                        &view,
+                        project,
+                        (&self.scroll, focus.read(cx)),
+                        cx,
+                    ));
+                }
+            }
+            if waiting {
+                cards = cards.child(row_list(questions, Some(&self.scroll), window, cx));
             }
             sections = sections.child(
                 div()
@@ -299,12 +296,68 @@ impl AwayView {
 }
 
 fn briefing_empty(cx: &gpui::App) -> gpui::Div {
-    div().child(empty_state(
+    empty_state(
         IconName::Inbox,
         "Nothing to show",
         "No recorded updates or waiting items for this time away.",
         cx,
-    ))
+    )
+}
+
+/// A question still waiting on the user; blocked work without one is an update.
+fn is_question(item: &BriefingItem) -> bool {
+    item.kind == BriefingKind::Waiting && item.decision.is_some()
+}
+
+/// The shared question row; the whole row opens the question.
+fn briefing_question(
+    item: &BriefingItem,
+    decision: DecisionId,
+    view: &Entity<AwayView>,
+    project: Option<&ProjectListItem>,
+    focus: &gpui::FocusHandle,
+    cx: &gpui::App,
+) -> ListRow {
+    let project_name = briefing_project_name(item, project);
+    let source = item.seat.as_ref().map_or_else(
+        || project_name.clone(),
+        |seat| format!("{} · {project_name}", seat.name),
+    );
+    let view = view.clone();
+    let project = item.project;
+    let row = question_row(
+        format!("away-question-{}", item.id),
+        item.summary.as_deref().unwrap_or("Question"),
+        Some(source),
+        item.occurred_at,
+    )
+    .focus(focus)
+    .on_click(move |_, cx| {
+        view.update(cx, |_, cx| {
+            cx.emit(AwayEvent::OpenDecision { project, decision });
+        });
+    });
+    match &item.seat {
+        Some(seat) => row.icon(crate::seat_symbol::seat_glyph(
+            seat.id,
+            seat.icon.as_deref(),
+            &cx.hull_theme(),
+        )),
+        None => row,
+    }
+}
+
+fn briefing_project_name(item: &BriefingItem, project: Option<&ProjectListItem>) -> String {
+    project.map_or_else(
+        || {
+            if item.project.is_none() {
+                "Hull".to_owned()
+            } else {
+                "Project".to_owned()
+            }
+        },
+        |project| project.name.clone(),
+    )
 }
 
 fn briefing_loading(cx: &gpui::App) -> impl IntoElement {
@@ -331,20 +384,10 @@ fn briefing_item(
         BriefingKind::WorkCompleted => "Work completed",
         BriefingKind::DecisionAnswered => "Decision answered",
         BriefingKind::Failure => "A failure was recorded",
-        BriefingKind::Blocked => "Work is blocked",
-        BriefingKind::Waiting => "Waiting for a response",
-        BriefingKind::Interrupted => "Interrupted by a restart",
+        BriefingKind::Blocked | BriefingKind::Waiting => "Work is blocked",
+        BriefingKind::Interrupted => "Interrupted",
     };
-    let project_reference = project.map_or_else(
-        || {
-            if item.project.is_none() {
-                "Hull".to_owned()
-            } else {
-                "Project".to_owned()
-            }
-        },
-        |project| project.name.clone(),
-    );
+    let project_reference = briefing_project_name(item, project);
     let references = item
         .seat
         .as_ref()
@@ -419,12 +462,12 @@ fn briefing_item(
                     line.child(
                         gpui::svg()
                             .path(path)
-                            .size(px(crate::theme::INLINE_ICON_SIZE))
+                            .size(px(crate::theme::ICON_SIZE))
                             .text_color(crate::seat_symbol::seat_tone(&theme, tone)),
                     )
                 })
                 .when(item.seat.is_none() && item.project.is_some(), |line| {
-                    line.child(Icon::new(IconName::Folder).small())
+                    line.child(Icon::new(IconName::Folder))
                 })
                 .when(item.seat.is_none() && item.project.is_none(), |line| {
                     line.child(div().font_weight(FontWeight::SEMIBOLD).child("H"))

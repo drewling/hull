@@ -107,6 +107,16 @@ pub(crate) fn seat_icon(seat: SeatId, icon: Option<&str>) -> (String, usize) {
     (path, tone)
 }
 
+/// The seat's own symbol in its tone, at row-icon size.
+pub(crate) fn seat_glyph(seat: SeatId, icon: Option<&str>, theme: &Theme) -> gpui::Svg {
+    use gpui::Styled as _;
+    let (path, tone) = seat_icon(seat, icon);
+    gpui::svg()
+        .path(path)
+        .size(gpui::px(crate::theme::ICON_SIZE))
+        .text_color(seat_tone(theme, tone))
+}
+
 pub(crate) fn seat_tone(theme: &Theme, tone: usize) -> Rgba {
     theme.seat_tones.get(tone).copied().unwrap_or(theme.text)
 }

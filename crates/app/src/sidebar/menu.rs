@@ -3,6 +3,7 @@ use gpui::{
     IntoElement, ParentElement, Styled, WeakEntity, div, prelude::*, px, svg,
 };
 use gpui_component::button::Button;
+use gpui_component::button::ButtonVariants as _;
 use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_component::{
     Disableable, FocusableExt as _, Icon, IconName, Selectable, Sizable, h_flex, popover::Popover,
@@ -16,9 +17,7 @@ pub(crate) use switcher::{OpenSwitcher, bindings as switcher_bindings};
 
 use super::{Sidebar, SidebarEvent, SidebarProps};
 use crate::sidebar::SIDEBAR_RAIL_WIDTH;
-use crate::theme::{
-    ActiveHullTheme as _, CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE_SM, spacing,
-};
+use crate::theme::{ActiveHullTheme as _, CONTROL_RADIUS, ICON_SIZE_SM, spacing};
 
 const SIDEBAR_HEADER_HEIGHT: f32 = 28.0;
 const SIDEBAR_HEADER_GAP: f32 = 8.0;
@@ -196,45 +195,48 @@ pub(super) fn project_actions_button(
         ..
     } = menu;
     let (menu_weak, open_weak) = (weak.clone(), weak.clone());
-    crate::components::variant_button(
+    let button = crate::components::action_button(
         format!("project-menu-{id:?}"),
         crate::components::ActionVariant::Quiet,
-    )
-    .flex_none()
-    .accessibility_label("Project actions")
-    .tooltip("Project actions")
-    .small()
-    .size(px(CONTROL_HEIGHT_SM))
-    .px_0()
-    .rounded(px(CONTROL_RADIUS))
-    .child(if busy {
-        crate::hull_spinner::hull_spinner(crate::hull_spinner::HULL_SPINNER_INLINE_SIZE, true, cx)
+        crate::components::ActionSize::Small,
+    );
+    super::row_button(button, cx.hull_theme().on_sidebar().selected, cx)
+        .flex_none()
+        .accessibility_label("Project actions")
+        .tooltip("Project actions")
+        .small()
+        .child(if busy {
+            crate::hull_spinner::hull_spinner(
+                crate::hull_spinner::HULL_SPINNER_INLINE_SIZE,
+                true,
+                cx,
+            )
             .into_any_element()
-    } else {
-        Icon::new(IconName::Ellipsis).into_any_element()
-    })
-    .disabled(busy)
-    .selected(open)
-    .group_hover(row_group.to_owned(), |style| style.opacity(1.))
-    .focus(|style| style.opacity(1.))
-    .opacity(if open || selected { 1. } else { 0. })
-    .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, window, cx| {
-        project_actions_menu(popup, menu.clone(), &menu_weak, None, window, cx)
-    })
-    .on_open_change(move |open, _, cx| {
-        let open = *open;
-        // The view or window may already be closed.
-        open_weak
-            .update(cx, |sidebar, cx| {
-                if open {
-                    sidebar.menu_project = Some(id);
-                } else if sidebar.menu_project == Some(id) {
-                    sidebar.menu_project = None;
-                }
-                cx.notify();
-            })
-            .ok();
-    })
+        } else {
+            Icon::new(IconName::Ellipsis).into_any_element()
+        })
+        .disabled(busy)
+        .selected(open)
+        .group_hover(row_group.to_owned(), |style| style.opacity(1.))
+        .focus(|style| style.opacity(1.))
+        .opacity(if open || selected { 1. } else { 0. })
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, window, cx| {
+            project_actions_menu(popup, menu.clone(), &menu_weak, None, window, cx)
+        })
+        .on_open_change(move |open, _, cx| {
+            let open = *open;
+            // The view or window may already be closed.
+            open_weak
+                .update(cx, |sidebar, cx| {
+                    if open {
+                        sidebar.menu_project = Some(id);
+                    } else if sidebar.menu_project == Some(id) {
+                        sidebar.menu_project = None;
+                    }
+                    cx.notify();
+                })
+                .ok();
+        })
 }
 
 pub(super) fn project_actions_menu(
@@ -326,6 +328,12 @@ pub(super) fn project_actions_menu(
         .item(
             item("Secrets…", |id, _, _, _| {
                 SidebarEvent::OpenProjectSecrets(id)
+            })
+            .disabled(busy || !active),
+        )
+        .item(
+            item("Show cleared results", |id, _, _, _| {
+                SidebarEvent::ShowClearedResults(id)
             })
             .disabled(busy || !active),
         )
@@ -440,49 +448,47 @@ fn switcher_button(
     };
     let project_name = props.project_name.clone();
     let selected = menu_open || (compact && props.switcher_active);
-    crate::components::variant_button(
-        "hull-project-switcher",
-        crate::components::ActionVariant::Quiet,
-    )
-    .w(px(trigger_width))
-    .h(px(SIDEBAR_HEADER_HEIGHT))
-    .pl(px(spacing::XXS))
-    .pr(px(spacing::XS))
-    .when(compact, |this| this.justify_center())
-    .rounded(px(CONTROL_RADIUS))
-    .justify_start()
-    .focus_ring(false)
-    .when(selected, |this| this.bg(theme.selected))
-    .when(compact, |this| this.tooltip("Project switcher"))
-    .when(!menu_open, |this| {
-        let focus_ring = crate::theme::inset_focus_ring(cx);
-        let paint = move |style: gpui::StyleRefinement| {
-            focus_ring(style.bg(if selected {
-                theme.selected
+    gpui_component::button::Button::new("hull-project-switcher")
+        .ghost()
+        .w(px(trigger_width))
+        .h(px(SIDEBAR_HEADER_HEIGHT))
+        .pl(px(spacing::XXS))
+        .pr(px(spacing::XS))
+        .when(compact, |this| this.justify_center())
+        .rounded(px(CONTROL_RADIUS))
+        .justify_start()
+        .focus_ring(false)
+        .when(selected, |this| this.bg(theme.selected))
+        .when(compact, |this| this.tooltip("Project switcher"))
+        .when(!menu_open, |this| {
+            let focus_ring = crate::theme::inset_focus_ring(cx);
+            let paint = move |style: gpui::StyleRefinement| {
+                focus_ring(style.bg(if selected {
+                    theme.selected
+                } else {
+                    theme.hover
+                }))
+            };
+            if wrapper_focused {
+                gpui_component::StyledExt::refine_style(this, &paint(Default::default()))
             } else {
-                theme.hover
-            }))
-        };
-        if wrapper_focused {
-            gpui_component::StyledExt::refine_style(this, &paint(Default::default()))
-        } else {
-            this.focus_visible(paint)
-        }
-    })
-    .accessibility_label({
-        let shortcut = cx
-            .try_global::<crate::keymap::KeymapState>()
-            .and_then(|keymap| keymap.chord(crate::keymap::ActionId::SwitchProject))
-            .and_then(|chord| crate::keymap::parse_chord(chord).ok());
-        match shortcut {
-            Some(stroke) => format!(
-                "Project switcher, {project_name}. Press {} to open.",
-                crate::keymap::spoken_chord(&stroke).replace(' ', "-")
-            ),
-            None => format!("Project switcher, {project_name}."),
-        }
-    })
-    .child(switcher_contents(props, compact, cx))
+                this.focus_visible(paint)
+            }
+        })
+        .accessibility_label({
+            let shortcut = cx
+                .try_global::<crate::keymap::KeymapState>()
+                .and_then(|keymap| keymap.chord(crate::keymap::ActionId::SwitchProject))
+                .and_then(|chord| crate::keymap::parse_chord(chord).ok());
+            match shortcut {
+                Some(stroke) => format!(
+                    "Project switcher, {project_name}. Press {} to open.",
+                    crate::keymap::spoken_chord(&stroke).replace(' ', "-")
+                ),
+                None => format!("Project switcher, {project_name}."),
+            }
+        })
+        .child(switcher_contents(props, compact, cx))
 }
 
 fn switcher_contents(props: &SidebarProps, compact: bool, cx: &gpui::App) -> impl IntoElement {

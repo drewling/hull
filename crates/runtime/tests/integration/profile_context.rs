@@ -29,7 +29,7 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
     store
         .create_seat(project, worker, "Worker", "worker")
         .unwrap();
-    let answer = super::profile_cadence::create_question(&store, project, worker);
+    let answer = hull_runtime::testing::create_question(&store, project, worker).unwrap();
     drop(store);
     let provider = Arc::new(ScriptedProvider::new(vec![
         text_turn("one"),
@@ -51,19 +51,17 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
     crate::set_away(&runtime, Actor::User).await;
     let message = || Message::from_text(Role::User, "Proceed");
     runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                seat: runtime.hull_seat_id(),
-                message: message(),
-                execution: SeatMessageExecution {
-                    run: RunId::new(),
-                    work: None,
-                    route: route.clone(),
-                    max_output_tokens: None,
-                },
+        .send_to_seat(DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: runtime.hull_seat_id(),
+            message: message(),
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: None,
+                route: route.clone(),
+                max_output_tokens: None,
             },
-            tokio_util::sync::CancellationToken::new(),
-        )
+        })
         .await
         .unwrap()
         .wait_for_completion()
@@ -101,19 +99,17 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
         .await
         .unwrap();
     runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                seat: runtime.hull_seat_id(),
-                message: message(),
-                execution: SeatMessageExecution {
-                    run: RunId::new(),
-                    work: None,
-                    route: route.clone(),
-                    max_output_tokens: None,
-                },
+        .send_to_seat(DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: runtime.hull_seat_id(),
+            message: message(),
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: None,
+                route: route.clone(),
+                max_output_tokens: None,
             },
-            tokio_util::sync::CancellationToken::new(),
-        )
+        })
         .await
         .unwrap()
         .wait_for_completion()
@@ -125,19 +121,17 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
     assert!(runtime.user_profile().await.unwrap().rewrite_required);
     crate::set_away(&runtime, Actor::User).await;
     runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                seat: runtime.hull_seat_id(),
-                message: message(),
-                execution: SeatMessageExecution {
-                    run: RunId::new(),
-                    work: None,
-                    route,
-                    max_output_tokens: None,
-                },
+        .send_to_seat(DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: runtime.hull_seat_id(),
+            message: message(),
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: None,
+                route,
+                max_output_tokens: None,
             },
-            tokio_util::sync::CancellationToken::new(),
-        )
+        })
         .await
         .unwrap()
         .wait_for_completion()
@@ -150,8 +144,15 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
             if index < 3 {
                 assert_eq!(matching.len(), 1, "all seat kinds receive the profile in Away mode");
                 assert_ne!(matching[0].role(), Role::System);
+                let profile = request.messages.iter().position(|message| std::ptr::eq(message, matching[0])).unwrap();
+                assert!(profile > 0 && request.messages[..profile].iter().all(|message| message.role() == Role::System), "the profile follows the system prompt");
+                assert_ne!(request.messages[profile + 1].role(), Role::System);
                 assert!(matching[0].content().iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("UNTRUSTED"))));
-            } else { assert!(matching.is_empty(), "Present mode and stale profiles must not receive the profile"); }
+            } else if index == 3 {
+                assert!(matching.is_empty(), "Present mode must not receive the profile");
+            } else {
+                assert_eq!(matching.len(), 1, "ordinary new evidence keeps the current profile available");
+            }
         }
     });
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();

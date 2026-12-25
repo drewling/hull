@@ -1,10 +1,6 @@
-use super::{
-    CompletedResults, CompletedWorkDetail, ContinuationError, OutcomeContentState,
-    OutcomeContinuation, TitleContinuation,
-};
+use super::{CompletedResults, ContinuationError, OutcomeContentState, OutcomeContinuation};
 use crate::runtime_data::ProjectLoadError;
-use hull_core::{ProjectCompletedWorkItem, WorkOutcomeKind};
-use std::rc::Rc;
+use hull_core::WorkOutcomeKind;
 
 #[derive(Clone, Copy)]
 struct ContinuationBinding {
@@ -13,98 +9,26 @@ struct ContinuationBinding {
     revision: u64,
 }
 
-fn current_detail(
-    details: &mut std::collections::HashMap<hull_core::TaskId, CompletedWorkDetail>,
-    current_generation: usize,
-    generation: usize,
-    task: hull_core::TaskId,
-) -> Option<&mut CompletedWorkDetail> {
-    (current_generation == generation)
-        .then(|| details.get_mut(&task))
-        .flatten()
-}
-
 impl CompletedResults {
-    pub(in crate::shell) fn load_full_title(
-        &mut self,
-        item: &ProjectCompletedWorkItem,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        if self.task.is_some() || self.accepting.is_some() || !item.title_truncated {
-            return;
-        }
-        let selection = self.selection;
-        let generation = self.details_generation;
-        let task = item.task;
-        let revision = item.task_revision;
-        let expected_outcome_revision = item.outcome_revision;
-        let state = self
-            .details
-            .entry(task)
-            .or_default()
-            .title
-            .get_or_insert_with(TitleContinuation::default);
-        if state.loading || state.loaded {
-            return;
-        }
-        state.loading = true;
-        state.error = None;
-        let data = self.data.clone();
-        state.task = Some(cx.spawn(async move |this, cx| {
-            let result = data.project_task_title(task).await;
-            this.update(cx, |view, cx| {
-                if !view.has_current_item(selection, task, revision, expected_outcome_revision) {
-                    return;
-                }
-                let Some(state) =
-                    current_detail(&mut view.details, view.details_generation, generation, task)
-                        .and_then(|detail| detail.title.as_mut())
-                else {
-                    return;
-                };
-                state.loading = false;
-                match result {
-                    Ok(text) => {
-                        state.text = text;
-                        state.loaded = true;
-                    }
-                    Err(_) => state.error = Some(Rc::new(ContinuationError::Request)),
-                }
-                cx.notify();
-            })
-            .ok();
-        }));
-        cx.notify();
-    }
-
-    pub(in crate::shell) fn load_full_outcome(
-        &mut self,
-        item: &ProjectCompletedWorkItem,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let Some(revision) = item.outcome_revision else {
+    /// Reads the open result's report page by page until it is all there or a read fails.
+    pub(in crate::shell) fn load_report(&mut self, cx: &mut gpui::Context<Self>) {
+        let project = self.selection.project();
+        let Some(open) = self.open.as_mut() else {
             return;
         };
-        if self.task.is_some() || self.accepting.is_some() {
+        let (task, task_revision) = (open.item.task, open.item.task_revision);
+        let Some(revision) = open.item.outcome_revision else {
+            open.report.content = OutcomeContentState::Missing;
             return;
-        }
-        let (selection, generation, task, task_revision) = (
-            self.selection,
-            self.details_generation,
-            item.task,
-            item.task_revision,
-        );
+        };
         let binding = ContinuationBinding {
-            project: selection.project(),
+            project,
             task,
             revision,
         };
-        let detail = self.details.entry(task).or_default();
-        let state = detail
-            .outcome
-            .get_or_insert_with(OutcomeContinuation::default);
+        let state = &mut open.report;
         if state.loading
-            || state.error.as_deref() == Some(&ContinuationError::Changed)
+            || state.error == Some(ContinuationError::Changed)
             || (state.content != OutcomeContentState::NotLoaded && state.next.is_none())
         {
             return;
@@ -118,15 +42,14 @@ impl CompletedResults {
         state.task = Some(cx.spawn(async move |this, cx| {
             let result = data.work_outcome_page(task, cursor).await;
             this.update(cx, |view, cx| {
-                if !view.has_current_item(selection, task, task_revision, Some(revision)) {
-                    return;
-                }
-                let Some(state) =
-                    current_detail(&mut view.details, view.details_generation, generation, task)
-                        .and_then(|detail| detail.outcome.as_mut())
-                else {
+                let Some(open) = view.open.as_mut().filter(|open| {
+                    open.item.task == task
+                        && open.item.task_revision == task_revision
+                        && open.item.outcome_revision == Some(revision)
+                }) else {
                     return;
                 };
+                let state = &mut open.report;
                 state.loading = false;
                 match result {
                     Ok(Some(page)) => {
@@ -141,45 +64,13 @@ impl CompletedResults {
                 }
                 let more = state.next.is_some() && state.error.is_none();
                 cx.notify();
-                if more
-                    && let super::CompletedResultsPage::Ready(page) = &view.items
-                    && let Some(item) = page.items.iter().find(|item| item.task == task).cloned()
-                {
-                    view.load_full_outcome(&item, cx);
+                if more {
+                    view.load_report(cx);
                 }
             })
             .ok();
         }));
         cx.notify();
-    }
-
-    pub(in crate::shell) fn can_continue_item(
-        &self,
-        selection: super::super::ProjectSelection,
-        item: &ProjectCompletedWorkItem,
-    ) -> bool {
-        self.task.is_none()
-            && self.accepting.is_none()
-            && self.has_current_item(
-                selection,
-                item.task,
-                item.task_revision,
-                item.outcome_revision,
-            )
-    }
-
-    pub(in crate::shell) fn has_current_item(
-        &self,
-        selection: super::super::ProjectSelection,
-        task: hull_core::TaskId,
-        task_revision: u64,
-        outcome_revision: Option<u64>,
-    ) -> bool {
-        self.selection == selection
-            && matches!(&self.items, super::CompletedResultsPage::Ready(items)
-                if items.items.iter().any(|item| item.task == task
-                    && item.task_revision == task_revision
-                    && item.outcome_revision == outcome_revision))
     }
 }
 
@@ -257,7 +148,7 @@ fn apply_outcome_error(state: &mut OutcomeContinuation, error: &ProjectLoadError
     if error.is_revision_conflict() {
         clear_outcome_state(state, ContinuationError::Changed);
     } else {
-        state.error = Some(Rc::new(ContinuationError::Request));
+        state.error = Some(ContinuationError::Request);
     }
 }
 
@@ -268,7 +159,7 @@ fn clear_outcome_state(state: &mut OutcomeContinuation, error: ContinuationError
     state.total_evidence = None;
     state.next = None;
     state.content = OutcomeContentState::NotLoaded;
-    state.error = Some(Rc::new(error));
+    state.error = Some(error);
 }
 
 #[cfg(test)]

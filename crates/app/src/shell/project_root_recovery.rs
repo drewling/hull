@@ -190,11 +190,7 @@ fn project_root_recovery_issue_notice(
         && model.root_recovery_path.is_none()
     {
         return Some(project_root_missing_path_notice(
-            card.child(
-                Icon::new(IconName::TriangleAlert)
-                    .size(px(ICON_SIZE))
-                    .text_color(theme.status_waiting),
-            ),
+            card.child(Icon::new(IconName::TriangleAlert).text_color(theme.status_waiting)),
             cx,
         ));
     }

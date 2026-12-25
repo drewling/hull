@@ -10,12 +10,7 @@ pub(super) fn git_blob_sha(bytes: &[u8]) -> String {
     let mut hasher = sha1_smol::Sha1::new();
     hasher.update(header.as_bytes());
     hasher.update(bytes);
-    hasher
-        .digest()
-        .bytes()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    hasher.digest().to_string()
 }
 
 pub(crate) fn safe_git_path(path: &str) -> bool {
@@ -79,24 +74,18 @@ pub(crate) fn parse_repository_input(input: &str) -> Option<GitHubSkillRepositor
             return None;
         }
         let path = url.path().strip_prefix('/')?;
-        let path = path.strip_suffix('/').unwrap_or(path);
+        let path = path.trim_suffix('/');
         let (owner, repo) = path.split_once('/')?;
         if repo.contains('/') {
             return None;
         }
-        (
-            owner.to_owned(),
-            repo.strip_suffix(".git").unwrap_or(repo).to_owned(),
-        )
+        (owner.to_owned(), repo.trim_suffix(".git").to_owned())
     } else {
         let (owner, repo) = input.split_once('/')?;
         if repo.contains('/') {
             return None;
         }
-        (
-            owner.to_owned(),
-            repo.strip_suffix(".git").unwrap_or(repo).to_owned(),
-        )
+        (owner.to_owned(), repo.trim_suffix(".git").to_owned())
     };
     let id = GitHubSkillRepositoryId {
         owner: owner.to_ascii_lowercase(),

@@ -90,10 +90,10 @@ impl TranscriptView {
     /// The row the faded, no-longer-active part of the conversation starts at.
     pub(super) fn rewind_boundary(&self) -> Option<usize> {
         let pending = self.rewind.as_ref()?;
-        let row = self
-            .rows
-            .iter()
-            .position(|row| row.message().id() == pending.message)?;
+        let row = self.rows.iter().position(|row| {
+            row.message()
+                .is_some_and(|message| message.id() == pending.message)
+        })?;
         Some(if pending.is_user { row } else { row + 1 })
     }
 

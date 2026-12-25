@@ -1,0 +1,39 @@
+/* Away: the app's own return briefing, in the same chrome as the hero window. */
+.window{display:grid;grid-template-columns:14.45em 1fr;grid-template-rows:2.93em auto;font-size:14px;line-height:1.32;letter-spacing:-.015em;color:#1c1c1a;border-radius:1.35em;overflow:hidden;background:#fff;box-shadow:0 0 0 1px #0000000f,0 1px 2px #44110114,0 1em 2.4em #6322051f,0 2em 4em #ff5a0014}
+.window .rail .seat{padding-left:2.45em}
+.brief{width:min(100% - 40px,37em);margin:0 auto;padding:1.9em 0 1.7em;min-width:0}
+.brief h3{margin:0;font-size:1.7em;font-weight:650;letter-spacing:-.03em}
+.brief p{margin:0;font-size:1em;letter-spacing:-.012em}
+.brief .span{margin-top:.45em;font-size:.9em;color:var(--quiet)}
+.brief h4{margin:1.5em 0 .65em;font-size:1em;font-weight:650}
+/* A folded paper slip marks the decision in the return briefing. */
+.brief .ask{position:relative;padding:1.3em 1.4em 1.4em;border-radius:12px 0 12px 12px;
+ background:linear-gradient(135deg,#fffbef44,transparent),url(img/linen.webp) center/420px 420px #eee0c9;
+ box-shadow:0 1px 2px #58381333,0 10px 18px -12px #442b1159}
+.brief .ask::before{content:'';position:absolute;top:0;right:0;width:28px;height:28px;pointer-events:none;
+ background:linear-gradient(45deg,#f7ecd7 0%,#fff9eb 49%,white 50%);border-bottom-left-radius:5px;filter:drop-shadow(-2px 2px 2px #4d2b0b24)}
+.brief .ask .step :is(.quiet,.open){background:#fffdf8;box-shadow:0 1px 2px #58381326,inset 0 0 0 1px #4d311533}
+.brief .ask .step :is(.quiet,.open):hover{background:#faf4e9}
+.brief .who{display:flex;align-items:center;gap:.45em;font-size:.9em;color:var(--quiet)}.who svg{font-size:1.2em}
+.brief .question{margin-top:.5em;font:550 1.62em/1.2 Aspekta,sans-serif;letter-spacing:-.028em;color:var(--ink)}
+.decision-actions{display:grid;margin-top:1em}
+.step{grid-area:1/1;display:flex;flex-wrap:wrap;align-items:center;align-content:flex-end;gap:.6em 1em;opacity:0;visibility:hidden;transform:translateY(5px);transition:opacity .2s var(--ease),transform .25s var(--ease),visibility 0s linear .25s}
+.step.is-active{opacity:1;visibility:visible;transform:none;transition-delay:0s}
+.step p{flex:1;min-width:15em;color:#55524f;line-height:1.4}
+#briefing button:focus-visible{outline:2px solid var(--action);outline-offset:2px}
+.brief .step button{margin:0;font-size:1em;padding:0 1.5em;min-height:44px}
+.brief button.quiet,.brief .open{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 1px #bdb7ae}
+.brief button.quiet:hover,.brief .open:hover{background:#f1ede8}
+.brief .step .said{display:flex;align-items:center;gap:.6em;color:var(--ink);font-weight:600;min-width:0}
+.updates{list-style:none;margin:0;padding:0}
+.updates li{display:flex;align-items:center;gap:.9em;border-top:1px solid #ebe8e3}
+.updates li{padding:.9em .2em;align-items:start}.updates li>svg{margin-top:.15em;font-size:1.15em;color:#8a847c}
+.updates strong{display:block;font-weight:540}
+.updates span{display:block;margin-top:.22em;font-size:.92em;color:var(--quiet)}
+
+.window{max-width:1060px;margin-inline:auto}
+.page .brief h3{font:650 1.7em/1.2 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;letter-spacing:-.03em}
+.page .brief p{font-size:1em}.page .brief .span{font-size:.9em}.page .brief .who{font-size:.9em}.page .brief .question{font-size:1.62em;line-height:1.2}
+@media(max-width:860px){.window{display:block}.window .rail{display:none}.window .bar{height:2.93em}}
+@media(max-width:559px){.window{margin-inline:-6px}.brief{width:calc(100% - 32px);padding:1.8em 0}.page .brief h3{font-size:1.5em}.brief .ask{padding:1.1em}.page .brief .question{font-size:1.4em}.step p{min-width:0;flex-basis:100%}.brief .step button{flex:1;padding-inline:.7em}}
+@media(prefers-reduced-motion:reduce){.step{transition:none!important;transform:none}}

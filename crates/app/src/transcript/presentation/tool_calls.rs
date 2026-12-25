@@ -1,17 +1,20 @@
 mod row;
 
+pub(super) use row::ActivityRow;
+
 use super::{
     CompactionDivider, ContentBlock, MAX_HOOK_TOOL_RESULT_CHARS, MAX_TOOL_CARD_PATH_CHARS,
-    MAX_TOOL_CARD_PREVIEW_CHARS, Message, RunId, SeatViewTarget, ToolCallId, ToolFileCardDetails,
-    ToolResult, TranscriptMessageKey, TranscriptRenderContext, TranscriptRow, TranscriptToolPairs,
+    MAX_TOOL_CARD_PREVIEW_CHARS, Message, RunId, ToolCallId, ToolFileCardDetails, ToolResult,
+    TranscriptMessageKey, TranscriptRenderContext, TranscriptRow, TranscriptToolPairs,
     TranscriptView, append_content, bounded_text, div, inbox_question_result_for_tool_result, px,
     redact_embedded_urls, render_plain_message_row, research_result_from_content,
     transcript_message_for_display, transcript_message_without_paired_results, visible_tool_error,
 };
+use crate::hull_spinner::LoaderMode;
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::*;
 use gpui_component::ActiveTheme as _;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// The first line of a shell command shown in its row; the full script stays in the call.
 const MAX_SHELL_SUMMARY_CHARS: usize = 60;
@@ -104,7 +107,7 @@ struct RowShape {
 
 /// `None` when the row shows nothing.
 fn row_shape(row: &TranscriptRow, pairs: &TranscriptToolPairs) -> Option<RowShape> {
-    let message = transcript_message_for_display(row.message())?;
+    let message = transcript_message_for_display(row.message()?)?;
     // A paired result usually shows nothing, but a hook's result keeps its own row.
     let visible = transcript_message_without_paired_results(&message, row.run, pairs)?;
     let calls = visible
@@ -237,10 +240,10 @@ pub(super) fn render_tool_call_row(
         | ContentBlock::File { .. }
         | ContentBlock::ToolResult(_) => None,
     }) {
-        let card = || render_tool_call_card(call, key, render_context);
+        let card = || render_tool_call_card(call, key, group.is_some(), render_context);
         if group.is_none() {
             row = row.child(card());
-        } else if stays_visible_in_group(call) {
+        } else if asks_the_user(call) {
             let open = group_state.is_some_and(crate::components::DisclosureState::is_open);
             let indent = if open { crate::theme::spacing::LG } else { 0.0 };
             row = row.child(div().w_full().pl(px(indent)).child(card()));
@@ -262,7 +265,7 @@ fn tool_result<'a>(
 }
 
 /// Questions for the user stay actionable while their group is closed.
-fn stays_visible_in_group(call: &hull_core::ToolCall) -> bool {
+fn asks_the_user(call: &hull_core::ToolCall) -> bool {
     decode_provider_tool_name(call.name()).as_deref() == Some("project.ask_user")
 }
 
@@ -291,8 +294,8 @@ fn render_tool_group_row(start: usize, render_context: &TranscriptRenderContext<
         if groups.start(index, CALLS) == Some(start) {
             calls.extend(
                 row.message()
-                    .content()
-                    .iter()
+                    .into_iter()
+                    .flat_map(|message| message.content().iter())
                     .filter_map(|block| match block {
                         ContentBlock::ToolCall(call) => {
                             Some((call, tool_result(call, row.key(), render_context)))
@@ -307,45 +310,63 @@ fn render_tool_group_row(start: usize, render_context: &TranscriptRenderContext<
     }
     let id = format!("transcript-tool-group-{}", start_key.suffix());
     let running = calls.iter().rev().find(|(_, result)| result.is_none());
-    let unloaded = running.is_some() && render_context.unloaded_runs.contains(&start_key.run());
+    let unloaded = running.is_some_and(|(call, _)| {
+        !render_context
+            .tool_pairs
+            .is_paired(start_key.run(), call.id())
+    }) && render_context.unloaded_runs.contains(&start_key.run());
     let now = if unloaded {
-        Some("More results on next page".to_owned())
+        Some(("More results on next page".to_owned(), None))
     } else if let Some((call, _)) = running {
-        Some(tool_call_title(
-            call,
-            None,
-            render_context.live_shell.get(&call.id()),
-        ))
+        let title = tool_call_title(call, None, render_context.live_shell.get(&call.id()));
+        Some((title, Some(LoaderMode::Working)))
     } else {
         render_context
             .live_step
-            .filter(|(live, _)| *live == start)
-            .map(|(_, step)| step.to_owned())
+            .filter(|(live, ..)| *live == start)
+            .map(|(_, step, mode)| (step.to_owned(), Some(mode)))
     };
+    // An opened stretch leaves the shimmer to the step that is running, and a question waiting
+    // for the user is not running.
+    let thinking_now =
+        matches!(render_context.live_step, Some((live, _, LoaderMode::Thinking)) if live == start);
+    let shimmer = now.as_ref().is_some_and(|(_, pending)| pending.is_some())
+        && !running.is_some_and(|(call, _)| asks_the_user(call))
+        && !(open && (running.is_some() || thinking_now));
     let outcomes = tool_group_outcomes(&calls, now.is_some());
     let summary = || tool_group_summary(thoughts, &calls);
-    let (label, row) = if let Some(now) = now {
+    let (label, problem, icon) = if let Some((now, pending)) = now {
         let label = join_present(&[&now, &outcomes]);
-        let row = row::render_tool_call_row(&id, &label, None, None, None, unloaded, open, cx);
-        (label, row)
+        (label, 0, row::status_icon(None, pending, cx))
     } else if let Some(result) = leading_problem(&calls) {
         let label = join_present(&[&outcomes, &summary()]);
-        let quiet = Some(outcomes.len());
-        let row =
-            row::render_tool_call_row(&id, &label, quiet, None, Some(result), false, open, cx);
-        (label, row)
+        let problem = if is_failure_or_denied(Some(result)) {
+            outcomes.len()
+        } else {
+            0
+        };
+        (label, problem, row::status_icon(Some(result), None, cx))
     } else {
-        let label = summary();
-        let row = row::render_collapsed_success_tool_row(&id, &label, None, open, None, cx);
-        (label, row)
+        let icon = gpui_component::Icon::new(gpui_component::IconName::Check)
+            .text_color(cx.hull_theme().text_muted)
+            .into_any_element();
+        (summary(), 0, icon)
     };
     let action = if open { "Hide" } else { "Show" };
     let weak = render_context.weak.clone();
-    tool_row_button(
+    ActivityRow {
         id,
-        format!("{action} {} steps: {label}", thoughts + calls.len()),
-        if open { "Hide steps" } else { "Show steps" },
-        row,
+        icon,
+        accessibility_label: format!("{action} {} steps: {label}", thoughts + calls.len()),
+        label,
+        problem,
+        preview: None,
+        trailing: None,
+        open,
+        running: shimmer,
+        tooltip: if open { "Hide steps" } else { "Show steps" },
+    }
+    .render(
         move |_, _, cx| {
             // The view or window may already be closed.
             let _released_view = weak.update(cx, |this, cx| {
@@ -367,6 +388,7 @@ fn render_tool_group_row(start: usize, render_context: &TranscriptRenderContext<
                 cx.notify();
             });
         },
+        cx,
     )
 }
 
@@ -375,8 +397,14 @@ fn tool_group_summary(
     thoughts: usize,
     calls: &[(&hull_core::ToolCall, Option<&ToolResult>)],
 ) -> String {
-    let (mut commands, mut read, mut edited, mut other) = (0, 0, 0, 0);
-    for (call, _) in calls {
+    let (mut commands, mut read, mut images, mut edited, mut other) = (0, 0, 0, 0, 0);
+    for (call, result) in calls {
+        // A call that showed the agent images counts as those images.
+        let looked_at = looked_at(*result).len();
+        if looked_at > 0 {
+            images += looked_at;
+            continue;
+        }
         match decode_provider_tool_name(call.name()).as_deref() {
             Some("shell") => commands += 1,
             Some("project.read_file") => read += 1,
@@ -397,11 +425,14 @@ fn tool_group_summary(
     if read > 0 {
         parts.push(format!("read {}", plural(read, "file", "files")));
     }
+    if images > 0 {
+        parts.push(format!("read {}", plural(images, "image", "images")));
+    }
     if edited > 0 {
         parts.push(format!("edited {}", plural(edited, "file", "files")));
     }
     if other > 0 {
-        let other_tools = if commands + read + edited == 0 {
+        let other_tools = if commands + read + images + edited == 0 {
             plural(other, "tool", "tools")
         } else {
             plural(other, "other tool", "other tools")
@@ -410,9 +441,20 @@ fn tool_group_summary(
     }
     let summary = parts.join(", ");
     let mut letters = summary.chars();
-    letters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(letters).collect()
-    })
+    letters
+        .next()
+        .map_or_default(|first| first.to_uppercase().chain(letters).collect())
+}
+
+/// The images a tool returned for the agent to look at.
+fn looked_at(result: Option<&ToolResult>) -> Vec<&hull_core::ArtifactRef> {
+    let mut images = Vec::new();
+    if let Some(hull_core::ToolOutcome::Success { content }) = result.map(ToolResult::outcome) {
+        for block in content {
+            block.visit_images(&mut |artifact| images.push(artifact));
+        }
+    }
+    images
 }
 
 /// "4 done, 1 failed" while a stretch runs; only what went wrong once it has finished.
@@ -465,39 +507,16 @@ fn join_present(parts: &[&str]) -> String {
     present.join(" · ")
 }
 
-/// A quiet, full-width transcript row control: one per tool call or group.
-pub(super) fn tool_row_button(
-    id: String,
-    accessibility_label: String,
-    tooltip: &'static str,
-    row: gpui::Div,
-    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
-) -> gpui::Div {
-    let button =
-        crate::components::variant_button(id.clone(), crate::components::ActionVariant::Quiet)
-            .debug_selector(move || id.clone())
-            .accessibility_label(accessibility_label)
-            .tooltip(tooltip)
-            .child(row)
-            .on_click(on_click)
-            .w_full()
-            .min_w_0()
-            .h(px(crate::theme::LIST_ROW_HEIGHT))
-            .px(px(crate::theme::spacing::XS));
-    // Same inset as message text, so a row's edges line up with the text around it.
-    div()
-        .w_full()
-        .min_w_0()
-        .px(px(crate::theme::spacing::MD))
-        .child(button)
-}
-
 /// A row's title: what the call did, or is doing.
 fn tool_call_title(
     call: &hull_core::ToolCall,
     result: Option<&ToolResult>,
     live: Option<&hull_runtime::LiveShellOutput>,
 ) -> String {
+    let images = looked_at(result).len();
+    if images > 1 {
+        return format!("Read {images} images");
+    }
     if let Some(details) = tool_file_card_details(call, result) {
         return details.title;
     }
@@ -566,6 +585,28 @@ fn shell_command_action(call: &hull_core::ToolCall) -> Option<&str> {
     matches!(action, "run" | "start").then_some(action)
 }
 
+pub(in crate::transcript) fn background_shell_task(
+    call: &hull_core::ToolCall,
+    result: &ToolResult,
+) -> Option<String> {
+    if shell_command_action(call)? == "start" && call.arguments()["wake_on_exit"] != true {
+        return None;
+    }
+    let hull_core::ToolOutcome::Success { content } = result.outcome() else {
+        return None;
+    };
+    let [ContentBlock::Text { text }] = content.as_slice() else {
+        return None;
+    };
+    #[derive(serde::Deserialize)]
+    struct Page {
+        status: String,
+        task_id: String,
+    }
+    let page: Page = serde_json::from_str(text).ok()?;
+    matches!(page.status.as_str(), "running" | "queued").then_some(page.task_id)
+}
+
 fn elapsed_label(elapsed: std::time::Duration) -> String {
     let seconds = elapsed.as_secs();
     match (seconds / 3600, seconds / 60 % 60, seconds % 60) {
@@ -603,74 +644,94 @@ fn live_shell_text(
 }
 
 impl TranscriptView {
-    /// Reads the latest output and elapsed time of the active run's running shell calls.
-    pub(in crate::transcript) async fn refresh_live_shell(
-        this: &gpui::WeakEntity<Self>,
-        cx: &mut gpui::AsyncApp,
-        target: SeatViewTarget,
-        run: RunId,
-    ) {
-        let Ok(Some((runtime, calls))) = this.update(cx, |this, _| {
-            (this.target == target && this.run == Some(run))
-                .then(|| (this.data.runtime.clone(), this.running_shell_calls(run)))
-        }) else {
-            return;
-        };
-        if calls.is_empty() {
+    pub(in crate::transcript) fn watch_live_shell(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.live_shell_task.is_some() || self.running_shell_calls().is_empty() {
             return;
         }
-        // Reading the retained output touches a file, so keep it off the UI thread.
-        let live = cx
-            .background_executor()
-            .spawn(async move {
-                calls
-                    .into_iter()
-                    .filter_map(|call| Some((call, runtime.live_shell_output(run, call)?)))
-                    .collect::<HashMap<_, _>>()
-            })
-            .await;
-        // The view may already be closed.
-        this.update(cx, |this, cx| {
-            if this.target != target || this.run != Some(run) {
-                return;
-            }
-            this.live_shell = std::rc::Rc::new(live);
-            // Only open running rows change height.
-            for (index, row) in this.rows.iter().enumerate() {
-                let open = row.message().content().iter().any(|block| {
-                    matches!(block, ContentBlock::ToolCall(call)
-                        if this.live_shell.contains_key(&call.id())
-                            && this.expanded_tool_calls.is_open(&(row.key(), call.id())))
-                });
-                if open {
-                    this.list.remeasure_items(index..index + 1);
+        let runtime = self.data.runtime.clone();
+        self.live_shell_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(super::super::LIVE_SHELL_TICK)
+                    .await;
+                let Ok(calls) = this.update(cx, |view, cx| {
+                    let calls = view.running_shell_calls();
+                    if calls.is_empty() {
+                        view.live_shell_task = None;
+                        view.show_live_shell(HashMap::new(), cx);
+                    }
+                    calls
+                }) else {
+                    break;
+                };
+                if calls.is_empty() {
+                    break;
+                }
+                let runtime = runtime.clone();
+                // Reading the retained output touches a file, so keep it off the UI thread.
+                let live = cx
+                    .background_executor()
+                    .spawn(async move {
+                        calls
+                            .into_iter()
+                            .filter_map(|(run, call)| {
+                                Some((call, runtime.live_shell_output(run, call)?))
+                            })
+                            .collect()
+                    })
+                    .await;
+                if this
+                    .update(cx, |view, cx| view.show_live_shell(live, cx))
+                    .is_err()
+                {
+                    break;
                 }
             }
-            cx.notify();
-        })
-        .ok();
+        }));
     }
 
-    fn running_shell_calls(&self, run: RunId) -> Vec<ToolCallId> {
+    fn show_live_shell(
+        &mut self,
+        live: HashMap<ToolCallId, hull_runtime::LiveShellOutput>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        for (index, row) in self.rows.iter().enumerate() {
+            let open = row.message().is_some_and(|message| {
+                message.content().iter().any(|block| {
+                    matches!(block, ContentBlock::ToolCall(call)
+                    if (live.contains_key(&call.id()) || self.live_shell.contains_key(&call.id()))
+                    && self.expanded_tool_calls.is_open(&(row.key(), call.id())))
+                })
+            });
+            if open {
+                self.list.remeasure_items(index..index + 1);
+            }
+        }
+        self.live_shell = std::rc::Rc::new(live);
+        cx.notify();
+    }
+
+    fn running_shell_calls(&self) -> Vec<(RunId, ToolCallId)> {
         let mut calls = Vec::new();
-        let mut finished = HashSet::new();
-        for row in self.rows.iter().filter(|row| row.run == run) {
-            for block in row.message().content() {
-                match block {
-                    ContentBlock::ToolCall(call) if shell_command_action(call).is_some() => {
-                        calls.push(call.id());
-                    }
-                    ContentBlock::ToolResult(result) => {
-                        finished.insert(result.call_id());
-                    }
-                    ContentBlock::ToolCall(_)
-                    | ContentBlock::Text { .. }
-                    | ContentBlock::Image { .. }
-                    | ContentBlock::File { .. } => {}
+        for row in self.rows.iter() {
+            for block in row
+                .message()
+                .into_iter()
+                .flat_map(|message| message.content())
+            {
+                if let ContentBlock::ToolCall(call) = block
+                    && (self.tool_pairs.is_paired(row.run, call.id())
+                        || (self.stream_task.is_some() && self.run == Some(row.run)))
+                    && self
+                        .tool_pairs
+                        .result(&self.rows, row.run, call.id())
+                        .is_none()
+                    && shell_command_action(call).is_some()
+                {
+                    calls.push((row.run, call.id()));
                 }
             }
         }
-        calls.retain(|call| !finished.contains(call));
         calls
     }
 }
@@ -678,6 +739,7 @@ impl TranscriptView {
 fn render_tool_call_card(
     call: &hull_core::ToolCall,
     message_key: TranscriptMessageKey,
+    in_stretch: bool,
     render_context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
     let cx = render_context.cx;
@@ -687,7 +749,11 @@ fn render_tool_call_card(
     let result = tool_result(call, message_key, render_context);
     let live = render_context.live_shell.get(&call.id());
     let file_details = tool_file_card_details(call, result);
-    let unloaded = result.is_none() && render_context.unloaded_runs.contains(&message_key.run());
+    let unloaded = result.is_none()
+        && !render_context
+            .tool_pairs
+            .is_paired(message_key.run(), call.id())
+        && render_context.unloaded_runs.contains(&message_key.run());
     let status = if unloaded {
         "Result on next page"
     } else {
@@ -719,10 +785,12 @@ fn render_tool_call_card(
             result.map(ToolResult::outcome),
             Some(hull_core::ToolOutcome::Success { .. })
         );
-    let preview = file_details
-        .as_ref()
-        .and_then(|details| details.preview.as_deref());
-    let count = collapsed_success_preview(call.name(), preview);
+    let count = collapsed_success_preview(
+        call.name(),
+        file_details
+            .as_ref()
+            .and_then(|details| details.preview.as_deref()),
+    );
     let expanded_count = expanded
         && count.is_some()
         && matches!(
@@ -735,80 +803,70 @@ fn render_tool_call_card(
         .map(|(recipient, project, seat, task)| {
             let weak = weak.clone();
             let label = format!("Open {recipient}");
-            crate::components::action_button(
-                format!("{id}-open-recipient"),
-                crate::components::ActionVariant::Quiet,
-                crate::components::ActionSize::Small,
-            )
-            .icon(gpui_component::Icon::new(
-                gpui_kit::assets::IconName::ArrowUpRight,
-            ))
-            .label(label.clone())
-            .accessibility_label(label)
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                // The view or window may already be closed.
-                let _released_view = weak.update(cx, |_, cx| {
-                    cx.emit(super::super::TranscriptEvent::OpenSeatRequested {
-                        project,
-                        seat,
-                        task,
+            crate::components::link_action(format!("{id}-open-recipient"), label)
+                .icon(gpui_component::Icon::new(
+                    gpui_kit::assets::IconName::ArrowUpRight,
+                ))
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    // The view or window may already be closed.
+                    let _released_view = weak.update(cx, |_, cx| {
+                        cx.emit(super::super::TranscriptEvent::OpenSeatRequested {
+                            project,
+                            seat,
+                            task,
+                        });
                     });
-                });
-            })
-            .into_any_element()
+                })
+                .into_any_element()
         });
     let accessible_title = visible_tool_call_title(&name, result);
-    let row = if collapsed_success || message_success || expanded_count {
-        row::render_collapsed_success_tool_row(
-            &format!("{:?}", call_key),
-            &name,
-            count,
-            expanded,
-            open_recipient,
-            cx,
-        )
-    } else {
-        row::render_tool_call_row(
-            &format!("{:?}", call_key),
-            &accessible_title,
-            None,
-            file_details
-                .as_ref()
-                .filter(|_| !expanded || !failed_or_denied),
-            result,
-            unloaded,
-            expanded,
-            cx,
-        )
+    // A success that needs no more words than its title and, for lists, how many it found.
+    let settled = collapsed_success || message_success || expanded_count;
+    let label = match count {
+        Some(count) if settled => format!("{name} · {count}"),
+        _ => accessible_title.clone(),
     };
+    let preview = file_details
+        .as_ref()
+        .filter(|_| !settled && (!expanded || !failed_or_denied))
+        .and_then(|details| details.preview.clone());
     let action = if expanded { "Hide" } else { "Show" };
     let accessibility_label = if failed_or_denied {
         format!("{action} details for {accessible_title}")
     } else {
         format!("{action} details for {accessible_title}, status {status}")
     };
-    let mut card = tool_row_button(
+    let mut card = ActivityRow {
+        running: result.is_none() && !unloaded && !asks_the_user(call),
         id,
+        icon: row::status_icon(result, (!unloaded).then_some(LoaderMode::Working), cx),
+        problem: if failed_or_denied { label.len() } else { 0 },
+        label,
+        preview,
+        trailing: open_recipient,
+        open: expanded,
         accessibility_label,
-        if expanded {
+        tooltip: if expanded {
             "Hide tool details"
         } else {
             "Show tool details"
         },
-        row,
+    }
+    .render(
         move |_, _, cx| {
             // The view or window may already be closed.
             let _released_view = weak.update(cx, |this, cx| {
                     let Some(index) = this.rows.iter().position(|row| {
                         row.key() == message_key
-                            && row.message().content().iter().any(|block| {
+                            && row.message().is_some_and(|message| message.content().iter().any(|block| {
                                 matches!(block, ContentBlock::ToolCall(call) if call.id() == call_key.1)
-                            })
+                            }))
                     }) else {
                         return;
                     };
                     let generation = this.expanded_tool_calls.toggle(call_key);
+                    this.tool_details.entry(call_key).or_default();
                     this.settle_disclosure(
                         move |this| this.expanded_tool_calls.settle(&call_key, generation),
                         cx,
@@ -819,39 +877,74 @@ fn render_tool_call_card(
                     cx.notify();
                 });
         },
+        cx,
     );
-    if let Some(state) = disclosure {
-        let shell_text = shell_result_text(call, result).or_else(|| {
-            result
-                .is_none()
-                .then(|| live_shell_text(call, live))
-                .flatten()
+    let images = looked_at(result);
+    let mut thumbnails = render_context
+        .tool_pairs
+        .result_message(render_context.rows, message_key.run(), call.id())
+        .and_then(|message| {
+            super::super::images::render_message_images(
+                message,
+                super::super::images::ImageRow::LookedAt(&images),
+                render_context.message_images,
+                render_context.weak,
+                cx,
+            )
+        })
+        .map(|thumbnails| {
+            // Level with the row's title.
+            thumbnails
+                .pl(px(crate::theme::ICON_SIZE + crate::theme::spacing::ICON_GAP))
+                .py(px(crate::theme::spacing::XS))
         });
-        let prose = message_success || (failed_or_denied && shell_text.is_none());
-        let mut details = if unloaded {
-            "Load the next page to see this result.".to_owned()
-        } else {
-            shell_text.unwrap_or_else(|| tool_result_details_text(result))
-        };
-        if message_success
-            && let Some(text) = call
-                .arguments()
-                .get("text")
-                .and_then(serde_json::Value::as_str)
-        {
-            let text = clean_tool_output(text);
-            if !text.is_empty() {
-                details = text;
+    // In an opened stretch they sit under their call; a lone call's row is the activity row, so
+    // they open with it.
+    if in_stretch {
+        card = card.children(thumbnails.take());
+    }
+    if let Some(state) = disclosure {
+        let describe = || {
+            let shell_text = shell_result_text(call, result).or_else(|| {
+                result
+                    .is_none()
+                    .then(|| live_shell_text(call, live))
+                    .flatten()
+            });
+            let prose = message_success || (failed_or_denied && shell_text.is_none());
+            let mut details = if unloaded {
+                "Load the next page to see this result.".to_owned()
+            } else {
+                shell_text.unwrap_or_else(|| tool_result_details_text(result))
+            };
+            if message_success
+                && let Some(text) = call
+                    .arguments()
+                    .get("text")
+                    .and_then(serde_json::Value::as_str)
+            {
+                let text = clean_tool_output(text);
+                if !text.is_empty() {
+                    details = text;
+                }
             }
-        }
-        if !details.is_empty() {
-            let result_block = render_tool_result_block(&details, prose, message_success, cx);
+            (prose, gpui::SharedString::from(details))
+        };
+        // A saved result never changes; a running call's output does.
+        let (prose, details) = match render_context.tool_details.get(&call_key) {
+            Some(saved) if result.is_some() => saved.get_or_init(describe).clone(),
+            _ => describe(),
+        };
+        if !details.is_empty() || thumbnails.is_some() {
+            let result_block = (!details.is_empty())
+                .then(|| render_tool_result_block(&details, prose, message_success, cx));
             let result_card = div()
                 .w_full()
                 .min_w_0()
                 .mt(px(crate::theme::spacing::XS))
                 .pb(px(crate::theme::spacing::XS))
-                .child(result_block);
+                .children(thumbnails)
+                .children(result_block);
             card = card.child(
                 crate::components::DisclosureReveal::new(
                     gpui::ElementId::Name(format!("tool-details-{}", call.id()).into()),
@@ -1029,7 +1122,9 @@ pub(in crate::transcript) fn shell_result_text(
     lines.push(output.to_owned());
     let mut text = clean_tool_output(&lines.join("\n"));
     // After bounding, so long output cannot cut the note off.
-    if flag("has_more") || flag("gap") || text.ends_with('…') {
+    if flag("output_unavailable") {
+        text.push_str("\nOutput unavailable.");
+    } else if flag("has_more") || flag("gap") || flag("truncated") || text.ends_with('…') {
         text.push_str("\nMore output not shown.");
     }
     Some(text)
@@ -1200,9 +1295,9 @@ fn run_state_line(state: &str) -> String {
         "completed" => "Finished".to_owned(),
         other => {
             let mut letters = other.chars();
-            letters.next().map_or_else(String::new, |first| {
-                first.to_uppercase().chain(letters).collect()
-            })
+            letters
+                .next()
+                .map_or_default(|first| first.to_uppercase().chain(letters).collect())
         }
     }
 }
@@ -1242,9 +1337,10 @@ fn team_tool_summary(
                 count_line(items, "item", flag("has_more")),
             )
         }
-        "project.read_task_result" => (
-            "Checked task result".to_owned(),
-            field("run_state")
+        "project.read_work_outcome" => (
+            "Checked work outcome".to_owned(),
+            field("attempt")
+                .and_then(|attempt| attempt.get("state"))
                 .and_then(serde_json::Value::as_str)
                 .map(run_state_line),
         ),
@@ -1351,9 +1447,9 @@ pub(in crate::transcript) fn tool_name_display(name: &str) -> (String, Option<St
                 return word.to_uppercase();
             }
             let mut chars = word.chars();
-            chars.next().map_or_else(String::new, |first| {
-                first.to_uppercase().collect::<String>() + chars.as_str()
-            })
+            chars
+                .next()
+                .map_or_default(|first| first.to_uppercase().collect::<String>() + chars.as_str())
         })
         .collect::<Vec<_>>()
         .join(" ");

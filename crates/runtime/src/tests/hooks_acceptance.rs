@@ -37,7 +37,7 @@ async fn replaced_project_root_cannot_execute_pre_or_post_tool_hooks() {
         &user_data,
         provider,
         vec![
-            ToolRegistration::project_file_write(project, &root),
+            ToolRegistration::project_file_write(project),
             ToolRegistration::project_shell(project),
         ],
     )
@@ -204,6 +204,43 @@ fn hook_transcript_text(messages: &[Message]) -> String {
 }
 
 #[tokio::test]
+async fn empty_hook_events_do_not_write_completion_rows() {
+    for config in [
+        None,
+        Some(
+            r#"{"hooks":{"SessionStart":[{"matcher":"never", "hooks":[{"type":"command","command":"true"}]}]}}"#,
+        ),
+        Some("{"),
+    ] {
+        let (root, project_root, user_data_dir) = hook_roots();
+        if let Some(config) = config {
+            fs::write(user_data_dir.join("hooks.json"), config).unwrap();
+        }
+        let provider = Arc::new(ScriptedProvider::new(vec![text_turn("done")]));
+        let runtime =
+            test_runtime_with_hooks(root.path(), &project_root, &user_data_dir, provider).await;
+        let (project, seat, task, run) =
+            (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
+        create_project_and_task(&runtime, project, seat, task).await;
+        run_task(&runtime, run, project, task, seat, "answer", 64)
+            .await
+            .unwrap();
+        let transcript = runtime.load_transcript_history(run).await.unwrap();
+        let text = hook_transcript_text(&transcript);
+        assert!(!text.contains("SessionStart: completed"), "{text}");
+        assert!(!text.contains("UserPromptSubmit: accepted"), "{text}");
+        if config == Some("{") {
+            assert!(
+                transcript
+                    .iter()
+                    .any(|message| message.role() == Role::HookNote)
+            );
+        }
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn hook_context_never_exposes_sensitive_values_to_provider_or_transcript() {
     let (root, project_root, user_data_dir) = hook_roots();
     let start = r#"printf '%s' '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"safe start\nCookie:\nfixture-session-value"}}'"#;
@@ -283,10 +320,43 @@ async fn prompt_veto_hides_multiline_credentials_but_keeps_safe_reasons() {
         let stored = record.error.unwrap();
         assert!(stored.contains("hook blocked this prompt") && !stored.contains(expected));
         let snapshot = runtime.work_snapshot(project, task, 16).await.unwrap();
-        assert_eq!(snapshot.state, hull_core::TaskState::Pending);
+        assert_eq!(snapshot.state, hull_core::TaskState::Cancelled);
         assert_eq!(provider.request_count(), 0);
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn failed_notice_save_replaces_the_prompt_failure_in_the_run_result() {
+    let (root, project_root, user_data_dir) = hook_roots();
+    write_hook_config(
+        &user_data_dir,
+        &serde_json::json!({"hooks": {
+            "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "printf '%s' '{\"decision\":\"block\",\"reason\":\"not yet\"}'"}]}]
+        }}),
+    );
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("must not run")]));
+    let runtime =
+        test_runtime_with_hooks(root.path(), &project_root, &user_data_dir, provider).await;
+    let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
+    create_project_and_task(&runtime, project, seat, task).await;
+    let connection = rusqlite::Connection::open(root.path().join("store.sqlite")).unwrap();
+    connection.execute_batch("CREATE TRIGGER reject_assistant BEFORE INSERT ON transcripts WHEN json_extract(NEW.message_json, '$.role') = 'assistant' BEGIN SELECT RAISE(ABORT, 'injected save failure'); END;").unwrap();
+    let result = run_task(&runtime, run, project, task, seat, "submit prompt", 64).await;
+    assert!(matches!(result, Err(RuntimeError::Store(_))));
+    let record = runtime
+        .run_record(Some(project), run)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.state, RunState::Failed);
+    assert!(
+        record
+            .error
+            .unwrap()
+            .contains("couldn't update its saved data")
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
@@ -393,10 +463,7 @@ async fn source_project_hook_vetoes_a_write_to_an_explicit_target_project() {
         &source_root,
         &user_data,
         provider,
-        vec![ToolRegistration::project_file_write(
-            source,
-            source_root.clone(),
-        )],
+        vec![ToolRegistration::project_file_write(source)],
     )
     .await;
     runtime
@@ -472,8 +539,8 @@ async fn pre_tool_hook_cannot_redirect_an_explicit_project_target() {
         &user_data,
         provider,
         vec![
-            ToolRegistration::project_file_write(source, source_root.clone()),
-            ToolRegistration::project_file_write(target, target_root.clone()),
+            ToolRegistration::project_file_write(source),
+            ToolRegistration::project_file_write(target),
         ],
     )
     .await;
@@ -704,10 +771,7 @@ async fn cancelling_pre_tool_use_hook_pairs_outer_call_with_cancelled_result() {
         &project_root,
         &user_data_dir,
         provider.clone(),
-        vec![ToolRegistration::project_file_write(
-            project,
-            project_root.clone(),
-        )],
+        vec![ToolRegistration::project_file_write(project)],
     )
     .await;
     let seat = SeatId::new();
@@ -755,56 +819,6 @@ async fn cancelling_pre_tool_use_hook_pairs_outer_call_with_cancelled_result() {
         .expect("the cancelled tool call should have a paired result");
     assert!(matches!(result.outcome(), ToolOutcome::Cancelled));
 
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn stop_continuation_respects_the_terminal_unattended_turn_limit() {
-    let (root, project_root, user_data_dir) = hook_roots();
-    write_hook_config(
-        &project_root,
-        &serde_json::json!({
-            "hooks": {
-                "Stop": [{
-                    "hooks": [{
-                        "type": "command",
-                        "command": "cat >/dev/null; printf '%s' '{\"hookSpecificOutput\":{\"hookEventName\":\"Stop\",\"decision\":\"continue\",\"reason\":\"Finish the acceptance test.\"}}'"
-                    }]
-                }]
-            }
-        }),
-    );
-    let provider = Arc::new(ScriptedProvider::new(vec![
-        text_turn("Initial answer"),
-        text_turn("Finished after the requested check"),
-    ]));
-    let runtime =
-        test_runtime_with_hooks(root.path(), &project_root, &user_data_dir, provider.clone()).await;
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    let run = RunId::new();
-    create_project_and_task(&runtime, project, seat, task).await;
-    runtime
-        .set_seat_turn_limit(seat, SeatTurnLimit::Limited(1))
-        .await
-        .unwrap();
-
-    run_task(
-        &runtime,
-        run,
-        project,
-        task,
-        seat,
-        "Stop at the configured turn limit",
-        32,
-    )
-    .await
-    .unwrap();
-
-    assert_eq!(provider.request_count(), 1);
-    let transcript = runtime.load_transcript_history(run).await.unwrap();
-    assert!(hook_transcript_text(&transcript).contains("continuation was not admitted"));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -866,11 +880,12 @@ async fn stop_continuation_request_carries_the_rejected_draft_before_the_feedbac
 }
 
 #[tokio::test]
-async fn unattended_turn_limit_saves_the_closing_summary_in_the_transcript() {
+async fn productive_tool_rounds_continue_until_the_answer() {
     let (root, project_root, user_data_dir) = hook_roots();
     let provider = Arc::new(ScriptedProvider::new(vec![
         tool_turn("round", "shell", serde_json::json!({"command": "true"})),
-        text_turn("Closing summary of the work so far"),
+        tool_turn("another", "shell", serde_json::json!({"command": "true"})),
+        text_turn("Finished the work"),
     ]));
     let project = ProjectId::new();
     let runtime = test_runtime_with_hooks_and_tools(
@@ -883,27 +898,11 @@ async fn unattended_turn_limit_saves_the_closing_summary_in_the_transcript() {
     .await;
     let (seat, task, run) = (SeatId::new(), TaskId::new(), RunId::new());
     create_project_and_task(&runtime, project, seat, task).await;
-    runtime
-        .set_seat_turn_limit(seat, SeatTurnLimit::Limited(1))
-        .await
-        .unwrap();
 
-    let result = run_task(
-        &runtime,
-        run,
-        project,
-        task,
-        seat,
-        "Work until the limit",
-        32,
-    )
-    .await;
+    let result = run_task(&runtime, run, project, task, seat, "Complete the work", 32).await;
 
-    assert!(
-        matches!(result, Err(RuntimeError::ToolRoundLimit)),
-        "{result:?}"
-    );
-    assert_eq!(provider.request_count(), 2);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(provider.request_count(), 3);
     let transcript = runtime.load_transcript_history(run).await.unwrap();
     let last_assistant = transcript
         .iter()
@@ -912,7 +911,7 @@ async fn unattended_turn_limit_saves_the_closing_summary_in_the_transcript() {
         .unwrap();
     assert_eq!(
         hook_transcript_text(std::slice::from_ref(last_assistant)),
-        "Closing summary of the work so far"
+        "Finished the work"
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

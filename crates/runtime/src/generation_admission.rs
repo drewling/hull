@@ -8,7 +8,7 @@ use hull_core::ProjectLeadState;
 use hull_core::{AttemptId, Scope};
 use hull_core::{ContentBlock, Message, MessageId, Role};
 
-const OPERATOR_INSTRUCTIONS: &str = "You lead this project's team of AI agents. Do the request yourself with your tools when one agent can do it; add or message seats when the work needs separate roles, parallel work or an independent check. Assign concrete work directly to its owner. Do not create seats just to relay messages, stand by, check readiness or repeat a plan. Start independent work now and request review when there is a change to review. Before delegating, check the roster and its work with project.list_seats and project.list_active_work; active work shows state, not output or proof of completion. Delegate with send_message, passing the user's full request including links and named skills, and send it once: the seat's reply arrives as your next message. Report only what a seat reported or what you observed. An answer to project.ask_user resumes this work. Your final answer, or your project.complete_work result, goes back to whoever sent you the message automatically, unless you already sent it with send_message final true; updates to Hull arrive with that answer. For a question that needs Hull now, use wait_for_reply true. Group seats into pods by function: create the pod with project.create_pod, then pass its ID as pod to project.create_seat. Give every seat a unique name, a clear role and a bounded outcome, put how it should always work in role_prompt (instructions reach only its first task), pick its model and effort from seat_models in project.list_seats (pass include_models: true), and remove seats you no longer need with project.remove_seat. Stay within this project.";
+const OPERATOR_INSTRUCTIONS: &str = "You lead this project's team of AI agents. Do the request yourself with your tools when one agent can do it; add or message seats when the work needs separate roles, parallel work or an independent check. Delegate with send_message, passing the user's full request including links and named skills. Report only what a seat reported or what you observed. Your completed final answer goes back to whoever sent you the message automatically. Group seats into pods by function, and give every seat a clear role and a bounded outcome. Stay within this project.";
 
 fn stable_synthetic_message_id(kind: &str, identity: &str) -> MessageId {
     let name = format!("hull-runtime-system-message-v1:{kind}:{identity}");
@@ -44,7 +44,7 @@ async fn add_operator_instructions(
     Ok(())
 }
 
-async fn add_portable_instructions(
+async fn add_seat_role_instructions(
     runtime: &Runtime,
     input: &mut GenerateInnerInput,
 ) -> Result<(), RuntimeError> {
@@ -61,28 +61,6 @@ async fn add_portable_instructions(
                 stable_synthetic_message_id("seat-role-prompt", &identity),
                 Role::System,
                 vec![ContentBlock::Text { text }],
-            ),
-        );
-    }
-    let Some(project) = project else {
-        return Ok(());
-    };
-    if let Some((source, text)) = runtime
-        .portable_seat_instructions(project, input.owner)
-        .await?
-    {
-        let identity = format!(
-            "{}:{}:{}:{}:{}",
-            project, input.owner, input.run, source.path, source.content_hash,
-        );
-        input.messages.insert(
-            0,
-            Message::new(
-                stable_synthetic_message_id("portable-seat-instructions", &identity),
-                Role::System,
-                vec![ContentBlock::Text {
-                    text: format!("Portable seat instructions ({}):\n{}", source.path, text),
-                }],
             ),
         );
     }
@@ -109,35 +87,45 @@ pub(super) async fn prepare(
         return Err(RuntimeError::ProviderConfigurationUnavailable);
     }
 
-    add_portable_instructions(runtime, &mut input).await?;
+    add_seat_role_instructions(runtime, &mut input).await?;
 
-    if input.use_seat_model_selection {
-        if !route_resolved {
-            prepare_seat_model_selection(runtime, &mut input, &mut route_registry).await?;
-        }
-        apply_selected_route_request_defaults(&mut input, &route_registry);
+    if input.use_seat_model_selection && !route_resolved {
+        prepare_seat_model_selection(runtime, &mut input, &mut route_registry).await?;
     }
 
-    let routes = generation_setup::prepare_generation_routes(
-        &route_registry,
+    let mut routes = generation_setup::prepare_generation_routes(
+        route_registry,
         input
             .route_id
             .as_ref()
             .ok_or(RuntimeError::SeatModelRouteUnavailable)?,
+        &crate::ProviderRequestDefaults {
+            effort: input.effort.take(),
+            max_output_tokens: input.max_output_tokens,
+        },
     )?;
+    if input.use_seat_model_selection {
+        let selected = runtime
+            .load_seat_model(input.project(), input.owner)
+            .await?;
+        routes.route.service_tier = selected
+            .current
+            .filter(|selected| selected.route_id == routes.route.id.as_str())
+            .and_then(|selected| selected.speed);
+    }
 
-    let (history_project, history_seat) = match input.work {
-        Some((scope, _)) => (Some(scope.project()), input.owner),
-        None => (None, hull_core::SeatId::HULL_LEAD),
-    };
-    let mut prior_chat_history = runtime
-        .load_generation_chat_history(history_project, history_seat)
-        .await?;
-
-    let ((admission, fresh), transcript_history, prior_transcript_sequence) =
+    let ((admission, fresh), transcript_history) =
         prepare_first_admission(runtime, &input, &routes, wake_admission).await?;
+    for message in &transcript_history {
+        if !input
+            .messages
+            .iter()
+            .any(|existing| existing.id() == message.id())
+        {
+            input.messages.push(message.clone());
+        }
+    }
     if fresh {
-        prior_chat_history.clear();
         input.messages.insert(
             0,
             Message::new(
@@ -153,8 +141,6 @@ pub(super) async fn prepare(
     let GenerateInnerInput {
         work,
         messages,
-        max_output_tokens,
-        effort,
         admission_receipt,
         ..
     } = input;
@@ -163,9 +149,15 @@ pub(super) async fn prepare(
     let PreparedGenerationRoutes {
         route,
         provider,
-        fallbacks,
-        ..
+        defaults,
     } = routes;
+    if crate::request_images::image_count(&messages) > 0
+        && !runtime.accepts_images(&route.id, &route.model).await
+    {
+        return Err(RuntimeError::ImagesUnsupported {
+            model: route.model.clone(),
+        });
+    }
     let context = admission;
     let run = context.run;
     let owner = context.owner;
@@ -194,15 +186,13 @@ pub(super) async fn prepare(
         attempt,
         scope,
         messages,
-        max_output_tokens,
-        effort,
+        max_output_tokens: defaults.max_output_tokens,
+        effort: defaults.effort,
         route,
         provider,
-        fallbacks,
         context,
         transcript_history,
-        prior_chat_history,
-        prior_transcript_sequence,
+        prior_chat_history: Vec::new(),
         default_system_message,
         cancellation: active_run.cancellation.clone(),
     }))
@@ -232,36 +222,12 @@ async fn prepare_seat_model_selection(
     Ok(())
 }
 
-fn apply_selected_route_request_defaults(
-    input: &mut GenerateInnerInput,
-    route_registry: &crate::RouteRegistry,
-) {
-    let Some(settings) = route_registry.host_settings.as_ref() else {
-        return;
-    };
-    if let Some((_, defaults)) = settings
-        .request_defaults
-        .iter()
-        .find(|(configured_route, _)| {
-            input
-                .route_id
-                .as_ref()
-                .is_some_and(|route| configured_route == route)
-        })
-    {
-        if input.effort.is_none() {
-            input.effort.clone_from(&defaults.effort);
-        }
-        input.max_output_tokens = input.max_output_tokens.or(defaults.max_output_tokens);
-    }
-}
-
 async fn prepare_first_admission(
     runtime: &Runtime,
     input: &GenerateInnerInput,
     routes: &PreparedGenerationRoutes,
     wake_admission: Option<(hull_core::WakeId, Option<String>)>,
-) -> Result<((hull_core::RunContext, bool), Vec<Message>, u64), RuntimeError> {
+) -> Result<((hull_core::RunContext, bool), Vec<Message>), RuntimeError> {
     let initial_user_turn = if input.persist_user_turn {
         input
             .messages
@@ -301,14 +267,14 @@ async fn prepare_first_admission(
                 run: admitted.run,
                 state: Some(hull_core::RunState::Running),
             })));
-            Ok(((admitted, fresh), initial_user_turn))
+            let transcript = store
+                .transcripts_for_run(admitted.run)?
+                .into_iter()
+                .map(|entry| entry.message)
+                .collect();
+            Ok(((admitted, fresh), transcript))
         })
         .await?;
 
-    let prior_transcript_sequence = u64::from(initial_user_turn.is_some());
-    Ok((
-        decision,
-        initial_user_turn.into_iter().collect(),
-        prior_transcript_sequence,
-    ))
+    Ok((decision, initial_user_turn))
 }

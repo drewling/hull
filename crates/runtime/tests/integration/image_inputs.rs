@@ -23,7 +23,7 @@ fn picture(width: u32, height: u32, format: ImageFormat) -> Vec<u8> {
     bytes
 }
 
-/// Opens a Runtime whose `claude` route has Claude's image limits and falls back to `other`.
+/// Opens a Runtime whose `claude` route has Claude's image limits and `other` does not.
 async fn runtime(
     data: &Path,
     claude: Vec<Turn>,
@@ -72,7 +72,7 @@ async fn send(
     let mut input = crate::chat_input(seat, route, RunId::new(), "");
     input.message = Message::new(MessageId::new(), Role::User, blocks);
     runtime
-        .send_to_seat_with_cancellation(input, tokio_util::sync::CancellationToken::new())
+        .send_to_seat(input)
         .await?
         .wait_for_completion()
         .await
@@ -104,10 +104,13 @@ async fn oversized_images_in_history_fit_claude_and_reach_other_providers_unchan
         data.path(),
         vec![
             text_turn("few"),
-            vec![Err(ProviderError::Transient)],
+            vec![Err(ProviderError::MaxTokens {
+                max_output_tokens: 32,
+            })],
             text_turn("many"),
+            text_turn("large"),
         ],
-        vec![text_turn("seen")],
+        vec![text_turn("seen"), text_turn("original")],
     )
     .await;
     let originals = [
@@ -125,30 +128,69 @@ async fn oversized_images_in_history_fit_claude_and_reach_other_providers_unchan
     };
     let originals = originals.map(|(bytes, _)| Arc::<[u8]>::from(bytes));
 
-    // Twenty images or fewer may be up to 8000 px on a side.
-    let mut blocks = vec![image(0), image(1)];
-    blocks.extend((0..18).map(|_| image(2)));
-    send(&runtime, "claude", blocks).await.unwrap();
-    assert!(sent(&claude, &artifacts) == originals);
+    // Five a time keeps the last two Claude requests in one byte share, so their copies are reused.
+    let all = || vec![image(0), image(1), image(2), image(2), image(2)];
+    send(&runtime, "claude", all()).await.unwrap();
+    // A picture inside the limit keeps its size.
+    let small = image::load_from_memory(&sent(&claude, &artifacts)[2]).unwrap();
+    assert_eq!(small.dimensions(), (40, 30));
 
-    // One more image takes the thread past twenty, on a provider without the limit.
+    // A provider without limits gets the stored bytes.
     send(&runtime, "other", vec![image(2)]).await.unwrap();
     assert!(sent(&other, &artifacts) == originals);
 
-    // Back on Claude with text only. The first try falls back, the second answers.
-    for prompt in ["first", "second"] {
-        send(&runtime, "claude", text(prompt)).await.unwrap();
+    // An output stop must not resend the images to the other provider.
+    let stopped = send(&runtime, "claude", all()).await;
+    assert!(matches!(
+        stopped,
+        Err(RuntimeError::Provider(ProviderError::MaxTokens { .. }))
+    ));
+    assert_eq!(other.request_count(), 1);
+    let resized = sent(&claude, &artifacts);
+    for attempt in 0..2 {
+        if attempt == 1 {
+            send(&runtime, "claude", all()).await.unwrap();
+        }
         let copies = sent(&claude, &artifacts);
-        let png = image::load_from_memory_with_format(&copies[0], ImageFormat::Png).unwrap();
-        assert_eq!(png.dimensions(), (3_000, 375));
-        assert_eq!(png.get_pixel(300, 100).0[0], 255);
-        assert_eq!(png.get_pixel(2_000, 300).0[0], 20);
-        let jpeg = image::load_from_memory_with_format(&copies[1], ImageFormat::Jpeg).unwrap();
-        assert_eq!(jpeg.dimensions(), (375, 3_000));
-        assert!(copies[2] == originals[2]);
+        // A later turn sends the same copy instead of resizing the file again.
+        assert!(Arc::ptr_eq(&copies[0], &resized[0]) && Arc::ptr_eq(&copies[1], &resized[1]));
+        let png = image::load_from_memory_with_format(&copies[0], ImageFormat::WebP).unwrap();
+        assert_eq!(png.dimensions(), (2_576, 322));
+        assert!(png.get_pixel(300, 100).0[0] > 245);
+        assert!(png.get_pixel(2_000, 300).0[0] < 30);
+        let jpeg = image::load_from_memory_with_format(&copies[1], ImageFormat::WebP).unwrap();
+        assert_eq!(jpeg.dimensions(), (322, 2_576));
         assert!(sent(&other, &artifacts) == originals);
     }
+    send(&runtime, "other", text("compare original"))
+        .await
+        .unwrap();
+    assert!(sent(&other, &artifacts) == originals);
     assert_eq!((claude.request_count(), other.request_count()), (3, 2));
+
+    // A full-resolution screenshot over 5 MiB is stored whole, and Claude gets a copy in its limit.
+    let mut seed = 1_u32;
+    let noise = image::RgbImage::from_fn(2_400, 1_600, |_, _| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        image::Rgb(seed.to_be_bytes()[..3].try_into().unwrap())
+    });
+    let mut large = Vec::new();
+    noise
+        .write_to(&mut Cursor::new(&mut large), ImageFormat::Png)
+        .unwrap();
+    assert!(large.len() > 7_500_000, "{}", large.len());
+    let large = runtime
+        .write_image_attachment(large, "image/png".into())
+        .await
+        .unwrap();
+    let block = vec![ContentBlock::Image {
+        artifact: large.clone(),
+    }];
+    send(&runtime, "claude", block).await.unwrap();
+    let copy = sent(&claude, &[large]).remove(0);
+    assert!(copy.len() <= 7_500_000);
+    image::load_from_memory_with_format(&copy, ImageFormat::WebP).unwrap();
+    assert_eq!(claude.request_count(), 4);
 
     // An image Hull cannot prepare stops before the request, and another provider still answers.
     let broken = runtime
@@ -160,7 +202,7 @@ async fn oversized_images_in_history_fit_claude_and_reach_other_providers_unchan
     let message = error.to_string();
     assert!(message.contains("couldn't prepare an image"), "{message}");
     assert!(message.contains("Choose a model from another provider"));
-    assert_eq!((claude.request_count(), other.request_count()), (3, 2));
+    assert_eq!((claude.request_count(), other.request_count()), (4, 2));
     send(&runtime, "other", text("go on")).await.unwrap();
 
     let cited = artifacts.iter().cloned();
@@ -168,7 +210,7 @@ async fn oversized_images_in_history_fit_claude_and_reach_other_providers_unchan
         .map(|artifact| ContentBlock::Image { artifact })
         .collect();
     let cited = Message::new(MessageId::new(), Role::User, cited);
-    let stored = runtime.load_image_attachments(&[cited], &[]).await.unwrap();
+    let stored = runtime.load_image_attachments(&[cited]).await.unwrap();
     let stored: Vec<_> = stored.into_iter().map(|(_, bytes)| bytes).collect();
     assert!(stored == originals);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();

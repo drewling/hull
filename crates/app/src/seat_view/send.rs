@@ -109,6 +109,10 @@ impl SeatView {
             }
             return;
         }
+        // A message is only handed to Runtime once this exact composer state is durable, so a
+        // Store failure cannot turn an unsaved message into a send that cannot be restored.
+        let persisted_draft = self.current_draft(&submitted_draft, cx);
+        self.queue_draft(&submitted_draft, cx);
         let run = RunId::new();
         self.record_pending_sent_draft(self.target, run, submitted_draft, attachments.clone(), cx);
         self.composer_sending = true;
@@ -130,7 +134,20 @@ impl SeatView {
             .filter(|_| !schedule && !message.starts_with('/'));
         let submitted_run = run;
         let window_handle = self.window_handle;
-        self.message_task = Some(cx.spawn(async move |this, cx| {
+        let receipt_data = data.clone();
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = data.save_queued_composer_drafts().await {
+                this.update(cx, |view, cx| {
+                    if view.target == target {
+                        view.pending_sent_drafts
+                            .retain(|pending| pending.run != submitted_run);
+                        view.composer_sending = false;
+                        view.draft_save_failed(&error, cx);
+                    }
+                })
+                .ok();
+                return;
+            }
             let blocks = data.attachment_blocks(&attachments).await;
             let sent_follow_up = follow_up.as_ref().map(|follow_up| follow_up.task);
             let result = match (blocks, schedule, project_seat, follow_up) {
@@ -139,16 +156,24 @@ impl SeatView {
                     if target.project == Some(project.project()) && seat.seat == target.seat =>
                 {
                     project
-                        .send_follow_up(seat, message, &follow_up, submitted_run, blocks)
+                        .send_follow_up_with_busy_delivery(
+                            seat,
+                            message,
+                            &follow_up,
+                            submitted_run,
+                            blocks,
+                            steer_busy,
+                        )
                         .await
                 }
                 (Ok(blocks), true, Some((project, _)), _) => project
-                    .send_routine_intent_to_lead(
+                    .send_routine_intent_to_lead_with_busy_delivery(
                         message,
                         None,
                         Some(target.seat),
                         submitted_run,
                         blocks,
+                        steer_busy,
                     )
                     .await
                     .map(|(_, result)| result),
@@ -156,13 +181,17 @@ impl SeatView {
                     "The project lead is unavailable. Keep this draft and try again.".to_owned(),
                 ),
                 (Ok(blocks), false, project_seat, _) => {
-                    data.send_seat_message(target, project_seat, message, submitted_run, blocks)
-                        .await
+                    data.send_seat_message(
+                        target,
+                        project_seat,
+                        message,
+                        submitted_run,
+                        blocks,
+                        steer_busy,
+                    )
+                    .await
                 }
             };
-            if steer_busy {
-                data.steer_if_queued(&result);
-            }
             if result.is_ok() {
                 attachment_drafts.remove(target.project, target.seat, &attachments);
             }
@@ -172,6 +201,14 @@ impl SeatView {
                     // The view may have been released before the window.
                     this.update(cx, |this, cx| {
                         if this.target != target {
+                            if result.is_ok() {
+                                this.clear_admitted_draft_after_switch(
+                                    receipt_data.clone(),
+                                    target,
+                                    persisted_draft.clone(),
+                                    cx,
+                                );
+                            }
                             return;
                         }
                         if result.is_ok()
@@ -186,8 +223,76 @@ impl SeatView {
                     .ok();
                 })
                 .ok();
-        }));
+        })
+        .detach();
         cx.notify();
+    }
+
+    /// Asks the seat to carry on after a failed run, leaving any draft in the composer alone.
+    pub(super) fn continue_failed_run(&mut self, cx: &mut Context<Self>) {
+        if self.composer_sending || self.stoppable_run().is_some() {
+            return;
+        }
+        if let Some(blocker) = self.send_blocker(cx) {
+            if let SendBlocker::ComposerError(reason) = blocker {
+                self.composer_error = Some(reason.into());
+                cx.notify();
+            }
+            return;
+        }
+        self.composer_sending = true;
+        self.composer_error = None;
+        let data = self.data.clone();
+        let project_seat = self.project_seat.clone();
+        let target = self.target;
+        let run = RunId::new();
+        let window_handle = self.window_handle;
+        cx.spawn(async move |this, cx| {
+            let result = data
+                .send_seat_message(
+                    target,
+                    project_seat,
+                    "Continue".to_owned(),
+                    run,
+                    Vec::new(),
+                    false,
+                )
+                .await;
+            // The view or window may already be closed.
+            window_handle
+                .update(cx, |_, window, cx| {
+                    this.update(cx, |this, cx| {
+                        if this.target == target {
+                            this.apply_send_result(result, run, window, cx);
+                        }
+                    })
+                    .ok();
+                })
+                .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// A detached admission receipt can outlive a target switch. Remove only the exact draft it
+    /// admitted; any edit queued after the switch remains the newer source of truth.
+    pub(super) fn clear_admitted_draft_after_switch(
+        &mut self,
+        data: crate::runtime_data::RuntimeHostData,
+        target: SeatViewTarget,
+        submitted: hull_core::ComposerDraft,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = data
+                .clear_composer_draft_if_matches(target.seat, submitted)
+                .await
+            {
+                tracing::warn!(%error, project = ?target.project, seat = %target.seat, "failed to clear admitted composer draft after switching chats");
+            }
+            this.update(cx, |_, cx| cx.notify()).ok();
+        })
+        .detach();
     }
 
     pub(super) fn record_pending_sent_draft(
@@ -332,10 +437,13 @@ impl SeatView {
             Ok(crate::runtime_data::SeatMessageResult::Queued(queued)) => {
                 self.queue_sent_message(queued, cx);
             }
-            Ok(
-                crate::runtime_data::SeatMessageResult::Compacted
-                | crate::runtime_data::SeatMessageResult::Steered,
-            ) => {
+            Ok(crate::runtime_data::SeatMessageResult::Compacted) => {
+                self.transcript
+                    .update(cx, |transcript, cx| transcript.clear_context_usage(cx));
+                self.complete_pending_sent_draft(run, cx);
+                self.composer_notice = None;
+            }
+            Ok(crate::runtime_data::SeatMessageResult::Steered) => {
                 self.complete_pending_sent_draft(run, cx);
                 self.composer_notice = None;
             }
@@ -438,19 +546,16 @@ impl SeatView {
                         && !view.dictation_active(cx)
                 });
                 if can_clear {
-                    let persisted = entity.update(cx, |view, cx| {
-                        if !view.persist_draft("", cx) {
-                            return false;
-                        }
+                    let editor = editor.clone();
+                    entity.update(cx, |view, cx| {
+                        // Admission has accepted this exact message. Free the composer now;
+                        // later typing queues a newer draft that the save writes instead.
                         view.schedule_selected = false;
-                        cx.notify();
-                        true
-                    });
-                    if persisted {
                         editor.update(cx, |editor, editor_cx| {
                             editor.set_value(String::new(), window, editor_cx);
                         });
-                    }
+                        view.queue_draft("", cx);
+                    });
                 }
             });
             if let Err(error) = result {

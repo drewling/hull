@@ -666,7 +666,7 @@ impl SeatView {
         let data = self.data.clone();
         let target = self.target;
         self.terminal_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let launch = data.terminal_environment();
+            let launch = data.terminal_environment_after_capture().await;
             let folder = data.seat_working_directory(project, seat).await;
             this.update_in(cx, |this, window, cx| {
                 if this.target != target {
@@ -929,7 +929,7 @@ impl SeatView {
                     .child(
                         action_button(
                             ("terminal-tab-select", index),
-                            ActionVariant::Quiet,
+                            ActionVariant::Plain,
                             ActionSize::Small,
                         )
                         .label(format!("Terminal {number}"))

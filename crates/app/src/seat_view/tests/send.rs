@@ -24,11 +24,12 @@ fn send_test_fixture(
         .seats
         .pop()
         .unwrap();
-    let data = RuntimeProjectData::for_test(
+    let data = RuntimeProjectData::for_test_with_data_dir(
         runtime.clone(),
         executor.handle().clone(),
         project,
         "Seat view test project",
+        root.to_path_buf(),
     );
     let target = SeatViewTarget {
         project: Some(project),
@@ -331,6 +332,168 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
         .unwrap();
 }
 
+/// Navigating while Send is still waiting to hand the message to Runtime keeps the submission in
+/// place. Only Runtime's queued acknowledgement makes a switched-away composer safe to clear.
+#[gpui::test]
+fn switching_before_runtime_acceptance_keeps_the_composer_draft(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (runtime, data, target, seat) = send_test_fixture(root.path(), &executor);
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let view = SeatView::new(
+            data.host_data(),
+            target,
+            Some((data.clone(), seat)),
+            window,
+            cx,
+        )
+        .unwrap();
+        SeatViewFocusHarness { view }
+    });
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    let run = RunId::new();
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.editor.update(cx, |editor, cx| {
+                editor.set_value("wait for Runtime", window, cx);
+            });
+            view.record_pending_sent_draft(target, run, "wait for Runtime".into(), Vec::new(), cx);
+            view.composer_sending = true;
+
+            // No Runtime request has been issued, so this is the switch-time branch that used
+            // to drop a draft solely because the UI was sending.
+            view.save_queued_submission_on_switch(window, cx);
+            assert_eq!(view.editor.read(cx).value(), "wait for Runtime");
+            assert!(
+                view.pending_sent_drafts
+                    .iter()
+                    .any(|pending| pending.run == run)
+            );
+        });
+    });
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+/// If Runtime admits a direct send just after navigation, the detached receipt clears its old
+/// saved submission without touching the composer now on screen.
+#[gpui::test]
+async fn late_direct_send_receipt_clears_the_switched_away_draft(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (runtime, data, target, seat) = send_test_fixture(root.path(), &executor);
+    let other_root = tempfile::tempdir().unwrap();
+    let other_runtime = executor
+        .block_on(Runtime::open_local(other_root.path()))
+        .unwrap();
+    let other_project = hull_core::ProjectId::new();
+    executor
+        .block_on(other_runtime.create_project(
+            other_project,
+            "Other profile project".into(),
+            other_root.path().to_owned(),
+        ))
+        .unwrap();
+    executor
+        .block_on(other_runtime.create_seat(
+            other_project,
+            target.seat,
+            "Other profile seat".into(),
+            "worker".into(),
+        ))
+        .unwrap();
+    let other_data = RuntimeProjectData::for_test_with_data_dir(
+        other_runtime.clone(),
+        executor.handle().clone(),
+        other_project,
+        "Other profile project",
+        other_root.path().to_path_buf(),
+    );
+    let other_seat = executor
+        .block_on(other_runtime.seat_view_snapshot(other_project, 10))
+        .unwrap()
+        .seats
+        .pop()
+        .unwrap();
+    let other_target = SeatViewTarget {
+        project: Some(other_project),
+        seat: target.seat,
+    };
+    let submitted = hull_core::ComposerDraft {
+        text: "sent before switch".into(),
+        ..hull_core::ComposerDraft::default()
+    };
+    executor
+        .block_on(runtime.save_composer_draft(target.seat, submitted.clone()))
+        .unwrap();
+    executor
+        .block_on(other_runtime.save_composer_draft(target.seat, submitted.clone()))
+        .unwrap();
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let view = SeatView::new(
+            data.host_data(),
+            target,
+            Some((data.clone(), seat)),
+            window,
+            cx,
+        )
+        .unwrap();
+        SeatViewFocusHarness { view }
+    });
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_target(
+                other_data.host_data(),
+                other_target,
+                Some((other_data.clone(), other_seat)),
+                window,
+                cx,
+            )
+            .unwrap();
+            view.clear_admitted_draft_after_switch(data.host_data(), target, submitted.clone(), cx);
+        });
+    });
+    window
+        .condition(&view, |_, _| {
+            executor
+                .block_on(runtime.composer_draft(target.seat))
+                .unwrap()
+                .is_none()
+        })
+        .await;
+    assert_eq!(
+        executor
+            .block_on(other_runtime.composer_draft(target.seat))
+            .unwrap()
+            .as_ref()
+            .map(|draft| draft.text.as_str()),
+        Some("sent before switch"),
+        "a receipt from the old profile cannot clear the current profile's draft"
+    );
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+    executor
+        .block_on(other_runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
 #[gpui::test]
 fn unknown_run_does_not_block_a_new_message(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
@@ -367,7 +530,6 @@ fn unknown_run_does_not_block_a_new_message(test_cx: &mut gpui::TestAppContext) 
 
             assert_eq!(view.editor.read(cx).value(), "keep this draft");
             assert!(view.composer_sending);
-            assert!(view.message_task.is_some());
         });
     });
 
@@ -430,23 +592,16 @@ impl HullChatResponseFixture {
     }
 
     fn new() -> Self {
-        Self::with_provider_input_tokens(None)
+        Self::with_turns(vec![text_turn("Hull replied"), text_turn("Hull continued")])
     }
 
-    fn with_provider_input_tokens(input_tokens: Option<u32>) -> Self {
-        Self::with_turns(
-            input_tokens,
-            vec![text_turn("Hull replied"), text_turn("Hull continued")],
-        )
-    }
-
-    fn with_turns(input_tokens: Option<u32>, turns: Vec<hull_runtime::testing::Turn>) -> Self {
+    fn with_turns(turns: Vec<hull_runtime::testing::Turn>) -> Self {
         let root = TempDir::new().unwrap();
         let executor = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
             .unwrap();
-        let (runtime, data, provider) = Self::host_runtime(&root, &executor, input_tokens, turns);
+        let (runtime, data, provider) = Self::host_runtime(&root, &executor, turns);
         Self {
             root,
             runtime,
@@ -469,13 +624,8 @@ impl HullChatResponseFixture {
             seat: self.data.hull_seat_id(),
         };
         let data = self.data.clone();
-        let draft_path = self.root.path().join("composer-draft.json");
         let (harness, window) = test_cx.add_window_view(move |window, cx| {
-            let view = cx.new(|cx| {
-                SeatView::new_with_draft_preferences_path(
-                    data, target, None, draft_path, None, window, cx,
-                )
-            });
+            let view = cx.new(|cx| SeatView::build(data, target, None, None, window, cx));
             let harness = cx.new(|_| SeatViewFocusHarness { view });
             gpui_kit::base::Root::new(harness, window, cx)
         });
@@ -496,7 +646,6 @@ impl HullChatResponseFixture {
     fn host_runtime(
         root: &TempDir,
         executor: &tokio::runtime::Runtime,
-        input_tokens: Option<u32>,
         turns: Vec<hull_runtime::testing::Turn>,
     ) -> (
         Runtime,
@@ -521,12 +670,7 @@ impl HullChatResponseFixture {
             serde_json::to_vec(&routes).unwrap(),
         )
         .unwrap();
-        let provider = ScriptedProvider::new(turns);
-        let provider = match input_tokens {
-            Some(tokens) => provider.with_input_tokens(tokens),
-            None => provider,
-        };
-        let provider = Arc::new(provider);
+        let provider = Arc::new(ScriptedProvider::new(turns));
         let runtime = executor
             .block_on(Runtime::open_with_providers(
                 root.path(),
@@ -586,7 +730,7 @@ impl HullChatResponseFixture {
         assert_eq!(runs.len(), expected_replies.len());
         let mut replies = Vec::new();
         for run in runs {
-            let page = self
+            let (page, _) = self
                 .executor
                 .block_on(self.data.load_transcript_page(target, run.run, None))
                 .unwrap();
@@ -653,7 +797,7 @@ async fn attachment_draft_is_target_scoped_across_seat_view_switches(
     test_cx: &mut gpui::TestAppContext,
 ) {
     crate::theme::prepare_test_app_context(test_cx);
-    let fixture = HullChatResponseFixture::with_provider_input_tokens(Some(65_536));
+    let fixture = HullChatResponseFixture::new();
     let (target, view, window) = fixture.mount(test_cx);
     window
         .condition(&view, |view, cx| {
@@ -724,7 +868,7 @@ async fn attachment_draft_is_target_scoped_across_seat_view_switches(
 #[gpui::test]
 async fn several_files_stay_with_their_chat_and_send_together(test_cx: &mut gpui::TestAppContext) {
     crate::theme::prepare_test_app_context(test_cx);
-    let fixture = HullChatResponseFixture::with_provider_input_tokens(Some(65_536));
+    let fixture = HullChatResponseFixture::new();
     let (target, view, window) = fixture.mount(test_cx);
     window
         .condition(&view, |view, cx| {
@@ -837,7 +981,7 @@ async fn several_files_stay_with_their_chat_and_send_together(test_cx: &mut gpui
         .block_on(fixture.data.load_seat_transcript_runs(target))
         .unwrap();
     assert_eq!(runs.len(), 1);
-    let page = fixture
+    let (page, _) = fixture
         .executor
         .block_on(fixture.data.load_transcript_page(target, runs[0].run, None))
         .unwrap();
@@ -867,7 +1011,14 @@ async fn image_attachment_is_persisted_and_sent_only_after_explicit_send(
     test_cx: &mut gpui::TestAppContext,
 ) {
     crate::theme::prepare_test_app_context(test_cx);
-    let fixture = HullChatResponseFixture::with_provider_input_tokens(Some(65_536));
+    // Repeating a local file must produce two independently clickable thumbnails.
+    let pictures = TempDir::new().unwrap();
+    let shown = pictures.path().join("after.png");
+    image::RgbaImage::new(600, 150).save(&shown).unwrap();
+    let shown = shown.display().to_string();
+    let fixture = HullChatResponseFixture::with_turns(vec![text_turn(&format!(
+        "Compare these grids:\n\n![grid]({shown})![copy]({shown})"
+    ))]);
     let (target, view, window) = fixture.mount(test_cx);
     window
         .condition(&view, |view, cx| {
@@ -880,8 +1031,8 @@ async fn image_attachment_is_persisted_and_sent_only_after_explicit_send(
         })
         .await;
     let path = fixture.root.path().join("image.png");
-    let bytes = b"\x89PNG\r\n\x1a\nimage";
-    std::fs::write(&path, bytes).unwrap();
+    image::RgbaImage::new(800, 500).save(&path).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
     select_attachment_path(window, Some(path));
     window
         .condition(&view, |view, _| {
@@ -927,6 +1078,42 @@ async fn image_attachment_is_persisted_and_sent_only_after_explicit_send(
         .unwrap(),
         bytes
     );
+    // Both the sent image and the Markdown reply fit inside the same 1 pt border.
+    let markdown: &'static str = format!("transcript-markdown-image-{shown}").leak();
+    for (selector, height) in [("transcript-image-0", 198.), (markdown, 78.)] {
+        let mut thumbnail = None;
+        for _ in 0..120 {
+            window.update(|window, cx| window.draw(cx).clear(cx));
+            thumbnail = window.debug_bounds(selector);
+            if thumbnail.is_some() {
+                break;
+            }
+            window.run_until_parked();
+            window
+                .executor()
+                .timer(std::time::Duration::from_millis(16))
+                .await;
+        }
+        let thumbnail = thumbnail.expect("image shows in its message");
+        assert_eq!(
+            (thumbnail.size.width, thumbnail.size.height),
+            (gpui::px(318.), gpui::px(height))
+        );
+        if selector == "transcript-image-0" {
+            crate::test_wait::open_and_close_image(window, thumbnail).await;
+        }
+    }
+    for label in ["Open image: grid", "Open image: copy"] {
+        let bounds = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| item.label() == Some(label))
+                .expect("Markdown thumbnail")
+                .bounds()
+        });
+        crate::test_wait::open_and_close_image(window, bounds).await;
+    }
     assert_eq!(
         fixture
             .executor
@@ -946,12 +1133,9 @@ async fn image_open_failure_and_provider_rejection_preserve_the_composer_draft(
     test_cx: &mut gpui::TestAppContext,
 ) {
     crate::theme::prepare_test_app_context(test_cx);
-    let fixture = HullChatResponseFixture::with_turns(
-        Some(65_536),
-        vec![vec![Err(
-            hull_runtime::ProviderError::UnsupportedCapability,
-        )]],
-    );
+    let fixture = HullChatResponseFixture::with_turns(vec![vec![Err(
+        hull_runtime::ProviderError::UnsupportedCapability,
+    )]]);
     let (_, view, window) = fixture.mount(test_cx);
     window
         .condition(&view, |view, cx| {
@@ -1077,17 +1261,24 @@ async fn image_open_failure_and_provider_rejection_preserve_the_composer_draft(
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
             .into_iter()
-            .find(|item| item.visible() && item.label() == Some("Copy message"))
-            .expect("an attachment alone changes recovery to Copy message")
+            .find(|item| item.visible() && item.label() == Some("Copy text and add files"))
+            .expect("mixed recovery names both actions")
             .bounds()
     });
     window.simulate_click(copy.center(), Modifiers::default());
     window.update(|window, cx| {
         let view = view.read(cx);
         assert!(view.editor.read(cx).value().is_empty());
-        let file = selected_attachment(view).expect("Copy preserves the selected attachment");
-        assert_eq!(file.display_name, "newer.png");
-        assert!(matches!(&file.contents, crate::runtime_data::AttachmentContent::Image { bytes, .. } if **bytes == *newer_image));
+        let attachments = view
+            .data
+            .composer_attachments()
+            .get(view.target.project, view.target.seat);
+        assert_eq!(attachments.len(), 2, "Copy keeps both attachment-only drafts");
+        assert_eq!(attachments[0].display_name, "newer.png");
+        assert!(matches!(&attachments[0].contents, crate::runtime_data::AttachmentContent::Image { bytes, .. } if **bytes == *newer_image));
+        assert_eq!(attachments[1].display_name, "draft.png");
+        assert!(matches!(&attachments[1].contents, crate::runtime_data::AttachmentContent::Image { bytes, .. } if **bytes == *image));
+        assert!(view.failed_sent_drafts.is_empty());
         assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("Check this"));
         window.draw(cx).clear(cx);
     });
@@ -1096,24 +1287,15 @@ async fn image_open_failure_and_provider_rejection_preserve_the_composer_draft(
         .expect("attachment can be removed");
     window.simulate_click(remove.center(), Modifiers::default());
     window
-        .condition(&view, |view, _| selected_attachment(view).is_none())
-        .await;
-    let edit = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-            .into_iter()
-            .find(|item| item.visible() && item.label() == Some("Edit"))
-            .expect("empty composer offers Edit")
-            .bounds()
-    });
-    window.simulate_click(edit.center(), Modifiers::default());
-    window
-        .condition(&view, |view, cx| draft_matches(view, cx))
+        .condition(&view, |view, _| {
+            selected_attachment(view)
+                .is_some_and(|attachment| attachment.display_name == "draft.png")
+        })
         .await;
     assert_eq!(
         fixture.provider.request_count(),
         1,
-        "restoring a draft must not resend it"
+        "recovering a draft must not resend it"
     );
     fixture
         .executor

@@ -31,13 +31,31 @@ async fn corrupt_oversized_json_is_only_returned_as_unverified_fragments() {
             model: "model".into(),
         })
         .unwrap();
+    let path = directory.path().canonicalize().unwrap();
+    let message = Message::from_text(Role::Assistant, "x".repeat(70_000)).with_path_context(
+        hull_core::MessagePathContext {
+            folders: hull_core::ProjectFolders::new(path.clone(), Vec::new()),
+            working_directory: path,
+        },
+    );
     store
-        .append_transcript(
-            run,
-            AttemptId::FIRST,
-            &Message::from_text(Role::Assistant, "initial"),
-        )
+        .append_transcript(run, AttemptId::FIRST, &message)
         .unwrap();
+    let mut cursor = None;
+    let mut serialized = String::new();
+    loop {
+        let page = store
+            .transcript_page(Some(project), run, cursor, 1, 4096)
+            .unwrap();
+        let fragment = page.fragment.unwrap();
+        serialized.push_str(&fragment.json);
+        cursor = page.next_cursor;
+        if fragment.final_fragment {
+            break;
+        }
+    }
+    let restored: Message = serde_json::from_str(&serialized).unwrap();
+    assert_eq!(restored, message);
     let connection = rusqlite::Connection::open(&database).unwrap();
     connection
         .execute(

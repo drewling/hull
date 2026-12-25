@@ -3,9 +3,7 @@ use hull_core::{
     Actor, Message, ProjectId, Role, RunId, RunState, Scope, SeatId, SeatViewSnapshot, TaskId,
 };
 use hull_core::{CreateWorkInput, TaskState};
-use hull_runtime::{
-    ProviderEffort, RouteId, Runtime, SeatModelRouteStatus, SeatModelUnavailableReason,
-};
+use hull_runtime::{RouteId, Runtime, SeatModelRouteStatus, SeatModelUnavailableReason};
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::Path};
 
@@ -77,12 +75,12 @@ pub(super) async fn work_create(
     let task = TaskId::new();
     let message = Message::from_text(Role::User, prompt.to_owned());
     runtime
-        .create_work(CreateWorkInput {
+        .create_user_requested_work(CreateWorkInput {
             task,
             scope,
             title: title.clone(),
             outcome: prompt.to_owned(),
-            done_condition: "The requested work is complete and verified.".into(),
+            done_condition: None,
             owner: seat,
             input: vec![message.clone()],
         })
@@ -102,7 +100,12 @@ pub(super) async fn work_create(
             tokio::spawn(async move {
                 let started = start_created_work(&runtime, created, message, route, use_seat_model);
                 if let Err(error) = Box::pin(started).await {
-                    // `work status` reports the work blocked with this error.
+                    // A failed run already carries its error. Only block work that never ended.
+                    if let Ok(Some((_, RunState::Failed))) =
+                        runtime.work_run_status(project, run).await
+                    {
+                        return;
+                    }
                     let reason = format!("Could not run this work: {error}");
                     if let Err(error) = runtime.block_work(project, task, seat, reason).await {
                         tracing::warn!(%error, "could not record a detached work failure");
@@ -177,7 +180,7 @@ pub(super) async fn work_list(
                 "title": task.title,
                 "status": task_state_name(task.state),
                 "run": run.map(|(run, _)| run),
-                "run_status": run.map(|(_, state)| run_state_name(*state)),
+                "run_status": run.map(|(_, state)| state.as_str()),
                 "owner": task.owner
             })
         })
@@ -211,7 +214,19 @@ pub(super) async fn work_status(
         Err(error) => return Err(error.into()),
     };
     let latest_run = runtime.latest_run_for_task(project, task).await?;
-    let status = if work.blocked_reason.is_some() {
+    let mut blocked_reason = work.blocked_reason;
+    if blocked_reason.is_none()
+        && work.state == TaskState::Cancelled
+        && work.cancellation.is_none()
+        && let Some((run, RunState::Failed)) = latest_run
+    {
+        blocked_reason = runtime
+            .run_record(Some(project), run)
+            .await?
+            .and_then(|record| record.error)
+            .map(|error| format!("Could not run this work: {error}"));
+    }
+    let status = if blocked_reason.is_some() {
         "blocked"
     } else {
         task_state_name(work.state)
@@ -249,9 +264,9 @@ pub(super) async fn work_status(
         "done_condition": work.done_condition,
         "status": status,
         "run": latest_run.as_ref().map(|(run, _)| run),
-        "run_status": latest_run.as_ref().map(|(_, state)| run_state_name(*state)),
+        "run_status": latest_run.as_ref().map(|(_, state)| state.as_str()),
         "owner": work.owner,
-        "blocked_reason": work.blocked_reason,
+        "blocked_reason": blocked_reason,
         "evidence": work.evidence,
         "accepted_at": work.accepted_at,
         "result": result,
@@ -306,7 +321,7 @@ async fn start_created_work(
     runtime: &Runtime,
     work: CreatedWorkContext,
     message: Message,
-    route: CliWorkRoute,
+    route: RouteId,
     use_seat_model_selection: bool,
 ) -> Result<(RunId, &'static str, &'static str), CliError> {
     let CreatedWorkContext {
@@ -323,9 +338,9 @@ async fn start_created_work(
             work: (scope, task),
             owner: seat,
             message,
-            route: (!use_seat_model_selection).then_some(route.route),
-            effort: route.effort,
-            max_output_tokens: route.max_output_tokens,
+            route: (!use_seat_model_selection).then_some(route),
+            effort: None,
+            max_output_tokens: None,
         })
         .await;
     progress.abort();
@@ -342,7 +357,7 @@ async fn start_created_work(
             "work {task} did not match provider run {run}"
         )));
     }
-    let state = run_state_name(run_state);
+    let state = run_state.as_str();
     let status = if run_state == RunState::Completed {
         complete_created_work(runtime, project, task, seat, run).await?
     } else {
@@ -379,7 +394,7 @@ async fn complete_created_work(
     }
 
     let (_, _, message) =
-        super::transcript::pipe_assistant_transcript(runtime, project, run).await?;
+        super::transcript::pipe_assistant_transcript(runtime, project, &[run]).await?;
     let evidence = runtime
         .write_work_evidence_artifact(project, run, &message)
         .await?;
@@ -404,16 +419,10 @@ fn task_state_name(state: TaskState) -> &'static str {
     }
 }
 
-struct CliWorkRoute {
-    route: hull_runtime::RouteId,
-    effort: Option<ProviderEffort>,
-    max_output_tokens: Option<u32>,
-}
-
 async fn configured_work_route(
     data_dir: &Path,
     selected_route: Option<RouteId>,
-) -> Result<Option<CliWorkRoute>, CliError> {
+) -> Result<Option<RouteId>, CliError> {
     let config = super::load_host_routes(data_dir).await?;
     let Some(route) = selected_route.or(config.default_route) else {
         return Ok(None);
@@ -428,27 +437,7 @@ async fn configured_work_route(
     if !summary.has_credential_metadata && !summary.allows_keyless {
         return Ok(None);
     }
-    let defaults = config
-        .request_defaults
-        .iter()
-        .find(|(configured, _)| configured == &route)
-        .map(|(_, defaults)| defaults.clone())
-        .unwrap_or_default();
-    Ok(Some(CliWorkRoute {
-        route,
-        effort: defaults.effort,
-        max_output_tokens: defaults.max_output_tokens,
-    }))
-}
-
-fn run_state_name(state: RunState) -> &'static str {
-    match state {
-        RunState::Running => "running",
-        RunState::Interrupted => "interrupted",
-        RunState::Completed => "completed",
-        RunState::Failed => "failed",
-        RunState::Cancelled => "cancelled",
-    }
+    Ok(Some(route))
 }
 
 fn task_title(prompt: &str) -> String {

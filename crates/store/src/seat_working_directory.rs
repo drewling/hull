@@ -142,7 +142,7 @@ mod tests {
                 scope: Scope::new(project, None, None).unwrap(),
                 title: "Set working directory".into(),
                 outcome: "The active seat sets its working directory".into(),
-                done_condition: "The preference is persisted".into(),
+                done_condition: Some("The preference is persisted".into()),
                 owner: seat,
                 input: vec![hull_core::Message::from_text(
                     hull_core::Role::User,

@@ -73,7 +73,7 @@ async fn seed_legacy_pending(
             scope: hull_core::Scope::of_project(project),
             title: "do work".into(),
             outcome: "do work".into(),
-            done_condition: "Done".into(),
+            done_condition: Some("Done".into()),
             owner: lead,
             input: vec![old_frame.clone()],
         })
@@ -216,7 +216,7 @@ async fn pending_message_delivers_its_original_sender_label_after_rename() {
         scope: hull_core::Scope::of_project(project),
         title: "do work".into(),
         outcome: "do work".into(),
-        done_condition: "Done".into(),
+        done_condition: Some("Done".into()),
         owner: lead,
         input: vec![framed.clone()],
     };
@@ -309,7 +309,7 @@ async fn a_removed_sender_is_named_once_after_reopen() {
                 owner: lead,
                 title: "Remove sender".into(),
                 outcome: "Remove sender".into(),
-                done_condition: "Removed".into(),
+                done_condition: Some("Removed".into()),
                 input: vec![Message::from_text(Role::User, "Remove sender")],
             })?;
             store.begin_run(&hull_store::NewRun {
@@ -319,7 +319,7 @@ async fn a_removed_sender_is_named_once_after_reopen() {
                 route_id: "lead-route".into(),
                 model: "scripted".into(),
             })?;
-            store.remove_seat_for_run_owner(project, sender, run, lead)?;
+            store.remove_seat_for_run_owner(project, sender, run, lead, || false)?;
             store.finish_run(run, hull_core::RunState::Completed, lead, None)
         })
         .await
@@ -440,7 +440,7 @@ async fn project_message_without_a_valid_saved_input_never_starts_a_turn() {
                 scope: hull_core::Scope::of_project(project),
                 title: "do work".into(),
                 outcome: "do work".into(),
-                done_condition: "Done".into(),
+                done_condition: Some("Done".into()),
                 owner: lead,
                 input: vec![Message::new(
                     saved_input.unwrap_or_else(MessageId::new),

@@ -51,7 +51,7 @@ impl Runtime {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .entry(project)
-                    .or_insert(Some(bound));
+                    .or_insert_with(|| crate::project_root::PinnedRoot::bound(bound));
                 Ok(outcome)
             })
             .await

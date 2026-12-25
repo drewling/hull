@@ -17,7 +17,7 @@ async fn completed_task(garden: &Garden) -> TaskId {
             scope: Scope::of_project(garden.project),
             title: "Already completed".into(),
             outcome: "Complete the earlier work".into(),
-            done_condition: "Work completed".into(),
+            done_condition: Some("Work completed".into()),
             owner: garden.lead,
             input: vec![hull_core::Message::from_text(
                 hull_core::Role::User,
@@ -47,19 +47,17 @@ async fn ask_from_project_chat(garden: &Garden, task: TaskId) -> hull_core::Deci
     let source_run = RunId::new();
     garden
         .runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                seat: garden.lead,
-                message: Message::from_text(Role::User, "Please choose a direction"),
-                execution: SeatMessageExecution {
-                    run: source_run,
-                    work: Some((Scope::of_project(garden.project), task)),
-                    route: RouteId::from("lead-route"),
-                    max_output_tokens: None,
-                },
+        .send_to_seat(DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: garden.lead,
+            message: Message::from_text(Role::User, "Please choose a direction"),
+            execution: SeatMessageExecution {
+                run: source_run,
+                work: Some((Scope::of_project(garden.project), task)),
+                route: RouteId::from("lead-route"),
+                max_output_tokens: None,
             },
-            tokio_util::sync::CancellationToken::new(),
-        )
+        })
         .await
         .unwrap()
         .wait_for_completion()
@@ -123,7 +121,6 @@ async fn pending_dispatch(garden: &Garden, wake: WakeId) -> WakeDispatchInput {
     WakeDispatchInput {
         project: Some(garden.project),
         wake: wakes[0].clone(),
-        route: Some(RouteId::from("lead-route")),
         effort: None,
         max_output_tokens: None,
     }

@@ -264,8 +264,8 @@ impl Store {
         })
     }
 
-    /// Reads a bounded page of durable history, including cleared runs. The cursor includes its
-    /// starting row.
+    /// Reads a bounded page of durable history, including cleared runs but not removed seats. The
+    /// cursor includes its starting row.
     ///
     /// # Errors
     /// Returns an error if the database or a persisted message is invalid.
@@ -276,35 +276,43 @@ impl Store {
         before: Option<&ChatHistoryPosition>,
         limit: u32,
     ) -> Result<Vec<ChatHistoryCandidate>, StoreError> {
+        // "~" sorts after every timestamp, so the first page needs no separate query.
+        let (at, transcript, row) = before.map_or(("~", true, i64::MAX), |before| {
+            (before.at.as_str(), before.transcript, before.row)
+        });
         self.with_connection(|connection| {
+            // Each source walks its time index and stops at the limit. Removed seats have no name
+            // and are not searched, so they are joined out before the limit, not after it.
             let mut statement = connection.prepare(
-                "WITH sources(at,transcript,source_row,run) AS (
-                    SELECT t.created_at,1,t.id,r.id FROM transcripts t JOIN runs r ON r.id=t.run_id
+                "SELECT * FROM (
+                    SELECT t.created_at,1,t.id,r.id,s.id,s.name,r.project_id,t.message_json
+                      FROM transcripts t CROSS JOIN runs r ON r.id=t.run_id
+                     CROSS JOIN seats s ON s.id=r.seat_id
                      WHERE NOT r.rewound AND NOT t.rewound
                        AND (?1 IS NULL OR r.project_id=?1) AND (?2 IS NULL OR r.seat_id=?2)
-                    UNION ALL
-                    SELECT r.started_at,0,r.rowid,r.id FROM runs r JOIN tasks w ON w.id=r.task_id
+                       AND t.created_at<=?3 AND (t.created_at<?3 OR (?4 AND t.id<=?5))
+                     ORDER BY t.created_at DESC,t.id DESC LIMIT ?6
+                 )
+                 UNION ALL
+                 SELECT * FROM (
+                    SELECT r.started_at,0,r.rowid,r.id,s.id,s.name,r.project_id,w.input_json
+                      FROM runs r CROSS JOIN tasks w ON w.id=r.task_id
+                     CROSS JOIN seats s ON s.id=r.seat_id
                      WHERE w.input_json IS NOT NULL AND NOT r.rewound
                        AND (?1 IS NULL OR r.project_id=?1) AND (?2 IS NULL OR r.seat_id=?2)
+                       AND r.started_at<=?3 AND (r.started_at<?3 OR ?4 OR r.rowid<=?5)
                        AND NOT EXISTS (SELECT 1 FROM runs prior WHERE prior.task_id=r.task_id
                            AND prior.seat_id=r.seat_id AND prior.rowid<r.rowid AND NOT prior.rewound)
-                 ), page AS MATERIALIZED (
-                    SELECT * FROM sources WHERE ?3 IS NULL OR (at,transcript,source_row)<=(?3,?4,?5)
-                     ORDER BY at DESC,transcript DESC,source_row DESC LIMIT ?6
+                     ORDER BY r.started_at DESC,r.rowid DESC LIMIT ?6
                  )
-                 SELECT p.at,p.transcript,p.source_row,r.id,s.id,s.name,r.project_id,
-                        CASE WHEN p.transcript THEN t.message_json ELSE w.input_json END
-                   FROM page p JOIN runs r ON r.id=p.run JOIN seats s ON s.id=r.seat_id
-                   LEFT JOIN transcripts t ON p.transcript AND t.id=p.source_row
-                   LEFT JOIN tasks w ON NOT p.transcript AND w.id=r.task_id
-                  ORDER BY p.at DESC,p.transcript DESC,p.source_row DESC",
+                 ORDER BY 1 DESC,2 DESC,3 DESC LIMIT ?6",
             )?;
             let mut rows = statement.query(params![
                 project.map(|id| id.to_string()),
                 seat.map(|id| id.to_string()),
-                before.map(|p| &p.at),
-                before.map(|p| p.transcript),
-                before.map(|p| p.row),
+                at,
+                transcript,
+                row,
                 limit,
             ])?;
             let mut page = Vec::new();

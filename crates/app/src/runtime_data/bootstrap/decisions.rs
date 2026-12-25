@@ -40,6 +40,30 @@ pub struct InboxLoadOutcome {
 }
 
 impl RuntimeHostData {
+    pub(crate) async fn set_inbox_dismissal(
+        &self,
+        request: hull_core::DecisionRequest,
+        dismissed: bool,
+    ) -> Result<(), ProjectLoadError> {
+        let runtime = self.runtime.clone();
+        self.tracker
+            .drain_operation(&self.executor, async move {
+                runtime
+                    .set_work_dismissals(
+                        request.scope.project(),
+                        std::collections::HashSet::from([hull_core::WorkDismissalIdentity {
+                            work_id: request.id.to_string(),
+                            revision: request.revision.get(),
+                        }]),
+                        hull_core::WorkDismissalKind::Inbox,
+                        dismissed,
+                    )
+                    .await
+            })
+            .await
+            .map_err(ProjectLoadError::from)?
+            .map_err(ProjectLoadError::from)
+    }
     /// Counts decisions waiting on the user.
     pub async fn load_inbox_count(
         &self,

@@ -82,13 +82,14 @@ impl Store {
             let mut items = Vec::new();
             for row in rows {
                 let (row_id, id, title_bytes, owner, state, recorded_running) = row?;
+                let owner = owner.map(|value| parse_id(&value)).transpose()?;
                 let (prefix, _) = crate::project_completed_work::read_preview(&transaction, row_id, "title", title_bytes, 257)?;
                 let mut characters = prefix.chars();
                 let title = characters.by_ref().take(256).collect();
                 let title_truncated = characters.next().is_some();
                 items.push(hull_core::ProjectActiveWorkListItem {
                     task: parse_id(&id)?, title, title_truncated,
-                    owner: owner.map(|value| parse_id(&value)).transpose()?,
+                    owner,
                     state: super::parse_task_state(&state)?, recorded_running,
                 });
             }

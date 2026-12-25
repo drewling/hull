@@ -91,14 +91,16 @@ impl McpServerRegistration {
     }
 }
 
+pub(crate) fn matches_name(pattern: &str, name: &str) -> bool {
+    pattern
+        .strip_suffix('*')
+        .map_or(pattern == name, |prefix| name.starts_with(prefix))
+}
+
 /// `name` passes when it matches an include pattern (or there are none) and no `!` pattern.
 /// A trailing `*` matches a prefix.
 fn offers(patterns: &[String], name: &str) -> bool {
-    let matches = |pattern: &str| {
-        pattern
-            .strip_suffix('*')
-            .map_or(pattern == name, |prefix| name.starts_with(prefix))
-    };
+    let matches = |pattern: &str| matches_name(pattern, name);
     let (excluded, included): (Vec<_>, Vec<_>) = patterns
         .iter()
         .partition(|pattern| pattern.starts_with('!'));
@@ -111,14 +113,14 @@ pub(crate) const SIGN_IN_NEEDED: &str = "Sign in needed";
 
 impl HostMcpTestFailure {
     /// The redacted reason recorded for a server that failed to register.
-    fn reason(&self) -> &'static str {
+    pub(crate) fn reason(&self) -> &'static str {
         match self {
             Self::NeedsSignIn => SIGN_IN_NEEDED,
-            Self::CommandNotFound(_) => "MCP server command was not found.",
-            Self::InvalidConfig => "MCP server configuration is invalid.",
-            Self::TimedOut => "MCP server did not answer in time.",
-            Self::CouldNotConnect => "MCP server could not connect.",
-            Self::NoValidTools => "MCP server could not list valid tools.",
+            Self::CommandNotFound(_) => "Its command was not found.",
+            Self::InvalidConfig => "Its settings in mcp.json are invalid.",
+            Self::TimedOut => "It didn’t answer in time.",
+            Self::CouldNotConnect => "Check its command or URL.",
+            Self::NoValidTools => "It listed no usable tools.",
         }
     }
 }
@@ -126,6 +128,43 @@ impl HostMcpTestFailure {
 /// How long one server gets to start, initialize and list its tools, so a server that never
 /// answers cannot hold up every MCP change and listing.
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+#[cfg(target_os = "macos")]
+impl crate::Runtime {
+    pub(crate) async fn desktop_worker(
+        &self,
+        active: &crate::ActiveRun,
+        session: &McpSession,
+        server: &StdioServer,
+    ) -> Result<Arc<McpSession>, std::io::Error> {
+        let environment = self
+            .inner
+            .shell_environment
+            .current()
+            .ok_or_else(|| std::io::Error::other("Shell environment unavailable"))?;
+        // The cursor's label names the seat that is acting.
+        let mut server = server.clone();
+        let seat = if active.owner == self.hull_seat_id() {
+            "Hull".to_owned()
+        } else {
+            self.seat_display_name(active.owner).await
+        };
+        server
+            .environment
+            .push(("HULL_SEAT_NAME".into(), seat.into()));
+        tokio::time::timeout(
+            CONNECT_TIMEOUT,
+            crate::project_mcp_config::live_desktop_worker(
+                &active.desktop_worker,
+                session.key(),
+                &server,
+                &environment.values,
+                &active.cancellation,
+            ),
+        )
+        .await?
+    }
+}
 
 /// A configured server that could not be used. Reasons never include credentials.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -218,23 +257,21 @@ async fn connect_one(
     let session = match registration.transport {
         McpTransportConfig::Stdio(server) => {
             let command = server.program.to_string_lossy().into_owned();
-            McpSession::connect_stdio(
-                registration.key,
-                server,
-                shell_environment
-                    .ok_or(HostMcpTestFailure::CouldNotConnect)?
-                    .values
-                    .clone(),
-                cancellation,
-            )
-            .await
-            .map_err(|error| {
-                if error.missing_executable() {
-                    HostMcpTestFailure::CommandNotFound(command)
-                } else {
-                    HostMcpTestFailure::CouldNotConnect
-                }
-            })?
+            let environment = &shell_environment
+                .ok_or(HostMcpTestFailure::CouldNotConnect)?
+                .values;
+            let mut server = server;
+            let worker =
+                crate::project_mcp_config::desktop_worker_config(&registration.key, &mut server);
+            McpSession::connect_stdio(registration.key, server, environment, worker, cancellation)
+                .await
+                .map_err(|error| {
+                    if error.missing_executable() {
+                        HostMcpTestFailure::CommandNotFound(command)
+                    } else {
+                        HostMcpTestFailure::CouldNotConnect
+                    }
+                })?
         }
         McpTransportConfig::StreamableHttp { endpoint, headers } => McpSession::connect_http(
             registration.key,
@@ -276,15 +313,11 @@ pub(crate) async fn close_logged(sessions: &[Arc<McpSession>]) {
 mod tests {
     #[test]
     fn tool_patterns_include_exclude_and_match_prefixes() {
-        let browser = ["browser_*".to_owned(), "get_browser_state".to_owned()];
-        let computer = ["!browser_*".to_owned(), "!get_browser_state".to_owned()];
-        for (name, in_browser) in [
-            ("browser_click", true),
-            ("get_browser_state", true),
-            ("click", false),
-        ] {
-            assert_eq!(super::offers(&browser, name), in_browser, "{name}");
-            assert_eq!(super::offers(&computer, name), !in_browser, "{name}");
+        let included = ["page_*".to_owned(), "get_state".to_owned()];
+        let excluded = ["!page_*".to_owned(), "!get_state".to_owned()];
+        for (name, matches) in [("page_open", true), ("get_state", true), ("click", false)] {
+            assert_eq!(super::offers(&included, name), matches, "{name}");
+            assert_eq!(super::offers(&excluded, name), !matches, "{name}");
         }
         assert!(super::offers(&[], "anything"));
     }

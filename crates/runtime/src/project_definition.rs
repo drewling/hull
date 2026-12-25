@@ -199,8 +199,7 @@ impl Runtime {
         else {
             return Ok(None);
         };
-        let roster = self.project_roster_internal(project, 1).await?;
-        let read_root = roster.project.root;
+        let read_root = self.project_root_path(project).await?;
         let read_path = source.path.clone();
         let expected_hash = source.content_hash.clone();
         let text = tokio::task::spawn_blocking(move || {

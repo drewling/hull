@@ -1,25 +1,46 @@
 use super::{ProjectId, Store, StoreError, parse_id, parse_timestamp, validate_project_exists};
 use hull_core::{
-    Actor, PROJECT_COMPLETED_WORK_PAGE_SIZE, PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT,
-    ProjectCompletedWorkItem, TaskId,
+    Actor, PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT, ProjectCompletedWorkItem,
+    ProjectCompletedWorkPage, Scope, TaskId,
 };
 use rusqlite::{Transaction, TransactionBehavior, params};
 
-type CompletedWorkRow = (
+pub(crate) type CompletedWorkRow = (
     i64,
     String,
     i64,
-    i64,
-    Option<String>,
+    String,
     Option<i64>,
     Option<i64>,
     Option<String>,
     Option<String>,
     String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
 );
 
+/// The `deliveries` common table: results shown in Delivered for project `?1`, ranked so
+/// `newest_revision=1` marks the latest revision of each assignment, and one of the requests a
+/// single reply answered, which are one handoff. Accepted results show, as do
+/// results of work the user requested and work that continues it. A reply goes back to its
+/// requester, so it shows once accepted. Dismissal filters apply after this ranking, so clearing
+/// a revision never revives its predecessor. Only assignments saved by earlier versions have
+/// revisions.
+pub(crate) const DELIVERIES: &str = "deliveries AS (
+     SELECT t.rowid AS task_row, t.id, t.revision AS task_revision, t.accepted_at,
+            t.outcome_declared_at, t.mission_id AS mission, t.slice_id AS slice,
+            MAX(ROW_NUMBER() OVER (PARTITION BY COALESCE(t.revision_root,t.id)
+                    ORDER BY t.rowid DESC,t.outcome_declared_at DESC,t.id DESC),
+                ROW_NUMBER() OVER (PARTITION BY COALESCE(t.reply_message_id,t.id)
+                    ORDER BY t.rowid DESC,t.outcome_declared_at DESC,t.id DESC)) AS newest_revision
+     FROM (SELECT *, rowid, reply_message_id IS NOT NULL
+                  AND reply_message_id IS json_extract(input_json,'$[0].id') AS reply
+           FROM tasks WHERE project_id=?1 AND state='completed' AND outcome_revision IS NOT NULL) t
+     WHERE t.accepted_at IS NOT NULL OR (t.delivery_requested=1 AND NOT t.reply))";
+
 impl Store {
-    /// Reads bounded result previews first, then accepted completed tasks for Project Home.
+    /// Reads the newest `limit` result previews, newest delivery first, for Project Home.
     ///
     /// Full canonical outcome text and evidence are available through the paged outcome read.
     ///
@@ -29,21 +50,12 @@ impl Store {
         &self,
         project: ProjectId,
         limit: usize,
-        offset: usize,
-        cleared: &hull_core::ClearedResults,
-    ) -> Result<Vec<ProjectCompletedWorkItem>, StoreError> {
-        if limit == 0 || limit > PROJECT_COMPLETED_WORK_PAGE_SIZE + 1 {
-            return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
-        }
-        let limit = i64::try_from(limit)
-            .map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
-        let offset = i64::try_from(offset)
-            .map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
+    ) -> Result<ProjectCompletedWorkPage, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             validate_project_exists(&transaction, project)?;
-            let items = load_completed_work_page(&transaction, project, limit, offset, cleared)?;
+            let items = load_completed_work_page(&transaction, project, limit)?;
             transaction.commit()?;
             Ok(items)
         })
@@ -53,77 +65,84 @@ impl Store {
 fn load_completed_work_page(
     transaction: &Transaction<'_>,
     project: ProjectId,
-    limit: i64,
-    offset: i64,
-    cleared: &hull_core::ClearedResults,
-) -> Result<Vec<ProjectCompletedWorkItem>, StoreError> {
+    limit: usize,
+) -> Result<ProjectCompletedWorkPage, StoreError> {
+    // One more than asked says whether there is more to show.
+    let lookahead = i64::try_from(limit.saturating_add(1))
+        .map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
     let rows = {
-        let mut statement = transaction.prepare(
-            "SELECT rowid,id,revision,octet_length(title),accepted_at,outcome_revision,
-                    CASE WHEN outcome_revision IS NOT NULL THEN octet_length(outcome_result) END,
-                    outcome_source_task_id,outcome_actor_json,MAX(outcome_declared_at) OVER ()
-             FROM tasks WHERE project_id=?1 AND state='completed' AND outcome_revision IS NOT NULL
-               -- A reply task starts with the message that settled its original request.
-               -- Only suppress an exact echo. Keep the request as the acceptance target.
-               AND (accepted_at IS NOT NULL OR reply_message_id IS NULL
-                    OR reply_message_id IS NOT json_extract(input_json,'$[0].id')
-                    OR NOT EXISTS (
-                        SELECT 1 FROM tasks AS request
-                        WHERE request.project_id=?1 AND request.id<>tasks.id
-                          AND request.reply_message_id=tasks.reply_message_id
-                          AND request.state='completed' AND request.outcome_result=tasks.outcome_result
-                    ))
-               AND (?4 IS NULL OR outcome_declared_at > ?4)
-               AND id NOT IN (SELECT value FROM json_each(?5))
-             ORDER BY accepted_at IS NOT NULL,outcome_declared_at DESC,id DESC LIMIT ?2 OFFSET ?3",
-        )?;
+        let mut statement = transaction.prepare(&format!(
+            "WITH {DELIVERIES}, visible AS (
+             SELECT task_row,MAX(outcome_declared_at) OVER () AS latest
+             FROM deliveries WHERE newest_revision=1
+               AND NOT EXISTS (SELECT 1 FROM work_dismissals
+                               WHERE scope_id=?1 AND work_id=id AND revision=task_revision
+                                 AND kind='delivered')
+             )
+             SELECT tasks.rowid,tasks.id,tasks.revision,tasks.outcome_declared_at,tasks.outcome_revision,
+                    octet_length(tasks.outcome_result),tasks.outcome_source_task_id,tasks.outcome_actor_json,latest,
+                    tasks.mission_id,tasks.slice_id,tasks.outcome_path_context
+             FROM visible JOIN tasks ON tasks.rowid=task_row
+             ORDER BY tasks.outcome_declared_at DESC,tasks.id DESC LIMIT ?2",
+        ))?;
         statement
-            .query_map(
-                params![
-                    project.to_string(),
-                    limit,
-                    offset,
-                    cleared.through.map(|t| t.to_string()),
-                    serde_json::json!(&cleared.tasks).to_string()
-                ],
-                |row| {
-                    Ok((
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        row.get(3)?,
-                        row.get(4)?,
-                        row.get(5)?,
-                        row.get(6)?,
-                        row.get(7)?,
-                        row.get(8)?,
-                        row.get(9)?,
-                    ))
-                },
-            )?
-            .collect::<Result<Vec<CompletedWorkRow>, _>>()?
+            .query_map(params![project.to_string(), lookahead], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                    row.get(7)?,
+                    row.get(8)?,
+                    row.get(9)?,
+                    row.get(10)?,
+                    row.get(11)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?
     };
-    rows.into_iter()
-        .map(|row| parse_completed_work_row(transaction, row))
-        .collect::<Result<Vec<_>, _>>()
+    let mut items = rows
+        .into_iter()
+        .map(|row| parse_completed_work_row(transaction, project, row))
+        .collect::<Result<Vec<_>, _>>()?;
+    let has_more = items.len() > limit;
+    items.truncate(limit);
+    Ok(ProjectCompletedWorkPage { items, has_more })
 }
 
-fn parse_completed_work_row(
+pub(crate) fn parse_completed_work_row(
     transaction: &Transaction<'_>,
+    project: ProjectId,
     row: CompletedWorkRow,
 ) -> Result<ProjectCompletedWorkItem, StoreError> {
     let (
         row_id,
         task,
         task_revision,
-        title_bytes,
-        accepted_at,
+        delivered_at,
         outcome_revision,
         result_bytes,
         source_task,
         actor,
         latest_delivery,
+        mission,
+        slice,
+        path_context,
     ) = row;
+    let scope = Scope::new(
+        project,
+        mission.as_deref().map(parse_id).transpose()?,
+        slice.as_deref().map(parse_id).transpose()?,
+    )
+    .map_err(|source| {
+        StoreError::caused(
+            StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+            source,
+        )
+    })?;
     let task = parse_id::<TaskId>(&task)?;
     let task_revision = u64::try_from(task_revision)
         .ok()
@@ -131,11 +150,6 @@ fn parse_completed_work_row(
         .ok_or(StoreError::Persistence(
             crate::PersistenceError::MalformedRecord,
         ))?;
-    let limit = PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT;
-    let (title, title_truncated) = read_preview(transaction, row_id, "title", title_bytes, limit)?;
-    let accepted_at = accepted_at
-        .map(|value| parse_timestamp(&value))
-        .transpose()?;
     let (outcome_revision, result_preview, result_preview_has_more) = match outcome_revision {
         Some(revision) => {
             let revision = u64::try_from(revision)
@@ -159,7 +173,7 @@ fn parse_completed_work_row(
                 result_bytes.ok_or(StoreError::Persistence(
                     crate::PersistenceError::MalformedRecord,
                 ))?,
-                limit,
+                PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT,
             )?;
             (Some(revision), Some(preview), has_more)
         }
@@ -180,16 +194,18 @@ fn parse_completed_work_row(
         Some(Actor::User | Actor::System) | None => None,
     };
     Ok(ProjectCompletedWorkItem {
+        scope,
         latest_delivery: parse_timestamp(&latest_delivery)?,
         task,
         task_revision,
-        title,
-        title_truncated,
-        accepted_at,
+        delivered_at: parse_timestamp(&delivered_at)?,
         outcome_revision,
         result_preview,
         result_preview_has_more,
         delivered_by,
+        path_context: path_context
+            .map(|json| serde_json::from_str(&json))
+            .transpose()?,
     })
 }
 
@@ -220,4 +236,427 @@ pub(crate) fn read_preview(
         .map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?
         < total_bytes;
     Ok((preview, truncated))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hull_core::PROJECT_COMPLETED_WORK_PAGE_SIZE;
+    use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role, RunId, SeatId};
+
+    #[test]
+    fn delivered_shows_requests_and_what_continues_them() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path().join("store.sqlite")).unwrap();
+        let project = ProjectId::new();
+        store
+            .create_project(project, "Report", root.path())
+            .unwrap();
+        let lead = SeatId::new();
+        let worker = SeatId::new();
+        store.create_seat(project, lead, "Lead", "lead").unwrap();
+        store
+            .create_seat(project, worker, "Research", "research")
+            .unwrap();
+        let mission = hull_core::MissionId::new();
+        store
+            .create_mission(hull_core::CreateMissionInput {
+                project,
+                mission,
+                name: "Dispatch".into(),
+                goal: None,
+                done_condition: Some("Done".into()),
+            })
+            .unwrap();
+        let scoped = Scope::new(project, Some(mission), None).unwrap();
+        let lead_scope = std::cell::Cell::new(scoped);
+        let next_revision = std::cell::Cell::new(None);
+        let start = |owner, requester, origin, notice: bool| {
+            let task = TaskId::new();
+            let message = crate::PendingMessage {
+                id: MessageId::new(),
+                seat: owner,
+                work: Some((project, task)),
+                from_seat: requester,
+                text: "Research".into(),
+                display_text: None,
+                created_at: hull_core::Timestamp::now(),
+                user_message: None,
+            };
+            let (text, sender) = store
+                .with_connection(|connection| {
+                    crate::pending_messages::framed_pending_text(
+                        &connection.unchecked_transaction()?,
+                        &message,
+                    )
+                })
+                .unwrap();
+            let work = hull_core::CreateWorkInput {
+                task,
+                scope: if owner == lead && !notice {
+                    lead_scope.get()
+                } else {
+                    Scope::of_project(project)
+                },
+                title: if notice { "Private check" } else { "Research" }.into(),
+                outcome: "Research".into(),
+                done_condition: Some("Reported".into()),
+                owner,
+                input: vec![
+                    Message::new(message.id, Role::User, vec![ContentBlock::Text { text }])
+                        .with_sender_label(sender),
+                ],
+            };
+            if notice {
+                // A notice is born settled.
+                store
+                    .insert_final_reply_message(&message, Some((&work, origin)), &[])
+                    .unwrap();
+                // Pre-upgrade synthetic replies used their own message as the settled marker.
+                store
+                    .with_connection(|connection| {
+                        connection.execute(
+                            "UPDATE tasks SET reply_message_id=?2 WHERE id=?1",
+                            params![task.to_string(), message.id.to_string()],
+                        )?;
+                        Ok(())
+                    })
+                    .unwrap();
+            } else {
+                store
+                    .insert_pending_message(&message, Some((&work, origin)))
+                    .unwrap();
+                // Earlier versions linked a correction to the assignment it revised.
+                if let Some(root) = next_revision.take() {
+                    let _updated = store
+                        .with_connection(|connection| {
+                            Ok(connection.execute(
+                                "UPDATE tasks SET revision_root=(SELECT COALESCE(revision_root,id)
+                                 FROM tasks WHERE id=?2) WHERE id=?1",
+                                params![task.to_string(), TaskId::to_string(&root)],
+                            )?)
+                        })
+                        .unwrap();
+                }
+            }
+            let run = RunId::new();
+            store
+                .begin_run(&hull_core::NewRun {
+                    id: run,
+                    target: hull_core::RunTarget::Project { project, task },
+                    seat: owner,
+                    route_id: "route".into(),
+                    model: "model".into(),
+                })
+                .unwrap();
+            (task, run)
+        };
+        let deliver = |owner, requester, origin, notice, requested| {
+            let (task, run) = start(owner, requester, origin, notice);
+            store
+                .finish_run_completing_work(
+                    run,
+                    owner,
+                    AttemptId::FIRST,
+                    task,
+                    "Report".into(),
+                    &[],
+                    None,
+                )
+                .unwrap();
+            if requested {
+                store
+                    .with_connection(|connection| {
+                        connection.execute(
+                            "UPDATE tasks SET delivery_requested=1 WHERE id=?1",
+                            [task.to_string()],
+                        )?;
+                        Ok(())
+                    })
+                    .unwrap();
+            }
+            task
+        };
+        let request = deliver(lead, SeatId::HULL_LEAD, None, false, true);
+        let part = deliver(worker, lead, Some(request), false, false);
+        let internal = deliver(worker, lead, None, false, false);
+        deliver(worker, SeatId::HULL_LEAD, None, false, false);
+        deliver(lead, worker, Some(request), true, false);
+        deliver(worker, SeatId::HULL_LEAD, None, true, false);
+        let page = store
+            .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)
+            .unwrap();
+        assert_eq!(page.items.len(), 2);
+        assert!(
+            page.items
+                .iter()
+                .all(|row| row.task == request || row.task == part)
+        );
+        for _ in 0..PROJECT_COMPLETED_WORK_PAGE_SIZE {
+            deliver(worker, SeatId::HULL_LEAD, None, false, true);
+        }
+        let dismiss = |task: TaskId, dismissed: bool| {
+            let revision = store
+                .with_connection(|connection| {
+                    Ok(connection.query_row(
+                        "SELECT revision FROM tasks WHERE id=?1",
+                        [task.to_string()],
+                        |row| row.get::<_, i64>(0),
+                    )?)
+                })
+                .unwrap();
+            store
+                .set_work_dismissals(
+                    Some(project),
+                    &std::collections::HashSet::from([hull_core::WorkDismissalIdentity {
+                        work_id: task.to_string(),
+                        revision: u64::try_from(revision).unwrap(),
+                    }]),
+                    hull_core::WorkDismissalKind::Delivered,
+                    dismissed,
+                )
+                .unwrap();
+        };
+        let page = store
+            .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)
+            .unwrap();
+        assert!(!page.items.iter().any(|item| item.task == request));
+        assert!(page.has_more);
+        let more = store
+            .project_completed_work(project, 2 * PROJECT_COMPLETED_WORK_PAGE_SIZE)
+            .unwrap();
+        assert!(more.items.iter().any(|item| item.task == request));
+        dismiss(request, true);
+        assert!(
+            store
+                .work_snapshot(project, internal, 1)
+                .unwrap()
+                .completion
+                .is_some()
+        );
+
+        let (assignment, run) = start(lead, SeatId::HULL_LEAD, None, false);
+        store
+            .finish_run(run, hull_core::RunState::Completed, lead, None)
+            .unwrap();
+        // Work that continues the open request stays visible; a reply also takes its label.
+        store
+            .with_connection(|connection| {
+                connection.execute(
+                    "UPDATE tasks SET delivery_requested=1 WHERE id=?1",
+                    [assignment.to_string()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let continuation = deliver(lead, worker, Some(assignment), false, false);
+        let reply = deliver(lead, worker, Some(assignment), true, false);
+        let page = store
+            .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)
+            .unwrap();
+        assert!(page.items.iter().any(|item| item.task == continuation));
+        assert!(!page.items.iter().any(|item| item.task == reply));
+
+        let slice = hull_core::SliceId::new();
+        store
+            .create_slice(hull_core::CreateSliceInput {
+                parent: scoped,
+                slice,
+                name: "Reorder list".into(),
+            })
+            .unwrap();
+        let list = Scope::new(project, Some(mission), Some(slice)).unwrap();
+        lead_scope.set(list);
+        let original = deliver(lead, SeatId::HULL_LEAD, None, false, true);
+        store.accept_task(original, Actor::User).unwrap();
+        let independent = deliver(lead, SeatId::HULL_LEAD, None, false, true);
+        next_revision.set(Some(original));
+        let update = deliver(lead, SeatId::HULL_LEAD, None, false, true);
+        store
+            .with_connection(|connection| {
+                connection.execute(
+                    "UPDATE tasks SET outcome_declared_at='9999-01-01T00:00:00Z' WHERE id=?1",
+                    params![original.to_string()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        deliver(lead, SeatId::HULL_LEAD, None, false, false);
+        let page = store
+            .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)
+            .unwrap();
+        let mut cards = page.items.iter().filter(|item| item.scope == list);
+        let card = cards.next().unwrap();
+        assert_eq!(card.task, update);
+        assert_eq!(cards.next().unwrap().task, independent);
+        assert!(cards.next().is_none());
+        dismiss(update, true);
+        assert!(
+            store
+                .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)
+                .unwrap()
+                .items
+                .iter()
+                .filter(|item| item.scope == list)
+                .all(|item| item.task == independent)
+        );
+        dismiss(update, false);
+        store
+            .with_connection(|connection| {
+                connection.execute(
+                    "UPDATE tasks SET slice_id=NULL WHERE id=?1",
+                    params![update.to_string()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let page = store
+            .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)
+            .unwrap();
+        assert!(!page.items.iter().any(|item| item.task == original));
+        store
+            .with_connection(|connection| {
+                connection.execute(
+                    "UPDATE tasks SET slice_id=?1 WHERE id=?2",
+                    params![slice.to_string(), update.to_string()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let through = store
+            .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)
+            .unwrap()
+            .items[0]
+            .latest_delivery;
+        store.dismiss_delivered_through(project, through).unwrap();
+        assert!(
+            store
+                .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)
+                .unwrap()
+                .items
+                .is_empty()
+        );
+        let (first_request, run) = start(lead, SeatId::HULL_LEAD, None, false);
+        store
+            .finish_run(run, hull_core::RunState::Completed, lead, None)
+            .unwrap();
+        let first_reply = deliver(lead, worker, Some(first_request), true, false);
+        next_revision.set(Some(first_request));
+        let (second_request, run) = start(lead, SeatId::HULL_LEAD, None, false);
+        store
+            .finish_run(run, hull_core::RunState::Completed, lead, None)
+            .unwrap();
+        let second_reply = deliver(lead, worker, Some(second_request), true, false);
+        // Results through `through` are dismissed, so older ones cannot push these off.
+        let replies_shown = || {
+            let page = store
+                .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)
+                .unwrap();
+            [first_reply, second_reply]
+                .map(|reply| page.items.iter().any(|item| item.task == reply))
+        };
+        // A reply reaches Delivered only once the user accepts it, and dismissing it revives
+        // no earlier reply.
+        assert_eq!(replies_shown(), [false, false]);
+        store.accept_task(second_reply, Actor::User).unwrap();
+        assert_eq!(replies_shown(), [false, true]);
+        dismiss(second_reply, true);
+        assert_eq!(replies_shown(), [false, false]);
+    }
+
+    #[test]
+    fn delivered_uses_durable_user_request_lineage() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path().join("store.sqlite")).unwrap();
+        let project = ProjectId::new();
+        let lead = SeatId::new();
+        let worker = SeatId::new();
+        store
+            .create_project(project, "Project", root.path())
+            .unwrap();
+        store.create_seat(project, lead, "Lead", "lead").unwrap();
+        store
+            .create_seat(project, worker, "Worker", "worker")
+            .unwrap();
+        let make_work = |task, owner, requested| {
+            let input = hull_core::CreateWorkInput {
+                task,
+                scope: Scope::of_project(project),
+                title: "Work".into(),
+                outcome: "Work".into(),
+                done_condition: Some("Done".into()),
+                owner,
+                input: vec![Message::from_text(Role::User, "Do work")],
+            };
+            if requested {
+                store.create_user_requested_work(input).unwrap();
+            } else {
+                store.create_work(input).unwrap();
+            }
+        };
+        let finish = |task, owner| {
+            let run = RunId::new();
+            store
+                .begin_run(&hull_core::NewRun {
+                    id: run,
+                    target: hull_core::RunTarget::Project { project, task },
+                    seat: owner,
+                    route_id: "route".into(),
+                    model: "model".into(),
+                })
+                .unwrap();
+            store
+                .finish_run_completing_work(
+                    run,
+                    owner,
+                    AttemptId::FIRST,
+                    task,
+                    "done".into(),
+                    &[],
+                    None,
+                )
+                .unwrap();
+        };
+        let requested = TaskId::new();
+        let lead_delegation = TaskId::new();
+        let delegated = TaskId::new();
+        let internal = TaskId::new();
+        let accepted_legacy = TaskId::new();
+        make_work(requested, lead, true);
+        make_work(lead_delegation, lead, false);
+        make_work(delegated, worker, false);
+        make_work(internal, worker, false);
+        make_work(accepted_legacy, lead, false);
+        store
+            .with_connection(|connection| {
+                connection.execute(
+                    "UPDATE tasks SET origin_task=?1 WHERE id=?2",
+                    params![requested.to_string(), lead_delegation.to_string()],
+                )?;
+                connection.execute(
+                    "UPDATE tasks SET origin_task=?1 WHERE id=?2",
+                    params![lead_delegation.to_string(), delegated.to_string()],
+                )?;
+                connection.execute(
+                    "UPDATE tasks SET delivery_requested=1 WHERE id IN (?1,?2)",
+                    params![lead_delegation.to_string(), delegated.to_string()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        finish(requested, lead);
+        finish(lead_delegation, lead);
+        finish(delegated, worker);
+        finish(internal, worker);
+        finish(accepted_legacy, lead);
+        store.accept_task(accepted_legacy, Actor::User).unwrap();
+        let page = store
+            .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)
+            .unwrap();
+        assert!(page.items.iter().any(|item| item.task == requested));
+        assert!(page.items.iter().any(|item| item.task == lead_delegation));
+        assert!(page.items.iter().any(|item| item.task == delegated));
+        assert!(page.items.iter().any(|item| item.task == accepted_legacy));
+        assert!(!page.items.iter().any(|item| item.task == internal));
+    }
 }

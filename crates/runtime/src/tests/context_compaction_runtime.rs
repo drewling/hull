@@ -11,24 +11,26 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
+mod background;
 mod generation;
 mod manual;
 mod precompact;
 mod projection;
 mod retry;
 
-// Bespoke: its token counts and failures depend on the request and shift between calls.
-struct CountingCompactionProvider {
+// Bespoke: its answers and failures depend on the request and shift between calls.
+struct ScriptedCompactionProvider {
     calls: Arc<AtomicUsize>,
-    count_mode: Arc<AtomicUsize>,
     observed_requests: Arc<Mutex<Vec<Vec<Message>>>>,
     options: CompactionProviderOptions,
 }
 
 struct CompactionProviderOptions {
-    context_window_call: Option<usize>,
+    context_window_calls: Vec<usize>,
+    /// The model call that asks for the tool a second time.
+    second_tool_call: Option<usize>,
     transient_summary_call: Option<usize>,
-    fixed_input_tokens: Option<u32>,
+    fail_after_summary: bool,
     saved_plan: Option<Vec<TodoItem>>,
     plan_read_started: Arc<AtomicUsize>,
 }
@@ -44,7 +46,7 @@ struct ManualSummaryProvider {
     observed_requests: Arc<Mutex<Vec<Vec<Message>>>>,
 }
 
-impl CountingCompactionProvider {
+impl ScriptedCompactionProvider {
     fn tool_call_stream(call_id: &str, name: &str, arguments: serde_json::Value) -> ProviderStream {
         let provider_call_id = ProviderCallId::new(call_id).unwrap();
         let fragment = serde_json::to_string(&arguments).unwrap();
@@ -66,13 +68,40 @@ impl CountingCompactionProvider {
         ]))
     }
 
+    /// The first call of a chat already at the model's limit, as its usage report says.
+    fn full_chat(stream: ProviderStream) -> ProviderStream {
+        let usage = ProviderEvent::Usage(TokenUsage {
+            input: 1_000_000,
+            context_total: Some(1_000_000),
+            ..Default::default()
+        });
+        Box::pin(futures_util::StreamExt::chain(
+            stream::iter([Ok(usage)]),
+            stream,
+        ))
+    }
+
     fn stream_for_invocation(
         &self,
         messages: &[Message],
         invocation: usize,
     ) -> Result<ProviderStream, ProviderError> {
-        if self.options.context_window_call == Some(invocation) {
-            return Err(ProviderError::ContextWindowExceeded);
+        if self.options.fail_after_summary && invocation == 2 {
+            return Err(ProviderError::Protocol);
+        }
+        if self.options.context_window_calls.contains(&invocation) {
+            return Err(ProviderError::HttpResponse {
+                status: 400,
+                message: None,
+                source: Box::new(ProviderError::ContextWindowExceeded),
+            });
+        }
+        if self.options.second_tool_call == Some(invocation) {
+            return Ok(Self::tool_call_stream(
+                "second-tool",
+                "echo",
+                serde_json::json!({"text":"again"}),
+            ));
         }
         if invocation == 0
             && let Some(items) = &self.options.saved_plan
@@ -110,11 +139,11 @@ impl CountingCompactionProvider {
         if invocation == 0 {
             // Keep native tool-call arguments small. Compaction prunes old tool results, not
             // historical call arguments, so this fixture stresses the intended path.
-            return Ok(Self::tool_call_stream(
+            return Ok(Self::full_chat(Self::tool_call_stream(
                 "compaction-large-output",
                 "echo",
                 serde_json::json!({"text": "inspect"}),
-            ));
+            )));
         }
 
         let is_summary = messages.iter().any(|message| {
@@ -142,6 +171,7 @@ impl CountingCompactionProvider {
                 cache_read: Some(0),
                 cache_write: Some(0),
                 cache_write_details: None,
+                context_total: None,
             })),
             Ok(ProviderEvent::Completed),
         ])))
@@ -149,28 +179,6 @@ impl CountingCompactionProvider {
 }
 
 impl Provider for ManualSummaryProvider {
-    fn count_input_tokens(
-        &self,
-        request: ProviderRequest,
-        cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<u32, ProviderError>> {
-        Box::pin(async move {
-            if cancellation.is_cancelled() {
-                return Err(ProviderError::Cancelled);
-            }
-            let characters = request
-                .messages()
-                .iter()
-                .flat_map(Message::content)
-                .map(|block| match block {
-                    ContentBlock::Text { text } => text.chars().count(),
-                    _ => 32,
-                })
-                .sum::<usize>();
-            Ok(u32::try_from(characters.div_ceil(4)).unwrap_or(u32::MAX))
-        })
-    }
-
     fn stream(
         &self,
         request: ProviderRequest,
@@ -228,6 +236,7 @@ impl Provider for ManualSummaryProvider {
                     cache_read: Some(0),
                     cache_write: Some(0),
                     cache_write_details: None,
+                    context_total: None,
                 })),
                 Ok(ProviderEvent::Completed),
             ])) as ProviderStream)
@@ -260,53 +269,7 @@ impl RuntimeTool for LargeOutputTool {
     }
 }
 
-impl Provider for CountingCompactionProvider {
-    fn count_input_tokens(
-        &self,
-        request: ProviderRequest,
-        cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<u32, ProviderError>> {
-        Box::pin(async move {
-            if cancellation.is_cancelled() {
-                return Err(ProviderError::Cancelled);
-            }
-            match self.count_mode.load(Ordering::SeqCst) {
-                1 if self
-                    .count_mode
-                    .compare_exchange(1, 2, Ordering::SeqCst, Ordering::SeqCst)
-                    .is_ok() =>
-                {
-                    return Ok(u32::MAX);
-                }
-                2 => return Err(ProviderError::UnsupportedCapability),
-                _ => {}
-            }
-            if let Some(tokens) = self.options.fixed_input_tokens {
-                return Ok(tokens);
-            }
-            let characters = request
-                .messages()
-                .iter()
-                .flat_map(Message::content)
-                .map(|block| match block {
-                    ContentBlock::Text { text } => text.chars().count(),
-                    ContentBlock::ToolResult(result) => match result.outcome() {
-                        hull_core::ToolOutcome::Success { content } => content
-                            .iter()
-                            .map(|part| match part {
-                                ContentBlock::Text { text } => text.chars().count(),
-                                _ => 32,
-                            })
-                            .sum(),
-                        _ => 32,
-                    },
-                    _ => 32,
-                })
-                .sum::<usize>();
-            Ok(u32::try_from(characters / 4).unwrap_or(u32::MAX))
-        })
-    }
-
+impl Provider for ScriptedCompactionProvider {
     fn stream(
         &self,
         request: ProviderRequest,
@@ -332,16 +295,16 @@ fn compaction_runtime_with_tool(
     calls: Arc<AtomicUsize>,
     observed_requests: Arc<Mutex<Vec<Vec<Message>>>>,
     context_window_call: Option<usize>,
-    fixed_input_tokens: Option<u32>,
-) -> (Runtime, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+) -> (Runtime, Arc<AtomicUsize>) {
     compaction_runtime_with_plan(
         root,
         calls,
         observed_requests,
         CompactionProviderOptions {
-            context_window_call,
+            context_window_calls: context_window_call.into_iter().collect(),
+            second_tool_call: None,
             transient_summary_call: None,
-            fixed_input_tokens,
+            fail_after_summary: false,
             saved_plan: None,
             plan_read_started: Arc::new(AtomicUsize::new(0)),
         },
@@ -353,34 +316,38 @@ fn compaction_runtime_with_plan(
     calls: Arc<AtomicUsize>,
     observed_requests: Arc<Mutex<Vec<Vec<Message>>>>,
     options: CompactionProviderOptions,
-) -> (Runtime, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+) -> (Runtime, Arc<AtomicUsize>) {
+    let tool_calls = Arc::new(AtomicUsize::new(0));
+    // A model with known limits: Hull summarizes ahead only when it knows them.
+    let runtime = test_runtime_with_model(
+        root,
+        "gpt-6-luna",
+        Arc::new(ScriptedCompactionProvider {
+            calls,
+            observed_requests,
+            options,
+        }),
+        vec![large_output_tool(tool_calls.clone())],
+    );
+    (runtime, tool_calls)
+}
+
+fn large_output_tool(calls: Arc<AtomicUsize>) -> ToolRegistration {
     let schema = serde_json::json!({
         "type": "object",
         "properties": {"text": {"type": "string"}},
         "required": ["text"],
         "additionalProperties": false
     });
-    let tool_calls = Arc::new(AtomicUsize::new(0));
-    let count_mode = Arc::new(AtomicUsize::new(0));
-    let runtime = test_runtime_with_tools(
-        root,
-        Arc::new(CountingCompactionProvider {
-            calls,
-            count_mode: count_mode.clone(),
-            observed_requests,
-            options,
-        }),
-        vec![ToolRegistration::new(Arc::new(LargeOutputTool {
-            schema: ToolSchema {
-                name: "echo".into(),
-                version: 1,
-                schema_hash: ContentHash::sha256(&serde_json::to_vec(&schema).unwrap()),
-                schema,
-            },
-            calls: tool_calls.clone(),
-        }))],
-    );
-    (runtime, tool_calls, count_mode)
+    ToolRegistration::new(Arc::new(LargeOutputTool {
+        schema: ToolSchema {
+            name: "echo".into(),
+            version: 1,
+            schema_hash: ContentHash::sha256(&serde_json::to_vec(&schema).unwrap()),
+            schema,
+        },
+        calls,
+    }))
 }
 
 async fn generate_with_compaction_fixture(

@@ -131,12 +131,15 @@ impl Composer {
         if status.effort.is_some() && !status.effort_saving && !status.sending {
             order.push(handles.effort.clone());
         }
+        if status.speed.is_some() && !status.speed_saving && !status.sending {
+            order.push(handles.speed.clone());
+        }
         if config.show_routine {
             order.push(handles.routine.clone());
         }
         match self.voice_state(cx) {
             VoiceControlState::Hidden => {}
-            // Also reachable with no model: the button then opens Settings > Input.
+            // Also reachable with no model: the button then opens Settings > General.
             VoiceControlState::Ready
             | VoiceControlState::Starting
             | VoiceControlState::Recording

@@ -4,7 +4,7 @@ use crate::hull_spinner::hull_spinner;
 use crate::theme::{CONTROL_RADIUS, META_SIZE, spacing};
 use crate::toast_stack::{Notice, ToastWindowExt as _};
 use gpui::AnyElement;
-use gpui_component::{Disableable, Sizable};
+use gpui_component::Disableable;
 
 struct ComposerToast;
 
@@ -16,14 +16,15 @@ fn toast_keys(composer: gpui::EntityId) -> [(&'static str, gpui::EntityId); 2] {
 pub(super) struct ComposerMessage {
     text: String,
     error: bool,
+    show_full_message: bool,
     action: Option<&'static str>,
 }
 
 /// A composer message for a parent that shows its own, rather than toasts.
 pub(crate) struct InlineMessage {
     pub text: String,
+    /// Only a failure can be dismissed.
     pub error: bool,
-    pub dismissable: bool,
 }
 
 #[cfg(test)]
@@ -35,73 +36,73 @@ pub(super) fn recovery_action_is_visible(notice: &ComposerRecoveryNotice) -> boo
 
 pub(super) struct ContextUsagePresentation {
     pub(super) percent: Option<u8>,
-    pub(super) tooltip: String,
+    pub(super) figures: Option<(String, String)>,
+    pub(super) details: Vec<(&'static str, String)>,
 }
 
-/// `catalog_window` is the selected model's limit, shown while no response has reported usage.
+impl ContextUsagePresentation {
+    pub(super) fn accessibility_label(&self, model: &str) -> String {
+        let mut label = format!("Context usage, {model}");
+        if let Some(percent) = self.percent {
+            label.push_str(&format!(", {percent}% used"));
+        }
+        if let Some((used, left)) = &self.figures {
+            label.push_str(&format!(", {used}, {left}"));
+        } else {
+            label.push_str(", no reading yet");
+        }
+        for (name, value) in &self.details {
+            label.push_str(&format!(", {name} {value}"));
+        }
+        label
+    }
+}
+
 pub(super) fn context_usage_presentation(
-    state: hull_runtime::ContextUsageState,
+    usage: &crate::transcript::ContextUsage,
     catalog_window: Option<u32>,
+    compact_percent: u8,
 ) -> ContextUsagePresentation {
+    use crate::transcript::ContextUsage;
     let count = crate::format::grouped_count;
-    let window_line = |window: Option<u32>| {
-        window.map(|window| format!("Window: {} tokens", count(u64::from(window))))
+    let (used, window, compact, cached) = match usage {
+        ContextUsage::Unknown => (None, catalog_window, None, None),
+        ContextUsage::Reported(snapshot) => (
+            snapshot.tokens.context_total,
+            snapshot.context_window_tokens,
+            snapshot.compaction_target(compact_percent),
+            snapshot.tokens.cache_read,
+        ),
     };
-    let unknown = |lines: [Option<String>; 3]| ContextUsagePresentation {
-        percent: None,
-        tooltip: lines.into_iter().flatten().collect::<Vec<_>>().join("\n"),
+    let window = window.filter(|value| *value > 0).map(u64::from);
+    let rounded = |part: u64, total: u64| {
+        let total = u128::from(total);
+        ((u128::from(part) * 100 + total / 2) / total).min(100) as u8
     };
-    let hull_runtime::ContextUsageState::Reported(snapshot) = state else {
-        return unknown([
-            Some("Context usage unknown".to_owned()),
-            Some("Shown after the next response that reports it.".to_owned()),
-            window_line(catalog_window),
-        ]);
-    };
-    let tokens = snapshot.tokens;
-    let window = snapshot.context_window_tokens.filter(|window| *window > 0);
-    let used = tokens
-        .cache_read
-        .zip(tokens.cache_write)
-        .and_then(|(read, write)| tokens.input.checked_add(read)?.checked_add(write));
-    let Some(used) = used else {
-        return unknown([
-            Some("Context usage unknown".to_owned()),
-            Some(format!(
-                "{} uncached input tokens reported; cached input unknown.",
-                count(tokens.input)
-            )),
-            window_line(window),
-        ]);
-    };
-    let cache_hits = tokens.cache_read.filter(|read| *read > 0).map(|read| {
-        format!(
-            "Cache hit rate {}%",
-            u128::from(read) * 100 / u128::from(used)
+    let percent = used.zip(window).map(|(used, window)| rounded(used, window));
+    let figures = used.map(|used| {
+        (
+            format!("{} used", count(used)),
+            window.map_or_else(
+                || "– left".into(),
+                |window| format!("{} left", count(window.saturating_sub(used))),
+            ),
         )
     });
-    let Some(window) = window.map(u64::from) else {
-        return unknown([
-            Some(format!("{} tokens used", count(used))),
-            Some("The model’s context window is unknown.".to_owned()),
-            cache_hits,
-        ]);
-    };
-    let percent = (u128::from(used) * 100 / u128::from(window)).min(100) as u8;
-    let detail = match percent {
-        80.. => "Compact soon to keep room for replies".to_owned(),
-        _ if used == 0 => "Reported by the latest response".to_owned(),
-        _ => format!("Latest response · {} remaining", count(window - used)),
-    };
-    let usage = format!(
-        "{} of {} tokens used ({percent}%)",
-        count(used),
-        count(window)
-    );
-    let lines = [Some(usage), Some(detail), cache_hits];
+    let mut details = vec![(
+        "Context window",
+        window.map_or_else(|| "Unknown".into(), count),
+    )];
+    if let Some(target) = compact {
+        details.push(("Auto-compact at", count(u64::from(target))));
+    }
+    if let (Some(used), Some(read)) = (used.filter(|value| *value > 0), cached) {
+        details.push(("Cache hit rate", format!("{}%", rounded(read, used))));
+    }
     ContextUsagePresentation {
-        percent: Some(percent),
-        ..unknown(lines)
+        percent,
+        figures,
+        details,
     }
 }
 
@@ -135,13 +136,13 @@ impl Composer {
             .map(|text| ComposerMessage {
                 text,
                 error: true,
+                show_full_message: !self.status.error_in_transcript,
                 action: self.status.error_action,
             });
         let notice = self
             .status
             .notice
             .clone()
-            .or_else(|| dictation?.notice().map(str::to_owned))
             .or_else(|| {
                 matches!(
                     self.voice_state(cx),
@@ -153,6 +154,7 @@ impl Composer {
             .map(|text| ComposerMessage {
                 text,
                 error: false,
+                show_full_message: false,
                 action: None,
             });
         [error, notice]
@@ -160,33 +162,22 @@ impl Composer {
 
     /// The failure, then the notice, a parent with `inline_messages` shows below the composer.
     pub(crate) fn inline_messages(&self, cx: &App) -> Vec<InlineMessage> {
-        let dictation = self.dictation.as_ref().map(|dictation| dictation.read(cx));
         let [error, notice] = self.messages(cx);
         let error = error.map(|message| InlineMessage {
             text: message.text,
             error: true,
-            dismissable: true,
         });
         let notice = notice.map(|message| InlineMessage {
             text: message.text,
             error: false,
-            // A draft's status line is not a dismissable message.
-            dismissable: self.status.notice.is_none()
-                && dictation.is_some_and(|dictation| dictation.notice().is_some()),
         });
         error.into_iter().chain(notice).collect()
     }
 
-    /// Dismisses the dictation failure or notice a parent shows inline.
-    pub(crate) fn dismiss_dictation_message(&mut self, error: bool, cx: &mut Context<Self>) {
+    /// Dismisses the dictation failure a parent shows inline.
+    pub(crate) fn dismiss_dictation_failure(&mut self, cx: &mut Context<Self>) {
         if let Some(dictation) = &self.dictation {
-            dictation.update(cx, |dictation, cx| {
-                if error {
-                    dictation.clear_message(cx);
-                } else {
-                    dictation.clear_notice(cx);
-                }
-            });
+            dictation.update(cx, |dictation, cx| dictation.clear_message(cx));
         }
     }
 
@@ -241,6 +232,9 @@ impl Composer {
                     Notice::default()
                 };
                 let mut notice = notice.id1::<ComposerToast>(key).message(message.text);
+                if message.show_full_message {
+                    notice = notice.show_full_message();
+                }
                 if let Some(label) = message.action {
                     let weak = cx.weak_entity();
                     notice = notice.sticky().action(move |_, _| {
@@ -337,7 +331,6 @@ impl Composer {
                         .gap(px(spacing::COMPACT))
                         .child(
                             gpui_component::Icon::new(gpui_kit::assets::IconName::Sparkles)
-                                .with_size(px(crate::theme::ICON_SIZE))
                                 .text_color(theme.text_muted),
                         )
                         .child(

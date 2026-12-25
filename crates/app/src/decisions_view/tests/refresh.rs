@@ -99,4 +99,15 @@ fn switching_questions_keeps_their_drafts_and_cancels_recording(
             assert_eq!(view.state.draft, "Second answer edited");
         });
     });
+    // A hidden Inbox reads nothing until it shows again.
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.load_task = None;
+            view.set_detail_active(false, cx);
+            drop(view.refresh_external_projects(None, cx));
+            assert!(view.load_task.is_none());
+            view.set_detail_active(true, cx);
+            assert!(view.load_task.is_some());
+        });
+    });
 }

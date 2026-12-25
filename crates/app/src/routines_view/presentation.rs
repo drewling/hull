@@ -6,12 +6,13 @@ mod declared_result;
 mod editor;
 mod labels;
 mod rows;
-use crate::components::page_title;
+use crate::components::{back_button, page_column, page_title};
 pub(super) use editor::{
     EditorKeyAction, editor_key_action, one_off_schedule, parse_clock, recurrence_time,
     recurring_schedule,
 };
-use labels::{next_run_label, next_run_tooltip, recurrence_label, render_last_run};
+pub(super) use labels::next_run_label;
+use labels::{last_run_failed, next_run_tooltip, recurrence_label, render_last_run};
 use rows::{RoutineRowContent, render_schedule, render_seat, routine_row_content};
 
 const ROUTINE_NEW_BUTTON_WIDTH: f32 = 112.0;
@@ -69,12 +70,7 @@ impl RoutinesView {
         let next = self.render_next_run_cell(routine, cx);
         let result_last_run = last_run;
         let result_available = result_last_run.is_some_and(|run| run.has_declared_result);
-        let queued = accepted_run_is_queued(
-            self.accepted_runs.get(&routine.id).copied(),
-            self.selection,
-            routine.id,
-            last_run,
-        );
+        let queued = self.state.active_manual_runs.contains(&routine.id);
         let command_busy = self.commands_blocked();
         let run_now_blocked_reason = run_now_blocked_reason(command_busy, queued);
         let one_off = matches!(routine.recurrence, hull_core::Recurrence::OneOff { .. });
@@ -105,9 +101,7 @@ impl RoutinesView {
             },
             last_icon: if queued {
                 gpui_kit::assets::IconName::LoaderCircle
-            } else if result_last_run
-                .is_some_and(|run| run.state == hull_core::RoutineLastRunState::Failed)
-            {
+            } else if last_run_failed(result_last_run) {
                 gpui_kit::assets::IconName::CircleX
             } else if result_last_run.is_some() {
                 gpui_kit::assets::IconName::CircleCheck
@@ -149,22 +143,18 @@ impl RoutinesView {
         cx: &gpui::App,
     ) -> gpui::AnyElement {
         let theme = cx.hull_theme();
-        let already_ran = self
-            .state
-            .last_runs
-            .get(&routine.id)
-            .is_some_and(Option::is_some);
-        if !routine.enabled
-            || (matches!(routine.recurrence, hull_core::Recurrence::OneOff { .. }) && already_ran)
-        {
+        if !routine.enabled {
             return div()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
                 .child("—")
                 .into_any_element();
         }
-        let next = next_run_label(routine);
-        let next = next.strip_prefix("Next: ").unwrap_or(&next).to_owned();
+        let next = next_run_label(
+            routine,
+            self.state.scheduled_occurrences.contains(&routine.id),
+        );
+        let next = next.trim_prefix("Next: ").to_owned();
         div()
             .id(format!("routine-next-{}", routine.id))
             .min_w_0()
@@ -267,11 +257,10 @@ impl RoutinesView {
             .child(
                 action_button(
                     format!("routine-actions-{}", routine.id),
-                    ActionVariant::Icon,
-                    ActionSize::Small,
+                    ActionVariant::Default,
+                    ActionSize::SmallIcon,
                 )
                 .icon(IconName::Ellipsis)
-                .h(px(crate::theme::CONTROL_HEIGHT_SM))
                 .disabled(command_busy)
                 .tooltip("Routine actions")
                 .accessibility_label("Routine actions")
@@ -344,19 +333,12 @@ impl RoutinesView {
                 cx,
             ));
         } else if self.state.rows.is_empty() && self.state.next_offset.is_none() {
-            content = content.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .gap(px(spacing::SM))
-                    .child(empty_state(
-                        gpui_kit::assets::IconName::CalendarClock,
-                        "No routines yet",
-                        "Schedule work to run on its own, like a daily review.",
-                        cx,
-                    )),
-            );
+            content = content.child(empty_state(
+                gpui_kit::assets::IconName::CalendarClock,
+                "No routines yet",
+                "Schedule work to run on its own, like a daily review.",
+                cx,
+            ));
         } else if !self.state.rows.is_empty() {
             content = content.child(self.render_rows(cx));
         }
@@ -451,7 +433,7 @@ impl RoutinesView {
                 notice_row = notice_row.child(
                     action_button(
                         "routine-conflict-refresh",
-                        ActionVariant::Quiet,
+                        ActionVariant::Default,
                         ActionSize::Small,
                     )
                     .label("Refresh list")
@@ -481,7 +463,7 @@ impl RoutinesView {
                     notice_row = notice_row.child(
                         action_button(
                             "routine-conflict-review-draft",
-                            ActionVariant::Quiet,
+                            ActionVariant::Default,
                             ActionSize::Small,
                         )
                         .label("Review draft")
@@ -497,7 +479,7 @@ impl RoutinesView {
                 notice_row = notice_row.child(
                     action_button(
                         "routine-conflict-dismiss",
-                        ActionVariant::Quiet,
+                        ActionVariant::Default,
                         ActionSize::Small,
                     )
                     .label(if notice.edited_routine.is_some() {
@@ -527,39 +509,6 @@ impl RoutinesView {
             .flex()
             .flex_col()
             .gap(px(spacing::XS))
-            .child(
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .items_center()
-                    .gap(px(spacing::XXS))
-                    .child(
-                        action_button("routines-back", ActionVariant::Quiet, ActionSize::Small)
-                            .label(self.data.project_name())
-                            .w_auto()
-                            .flex_shrink_0()
-                            // The label shares the title's left edge; the quiet button's padding sits outside it.
-                            .ml(px(-spacing::SM))
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .on_click(
-                                cx.listener(|_, _, _, cx| cx.emit(RoutinesEvent::ShowProjectHome)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_color(theme.text_muted)
-                            .child("›"),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_color(theme.text_muted)
-                            .text_size(px(META_SIZE))
-                            .child("Routines"),
-                    ),
-            )
             .child(
                 h_flex()
                     .w_full()
@@ -639,8 +588,8 @@ impl Render for RoutinesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.schedule_title_focus(window, cx);
         let theme = cx.hull_theme();
-        let content_max_width = px(ROUTINES_MAX_WIDTH);
-        let narrow = window.bounds().size.width < px(crate::theme::NARROW_WINDOW_BREAKPOINT);
+        let back = back_button("routines-back", self.data.project_name())
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(RoutinesEvent::ShowProjectHome)));
         let header = self.render_page_header(cx);
         let content = self.render_content(window, cx);
         let scroll = self.list_scroll.clone();
@@ -689,20 +638,14 @@ impl Render for RoutinesView {
             .bg(theme.bg)
             .text_color(theme.text)
             .relative()
-            .child(
-                div().w_full().flex().justify_center().child(
-                    div()
-                        .w_full()
-                        .max_w(content_max_width)
-                        .px(px(if narrow { spacing::MD } else { spacing::LG }))
-                        .pt(px(spacing::XXXL))
-                        .pb(px(spacing::XL))
-                        .flex()
-                        .flex_col()
-                        .gap(px(spacing::LG + spacing::XXS))
-                        .child(header)
-                        .child(content),
-                ),
-            )
+            .child(page_column(
+                Some(back),
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::LG + spacing::XXS))
+                    .child(header)
+                    .child(content),
+            ))
     }
 }

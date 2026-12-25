@@ -45,9 +45,23 @@ impl RuntimeProjectData {
         if seat.project != self.project {
             return Err("Select a seat in this project before compacting.".to_owned());
         }
-        let route = self.resolve_start_route()?;
-        let project = self.project;
-        let seat_id = seat.seat;
+        let route = super::RuntimeModelData::new(self.host_data(), Some(self.project))
+            .resolve_seat_route(seat.seat)
+            .await?;
+        self.host_data()
+            .compact_context(Some(self.project), seat.seat, compact, route)
+            .await
+    }
+}
+
+impl super::RuntimeHostData {
+    pub(super) async fn compact_context(
+        &self,
+        project: Option<hull_core::ProjectId>,
+        seat_id: hull_core::SeatId,
+        compact: CompactCommand,
+        route: super::provider_routes::ResolvedStartRoute,
+    ) -> Result<(), String> {
         let runtime = self.runtime.clone();
         self.tracker
             .drain_operation(&self.executor, async move {
@@ -69,7 +83,11 @@ impl RuntimeProjectData {
                 }
                 _ => "Hull stopped before returning the compaction result.".to_owned(),
             })?
-            .map_err(|error| format!("Compaction failed: {error}"))?;
+            .map_err(|error| match error {
+                RuntimeError::NothingToCompact => error.to_string(),
+                RuntimeError::Provider(error) => error.to_string(),
+                _ => format!("Compaction failed: {error}"),
+            })?;
         Ok(())
     }
 }

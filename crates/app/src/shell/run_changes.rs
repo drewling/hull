@@ -8,10 +8,18 @@ impl AppShell {
     ) {
         let mut changes = data.subscribe_changes();
         let window_handle = self.window_handle;
-        self.refresh_decision_notifications(data.clone(), true, cx);
+        self.actionable_decisions = None;
+        self.refresh_inbox_count(cx);
+        self.unread = Default::default();
+        self.refresh_unread(cx);
         self.run_change_task = Some(cx.spawn(async move |this, cx| {
             loop {
                 let change = match changes.recv().await {
+                    Ok(
+                        hull_runtime::RuntimeChange::Tools { .. }
+                        | hull_runtime::RuntimeChange::Transcript(_)
+                        | hull_runtime::RuntimeChange::Todo { .. },
+                    ) => continue,
                     Ok(change) => Some(change),
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => None,
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => {
@@ -25,26 +33,24 @@ impl AppShell {
                     }
                 };
                 let Ok(Ok(refresh)) = cx.update_window(window_handle, |_, window, app| {
-                    this.update(app, |shell, cx| match change {
-                        Some(hull_runtime::RuntimeChange::Run(change)) => {
-                            shell.refresh_run_change(Some(change), cx)
-                        }
-                        Some(hull_runtime::RuntimeChange::Data { project, decision }) => {
-                            if let Some(data) = shell.host_runtime_data() {
-                                shell.refresh_decision_notifications(data, false, cx);
+                    this.update(app, |shell, cx| {
+                        shell.refresh_unread(cx);
+                        match change {
+                            Some(hull_runtime::RuntimeChange::Run(change)) => {
+                                shell.refresh_run_change(Some(change), cx)
                             }
-                            shell.refresh_data_change((project, decision), false, window, cx)
-                        }
-                        // A saved todo cannot change a waiting question, so it skips the scan.
-                        Some(hull_runtime::RuntimeChange::Todo { project }) => {
-                            shell.refresh_data_change((project, None), false, window, cx)
-                        }
-                        None => {
-                            if let Some(data) = shell.host_runtime_data() {
-                                shell.refresh_decision_notifications(data, true, cx);
+                            Some(hull_runtime::RuntimeChange::Data { project, decision }) => {
+                                if decision.is_some() || project.is_none() {
+                                    shell.refresh_inbox_count(cx);
+                                }
+                                shell.refresh_data_change((project, decision), false, window, cx)
                             }
-                            drop(shell.refresh_data_change((None, None), true, window, cx));
-                            shell.refresh_run_change(None, cx)
+                            Some(_) => None,
+                            None => {
+                                shell.refresh_inbox_count(cx);
+                                drop(shell.refresh_data_change((None, None), true, window, cx));
+                                shell.refresh_run_change(None, cx)
+                            }
                         }
                     })
                 }) else {
@@ -63,63 +69,34 @@ impl AppShell {
         }));
     }
 
-    pub(super) fn refresh_decision_notifications(
+    pub(super) fn reconcile_decision_notifications(
         &mut self,
-        data: crate::runtime_data::RuntimeHostData,
-        baseline: bool,
+        current: std::collections::HashSet<(Option<hull_core::ProjectId>, hull_core::DecisionId)>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
-        if baseline {
-            self.actionable_decisions = None;
-        }
-        drop(self.decision_notification_task.take());
-        let window = self.window_handle;
-        self.decision_notification_task = Some(cx.spawn(async move |this, cx| {
-            let result = async {
-                let projects = crate::sidebar::load_consistent_project_window(&data, None).await?
-                    .projects.into_iter().map(|project| project.id).collect::<Vec<_>>();
-                let mut after = None;
-                let mut decisions = std::collections::HashSet::new();
-                loop {
-                    let page = data.load_inbox(CommandId::new(), crate::runtime_data::InboxQuery {
-                        projects: projects.clone(), include_host: true,
-                    }, hull_runtime::DecisionInboxFilter::WaitingOnYou, after).await.result?;
-                    decisions.extend(page.decisions.into_iter().map(|snapshot| {
-                        (snapshot.request.scope.project(), snapshot.request.id)
-                    }));
-                    after = page.next_after_id;
-                    if after.is_none() { break; }
+        if let Some(previous) = self.actionable_decisions.replace(current.clone()) {
+            for (project, decision) in previous.difference(&current) {
+                let scope = project.map_or_else(|| "host".to_owned(), |id| id.to_string());
+                cx.dismiss_system_notification(&format!("hull-decision-{scope}-{decision}"))
+                    .detach();
+            }
+            for (project, decision) in current.difference(&previous) {
+                let scope = project.map_or_else(|| "host".to_owned(), |id| id.to_string());
+                let tag = format!("hull-decision-{scope}-{decision}");
+                if window.is_window_active() {
+                    cx.dismiss_system_notification(&tag).detach();
+                } else {
+                    cx.show_system_notification(gpui::SystemNotification {
+                        tag: tag.into(),
+                        title: "Hull needs your input".into(),
+                        body: "A decision is waiting for your answer. Open Hull to review it."
+                            .into(),
+                        actions: Vec::new(),
+                    });
                 }
-                Ok::<_, crate::runtime_data::ProjectLoadError>(decisions)
-            }.await;
-            // A closed window no longer needs notifications.
-            cx.update_window(window, |_, window, app| {
-                this.update(app, |shell, cx| {
-                    drop(shell.decision_notification_task.take());
-                    let Ok(current) = result else { return; };
-                    if let Some(previous) = shell.actionable_decisions.replace(current.clone()) {
-                        for (project, decision) in previous.difference(&current) {
-                            let scope = project.map_or_else(|| "host".to_owned(), |id| id.to_string());
-                            cx.dismiss_system_notification(&format!("hull-decision-{scope}-{decision}")).detach();
-                        }
-                        for (project, decision) in current.difference(&previous) {
-                            let scope = project.map_or_else(|| "host".to_owned(), |id| id.to_string());
-                            let tag = format!("hull-decision-{scope}-{decision}");
-                            if window.is_window_active() {
-                                cx.dismiss_system_notification(&tag).detach();
-                            } else {
-                                cx.show_system_notification(gpui::SystemNotification {
-                                    tag: tag.into(), title: "Hull needs your input".into(),
-                                    body: "A decision is waiting for your answer. Open Hull to review it.".into(),
-                                    actions: Vec::new(),
-                                });
-                            }
-                        }
-                    }
-                    cx.notify();
-                }).ok();
-            }).ok();
-        }));
+            }
+        }
     }
 
     pub(super) fn refresh_change_home(
@@ -128,7 +105,6 @@ impl AppShell {
         window: gpui::AnyWindowHandle,
         cx: &mut Context<Self>,
     ) {
-        drop(self.project_home_task.take());
         if self.lead_read_failure.as_ref().is_some_and(|failure| {
             failure.selection.project() == data.project()
                 && failure.host.same_host(&data.host_data())
@@ -139,9 +115,15 @@ impl AppShell {
         if crate::offscreen_capture::CaptureScenario::hold_project_home_loading(cx) {
             return;
         }
+        // One load at a time with one more queued: restarting on each change would leave a busy
+        // team's status behind for as long as it stays busy.
+        if self.project_home_task.is_some() {
+            self.project_home_refresh_queued = true;
+            return;
+        }
+        self.project_home_refresh_queued = false;
         let project = data.project();
         let selection = ProjectSelection::new(project, CommandId::new());
-        let window_handle = window;
         let needs_context = self
             .project_home
             .as_ref()
@@ -152,25 +134,12 @@ impl AppShell {
             }
             let mut changes = data.subscribe_changes();
             let outcome = data.load_project_home(selection).await;
-            // Dropping the previous task prevents an older load applying after this one.
             cx.update_window(window, |_, window, app| {
                 this.update(app, |shell, cx| {
-                    match super::project_events::project_changed(&mut changes, project) {
-                        Ok(true) => {
-                            shell.refresh_change_home(data.clone(), window_handle, cx);
-                            return;
-                        }
-                        Ok(false) => {}
-                        Err(()) => {
-                            shell.new_work_notice =
-                                Some("Updates are unavailable. Reopen Hull to refresh.".to_owned());
-                            drop(shell.project_home_task.take());
-                            cx.notify();
-                            return;
-                        }
-                    }
-                    shell.apply_run_change_home(project, &outcome, window, cx);
+                    // A replaced load is dropped, so the stored task is this one.
                     drop(shell.project_home_task.take());
+                    shell.apply_run_change_home(project, &outcome, window, cx);
+                    shell.run_queued_home_refresh(&mut changes, project, cx);
                 })
                 .ok();
             })
@@ -186,7 +155,6 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> Option<(RuntimeProjectData, gpui::AnyWindowHandle)> {
         let (project, decision) = change;
-        self.refresh_inbox_count(cx);
         let projects = project.map(|project| [project]);
         if let Some(inbox) = &self.inbox {
             if conservative {
@@ -237,7 +205,6 @@ impl AppShell {
         if change.is_some_and(|change| change.project != Some(project)) {
             return None;
         }
-        self.refresh_selected_mission_usage(cx);
         if let Some(view) = &self.routines_view {
             view.update(cx, |view, cx| {
                 view.refresh_after_run_terminal_event(project, cx)
@@ -292,7 +259,6 @@ impl AppShell {
         if let Some(view) = &self.seat_view {
             view.update(cx, |view, cx| view.refresh_todo(window, cx));
         }
-        self.finish_pending_lead_chat(project, window, cx);
         cx.notify();
     }
 }

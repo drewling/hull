@@ -1,5 +1,6 @@
 use hull_core::{
-    AttemptId, ContentHash, MessageId, ProjectId, RunContext, ToolCall, ToolOutcome, ToolSchema,
+    AttemptId, ContentHash, MessageId, ProjectId, RunContext, ToolCall, ToolCallId, ToolOutcome,
+    ToolSchema,
 };
 use hull_mcp::McpSession;
 use hull_providers::{Provider, ProviderError, ProviderSearchResult, Route};
@@ -21,6 +22,7 @@ pub use chat_history::{ChatHistoryMatch, ChatHistoryPage};
 pub(crate) mod code_mode;
 pub(crate) mod host;
 mod mcp;
+pub(crate) use mcp::matches_name;
 pub(crate) mod mcp_servers;
 pub(crate) mod messaging;
 mod project;
@@ -34,18 +36,10 @@ pub(crate) use mcp::{
 pub use mcp::{McpServerFailure, McpServerRegistration, McpTransportConfig};
 
 /// Builds the host-authorized tool set shared by app and CLI Runtime instances.
-///
-/// Project tools are bound to the supplied project root. `data_dir` remains in the signature for
-/// host API compatibility.
 #[must_use]
-pub fn host_tool_registrations(
-    project: ProjectId,
-    project_root: &Path,
-    data_dir: &Path,
-) -> Vec<ToolRegistration> {
+pub fn host_tool_registrations(project: ProjectId, data_dir: &Path) -> Vec<ToolRegistration> {
     host_tool_registrations_with_user_root(
         project,
-        project_root,
         data_dir,
         std::env::var_os("HOME").map(PathBuf::from),
         [None, None],
@@ -54,7 +48,6 @@ pub fn host_tool_registrations(
 
 pub(crate) fn host_tool_registrations_with_user_root(
     project: ProjectId,
-    project_root: &Path,
     data_dir: &Path,
     user_root: Option<PathBuf>,
     shared_web: [Option<ToolRegistration>; 2],
@@ -62,13 +55,13 @@ pub(crate) fn host_tool_registrations_with_user_root(
     let [search, fetch] = shared_web;
     let mut tools = vec![
         ToolRegistration::project_shell(project),
-        ToolRegistration::project_file_read(project, project_root),
-        ToolRegistration::project_file_write(project, project_root),
+        ToolRegistration::project_file_read(project),
+        ToolRegistration::project_file_write(project),
         search.unwrap_or_else(|| crate::web_search::registration(data_dir)),
-        ToolRegistration::project_edit(project, project_root),
-        ToolRegistration::project_grep(project, project_root),
-        ToolRegistration::project_glob(project, project_root),
-        ToolRegistration::project_apply_patch(project, project_root),
+        ToolRegistration::project_edit(project),
+        ToolRegistration::project_grep(project),
+        ToolRegistration::project_glob(project),
+        ToolRegistration::project_apply_patch(project),
         ToolRegistration::project_claim_file(project),
     ];
     tools.push(ToolRegistration::skill_with_scope(Some(project), user_root));
@@ -77,12 +70,9 @@ pub(crate) fn host_tool_registrations_with_user_root(
     tools.push(ToolRegistration::project_list_seats(project));
     tools.push(ToolRegistration::project_list_retained_worktrees(project));
     tools.push(ToolRegistration::project_list_active_work(project));
-    tools.push(ToolRegistration::project_read_task_result(project));
     tools.extend([
         ToolRegistration::project_cancel_own_routine(project),
         ToolRegistration::project_cancel_work(project),
-        ToolRegistration::project_complete_work(project),
-        ToolRegistration::project_create_own_routine(project),
         ToolRegistration::project_create_routine(project),
         ToolRegistration::project_list_missions(project),
         ToolRegistration::project_list_own_routines(project),
@@ -114,50 +104,10 @@ pub(crate) fn targetable_tool_schemas() -> [ToolSchema; 11] {
     ]
 }
 
-/// Project tools that run only in a project seat's own run. Hull chat is offered them too, so
-/// Hull chat and every seat share one catalog, and there they report that a project is required.
-pub(crate) fn project_run_tool_schemas() -> [ToolSchema; 10] {
-    [
-        project::project_cancel_own_routine_schema(),
-        work_outcome::project_cancel_work_schema(),
-        work_outcome::project_complete_work_schema(),
-        project::project_create_own_routine_schema(),
-        project::project_create_routine_schema(),
-        project::project_list_own_routines_schema(),
-        project::project_read_routine_status_schema(),
-        project::work_outcome::project_read_work_outcome_schema(),
-        project::project_set_working_directory_schema(),
-        project::project_update_lead_seat_instructions_schema(),
-    ]
-}
-
 /// Names an MCP server may not use because a Hull tool owns them in some scope.
 /// The Hull name of a server's MCP tool.
 pub(crate) fn mcp_tool_name(server: &str, tool: &str) -> String {
     format!("mcp__{server}__{tool}")
-}
-
-impl crate::Runtime {
-    /// Built-in tool names across host and project scopes. Some require a project or settings.
-    pub async fn builtin_tool_names(&self) -> Result<Vec<String>, crate::RuntimeError> {
-        let skill_install_enabled = match self.github_skill_agent_install_enabled().await {
-            Ok(enabled) => enabled,
-            Err(error) => {
-                tracing::warn!(%error, "GitHub skill install setting unavailable; omitting agent tool");
-                false
-            }
-        };
-        // Hull chat is offered every built-in tool, including those that need a project.
-        Ok(self
-            .scope_tools(None)?
-            .into_iter()
-            .filter(|(name, tool)| {
-                !matches!(tool.backend, ToolBackend::Mcp { .. })
-                    && (skill_install_enabled || name != "github_skill_install")
-            })
-            .map(|(name, _)| name)
-            .collect())
-    }
 }
 
 /// Boxed future for an immutable Runtime-owned tool implementation.
@@ -208,13 +158,7 @@ pub struct ToolRegistrationError;
 
 /// Only direct tools can end or yield a turn. Their display text is independent of this result.
 pub(crate) enum TurnEffect {
-    Assigned {
-        task: hull_core::TaskId,
-        wait: bool,
-        continue_task: Option<hull_core::TaskId>,
-    },
-    FinalReplyDelivered(String),
-    Completed(String),
+    Assigned { wait: bool },
     Asked(hull_core::DecisionId),
 }
 
@@ -226,6 +170,8 @@ pub struct ToolExecutionContext {
     pub(crate) tool_round: u64,
     pub(crate) effect: Arc<std::sync::OnceLock<TurnEffect>>,
     pub(crate) code_mode: Option<Arc<code_mode::CodeModeContext>>,
+    /// The enclosing script, used to distinguish ordered nested calls from sibling tool calls.
+    pub(crate) code_mode_scope: Option<ToolCallId>,
     pub run: RunContext,
     pub attempt: AttemptId,
     /// Persisted assistant proposal containing this tool call.
@@ -445,44 +391,6 @@ impl RuntimeTool for ListSeatsTool {
     }
 }
 
-struct ReadTaskResultTool {
-    project: ProjectId,
-    schema: ToolSchema,
-}
-
-impl RuntimeTool for ReadTaskResultTool {
-    fn schema(&self) -> &ToolSchema {
-        &self.schema
-    }
-
-    fn project_scope(&self) -> Option<ProjectId> {
-        Some(self.project)
-    }
-
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
-    }
-
-    fn invoke(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
-        Box::pin(async move {
-            Ok(crate::team_composition::read_project_task_result(
-                &context.runtime,
-                self.project,
-                context.run.owner,
-                context.run.run,
-                &call,
-                cancellation,
-            )
-            .await)
-        })
-    }
-}
-
 struct ReadWorkOutcomeTool {
     project: ProjectId,
     schema: ToolSchema,
@@ -509,14 +417,10 @@ impl RuntimeTool for ReadWorkOutcomeTool {
     ) -> ToolFuture<'_> {
         Box::pin(async move {
             let runtime = context.runtime.clone();
-            Ok(crate::team_composition::read_project_work_outcome(
-                &runtime,
-                self.project,
-                context,
-                &call,
-                cancellation,
+            Ok(
+                crate::team_composition::read_work_outcome(&runtime, &context, &call, cancellation)
+                    .await,
             )
-            .await)
         })
     }
 }
@@ -548,37 +452,6 @@ impl RuntimeTool for SendMessageTool {
         Box::pin(async move {
             let runtime = context.runtime.clone();
             Ok(messaging::send_message(&runtime, context, &call).await)
-        })
-    }
-}
-
-struct CompleteWorkTool {
-    project: ProjectId,
-    schema: ToolSchema,
-}
-
-impl RuntimeTool for CompleteWorkTool {
-    fn schema(&self) -> &ToolSchema {
-        &self.schema
-    }
-
-    fn project_scope(&self) -> Option<ProjectId> {
-        Some(self.project)
-    }
-
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
-    }
-
-    fn invoke(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
-        Box::pin(async move {
-            let runtime = context.runtime.clone();
-            Ok(work_outcome::complete_work(&runtime, context, &call, cancellation).await)
         })
     }
 }
@@ -875,13 +748,22 @@ impl RuntimeTool for BoundedProcessTool {
                     "The registered process root has changed or is unavailable; no tool was run.",
                 ));
             }
-            let Some(environment) = context.runtime.inner.shell_environment.as_ref() else {
+            let Some(environment) = context
+                .runtime
+                .inner
+                .shell_environment
+                .wait_for_capture(&cancellation)
+                .await
+            else {
+                if cancellation.is_cancelled() {
+                    return Ok(ToolOutcome::Cancelled);
+                }
                 return Ok(tool_error(
                     "shell_environment_unavailable",
                     "Login shell environment is unavailable; command was not started.",
                 ));
             };
-            Ok(crate::bounded_process::run_bounded_process_with_output(
+            Ok(crate::bounded_process::run_bounded_process(
                 crate::bounded_process::ProcessRunConfig {
                     authority: crate::bounded_process::ProcessAuthority::Project(self.project),
                     root: self.root.clone(),
@@ -892,13 +774,13 @@ impl RuntimeTool for BoundedProcessTool {
                     environment: environment.values.clone(),
                     max_input_bytes: self.limits.max_input_bytes,
                     max_output_bytes: self.limits.max_output_bytes,
-                    capture_error_output: false,
                 },
                 &context.run,
                 cancellation,
                 None,
             )
-            .await)
+            .await
+            .0)
         })
     }
 }
@@ -948,6 +830,7 @@ impl RuntimeTool for FileReadTool {
                     root,
                     &context.run,
                     context.tool_round,
+                    context.code_mode_scope,
                     &call,
                     cancellation,
                 )
@@ -1038,6 +921,7 @@ impl RuntimeTool for FileEditTool {
                 root,
                 &context.run,
                 context.tool_round,
+                context.code_mode_scope,
                 &call,
                 cancellation,
             )
@@ -1175,6 +1059,7 @@ impl RuntimeTool for PatchTool {
                     root,
                     &context.run,
                     context.tool_round,
+                    context.code_mode_scope,
                     &call,
                     cancellation,
                 )
@@ -1251,21 +1136,16 @@ impl RuntimeTool for SearchTool {
         let target = args
             .get("project_id")
             .and_then(|value| serde_json::from_value(value.clone()).ok());
-        let safe_pattern = |field: &str| {
+        let valid_pattern = |field: &str| {
             args.get(field)
                 .and_then(serde_json::Value::as_str)
-                .is_some_and(|pattern| {
-                    !pattern.is_empty()
-                        && !Path::new(pattern).is_absolute()
-                        && !pattern.split('/').any(|part| part == "..")
-                        && pattern.len() <= 1024
-                })
+                .is_some_and(|pattern| !pattern.is_empty() && pattern.len() <= 1024)
         };
         (context.project() == Some(self.project) || target == Some(self.project))
             && args.get("path").is_none_or(|path| path.as_str().is_some())
-            && safe_pattern("pattern")
+            && valid_pattern("pattern")
             && (self.schema.name != "project.grep"
-                || args.get("glob").is_none_or(|_| safe_pattern("glob")))
+                || args.get("glob").is_none_or(|_| valid_pattern("glob")))
     }
 
     fn invoke(
@@ -1486,34 +1366,6 @@ impl RuntimeTool for RoutineCreateTool {
     }
 }
 
-struct RoutineCreateOwnTool {
-    project: ProjectId,
-    schema: ToolSchema,
-}
-
-impl RuntimeTool for RoutineCreateOwnTool {
-    fn schema(&self) -> &ToolSchema {
-        &self.schema
-    }
-
-    fn project_scope(&self) -> Option<ProjectId> {
-        Some(self.project)
-    }
-
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
-    }
-
-    fn invoke(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
-        Box::pin(async move { Ok(routine::create_own_routine(context, &call, cancellation).await) })
-    }
-}
-
 struct RoutineCancelTool {
     project: ProjectId,
     schema: ToolSchema,
@@ -1571,11 +1423,19 @@ impl RuntimeTool for SkillTool {
         call: ToolCall,
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
-        let user_root = self.user_root.clone();
         Box::pin(async move {
+            let user_root = self
+                .user_root
+                .clone()
+                .or_else(|| context.runtime.inner.shell_environment.user_root());
             let name = call
                 .arguments()
                 .get("name")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned);
+            let query = call
+                .arguments()
+                .get("query")
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_owned);
             let offset = call
@@ -1587,7 +1447,7 @@ impl RuntimeTool for SkillTool {
             Ok(crate::skill_tool::configured(
                 &context.runtime,
                 (context.run.project(), context.project_root, user_root),
-                (name, offset),
+                (name, query, offset),
                 cancellation,
             )
             .await)
@@ -1703,10 +1563,9 @@ impl ToolRegistration {
     /// must fit the platform timer range.
     ///
     /// Runtime resolves the root from the current project when the tool is invoked. A `start`
-    /// returns its task ID immediately and may report `queued` while active process capacity is
-    /// occupied. A `run` waits and returns its first page. Use `read` with `after_offset` set to
-    /// the previous page's `next_offset` while `has_more` is true; queued tasks start when capacity
-    /// is available.
+    /// returns its task ID immediately. A `run` waits and returns its output, or the start and end
+    /// of output over 64 KB. Use `read` with `after_offset` set to the previous page's
+    /// `next_offset` while `has_more` is true.
     /// Output remains readable by byte cursor only during the owning run and uses temporary disk
     /// space. Storage failures are reported as incomplete; commands are never retried automatically.
     /// The shell command is provided by the model and is not subject to the fixed-executable
@@ -1737,15 +1596,19 @@ impl ToolRegistration {
             "skill",
             serde_json::json!({
                 "type": "object",
-                "description": "Load an installed skill's instructions by name, then follow them to do the task. Omit name to list the installed skills.",
+                "description": "Load a skill by name, search by query, or omit both to browse installed skills.",
                 "properties": {
                     "name": {
                         "type": "string",
-                        "description": "Load this skill by its registered name. Omit to list available skills."
+                        "description": "Load this skill by its registered name."
+                    },
+                    "query": {
+                        "type": "string",
+                        "description": "Search skill names and descriptions before loading an exact match."
                     },
                     "offset": {
                         "type": "integer",
-                        "description": "When listing, skip this many skills. The listing says which offset continues it."
+                        "description": "Continue a search or listing at the returned offset. Keep the same query."
                     }
                 },
                 "additionalProperties": false
@@ -1877,12 +1740,16 @@ pub(crate) fn project_shell_schema() -> hull_core::ToolSchema {
                 "action": {
                     "type": "string",
                     "enum": ["run", "start", "read", "cancel"],
-                    "description": "run waits for the command and returns its output; use it for quick commands. For anything that may take over a minute, such as builds, test suites, installs, deploys or waiting on CI, use start with wake_on_exit, then do other work or end the turn. start returns a task_id immediately and may report queued. If a message arrives for you while run waits, the command keeps running in the background and you get one message when it exits. If has_more is true, use read with the task_id and after_offset set to next_offset. Do not poll a running task; read it only for live output the user needs or after a wake. Cancel only when the work should stop. Output is temporary and ends with the run unless the command wakes you; storage errors mean output is incomplete and the command is not retried. When a command's shell exits, children it left running are stopped and its result returns within 5 seconds."
+                    "description": "run waits for a quick command. For long work use start with wake_on_exit true. start returns a task_id immediately. A message, or two minutes, moves run to the background. In either waking case do other work or end the turn. Hull sends the exit code and output once. Never poll or rerun. Use action read only for requested live output or missing bytes. Output over 64 KB returns its start and end. For has_more, pass next_offset as after_offset. Use action cancel to stop. Output expires with the run unless waking. Storage errors mean incomplete output. After shell exit, remaining children stop and the result returns within 5 seconds."
                 },
                 "command": {"type": "string"},
                 "wake_on_exit": {
                     "type": "boolean",
-                    "description": "With start only: keep the command running after this run ends and, when it exits, send you its task_id and exit status once, starting a turn if you are idle. Output stays readable with read for an hour. cancel also cancels the wake. Start `sleep N` with it as a timer."
+                    "description": "With start only: keep the command running after this run ends and, when it exits, send you its task_id and exit status once: at your next step while this turn is still running, else in a new turn. Output stays readable with read for an hour. cancel also cancels the wake, unless another turn's request waits for the command. Start `sleep N` with it as a timer."
+                },
+                "on_behalf_of": {
+                    "type": "string",
+                    "description": "Whose request a background command is for: the sender's name, `user`, or the work ID. Needed for wake_on_exit when several requests share your turn; that one then waits for the result."
                 },
                 "timeout_seconds": {
                     "type": "integer",
@@ -1890,9 +1757,9 @@ pub(crate) fn project_shell_schema() -> hull_core::ToolSchema {
                 },
                 "task_id": {
                     "type": "string",
-                    "description": "Use the task_id returned by run or start with read or cancel, including while its status is queued."
+                    "description": "Requires action read or cancel. Use the task_id returned by run or start."
                 },
-                "after_offset": {"type": "integer", "description": "Byte cursor from the previous read; omit for the beginning."},
+                "after_offset": {"type": "integer", "description": "Only with action read. Byte cursor from next_offset. Omit for the beginning."},
                 "max_bytes": {"type": "integer", "description": "Maximum output bytes per page, up to 65536 (a UTF-8 character may exceed a tiny page)."}
             },
             "required": [],

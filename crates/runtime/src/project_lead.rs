@@ -1,4 +1,6 @@
-use hull_core::{ProjectId, ProjectLeadDesignation, ProjectLeadProvision, RunId, SeatId};
+use hull_core::{
+    ProjectId, ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState, RunId, SeatId,
+};
 
 use crate::{Runtime, RuntimeError};
 
@@ -35,6 +37,13 @@ impl Runtime {
         project: ProjectId,
         caller: Option<(RunId, SeatId)>,
     ) -> Result<ProjectLeadProvision, RuntimeError> {
+        let designation = self.project_lead_designation(project).await?;
+        if designation.state == ProjectLeadState::Designated {
+            return Ok(ProjectLeadProvision {
+                designation,
+                created: false,
+            });
+        }
         let seat = SeatId::new();
         let preparation = self.prepare_project_team_export(project).await?;
         let provision = self

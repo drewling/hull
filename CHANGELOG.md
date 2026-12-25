@@ -2,6 +2,656 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.60 (2026-12-25) — Tidy Shelves
+
+### Improved
+
+- Settings pages group related options into clear, headed sections, with plainer wording throughout. Export and Import setup moved to the end of General.
+- Each provider has its own page. Your selected models stay visible when you collapse the list.
+- Skills are grouped into yours, this project's and built-in ones, and the whole row opens a skill.
+- Hooks says when each one runs, marks any that can never run and can create your first hooks file.
+- Learned updates itself, shows your profile as short points and lists what it is based on.
+- The project files button now sits in the chat header, beside the team chats button.
+
+### Fixed
+
+- Model names match across the menu, composer and Settings. When names on one account match, hover over the name to see the model ID.
+- The Settings sidebar spaces every row evenly.
+- A question about a seat now leaves Needs you when that seat is removed.
+- A message answered while a seat was finishing no longer adds a second "nothing more to do" reply, and a chat no longer shows as unread when there is nothing new to read.
+- Quitting while the database is busy no longer waits more than once for the same lock.
+- When an agent opens a web page, Hull brings your previous app back to the front. The browser can still briefly take focus.
+- A page reloaded in Aside's pop-up window no longer stays blank.
+- Command-A now selects the full value in a focused background web field. Some browser windows still drop input when the page lacks focus.
+- Holding a modifier key such as Command no longer changes an agent’s clicks or typed text.
+
+## v0.1.1-beta.59 (2026-12-25) — Glimmer
+
+### Improved
+
+- The step running now in a chat has a soft shimmer across its label, so you can tell at a glance what is in progress. It stays still with Reduce Motion or Increase contrast.
+
+### Fixed
+
+- Clearing a result in Delivered with the mouse no longer opens it too, and Return then opens the next one.
+- A result whose report is only a heading is listed under that heading instead of "Result".
+- When a script calls an unknown tool, Hull suggests a matching name or shows the agent how to find available tools.
+- An agent using your Mac can press a shortcut written as one key, such as Command-A, and typing after it clicks a web form field lands in that field.
+
+## v0.1.1-beta.58 (2026-12-25) — Loose Ends
+
+### Improved
+
+- Models served through OpenRouter, Gemini, LM Studio, Ollama and Together now get smaller copies of your pictures, as Claude and ChatGPT already do.
+
+### Fixed
+
+- Deleting a running mission now also stops the commands it left running in the background.
+- A window that misses a frame now redraws instead of sitting on an old picture.
+- When a sign-in renewal is answered by something else, such as a Wi-Fi login page, Hull treats it as a connection problem instead of a failed sign-in.
+- The status line at the top of a chat no longer hides under its buttons.
+
+## v0.1.1-beta.57 (2026-12-25) — Shipshape
+
+### Improved
+
+- Chats with images use much less memory while waiting for a reply.
+- An agent sees a command it started in the background as soon as it finishes, even while still working.
+- Opening a project shows that it is loading instead of "No project open".
+- When Hull changes a project's team file, the agent is told which file, so its report can say so.
+- Use default and Follow macOS in Settings now look like buttons.
+
+### Fixed
+
+- Work cut off by quitting Hull now reads as interrupted, not stopped.
+- If the connection drops while Hull is shortening a long chat, it waits and carries on.
+- Agents can reload or close a tab showing a local page they opened.
+- Agents no longer close a tab that has moved to a different site.
+- Opening About again brings up the window you already have.
+- Clearing a result in Delivered keeps keyboard focus in the list.
+
+## v0.1.1-beta.56 (2026-12-25) — Carry On
+
+### New
+
+- Type / anywhere in a message to pick a skill.
+- Missions open on the project page with their goal, finish line and tasks, and you can delete one.
+
+### Improved
+
+- In a long chat, scrolling, typing and switching seats together used about 20% less CPU time in our test.
+- Settings pages group things with space and headings instead of a line under every row, and every page is tidier.
+- Regular buttons and composer chips use Liquid Glass.
+- Activity rows in chat have no box and line up with the text. Pictures an agent only looked at stay inside them.
+- Delivered shows more in place, and Clear takes the date's place so nothing overlaps.
+- The project header shows only what helps.
+- Dictated words appear where typed text goes, without moving the composer.
+- Agents can act and check the screen in one call. If opening a page brings the browser forward, Hull switches back. Agents can close or reload their tab in the background.
+- Routines due while your Mac sleeps wait for it to wake properly.
+
+### Fixed
+
+- Computer use captures hidden windows directly and prepares text recognition at startup to reduce delays on the first read.
+- When several requests share one reply, each gets the right answer, stays open until its work is done, and shows once in Delivered.
+- A background command's result goes to whoever asked for it.
+- Hull now tells agents to put one-off exceptions in the request and keep the seat’s standing instructions intact.
+
+## v0.1.1-beta.55 (2026-12-24) — Clear View
+
+### New
+
+- Pick a theme from previews of System, Light and Dark.
+- Increase contrast and Reduce transparency are in Settings > Appearance. Both follow macOS until you change them.
+
+### Improved
+
+- Every Settings page has the same layout and plainer words. Input is now General, and Hooks lets you pick which project it shows.
+- Buttons look like buttons before you point at them.
+- A waiting question looks the same in the Inbox, on the project page and in the Away briefing. Select it to open it.
+- Pages and empty screens line up, so titles stay put as you move between them.
+- The project page puts seats that need you first, and one click opens them.
+- Cost and pull request status appear only when there is something to show.
+- Icons are one size, the sidebar's edges line up, its highlight picks up the background and its tooltips no longer cover the rows.
+- The working loader is a little larger.
+
+### Fixed
+
+- Keyboard shortcuts keep working after the item you had selected leaves the screen.
+- The Inbox no longer warns about earlier attempts or asks you to run a question again.
+
+## v0.1.1-beta.54 (2026-12-23) — Head Start
+
+### Improved
+
+- With Claude subscription sign-in, chats with screenshots answer sooner, most when several seats work at once. Claude keeps attached images and PDFs for a day.
+- With ChatGPT sign-in, a message sent after a pause in a long chat starts answering sooner.
+- Hull compresses long chats before sending them to Claude.
+- Hull skips drawing offscreen paragraphs while you select text in a long reply.
+- Agents work on web pages in your default browser, whichever it is. The separate private browser and its `browser-use` tools are gone.
+- A working seat reads every message at its next step, whether it comes from you, Hull chat or another seat. Messages you choose to queue still wait for their own turn.
+- A command that runs for more than two minutes moves to the background, so the seat can carry on with other work.
+
+### Fixed
+
+- Quitting or updating Hull keeps the messages waiting for a busy seat, with their files. The seat reads them in order when Hull opens again.
+- Team seats no longer add projects to your sidebar. Only Hull chat adds one.
+- Commands agents run stop when asked, so scripts no longer hang after their work is done.
+- Find shows the match inside a very long reply instead of jumping to its start.
+- A command that leaves a process behind reports its real result instead of an unknown outcome.
+
+## v0.1.1-beta.53 (2026-12-23) — Light Load
+
+### Improved
+
+- Very long replies scroll far more smoothly.
+
+### Fixed
+
+- A command-line run that finished keeps its answer when a connected tool server is slow to close.
+
+## v0.1.1-beta.52 (2026-12-23) — Second Wind
+
+### New
+
+- Choose Fast for OpenAI seats, or Ultrafast where the model and your plan offer it. The picker shows what each uses from your plan.
+- Agents can open WebP images, and you can attach them.
+
+### Improved
+
+- With ChatGPT sign-in, Hull can send just the new steps in a tool task, cutting the wait between steps.
+- Long replies stream with far less work.
+- Hull does less work when you scroll past code and command output or search a long chat.
+- Hull ends its turn once the team has the work, instead of carrying on with the same job.
+- Agents get reporting instructions with each assignment and can update plans in fewer steps.
+
+### Fixed
+
+- Hull retries stalled uploads on a fresh connection and gives slow uploads more time.
+- When your internet drops, work waits and continues once it is back.
+- Hull starts even while macOS is still asking for permission to open a project folder.
+- A command-line message to a busy seat now reaches it instead of leaving a task behind.
+
+## v0.1.1-beta.51 (2026-12-22) — Travel Light
+
+### New
+
+- A Mac notification tells you when work you asked for finishes or fails while you are in another app.
+- A dot marks leads and seats that have replied since you last looked.
+- Words appear while you dictate.
+- Choose Hull’s Dock icon in Settings, Appearance.
+
+### Improved
+
+- Long chats full of screenshots send far less with every step, and replies no longer wait for Hull to measure the request first.
+- Delivered, missions and answered questions are simpler: each result has a readable title and its own page, and you can clear it and undo.
+- Hull finishes answering you before it handles updates from the team.
+- Leads can see how full each seat is and start one fresh for unrelated work.
+- Long code and long command output no longer hold up the window, and Find keeps up as you type.
+
+### Fixed
+
+- The new version starts normally after an in-app update, so its memory setting applies.
+- The buttons in the About window sit centred in their pill.
+
+## v0.1.1-beta.50 (2026-12-22) — No Waiting
+
+### New
+
+- Send a message while a seat is working and it answers straight away, then carries on with its task.
+- Agents controlling your Mac now use the Hull cursor. It swings as it moves, carries the seat’s name and no longer draws circles.
+- A new About window puts updates and the command line tool in one place.
+
+### Improved
+
+- Agents keep working while Hull summarises a long chat.
+- New chats start without waiting for an MCP server that never answers, and agents can run independent MCP lookups at the same time.
+- Clicks and window reads in Mac apps are much quicker, and screenshots are smaller and only taken when needed.
+- Image-heavy chats answer much sooner, and updating a plan no longer makes the model re-read the chat.
+- The Working animation uses far less processor time.
+- Files appear before their Git status, screens keep their content while refreshing, and the first dictation starts sooner.
+
+### Fixed
+
+- A dropped connection is retried. If it still fails, you see it once, with a Continue button.
+- Hull notices a silent or dead provider connection much sooner and tells you while it waits.
+- Your place in a chat stays put when a teammate finishes.
+- Searching all chats reaches your oldest messages, even after removing teammates.
+- Agents see the end of long command output, where errors usually are.
+- Computer and browser use recover after a stalled or stopped step.
+- Each model appears once in the Default model menu.
+- Old database backups are cleared away after upgrades.
+- Hull gives freed memory back to macOS. After updating from an earlier version, quit and open Hull once for this to take effect.
+
+## v0.1.1-beta.49 (2026-12-22) — Home Turf
+
+### Improved
+
+- Long conversations with Claude that include screenshots answer sooner. Hull no longer sends the whole conversation an extra time before every reply just to measure it.
+- Clicks, key presses and scrolling in Mac apps take about half as long.
+
+### Fixed
+
+- New teammates get a model chosen for their role. Leads were creating every seat on their own model, which was usually your default.
+- When an agent opens a page for you, it uses your default browser instead of picking Safari or Chrome. Private background sessions use your default when it’s Chrome, Brave, Edge or Chromium.
+- A stalled size check can no longer hold up a reply for minutes. Hull stops waiting after 30 seconds and carries on.
+
+## v0.1.1-beta.48 (2026-12-22) — Still Running
+
+### Fixed
+
+- When you steer a seat during a command, the command keeps showing **Running** with live output. Its original row shows the result as soon as it finishes, even if the seat is busy.
+- Agents now get clearer instructions to wait for the result without repeatedly checking the command.
+
+## v0.1.1-beta.47 (2026-12-22) — Relay Race
+
+### Fixed
+
+- When the project lead waits for a teammate, `hull -p` now waits for the lead’s final answer in both text and streaming output.
+- Teammates get clearer instructions about which work to do themselves when you ask the lead to delegate.
+- Background command results now appear in the original command’s details. They no longer show up as messages from you that you can rewind to.
+
+## v0.1.1-beta.46 (2026-12-22) — Course Correction
+
+### New
+
+- Use Steer on a queued one-way update from the teammate who sent the current assignment. The seat reads it at the next model call and keeps working.
+
+### Improved
+
+- Hull can start a response sooner when there’s plenty of room in the conversation. Timing logs separate setup, token counting, retries and the wait for the first output.
+- Agents can tune the demonstration pointer’s path and effects, pace typing and clicks, and check what changed in a window. They can also request JPEG screenshots and record across sessions in the same turn.
+
+### Fixed
+
+- Hull and teammates can find assignments they sent in earlier turns and link corrections to them. The sender can see whether the correction was linked or queued as separate work.
+- Updated the JavaScript engine used by Code Mode to fix memory safety issues.
+
+## v0.1.1-beta.45 (2026-12-22) — Hands Free
+
+### Improved
+
+- Hull now handles Mac apps and browser tabs with tools built into the app. Agents can read text in screenshots and record demonstrations without downloading extra software.
+- Browser work can run in a separate Chromium profile. Stop ends the current turn’s browser and desktop actions while other seats keep working.
+
+## v0.1.1-beta.44 (2026-12-22) — Right on Cue
+
+### Improved
+
+- Teammates can correct a running assignment without requesting another reply. The seat reads the correction at its next model call, after the current response or tools finish.
+- Agents get guidance to group predictable steps in a desktop demo and use direct sources for API, file and data tasks.
+- Seat headers leave more room for the title and pull request. Check cache details in the context ring and usage in Project Home.
+
+### Fixed
+
+- On macOS, agents can show a separate pointer during a desktop demonstration while you keep control of your mouse. Stop ends the remaining clicks for that turn.
+- Stopping a seat with a follow-up waiting on its current task no longer leaves the seat marked as running.
+- A separate assignment now says “Queued” while the seat is busy. “Next model call” is reserved for messages that can join the current turn.
+
+## v0.1.1-beta.43 (2026-12-22) — Room Check
+
+### New
+
+- A green dot on a collapsed project folder tells you someone is working. It stays until the last teammate stops.
+
+### Improved
+
+- Hover over the context ring to see the model, tokens used and left, and when Hull will summarize the conversation. The cache hit rate has its own row.
+- The Hull symbol moves differently while an agent is thinking, working or compacting. Live reasoning no longer repeats the Thinking label.
+
+### Fixed
+
+- The context ring keeps the latest valid reading between tool calls and when you revisit a busy seat. Switching models or compacting clears the old count.
+- When a provider reports a smaller reply limit for your account, Hull now respects it when budgeting the response.
+
+## v0.1.1-beta.42 (2026-12-22) — Staying Power
+
+### New
+
+- Choose when Hull summarizes long conversations in Settings → Providers. The default is 90% of the selected model’s context window, with room for its reply.
+
+### Improved
+
+- Hull uses the maximum window your signed-in OpenAI account reports. Long conversations can continue past the old 256k cutoff, and summaries leave out private reasoning and display details.
+- When building a team, agents can refresh a provider’s model list and check image support and output limits. New seats use your reasoning defaults unless you specify an effort.
+- The Mac menu bar now shows the new Hull symbol.
+
+### Fixed
+
+- Runs stay on the model and account you chose, even after a rate limit, outage or interrupted response.
+- Newer Claude models use their listed output allowance instead of cutting off at 4,096 tokens.
+- Enabling a model no longer copies the reasoning effort from another model.
+
+## v0.1.1-beta.41 (2026-12-22) — Fresh Coat
+
+### Improved
+
+- Hull has a new icon and logo across the app, website and guide.
+- Agents can search large skill collections on demand, leaving more room for your conversation.
+
+### Fixed
+
+- Open a message recipient directly from chat, even on older messages that didn’t need a reply. Back takes you to the sender.
+- Each image in a series of tool results opens in the image viewer. The repeated “Saved image” label is gone.
+- The composer keeps its neutral background when you switch to another app.
+
+## v0.1.1-beta.40 (2026-12-22) — Second Wind
+
+### Improved
+
+- Links open in your browser, including local HTML pages from chat, Delivered and the file tree.
+- Large conversations keep more recent work in context before Hull summarizes older messages.
+- When a response stream drops, Hull can retry the response without repeating completed tool calls.
+- Agents can update a step or add one to a work plan without rewriting the rest.
+- Response failures now distinguish a dropped connection, a malformed event and an unfinished or invalid tool call.
+
+### Fixed
+
+- Code Mode can read large window lists and other tool results in pages without loading everything into JavaScript.
+- Hull now tries compacting the conversation once when a provider rejects a request because it exceeds the context limit.
+- Ended tasks no longer count as pending when nothing can continue them. After an interruption, send a new message to continue.
+
+## v0.1.1-beta.39 (2026-12-21) — Full Story
+
+### Fixed
+
+- Compaction failures and other composer errors without a transcript entry now show the complete error message.
+
+## v0.1.1-beta.38 (2026-12-20) — Clear Wait
+
+### Fixed
+
+- Provider timeouts now say the request timed out, including when compacting a conversation.
+
+## v0.1.1-beta.37 (2026-12-20) — Clear Memory
+
+### Fixed
+
+- `/compact` on a conversation that still fits in recent context now says there is nothing to compact yet, instead of writing a summary that calls recent work missing.
+
+## v0.1.1-beta.36 (2026-12-20) — Room to Think
+
+### Improved
+
+- Long conversations compact older context sooner while keeping the transcript available.
+- Hull shows when a conversation is being compacted, and `/compact` now works in Hull chat.
+- The context usage popup makes used and remaining space easier to scan.
+- Agents load only the skill references they need, and a skill loaded twice in one conversation is sent to the model once.
+
+### Fixed
+
+- The context meter keeps trustworthy readings when a provider omits optional cache details.
+- Tile resize handles work on the first drag without changing the selected conversation.
+
+## v0.1.1-beta.35 (2026-12-20) — Safe Returns
+
+### Fixed
+
+- Background command results finishing as Hull closes are kept for the seat instead of being lost during shutdown.
+
+## v0.1.1-beta.34 (2026-12-20) — Clear Direction
+
+### Fixed
+
+- When an instruction file is too large, the send failure notice names the file and says to shorten it, instead of a cut-off path.
+
+## v0.1.1-beta.33 (2026-12-20) — Clear Limits
+
+### Fixed
+
+- Oversized instruction files and instruction sets that exceed ChatGPT sign-in's limit now report which files to shorten, instead of a misleading file or provider error. The message shows as soon as the send fails.
+- Large instruction sets in non-Latin scripts no longer fail on ChatGPT sign-in with "The provider returned an unexpected response."
+
+## v0.1.1-beta.32 (2026-12-20)
+
+### Fixed
+
+- Hull now shows a warning in the conversation when instructions are cut short, naming the file's full path.
+
+## v0.1.1-beta.31 (2026-12-20) — Steady Signals
+
+### Improved
+
+- Long streaming replies with images do less repeated work, keeping the conversation responsive.
+- Team and seat lookups do less work as projects grow.
+- Settings lets you remove an old search key from the Keychain when you no longer need it.
+
+### Fixed
+
+- The first quit shortcut shows the confirmation reliably.
+- Screen capture permission is requested when you enable or test computer use, and appearance changes follow macOS settings without repeated checks.
+- Project file saves protect existing files if a save is interrupted or the target changes.
+
+## v0.1.1-beta.30 (2026-12-20) — Open Pages
+
+### Improved
+
+- Browse large text files a page at a time, including links to specific lines.
+- Settings loads only the page you open and lists every built-in tool by name.
+- Hull keeps drafts and work dismissals separate from general preferences, and responds to work and power changes without repeated background checks.
+- Provider fallbacks and MCP connections do less work before an answer begins.
+
+### Fixed
+
+- File references preserve valid names, and image previews follow the images actually present in a conversation.
+- Learned preferences remain available between updates, and Inbox corrections can be retried without retyping.
+- Provider interruptions do not replay visible output, a failed MCP server no longer blocks unrelated servers, and older MCP servers that need the legacy connection reconnect.
+- Settings reports unreadable preferences without overwriting them, and Edit JSON opens the MCP configuration directly.
+
+## v0.1.1-beta.29 (2026-12-19) — Clear Returns
+
+### Improved
+
+- Open files attached to Delivered results in the same viewer used throughout Hull, including images and PDFs.
+- Agents can create routines for their own work or delegate them, and requested routine results appear in Delivered.
+- Finished missions can be removed, and removing a pod keeps its seats in the team.
+
+### Fixed
+
+- Messages sent to a busy seat stay with the right task, and requested results remain visible when work is delegated.
+- Quitting Hull interrupts active work with a clear confirmation. Updates wait for active work to finish.
+- Hull restores the selected project without opening unrelated projects, and can start even when the login shell is unavailable.
+- Pending messages recover independently across projects, and stopped wake-ups no longer appear as pending work.
+- Finished background commands keep their results while their seat is busy, including through a restart.
+
+## v0.1.1-beta.28 (2026-12-19) — Clearer Work
+
+### New
+
+- Ask an open Inbox question when the agent needs a fact rather than a choice. Recurring reports can be marked for Delivered when creating or editing a routine.
+
+### Improved
+
+- Agents can update individual plan steps, keep blocked or parallel work accurate, and continue the right plan without bringing old steps into a new task.
+- Agents can delegate to standing seats, follow a named request without setting up a separate slice, and inspect a task’s latest attempt alongside its saved outcome.
+- Skill discovery keeps working when a source is unavailable. GitHub skill installs need less repeated information and show the complete destination before writing.
+- Background shell commands return their result to the work that started them, without a message from the seat to itself.
+
+### Fixed
+
+- File previews and web fetches give clearer next steps when their contents cannot be read.
+- Delivered keeps requested results and accepted history while leaving internal or unsolicited work in history.
+- Tools found in a project follow the same precedence when listed and called.
+
+## v0.1.1-beta.27 (2026-12-19) — Clearer Handoffs
+
+### Improved
+
+- Seats can keep working until they finish, need an answer, are stopped or encounter an error. Previously configured turn limits no longer cut their work short.
+- Teammates can send progress and one-way instructions without creating extra reply work. Urgent updates can interrupt the current task.
+
+### Fixed
+
+- Progress updates stay visible without starting an extra turn, and final results arrive separately. Ordinary final answers appear in Delivered without a separate completion step.
+- A run reports the same outcome in its conversation and to its caller when saving the result fails.
+
+## v0.1.1-beta.26 (2026-12-19) — More Room
+
+### Improved
+
+- Starting a fresh task no longer loads the seat’s old conversation.
+
+### Fixed
+
+- Hull counts the request it actually sends when deciding whether to compact context, and can recover from separate context-limit errors in a long turn.
+- A PreToolUse or UserPromptSubmit hook that blocks with exit 2 shows as a block instead of a hook failure. Its reason is included when it passes Hull’s sensitive-text filter.
+- A reply that hits the output limit right after a skill loads automatically now finishes instead of failing.
+
+## v0.1.1-beta.25 (2026-12-18) — Clear Signals
+
+### Improved
+
+- Opening a project lead no longer waits for the rest of Project Home. Hook settings are reused between actions and changes take effect before the next action.
+- The context meter keeps its latest reading during a response and shows a detailed breakdown on hover or keyboard focus.
+
+### Fixed
+
+- Switching seats shows the selected conversation immediately, without briefly covering it with the previous seat’s chat.
+- Failed, stopped and interrupted runs keep one clear status in conversation history, including after restarting Hull.
+- Long Delivered previews display link labels and table text without Markdown syntax. Revisions keep the mission and slice of the original result.
+- When data was saved by a newer Hull, startup explains that Hull needs an update instead of offering a retry.
+
+## v0.1.1-beta.24 (2026-12-18) — Staying Put
+
+### Improved
+
+- Scheduled routines can start while Hull updates its understanding of your preferences. Preference updates keep room for new observations without discarding your corrections.
+- Hook matchers accept a trailing wildcard, and `*` matches every event. Settings › Hooks lists matchers Hull can't use.
+
+### Fixed
+
+- Separate results in the same slice stay visible, while revisions of a result appear together.
+- File links and images in messages keep the folder they came from when a seat changes its working directory, including links in messages you and teammates send.
+- Returning from Settings restores the seat you were viewing, even if the team changed while Settings was open.
+- Seats use their own model settings for CLI work and messages. Project instructions and seat briefs resolve from their intended folders without being repeated.
+- Interrupted provider streams report a connection failure, and a long server-requested retry wait switches to your fallback model, or stops with an explanation when there isn't one.
+
+## v0.1.1-beta.23 (2026-12-18) — Second Wind
+
+### Improved
+
+- If a connection drops before a reply starts, Hull shows when it will retry. You can stop the run or send a correction while it waits. An outage no longer sends Hull through every model on the same connection.
+- Hull can pick up a teammate’s answer while other seats are still working. A seat can also interrupt outdated work with an update that needs no reply.
+- Asking for a skill leaves the seat’s full allowance of tool rounds available for the task.
+- Long runs with frequent tool calls and Work Plan edits do less work to refresh the project view.
+
+### Fixed
+
+- Switching seats closes the file viewer and Work Plan. Returning to a seat keeps its draft and plan intact.
+- Relative file links use the seat’s working folder. Hull flags ambiguous project links and can show saved images from tool results.
+- Failed responses keep their explanation when you switch chats or reopen Hull. Connection failures and invalid responses have separate messages.
+- When Hull switches models, it uses the new model’s settings and recalculates how much conversation fits.
+
+## v0.1.1-beta.22 (2026-12-18) — The Latest Edition
+
+### Fixed
+
+- Follow-ups on a slice now update one Delivered card under the slice name. Mission and slice summaries use that name too.
+
+## v0.1.1-beta.21 (2026-12-18) — Special Delivery
+
+### Improved
+
+- Delivered can show a report and the parts you requested separately, while the team's internal checks stay in chat.
+- Hull releases now have names alongside their version numbers on GitHub and the changelog page.
+
+### Fixed
+
+- Mission and slice rows keep showing the finished result when you page through Delivered. Dismissing a result also updates its row.
+- Claude checks the combined size of images and files before sending. If older attachments no longer fit, Hull leaves them out of the request and keeps the originals in chat.
+
+## v0.1.1-beta.20 (2026-12-18)
+
+### New
+
+- Open a mission or slice to see its results and answer its questions. Back returns you to the work you were looking at.
+- Attach PDFs and data files up to 32 MiB. Hull keeps a local copy of large files so seats can read the parts they need.
+- Code Mode can compare several images in order, inspect one tool’s arguments and retrieve more output from a completed script without repeating its actions.
+
+### Improved
+
+- Delivered puts results and files first and filters out internal team handoffs. Missions stay within reach when several results arrive.
+- Find installed skills by describing the task in the composer, command palette or Settings. Search also handles reordered words and small typos.
+- The CLI can page through projects and seats, and MCP clients can continue through long project lists.
+
+### Fixed
+
+- A seat working on a mission or slice can ask you a question again. The question waits on that mission and slice until you answer.
+- Failed attachment-only messages can be recovered without losing a newer draft. Switching to a text-only model leaves earlier images saved for later.
+- Inbox alerts and the badge now refresh together after missed changes. Permanently deleting a project clears its saved drafts and project-specific environment credentials.
+- MCP connection tests use the active session. A stalled reconnect leaves local tools available, and you can retry after fixing the configuration or reconnecting to download computer vision support.
+- An idle browser connection no longer blocks sign-in. When instructions alone exceed a model’s input limit, Hull names the files involved.
+- Website and guide downloads skip releases missing the Mac archive or its checksum.
+
+## v0.1.1-beta.19 (2026-12-18)
+
+### Improved
+
+- Seats can search text files larger than 1 MiB and list more than 500 files in the same folder.
+- A Code Mode script can read a file and use what it found to edit or patch the file in the same script.
+
+### Fixed
+
+- The menu bar counts a seat as working while its background command runs. When a command finishes while the seat is busy, its output stays available for an hour after Hull queues the result.
+- Running a one-time routine early keeps its scheduled date visible. Hull also shows when a missed run has expired.
+- Run now stays disabled for a pending request when you switch projects or reopen Hull. You can use it again once the run ends.
+- Check for Updates refreshes an offer you already have. After a failed download, Try again checks for the latest version.
+- Hull waits for your latest drafts to save before quitting or restarting for an update.
+
+## v0.1.1-beta.18 (2026-12-17)
+
+### Improved
+
+- Seats search further back in chat before asking for another page of results.
+- File searches accept text such as `/api/users` and explain which argument to correct when a search fails.
+- Code Mode keeps text a script shared before it failed and reports how many calls it refused after the 32-call limit.
+
+### Fixed
+
+- Stop seat and Stop team also stop background commands. Updates and Keep awake now account for commands that outlive a turn. Hull retries a failed completion message without running the command again; if it still fails, the seat shows as failed and its next turn tries again.
+- An interrupted routine shows as interrupted and can run again at its next scheduled time.
+- Search results outside a seat’s working folder open the matching file, even when another checkout contains a file with the same name.
+- Hull keeps worktrees with ignored files and asks you to finish or stop background commands before removing a seat.
+- Slash commands leave email addresses alone. Use `@"release notes.md"` to include a file with spaces in its name.
+
+## v0.1.1-beta.17 (2026-12-17)
+
+### Improved
+
+- Dictate for as long as you like. There is no 60-second limit or countdown, and a several-minute recording comes back in full a few seconds after you stop.
+- Attach images up to 32 MB, so a full-resolution screenshot goes through. Each model still gets a copy sized to what it accepts.
+- Long chats keep more after they are summarized: the summary grows with the model's context window instead of stopping at 4,000 tokens.
+- Project instructions are no longer cut at 32 KB. AGENTS.md, CLAUDE.md and Hull instructions load in full up to 1 MB.
+- An image a seat shows in its reply looks like one you sent, with the same border, and you can Tab to it and open it with Return or Space.
+
+### Fixed
+
+- Provider routes save only the settings you chose. Hull removes copied default timeouts and the old 8,192-token output cap from your saved routes, which could stop Claude seats partway through a long reply.
+
+## v0.1.1-beta.16 (2026-12-17)
+
+### New
+
+- Images show in chat. A picture you send, or a local image a seat shows in its reply, appears in the message; click it to see it full size, and press Escape or click outside to go back to the same place.
+- Ask Hull chat or a project's lead to rename a project. The folder on your Mac keeps its name.
+
+### Fixed
+
+- Long chats on ChatGPT sign-in models are summarized before they pass the account's limit, instead of failing with "Your input exceeds the context window".
+- Claude seats signed in with a subscription no longer stop at 8,192 tokens partway through a long reply.
+- A file link to something outside the seat's folder says where Hull looked, and seats now write such files as full paths so their links open. Seats can also read and edit files given as `~/` paths.
+- Asking for a task's result before any seat has started it says so plainly, instead of that the result could not be read.
+- Chats with long hidden stretches stay within their memory budget.
+
+## v0.1.1-beta.15 (2026-12-17)
+
+### Improved
+
+- Long chats load their newest messages as you read to the end, without a Load next page bar.
+
+### Fixed
+
+- Hull's memory no longer climbs while many seats are busy. With 14 seats working in tiled chats it now stays around 250 MB instead of growing past 3 GB, and Hull goes quiet between turns.
+
 ## v0.1.1-beta.14 (2026-12-16)
 
 ### New

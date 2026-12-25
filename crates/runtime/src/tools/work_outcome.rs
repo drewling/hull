@@ -2,21 +2,11 @@ use super::{ToolRegistration, schema};
 use crate::runtime_error::RuntimeStoreFailure;
 use crate::{ContentBlock, Runtime, RuntimeError, ToolExecutionContext};
 use hull_core::TaskState;
-use hull_core::{ArtifactRef, ProjectId, RunTarget, TaskId, ToolCall, ToolOutcome};
+use hull_core::{ArtifactRef, ProjectId, RunTarget, ToolCall, ToolOutcome};
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
 impl ToolRegistration {
-    /// Registers explicit completion of the active work item with a durable result.
-    #[must_use]
-    pub fn project_complete_work(project: ProjectId) -> Self {
-        let schema = project_complete_work_schema();
-        Self::new(std::sync::Arc::new(super::CompleteWorkTool {
-            project,
-            schema,
-        }))
-    }
-
     /// Registers a durable cancellation declaration for the whole active work item.
     #[must_use]
     pub fn project_cancel_work(project: ProjectId) -> Self {
@@ -30,128 +20,24 @@ impl ToolRegistration {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct CompleteWorkArguments {
-    result: String,
-    #[serde(default)]
-    evidence: Vec<ArtifactRef>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct CancelWorkArguments {
     reason: String,
     #[serde(default)]
     evidence: Vec<ArtifactRef>,
 }
 
-enum WorkOutcomeDeclaration {
-    Completion {
-        result: String,
-        evidence: Vec<ArtifactRef>,
-    },
-    Cancellation {
-        reason: String,
-        evidence: Vec<ArtifactRef>,
-    },
-}
-
-#[derive(Clone, Copy)]
-enum WorkOutcomeKind {
-    Completion,
-    Cancellation,
-}
-
-impl WorkOutcomeDeclaration {
-    fn kind(&self) -> WorkOutcomeKind {
-        match self {
-            Self::Completion { .. } => WorkOutcomeKind::Completion,
-            Self::Cancellation { .. } => WorkOutcomeKind::Cancellation,
-        }
-    }
-
-    fn evidence(&self) -> &[ArtifactRef] {
-        match self {
-            Self::Completion { evidence, .. } | Self::Cancellation { evidence, .. } => evidence,
-        }
+fn rejected() -> ToolOutcome {
+    ToolOutcome::Error {
+        code: "work_cancellation_rejected".into(),
+        message: "whole-work cancellation was rejected; verify this run owns the single unblocked final assignment, the work has no recorded outcome, and evidence references are attached and available".into(),
     }
 }
 
-impl WorkOutcomeKind {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Completion => "completion",
-            Self::Cancellation => "cancellation",
-        }
+fn failed() -> ToolOutcome {
+    ToolOutcome::Error {
+        code: "work_outcome_failed".into(),
+        message: "Recording work cancellation encountered an error.".into(),
     }
-
-    fn success(self, task: TaskId) -> ToolOutcome {
-        ToolOutcome::Success {
-            content: vec![ContentBlock::Text {
-                text: format!("Recorded the {} outcome for work {task}.", self.label()),
-            }],
-        }
-    }
-
-    fn rejected(self) -> ToolOutcome {
-        let (code, message) = match self {
-            Self::Completion => (
-                "work_completion_rejected",
-                "completion was rejected; verify this run owns the single unblocked final assignment and the evidence references are attached and available",
-            ),
-            Self::Cancellation => (
-                "work_cancellation_rejected",
-                "whole-work cancellation was rejected; verify this run owns the single unblocked final assignment, the work has no recorded outcome, and evidence references are attached and available",
-            ),
-        };
-        ToolOutcome::Error {
-            code: code.into(),
-            message: message.into(),
-        }
-    }
-
-    fn failed(self) -> ToolOutcome {
-        ToolOutcome::Error {
-            code: "work_outcome_failed".into(),
-            message: format!("Recording work {} encountered an error.", self.label()),
-        }
-    }
-}
-
-pub(crate) async fn complete_work(
-    runtime: &Runtime,
-    context: ToolExecutionContext,
-    call: &ToolCall,
-    cancellation: CancellationToken,
-) -> ToolOutcome {
-    if cancellation.is_cancelled() {
-        return ToolOutcome::Cancelled;
-    }
-    if !bounded_arguments(call.arguments(), "result") {
-        return invalid_arguments();
-    }
-    let Ok(arguments) = serde_json::from_value::<CompleteWorkArguments>(call.arguments().clone())
-    else {
-        return invalid_arguments();
-    };
-    if !valid_arguments(&arguments) {
-        return invalid_arguments();
-    }
-
-    let effect = context.effect.clone();
-    let answer = arguments.result.clone();
-    let outcome = record_work_outcome(
-        runtime,
-        context,
-        WorkOutcomeDeclaration::Completion {
-            result: arguments.result,
-            evidence: arguments.evidence,
-        },
-    )
-    .await;
-    if matches!(outcome, ToolOutcome::Success { .. }) {
-        effect.get_or_init(|| super::TurnEffect::Completed(answer));
-    }
-    outcome
 }
 
 pub(crate) async fn cancel_work(
@@ -174,25 +60,9 @@ pub(crate) async fn cancel_work(
         return invalid_cancellation_arguments();
     }
 
-    record_work_outcome(
-        runtime,
-        context,
-        WorkOutcomeDeclaration::Cancellation {
-            reason: arguments.reason,
-            evidence: arguments.evidence,
-        },
-    )
-    .await
-}
-
-async fn record_work_outcome(
-    runtime: &Runtime,
-    context: ToolExecutionContext,
-    declaration: WorkOutcomeDeclaration,
-) -> ToolOutcome {
-    let kind = declaration.kind();
+    let CancelWorkArguments { reason, evidence } = arguments;
     let RunTarget::Project { project, task } = context.run.target else {
-        return kind.rejected();
+        return rejected();
     };
     // The admitted turn already owns this read; public admission may be closed during Drain.
     let snapshot = match runtime
@@ -202,21 +72,20 @@ async fn record_work_outcome(
         .await
     {
         Ok(snapshot) if snapshot.task == task && snapshot.scope.project() == project => snapshot,
-        Ok(_) => return kind.rejected(),
-        Err(error) => return work_command_failure(error, kind),
+        Ok(_) => return rejected(),
+        Err(error) => return work_command_failure(error),
     };
     if snapshot.completion.is_some() || snapshot.cancellation.is_some() {
-        return kind.rejected();
+        return rejected();
     }
     if snapshot.owner != context.run.owner
         || snapshot.state != TaskState::Pending
         || snapshot.blocked_reason.is_some()
     {
-        return kind.rejected();
+        return rejected();
     }
     let run = context.run.run;
     let attempt = context.attempt;
-    let evidence = declaration.evidence().to_vec();
     if let Err(error) = runtime
         .verify_work_artifacts(project, task, evidence.clone())
         .await
@@ -226,42 +95,22 @@ async fn record_work_outcome(
                 code: "invalid_work_evidence".into(),
                 message: "Evidence could not be verified as an internal Hull artifact; project files are not artifact references. Use only an explicitly supplied internal artifact reference, or omit evidence when none was supplied. No outcome was recorded.".into(),
             },
-            error => work_command_failure(error, kind),
+            error => work_command_failure(error),
         };
     }
-    let result = match declaration {
-        WorkOutcomeDeclaration::Completion { result, evidence } => {
-            runtime
-                .store_change(Some(project), None, move |store| {
-                    store.declare_work_completed(
-                        task,
-                        run,
-                        attempt,
-                        context.run.owner,
-                        result,
-                        evidence,
-                    )
-                })
-                .await
-        }
-        WorkOutcomeDeclaration::Cancellation { reason, evidence } => {
-            runtime
-                .store_change(Some(project), None, move |store| {
-                    store.declare_work_cancelled(
-                        task,
-                        run,
-                        attempt,
-                        context.run.owner,
-                        reason,
-                        evidence,
-                    )
-                })
-                .await
-        }
-    };
-    match result {
-        Ok(_) => kind.success(task),
-        Err(error) => work_command_failure(error, kind),
+    let owner = context.run.owner;
+    match runtime
+        .store_change(Some(project), None, move |store| {
+            store.declare_work_cancelled(task, run, attempt, owner, reason, evidence)
+        })
+        .await
+    {
+        Ok(_) => ToolOutcome::Success {
+            content: vec![ContentBlock::Text {
+                text: format!("Recorded the cancellation outcome for work {task}."),
+            }],
+        },
+        Err(error) => work_command_failure(error),
     }
 }
 
@@ -289,12 +138,6 @@ fn bounded_arguments(arguments: &serde_json::Value, text_field: &str) -> bool {
         && evidence.iter().all(serde_json::Value::is_object)
 }
 
-fn valid_arguments(arguments: &CompleteWorkArguments) -> bool {
-    !arguments.result.trim().is_empty()
-        && !arguments.result.contains('\0')
-        && valid_evidence(&arguments.evidence)
-}
-
 fn valid_cancellation_arguments(arguments: &CancelWorkArguments) -> bool {
     !arguments.reason.trim().is_empty()
         && !arguments.reason.contains('\0')
@@ -308,13 +151,6 @@ fn valid_evidence(evidence: &[ArtifactRef]) -> bool {
         .any(|(index, artifact)| evidence[..index].contains(artifact))
 }
 
-fn invalid_arguments() -> ToolOutcome {
-    ToolOutcome::Error {
-        code: "invalid_work_outcome".into(),
-        message: "completion needs a nonblank result and distinct attached evidence references; this call recorded no outcome".into(),
-    }
-}
-
 fn invalid_cancellation_arguments() -> ToolOutcome {
     ToolOutcome::Error {
         code: "invalid_work_cancellation".into(),
@@ -322,7 +158,7 @@ fn invalid_cancellation_arguments() -> ToolOutcome {
     }
 }
 
-fn work_command_failure(error: RuntimeError, kind: WorkOutcomeKind) -> ToolOutcome {
+fn work_command_failure(error: RuntimeError) -> ToolOutcome {
     match error {
         RuntimeError::Store(RuntimeStoreFailure(error))
             if !matches!(
@@ -336,39 +172,10 @@ fn work_command_failure(error: RuntimeError, kind: WorkOutcomeKind) -> ToolOutco
                     | crate::StoreError::Caused { .. }
             ) =>
         {
-            kind.rejected()
+            rejected()
         }
-        _ => kind.failed(),
+        _ => failed(),
     }
-}
-
-pub(crate) fn project_complete_work_schema() -> hull_core::ToolSchema {
-    schema(
-        "project.complete_work",
-        serde_json::json!({
-            "type": "object",
-            "description": "Declare the delivered result of this task and close its final active assignment. Call it with the deliverable as the result when the requested outcome, or an independently useful part of it, is delivered; never for progress, a plan, or an explanation of why work stopped. The result returns to the sender automatically unless you already replied with final=true. If explicit delivery was requested or you passed the work on, send the result with send_message final=true first. The result becomes your final answer, so do not restate it, and no further tools can run. This is not user acceptance. Do not use when another assignment is pending or blocked.",
-            "properties": {
-                "result": {"type": "string", "description": "Start with one short sentence saying what changed for the user. Include necessary evidence and limitations below it. Keep internal handoffs and progress logs in chat."},
-                "evidence": {
-                    "type": "array",
-                    "description": "Optional internal Hull artifact references explicitly provided to you. Ordinary project files are not artifact references. Do not invent paths or hashes; omit this field or use an empty list when no internal artifact reference was supplied.",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "path": {"type": "string"},
-                            "content_hash": {"type": "string"},
-                            "media_type": {"type": ["string", "null"]}
-                        },
-                        "required": ["path", "content_hash", "media_type"],
-                        "additionalProperties": false
-                    }
-                }
-            },
-            "required": ["result"],
-            "additionalProperties": false
-        }),
-    )
 }
 
 pub(crate) fn project_cancel_work_schema() -> hull_core::ToolSchema {

@@ -317,7 +317,8 @@ fn sync_seat_model(
     let current = current
         .map(|json| serde_json::from_str::<SeatModelRoute>(&json))
         .transpose()?;
-    if current.as_ref() == Some(target) {
+    // The definition names only the route, so the user's speed stays while the route does.
+    if current.is_some_and(|current| current.route_id == target.route_id) {
         return Ok(());
     }
     super::seat_model::persist_route(transaction, Some(project), seat.id, target)
@@ -384,7 +385,7 @@ fn load_definition(
     };
     let seats = load_seats(connection, project)?;
     let pods = load_pods(connection, project)?;
-    let missions = load_missions(connection, project)?;
+    let missions = load_active_missions(connection, project)?;
     Ok(ProjectTeamDefinitionSnapshot {
         root: PathBuf::from(root),
         definition: ProjectTeamDefinition {
@@ -464,7 +465,7 @@ fn load_pods(
     .collect()
 }
 
-fn load_missions(
+pub(crate) fn load_active_missions(
     connection: &Connection,
     project: ProjectId,
 ) -> Result<Vec<ProjectTeamMission>, StoreError> {

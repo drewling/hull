@@ -10,6 +10,7 @@ pub(crate) enum ProfileChangeError {
     Runtime,
     RebuildRoute,
     Rebuild,
+    RevisionConflict,
     ExecutorStopped,
 }
 
@@ -37,7 +38,13 @@ impl RuntimeHostData {
                 runtime
                     .record_user_correction(&context, project, correction)
                     .await
-                    .map_err(|_| ProfileChangeError::Runtime)
+                    .map_err(|error| {
+                        if error.is_revision_conflict() {
+                            ProfileChangeError::RevisionConflict
+                        } else {
+                            ProfileChangeError::Runtime
+                        }
+                    })
             })
             .await
             .map_err(|error| match error {
@@ -89,15 +96,15 @@ impl RuntimeHostData {
                     .user_profile()
                     .await
                     .map_err(|_| ProfileChangeError::Rebuild)?;
-                if profile.learning_enabled
-                    && !profile.evidence.is_empty()
-                    && (profile.forget_rebuild_required
-                        || profile.new_evidence_count >= 8
-                        || matches!(change, ProfileChange::Rewrite))
-                {
+                if profile.learning_enabled && !profile.evidence.is_empty() {
                     let route = route.map_err(|_| ProfileChangeError::RebuildRoute)?;
+                    let update = if matches!(change, ProfileChange::Rewrite) {
+                        hull_runtime::ProfileUpdate::WhenStale
+                    } else {
+                        hull_runtime::ProfileUpdate::WhenDue
+                    };
                     runtime
-                        .rewrite_user_profile(route, cancellation)
+                        .update_user_profile(Some(route), update, cancellation)
                         .await
                         .map_err(|_| ProfileChangeError::Rebuild)?;
                 }

@@ -80,6 +80,15 @@ pub(crate) async fn set_working_directory(
         .await
     {
         Ok(saved) => {
+            drop(
+                runtime
+                    .inner
+                    .changes
+                    .send(crate::RuntimeChange::SeatWorkingDirectory {
+                        project,
+                        seat: context.owner,
+                    }),
+            );
             let path = saved.path.as_ref().map_or_else(
                 || "your checkout's root".to_owned(),
                 std::string::ToString::to_string,

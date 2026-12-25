@@ -14,6 +14,48 @@ use std::{collections::BTreeMap, path::Path, time::Duration};
 use tokio_util::sync::CancellationToken;
 use validation::validate_tool_backend;
 
+impl Runtime {
+    /// Runs the PreToolUse hooks for `call`: the call to dispatch, possibly replaced by a hook,
+    /// or the call with the outcome that ends it.
+    pub(crate) async fn prepare_tool_call(
+        &self,
+        context: &hull_core::RunContext,
+        attempt: hull_core::AttemptId,
+        call: ToolCall,
+        schema: &hull_core::ToolSchema,
+        cancellation: &CancellationToken,
+    ) -> Result<Result<ToolCall, (ToolCall, ToolOutcome)>, RuntimeError> {
+        let call = match self.hook_paths_for_run(context.project()) {
+            Some(paths) => match self
+                .run_pre_tool_use_hooks(PreToolUseSpec {
+                    paths: &paths,
+                    context,
+                    attempt,
+                    schema: &schema.schema,
+                    call: call.clone(),
+                    cancellation: cancellation.clone(),
+                })
+                .await
+            {
+                Ok(Ok(transformed)) => transformed,
+                Ok(Err(outcome)) => return Ok(Err((call, outcome))),
+                Err(RuntimeError::Provider(ProviderError::Cancelled)) => {
+                    return Ok(Err((call, ToolOutcome::Cancelled)));
+                }
+                Err(RuntimeError::InvalidToolArguments) => {
+                    return Ok(Err((call, invalid_tool_arguments())));
+                }
+                Err(error) => return Err(error),
+            },
+            None => call,
+        };
+        if cancellation.is_cancelled() {
+            return Ok(Err((call, ToolOutcome::Cancelled)));
+        }
+        Ok(Ok(call))
+    }
+}
+
 /// How long a tool may run without returning a result. Longer than Hull's five-minute MCP
 /// deadline, so that error, which names its cause, reaches the model first.
 pub(crate) const TOOL_RESULT_LIMIT: Duration = Duration::from_secs(330);
@@ -36,7 +78,9 @@ where
         return run(cancellation).await;
     }
     let stop = cancellation.child_token();
-    if let Ok(result) = tokio::time::timeout(TOOL_RESULT_LIMIT, run(stop.clone())).await {
+    // Boxed, because the wrapper would otherwise copy a large tool future onto the stack again.
+    let call = crate::team_definition_file::name_team_file_write(Box::pin(run(stop.clone())));
+    if let Ok(result) = tokio::time::timeout(TOOL_RESULT_LIMIT, call).await {
         return result;
     }
     stop.cancel();
@@ -152,7 +196,11 @@ fn builtin_tools() -> &'static (
                 .map(|registration| (registration.schema().name.clone(), registration))
                 .collect()
         };
-        let everywhere = crate::tools::host::tool_schemas()
+        // Only Hull chat changes which projects the user has.
+        let (chat_host, host): (Vec<_>, Vec<_>) = crate::tools::host::tool_schemas()
+            .into_iter()
+            .partition(|schema| schema.name == "add_project");
+        let everywhere = host
             .into_iter()
             .chain([crate::tools::skill_install::schema()])
             .map(ToolRegistration::lead)
@@ -163,6 +211,7 @@ fn builtin_tools() -> &'static (
             .into_iter()
             .map(ToolRegistration::project_required)
             .chain([ToolRegistration::host_shell()])
+            .chain(chat_host.into_iter().map(ToolRegistration::lead))
             .collect();
         (by_name(everywhere), by_name(chat_only))
     })
@@ -176,25 +225,15 @@ impl Runtime {
         project: Option<ProjectId>,
         name: &str,
     ) -> Result<Option<ToolRegistration>, RuntimeError> {
-        if let Some(project) = project
-            && let Some(registration) = self
-                .inner
-                .project_host_contexts
-                .read()
-                .map_err(|_| RuntimeError::StoreWorkerFailed)?
-                .get(&project)
-                .and_then(|context| context.tools.get(name))
-        {
-            return Ok(Some(registration.clone()));
-        }
         let key = |scope| (scope, name.to_owned());
-        if let Some(registration) = project
-            .and_then(|project| self.inner.tools.get(&key(Some(project))))
-            .or_else(|| self.inner.tools.get(&key(None)))
-        {
-            return Ok(Some(registration.clone()));
+        let (everywhere, chat_only) = builtin_tools();
+        let mut registration = if project.is_none() {
+            chat_only.get(name).or_else(|| everywhere.get(name))
+        } else {
+            everywhere.get(name).filter(|_| name != "send_message")
         }
-        if let Some(registration) = self
+        .cloned();
+        if let Some(host_mcp) = self
             .inner
             .host_mcp
             .read()
@@ -202,15 +241,27 @@ impl Runtime {
             .tools
             .get(name)
         {
-            return Ok(Some(registration.clone()));
+            registration = Some(host_mcp.clone());
         }
-        let (everywhere, chat_only) = builtin_tools();
-        let builtin = if project.is_none() {
-            chat_only.get(name).or_else(|| everywhere.get(name))
-        } else {
-            everywhere.get(name).filter(|_| name != "send_message")
-        };
-        Ok(builtin.cloned())
+        if let Some(host) = self.inner.tools.get(&key(None)) {
+            registration = Some(host.clone());
+        }
+        if let Some(project) = project {
+            if let Some(project_tool) = self.inner.tools.get(&key(Some(project))) {
+                registration = Some(project_tool.clone());
+            }
+            if let Some(project_host) = self
+                .inner
+                .project_host_contexts
+                .read()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                .get(&project)
+                .and_then(|context| context.tools.get(name))
+            {
+                registration = Some(project_host.clone());
+            }
+        }
+        Ok(registration)
     }
 
     /// Every tool a run in this scope can execute, by name. A run's tool list reads this and
@@ -220,36 +271,27 @@ impl Runtime {
         project: Option<ProjectId>,
     ) -> Result<BTreeMap<String, ToolRegistration>, RuntimeError> {
         let (everywhere, chat_only) = builtin_tools();
-        let mut tools: BTreeMap<String, ToolRegistration> = everywhere
-            .iter()
-            .filter(|(name, _)| project.is_none() || *name != "send_message")
-            .map(|(name, tool)| (name.clone(), tool.clone()))
-            .collect();
+        let mut names: std::collections::BTreeSet<String> = everywhere.keys().cloned().collect();
         if project.is_none() {
-            tools.extend(
-                chat_only
-                    .iter()
-                    .map(|(name, tool)| (name.clone(), tool.clone())),
-            );
+            names.extend(chat_only.keys().cloned());
         }
-        let mut add = |registration: ToolRegistration| {
-            tools.insert(registration.schema().name.clone(), registration);
-        };
-        self.inner
-            .host_mcp
-            .read()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?
-            .tools
-            .values()
-            .cloned()
-            .for_each(&mut add);
-        // Host registrations first, so a project's own registration replaces one of the same name.
-        for scope in std::iter::once(None).chain(project.map(Some)) {
+        names.extend(
             self.inner
+                .host_mcp
+                .read()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?
                 .tools
-                .iter()
-                .filter(|((tool_project, _), _)| *tool_project == scope)
-                .for_each(|(_, registration)| add(registration.clone()));
+                .keys()
+                .cloned(),
+        );
+        for scope in std::iter::once(None).chain(project.map(Some)) {
+            names.extend(
+                self.inner
+                    .tools
+                    .keys()
+                    .filter(|(tool_project, _)| *tool_project == scope)
+                    .map(|(_, name)| name.clone()),
+            );
         }
         if let Some(project) = project
             && let Some(context) = self
@@ -259,9 +301,16 @@ impl Runtime {
                 .map_err(|_| RuntimeError::StoreWorkerFailed)?
                 .get(&project)
         {
-            context.tools.values().cloned().for_each(&mut add);
+            names.extend(context.tools.keys().cloned());
         }
-        Ok(tools)
+        names
+            .into_iter()
+            .try_fold(BTreeMap::new(), |mut tools, name| {
+                if let Some(registration) = self.scope_tool(project, &name)? {
+                    tools.insert(name, registration);
+                }
+                Ok(tools)
+            })
     }
 
     pub(crate) async fn prepare_seat_project(
@@ -301,10 +350,19 @@ impl Runtime {
         scope: Option<ProjectId>,
         call: ToolCall,
     ) -> Result<(ToolCall, hull_core::ToolResult), RuntimeError> {
+        if scope.is_some() && call.name() == "add_project" {
+            return finish_tool_call(
+                call,
+                ToolOutcome::Denied {
+                    reason: "Only Hull chat adds projects. Use the folder's path instead.".into(),
+                },
+            );
+        }
         if scope.is_none()
-            && crate::tools::project_run_tool_schemas()
-                .iter()
-                .any(|schema| schema.name == call.name())
+            && matches!(
+                builtin_tools().1.get(call.name()).map(|tool| &tool.backend),
+                Some(ToolBackend::ProjectRequired)
+            )
         {
             let name = call.name().to_owned();
             return finish_tool_call(
@@ -373,11 +431,7 @@ impl Runtime {
         };
         if root_independent_file_tool {
             return match backend {
-                ToolBackend::Host(_) => Ok(Ok(self
-                    .project_roster_internal(project, 1)
-                    .await?
-                    .project
-                    .root)),
+                ToolBackend::Host(_) => Ok(Ok(self.project_root_path(project).await?)),
                 _ => Err(RuntimeError::ProjectRootChanged),
             };
         }
@@ -416,6 +470,11 @@ impl Runtime {
     ) -> Result<(ToolCall, hull_core::ToolResult), RuntimeError> {
         let context = &execution_context.run;
         let attempt = execution_context.attempt;
+        // Hull tools read a null project the same as an omitted one. `answer_decision` requires
+        // it: there, null names a Hull chat question.
+        if !call.name().starts_with("mcp__") && call.name() != "answer_decision" {
+            call.omit_null_argument("project_id");
+        }
         let targetable_tool = crate::tools::targetable_tool_schemas()
             .iter()
             .any(|schema| schema.name == call.name());
@@ -470,30 +529,38 @@ impl Runtime {
         } else {
             context.project()
         };
-        // Project-seat lookup falls through to host MCP tools. Take the reaper gate for every
-        // lookup so a host registration cannot retire between selection and its call starting.
+        // Most calls are local. Only a host MCP registration needs the reaper gate, so a slow
+        // reconnect cannot delay unrelated tools in another seat.
         let mut registration = {
-            let _permit = self
-                .inner
-                .host_mcp_mutation_gate
-                .acquire()
-                .await
-                .map_err(|_| RuntimeError::ShuttingDown)?;
             let registration = self.scope_tool(scope, call.name())?;
-            if matches!(
+            if !matches!(
                 registration.as_ref().map(|tool| &tool.backend),
                 Some(ToolBackend::Mcp { project: None, .. })
             ) {
-                self.touch_host_mcp();
+                registration
+            } else {
+                let _permit = self
+                    .inner
+                    .host_mcp_mutation_gate
+                    .acquire()
+                    .await
+                    .map_err(|_| RuntimeError::ShuttingDown)?;
+                let registration = self.scope_tool(scope, call.name())?;
+                if matches!(
+                    registration.as_ref().map(|tool| &tool.backend),
+                    Some(ToolBackend::Mcp { project: None, .. })
+                ) {
+                    self.touch_host_mcp();
+                }
+                registration
             }
-            registration
         };
         // An idle host server was stopped, or its session ended; a run that prepared its tools
         // earlier connects it again.
         let lost = registration.as_ref().is_none_or(|tool| {
             matches!(&tool.backend, ToolBackend::Mcp { project: None, session, .. } if session.is_lost())
         });
-        if lost && self.start_host_mcp().await.is_ok() {
+        if lost && self.start_host_mcp_for(call.name()).await.is_ok() {
             registration = self.scope_tool(scope, call.name())?;
         }
         let Some(mut registration) = registration else {
@@ -533,37 +600,18 @@ impl Runtime {
             return finish_tool_call(call, invalid_tool_arguments());
         }
         if !is_mcp
-            && let Some(error) =
+            && let Some(outcome) =
                 crate::tools::invalid_tool_arguments_for(registration.schema(), call.arguments())
         {
-            return finish_tool_call(call, error);
+            return finish_tool_call(call, outcome);
         }
-        if let Some(paths) = self.hook_paths_for_run(context.project()) {
-            let hook_result = self
-                .run_pre_tool_use_hooks(PreToolUseSpec {
-                    paths: &paths,
-                    context,
-                    attempt,
-                    schema: &registration.schema().schema,
-                    call: call.clone(),
-                    cancellation: cancellation.clone(),
-                })
-                .await;
-            let hook_result = match hook_result {
-                Ok(result) => result,
-                Err(RuntimeError::Provider(ProviderError::Cancelled)) => {
-                    return finish_tool_call(call, ToolOutcome::Cancelled);
-                }
-                Err(RuntimeError::InvalidToolArguments) => {
-                    return finish_tool_call(call, invalid_tool_arguments());
-                }
-                Err(error) => return Err(error),
-            };
-            match hook_result {
-                Ok(transformed) => call = transformed,
-                Err(outcome) => return finish_tool_call(call, outcome),
-            }
-        }
+        call = match self
+            .prepare_tool_call(context, attempt, call, registration.schema(), &cancellation)
+            .await?
+        {
+            Ok(call) => call,
+            Err((call, outcome)) => return finish_tool_call(call, outcome),
+        };
         if matches!(
             &registration.backend,
             ToolBackend::Mcp { project: None, .. }
@@ -600,7 +648,7 @@ impl Runtime {
             registration = if let Some(latest) = latest {
                 latest
             } else {
-                self.start_host_mcp().await?;
+                self.start_host_mcp_for(call.name()).await?;
                 self.scope_tool(scope, call.name())?
                     .ok_or(RuntimeError::UnknownTool)?
             };
@@ -653,7 +701,7 @@ impl Runtime {
             return finish_tool_call(call, ToolOutcome::Cancelled);
         }
 
-        let activity_guard = if cancellation.is_cancelled() || is_mcp {
+        let activity_guard = if is_mcp {
             None
         } else {
             self.inner.tool_activity.begin(
@@ -716,5 +764,29 @@ impl Runtime {
             "tool execution finished"
         );
         finish_tool_call(call, outcome)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn project_registration_shadows_host_in_listing_and_lookup() {
+        let root = tempfile::tempdir().unwrap();
+        let project = ProjectId::new();
+        let runtime = crate::tests::test_runtime_with_tools(
+            root.path(),
+            std::sync::Arc::new(crate::testing::ScriptedProvider::new(vec![])),
+            vec![
+                ToolRegistration::host_shell(),
+                ToolRegistration::project_shell(project),
+            ],
+        );
+
+        let listed = runtime.scope_tools(Some(project)).unwrap();
+        let looked_up = runtime.scope_tool(Some(project), "shell").unwrap().unwrap();
+        assert_eq!(listed["shell"].project_scope(), Some(project));
+        assert_eq!(looked_up.project_scope(), Some(project));
     }
 }

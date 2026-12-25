@@ -1,8 +1,9 @@
 use crate::{Store, StoreError};
 use hull_core::{
-    MissionId, ProjectId, ProjectMission, ProjectMissionSnapshot, ProjectSlice, SliceId,
+    MissionId, MissionTaskState, ProjectId, ProjectMission, ProjectMissionSnapshot,
+    ProjectMissionTask, ProjectSlice, SliceId,
 };
-use rusqlite::TransactionBehavior;
+use rusqlite::{TransactionBehavior, params};
 use std::collections::HashMap;
 
 impl Store {
@@ -38,6 +39,7 @@ impl Store {
                 }
                 mission.needs_you_count = mission_count;
             }
+            load_tasks(&transaction, project, &mut missions)?;
             transaction.commit()?;
             Ok(ProjectMissionSnapshot { project, missions })
         })
@@ -48,61 +50,112 @@ fn load_missions(
     transaction: &rusqlite::Transaction<'_>,
     project: ProjectId,
 ) -> Result<Vec<ProjectMission>, StoreError> {
-    let mut statement = transaction.prepare(
-        "SELECT id,name,goal,done_condition FROM missions WHERE project_id=?1 AND retired=0 ORDER BY rowid",
-    )?;
-    let rows = statement.query_map([project.to_string()], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, Option<String>>(2)?,
-            row.get::<_, Option<String>>(3)?,
-        ))
-    })?;
-    let mut missions = Vec::new();
-    for row in rows {
-        let (id, name, goal, done_condition) = row?;
-        missions.push(ProjectMission {
-            id: crate::parse_id(&id)?,
-            name,
-            goal,
-            done_condition,
-            needs_you_count: 0,
-            slices: Vec::new(),
-        });
-    }
-    drop(statement);
+    crate::team_definition::load_active_missions(transaction, project).map(|missions| {
+        missions
+            .into_iter()
+            .map(|mission| ProjectMission {
+                id: mission.id,
+                name: mission.name,
+                goal: mission.goal,
+                done_condition: mission.done_condition,
+                needs_you_count: 0,
+                slices: mission
+                    .slices
+                    .into_iter()
+                    .map(|slice| ProjectSlice {
+                        id: slice.id,
+                        name: slice.name,
+                        needs_you_count: 0,
+                    })
+                    .collect(),
+                tasks: Vec::new(),
+            })
+            .collect()
+    })
+}
 
-    let mut slices_statement = transaction.prepare(
-        "SELECT id,mission_id,name FROM slices WHERE project_id=?1 AND retired=0 ORDER BY rowid",
+/// Adds each mission's assignments, oldest first. Cancelled work and replies are left out.
+fn load_tasks(
+    transaction: &rusqlite::Transaction<'_>,
+    project: ProjectId,
+    missions: &mut [ProjectMission],
+) -> Result<(), StoreError> {
+    let mut statement = transaction.prepare(
+        "SELECT t.rowid,t.id,t.revision,t.outcome_declared_at,t.outcome_revision,
+                octet_length(t.outcome_result),t.outcome_source_task_id,t.outcome_actor_json,
+                t.outcome_declared_at,t.mission_id,t.slice_id,t.outcome_path_context,
+                t.title,t.owner,seats.name,t.state,
+                EXISTS(SELECT 1 FROM decisions WHERE origin_task_id=t.id AND state='open'),
+                (SELECT state FROM runs WHERE task_id=t.id ORDER BY rowid DESC LIMIT 1),
+                COALESCE(t.outcome_declared_at,
+                    (SELECT MAX(COALESCE(ended_at,started_at)) FROM runs WHERE task_id=t.id))
+         FROM tasks t LEFT JOIN seats ON seats.id=t.owner
+         WHERE t.project_id=?1 AND t.mission_id IS NOT NULL AND t.state<>'cancelled'
+           AND NOT (t.reply_message_id IS NOT NULL
+               AND t.reply_message_id IS json_extract(t.input_json,'$[0].id'))
+         ORDER BY t.rowid",
     )?;
-    let slices = slices_statement.query_map([project.to_string()], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-        ))
-    })?;
-    let by_id: HashMap<MissionId, usize> = missions
-        .iter()
-        .enumerate()
-        .map(|(index, mission)| (mission.id, index))
-        .collect();
-    for row in slices {
-        let (slice, mission, name) = row?;
-        let mission_id: MissionId = crate::parse_id(&mission)?;
-        let Some(index) = by_id.get(&mission_id).copied() else {
-            return Err(StoreError::Persistence(
-                crate::PersistenceError::MalformedRecord,
-            ));
+    let mut rows = statement.query(params![project.to_string()])?;
+    while let Some(row) = rows.next()? {
+        let mission: MissionId = crate::parse_id(&row.get::<_, String>(9)?)?;
+        let Some(mission) = missions.iter_mut().find(|item| item.id == mission) else {
+            continue;
         };
-        missions[index].slices.push(ProjectSlice {
-            id: crate::parse_id(&slice)?,
-            name,
-            needs_you_count: 0,
+        let done = row.get::<_, String>(15)? == "completed";
+        let run: Option<String> = row.get(17)?;
+        let state = if done {
+            MissionTaskState::Done
+        } else if row.get::<_, bool>(16)? {
+            MissionTaskState::WaitingOnYou
+        } else {
+            match run.as_deref() {
+                Some("running" | "completed") => MissionTaskState::Working,
+                Some("failed" | "interrupted") => MissionTaskState::Failed,
+                _ => MissionTaskState::NotStarted,
+            }
+        };
+        let result = if done && row.get::<_, Option<i64>>(4)?.is_some() {
+            let columns: crate::project_completed_work::CompletedWorkRow = (
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+                row.get(6)?,
+                row.get(7)?,
+                row.get(8)?,
+                row.get(9)?,
+                row.get(10)?,
+                row.get(11)?,
+            );
+            Some(crate::project_completed_work::parse_completed_work_row(
+                transaction,
+                project,
+                columns,
+            )?)
+        } else {
+            None
+        };
+        mission.tasks.push(ProjectMissionTask {
+            id: crate::parse_id(&row.get::<_, String>(1)?)?,
+            title: row.get(12)?,
+            owner: row
+                .get::<_, Option<String>>(13)?
+                .as_deref()
+                .map(crate::parse_id)
+                .transpose()?,
+            owner_name: row.get(14)?,
+            state,
+            moved_at: row
+                .get::<_, Option<String>>(18)?
+                .as_deref()
+                .map(crate::parse_timestamp)
+                .transpose()?,
+            result,
         });
     }
-    Ok(missions)
+    Ok(())
 }
 
 #[derive(Default)]

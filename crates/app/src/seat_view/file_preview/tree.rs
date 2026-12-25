@@ -16,7 +16,7 @@ use super::{
     FileContent, FilePreview, FilePreviewEvent, FileViewer,
     file_menu::{MenuTarget, file_menu},
 };
-use crate::theme::{ActiveHullTheme as _, BODY_SIZE, ICON_SIZE_SM, INLINE_ICON_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, ICON_SIZE, ICON_SIZE_SM, spacing};
 
 const FILE_TREE_HEADER_HEIGHT: f32 = 44.0;
 const FILE_TREE_ROW_HEIGHT: f32 = 28.0;
@@ -52,6 +52,7 @@ pub(super) struct FileTree {
     changes_only: bool,
     changes_error: Option<String>,
     changes_task: Option<Task<()>>,
+    agent_refresh: Option<Task<()>>,
     row_focus: BTreeMap<PathBuf, FocusHandle>,
     /// The flattened visible rows: path, is directory, depth. Rebuilt by `reindex`.
     pub(super) rows: Rc<Vec<TreeRow>>,
@@ -140,6 +141,17 @@ impl FileTree {
                     let path = root.join(change.path);
                     self.ensure_focus(&path, cx);
                     self.statuses.insert(path, change.status);
+                }
+                let listed: Vec<PathBuf> = self
+                    .entries
+                    .keys()
+                    .filter(|directory| directory.starts_with(root))
+                    .cloned()
+                    .collect();
+                for directory in listed {
+                    if let Some(entries) = self.entries.get(&directory) {
+                        self.insert_entries(directory, entries.clone(), cx);
+                    }
                 }
             }
             Err(error) => {
@@ -307,6 +319,7 @@ impl FilePreview {
         if let Some(tree) = &mut self.file_tree {
             if !tree.visible {
                 tree.visible = true;
+                self.project_files_changed(cx);
                 window.focus(&self.file_panel_focus, cx);
                 cx.emit(FilePreviewEvent::BrowserVisibilityChanged);
                 cx.notify();
@@ -321,6 +334,7 @@ impl FilePreview {
                 path: PathBuf::new(),
                 lines: None,
                 content: FileContent::Browse,
+                saved_evidence: false,
             });
         }
         self.file_tree = Some(FileTree {
@@ -332,6 +346,7 @@ impl FilePreview {
             changes_only: false,
             changes_error: None,
             changes_task: None,
+            agent_refresh: None,
             row_focus: BTreeMap::new(),
             rows: Rc::default(),
             scroll: UniformListScrollHandle::new(),
@@ -381,36 +396,27 @@ impl FilePreview {
         let task = cx.spawn(async move |this, cx| {
             let result = async {
                 let folders = data.seat_folders(project).await?;
-                let (root, entries, changes) = if folders.is_multiple() {
+                let (root, entries) = if folders.is_multiple() {
                     let folder_rows = folders.folders().map(|folder| (folder.root.clone(), true));
-                    let mut changes = Vec::new();
-                    for folder in folders.folders() {
-                        let root = folder.root.clone();
-                        changes.push((root.clone(), data.git_file_changes(root).await));
-                    }
-                    (PathBuf::new(), folder_rows.collect(), changes)
+                    (PathBuf::new(), folder_rows.collect())
                 } else {
                     let root = folders.root().to_path_buf();
                     let entries = data.list_user_directory(None, root.clone()).await?;
-                    let changes = vec![(root.clone(), data.git_file_changes(root.clone()).await)];
-                    (root, entries, changes)
+                    (root, entries)
                 };
-                Ok::<_, String>((folders, root, entries, changes))
+                Ok::<_, String>((folders, root, entries))
             }
             .await;
             this.update(cx, |this, cx| {
                 if let Some(tree) = &mut this.file_tree {
                     tree.reads.remove(&PathBuf::new());
                     match result {
-                        Ok((folders, root, entries, changes)) => {
+                        Ok((folders, root, entries)) => {
                             tree.expanded.insert(root.clone());
                             if !folders.is_multiple() {
                                 tree.row_focus.insert(root.clone(), cx.focus_handle());
                             }
                             tree.root = root.clone();
-                            for (status_root, result) in changes {
-                                tree.update_statuses(&status_root, result, cx);
-                            }
                             tree.insert_entries(root, entries, cx);
                             if let Some(viewer) = &mut this.file_viewer
                                 && matches!(viewer.content, FileContent::Browse)
@@ -418,6 +424,8 @@ impl FilePreview {
                                 viewer.path = folders.root().to_path_buf();
                             }
                             this.project_folders = Some(folders);
+                            // Git can be slow in a large repository; the files do not wait.
+                            this.refresh_changes(cx);
                         }
                         Err(_) => tree.error = Some(Rc::new(PathBuf::new())),
                     }
@@ -556,25 +564,35 @@ impl FilePreview {
         let read_path = path.clone();
         let task = cx.spawn_in(window, async move |this, cx| {
             let result = data.list_user_directory(None, read_path.clone()).await;
-            let changes = if result.is_ok() {
+            let listed = result.is_ok();
+            let shown = this.update(cx, |this, cx| {
+                if let Some(tree) = &mut this.file_tree {
+                    match result {
+                        Err(_) if has_deleted && !tree.entries.contains_key(&read_path) => {
+                            tree.insert_entries(read_path.clone(), Vec::new(), cx)
+                        }
+                        Ok(entries) => tree.insert_entries(read_path.clone(), entries, cx),
+                        // Keep what an earlier read showed; only a first read has nothing to show.
+                        Err(_) if tree.entries.contains_key(&read_path) => {}
+                        Err(_) => tree.error = Some(Rc::new(read_path.clone())),
+                    }
+                    cx.notify();
+                }
+            });
+            if shown.is_err() {
+                return;
+            }
+            let changes = if listed {
                 Some(data.git_file_changes(read_path.clone()).await)
             } else {
                 None
             };
-            this.update_in(cx, |this, _, cx| {
+            this.update(cx, |this, cx| {
                 if let Some(tree) = &mut this.file_tree {
+                    // Removing the read drops this task, so it comes last.
                     tree.reads.remove(&read_path);
                     if let Some(changes) = changes {
                         tree.update_statuses(&read_path, changes, cx);
-                    }
-                    match result {
-                        Err(_) if has_deleted && !tree.entries.contains_key(&read_path) => {
-                            tree.insert_entries(read_path, Vec::new(), cx)
-                        }
-                        Ok(entries) => tree.insert_entries(read_path, entries, cx),
-                        // Keep what an earlier read showed; only a first read has nothing to show.
-                        Err(_) if tree.entries.contains_key(&read_path) => {}
-                        Err(_) => tree.error = Some(Rc::new(read_path)),
                     }
                     cx.notify();
                 }
@@ -597,16 +615,75 @@ impl FilePreview {
             .collect();
         let data = self.data.clone();
         tree.changes_task = Some(cx.spawn(async move |this, cx| {
-            for root in roots {
-                let result = data.git_file_changes(root.clone()).await;
-                this.update(cx, |this, cx| {
-                    if let Some(tree) = &mut this.file_tree {
-                        tree.update_statuses(&root, result, cx);
-                        cx.notify();
-                    }
+            let reads = roots.into_iter().map(|root| {
+                let (this, data, mut cx) = (this.clone(), data.clone(), cx.clone());
+                async move {
+                    let result = data.git_file_changes(root.clone()).await;
+                    this.update(&mut cx, |this, cx| {
+                        if let Some(tree) = &mut this.file_tree {
+                            tree.update_statuses(&root, result, cx);
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+                }
+            });
+            futures_util::future::join_all(reads).await;
+        }));
+    }
+
+    /// An agent wrote something in the project: reads the shown folders and their Git status
+    /// again. Changes that arrive while one is waiting share it.
+    pub(crate) fn project_files_changed(&mut self, cx: &mut Context<Self>) {
+        let Some(tree) = &mut self.file_tree else {
+            return;
+        };
+        if !tree.visible || tree.agent_refresh.is_some() {
+            return;
+        }
+        let data = self.data.clone();
+        tree.agent_refresh = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(super::FILE_WATCH_QUIET)
+                .await;
+            let Ok(folders) = this.update(cx, |this, _| {
+                let tree = this.file_tree.as_ref();
+                tree.map_or_else(Vec::new, |tree| {
+                    tree.expanded
+                        .iter()
+                        .filter(|folder| !folder.as_os_str().is_empty())
+                        .cloned()
+                        .collect()
                 })
-                .ok();
-            }
+            }) else {
+                return;
+            };
+            let reads = folders.into_iter().map(|folder: PathBuf| {
+                let data = data.clone();
+                async move {
+                    let entries = data.list_user_directory(None, folder.clone()).await;
+                    (folder, entries)
+                }
+            });
+            let listings = futures_util::future::join_all(reads).await;
+            this.update(cx, |this, cx| {
+                let Some(tree) = &mut this.file_tree else {
+                    return;
+                };
+                for (folder, entries) in listings {
+                    // A parent applied first may have removed this folder.
+                    if let Ok(entries) = entries
+                        && tree.entries.contains_key(&folder)
+                    {
+                        tree.insert_entries(folder, entries, cx);
+                    }
+                }
+                // Removing the task drops it, so it comes last.
+                tree.agent_refresh = None;
+                this.refresh_changes(cx);
+                cx.notify();
+            })
+            .ok();
         }));
     }
 
@@ -745,7 +822,7 @@ impl FilePreview {
         }
         // At narrow widths, keep a label slot even for deeply nested files.
         let indent = (depth as f32 * spacing::SM)
-            .min((tree_width - ICON_SIZE_SM - INLINE_ICON_SIZE - 4. * spacing::SM).max(0.));
+            .min((tree_width - ICON_SIZE_SM - ICON_SIZE - 4. * spacing::SM).max(0.));
         let menu_target = self.menu_target(tree, &path, is_directory);
         let row = crate::hull_row::HullRow::new(format!("project-file-{}", path.display()))
             .selected(selected)
@@ -791,7 +868,6 @@ impl FilePreview {
                         } else {
                             IconName::FileText
                         })
-                        .size(px(INLINE_ICON_SIZE))
                         .flex_shrink_0(),
                     )
                     .child(
@@ -870,7 +946,7 @@ impl FilePreview {
                         {
                             this.request_git_diff(clicked.clone(), window, cx);
                         } else {
-                            this.request_file(clicked.clone(), None, window, cx);
+                            this.request_file(clicked.clone(), None, None, window, cx);
                         }
                     }))
             });
@@ -936,7 +1012,7 @@ impl FilePreview {
                         };
                         crate::components::action_button(
                             "show-changed-files",
-                            crate::components::ActionVariant::Quiet,
+                            crate::components::ActionVariant::Default,
                             crate::components::ActionSize::Small,
                         )
                         .label(label.clone())
@@ -1125,6 +1201,7 @@ mod tests {
             changes_only: false,
             changes_error: None,
             changes_task: None,
+            agent_refresh: None,
             row_focus: BTreeMap::new(),
             rows: Rc::default(),
             scroll: UniformListScrollHandle::new(),
@@ -1137,5 +1214,81 @@ mod tests {
         tree.merge_deleted_entries(&root, &mut entries);
 
         assert_eq!(entries.len(), 1);
+    }
+
+    #[gpui::test]
+    async fn open_folders_show_an_agents_new_file_and_its_git_status(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::seat_view::tests::{SeatViewFocusHarness, catalog::scripted_model_fixture};
+        use crate::test_wait::RealCondition as _;
+        cx.executor().allow_parking();
+        cx.update(crate::theme::init_test_app);
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().canonicalize().unwrap();
+        std::fs::create_dir(folder.join("notes")).unwrap();
+        let git = std::process::Command::new("/usr/bin/git")
+            .args(["init", "--quiet"])
+            .current_dir(&folder)
+            .status()
+            .unwrap();
+        assert!(git.success());
+        let executor = tokio::runtime::Runtime::new().unwrap();
+        let provider = std::sync::Arc::new(hull_runtime::testing::ScriptedProvider::new(vec![]));
+        let (runtime, data, target, seat, _) = scripted_model_fixture(&folder, &executor, provider);
+        let (harness, window) = cx.add_window_view(|window, cx| SeatViewFocusHarness {
+            view: crate::seat_view::SeatView::new(
+                data.host_data(),
+                target,
+                Some((data.clone(), seat)),
+                window,
+                cx,
+            )
+            .unwrap(),
+        });
+        let view = window.update(|_, cx| harness.read(cx).view.clone());
+        let preview = window.update(|_, cx| view.read(cx).file_preview.clone());
+        window.update(|window, cx| {
+            preview.update(cx, |preview, cx| preview.open_project_files(window, cx))
+        });
+        let wait = std::time::Duration::from_secs(10);
+        window
+            .real_condition_for(&preview, wait, "project listing", |preview, _| {
+                let tree = preview.file_tree.as_ref().unwrap();
+                tree.entries.contains_key(&folder)
+            })
+            .await;
+        window.update(|window, cx| {
+            preview.update(cx, |preview, cx| {
+                preview.toggle_directory(folder.join("notes"), window, cx)
+            })
+        });
+        window
+            .real_condition_for(&preview, wait, "folder listing", |preview, _| {
+                preview.file_tree.as_ref().unwrap().reads.is_empty()
+            })
+            .await;
+
+        let made = folder.join("notes/made-by-agent.md");
+        std::fs::write(&made, "hello").unwrap();
+        preview.update(window, |preview, cx| preview.project_files_changed(cx));
+        window
+            .executor()
+            .advance_clock(super::super::FILE_WATCH_QUIET);
+        window
+            .real_condition_for(
+                &preview,
+                wait,
+                "the new file and its status",
+                |preview, _| {
+                    let tree = preview.file_tree.as_ref().unwrap();
+                    tree.rows.iter().any(|(path, ..)| *path == made)
+                        && tree.status(&made) == Some(GitFileStatus::Untracked)
+                },
+            )
+            .await;
+        executor
+            .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+            .unwrap();
     }
 }

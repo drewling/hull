@@ -36,7 +36,7 @@ fn create_work(store: &Store, project: ProjectId, seat: SeatId) -> (TaskId, Task
             scope: Scope::new(project, None, None).unwrap(),
             title: "W3b blocked obligation".into(),
             outcome: "The routed decision is answered".into(),
-            done_condition: "The obligation can continue".into(),
+            done_condition: Some("The obligation can continue".into()),
             owner: seat,
             input: vec![hull_core::Message::from_text(
                 hull_core::Role::User,

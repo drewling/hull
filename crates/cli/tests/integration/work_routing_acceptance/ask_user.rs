@@ -24,6 +24,12 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
     )
     .await
     .unwrap();
+    runtime
+        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
+            default_route: Some(route_id.clone()),
+            ..hull_runtime::HostProviderRouteSettings::default()
+        })
+        .unwrap();
     let project = ProjectId::new();
     let owner = SeatId::new();
     let task = TaskId::new();
@@ -43,7 +49,7 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
             scope: Scope::new(project, None, None).unwrap(),
             title: "Continue after an answer".into(),
             outcome: "The user answer is applied once".into(),
-            done_condition: "One continuation run completes".into(),
+            done_condition: Some("One continuation run completes".into()),
             owner,
             input: vec![Message::from_text(Role::User, "Ask before continuing.")],
         })
@@ -139,7 +145,6 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
         .dispatch_wake(WakeDispatchInput {
             project: Some(project),
             wake: wake.clone(),
-            route: Some(route_id),
             effort: None,
             max_output_tokens: Some(64),
         })

@@ -27,17 +27,26 @@ async fn open_runtime(root: &std::path::Path, provider: &Arc<ScriptedProvider>) 
     runtime
 }
 
-/// Hull chat with no project yet adds a folder twice and a bad path; one project appears.
+/// Hull chat with no project yet adds two folders, repeats one and tries a bad path.
 #[tokio::test]
 async fn hull_chat_adds_a_folder_once_before_any_project_exists() {
     let root = tempfile::tempdir().unwrap();
     let folder = root.path().join("garden");
+    let second_folder = root.path().join("orchard");
     std::fs::create_dir_all(&folder).unwrap();
+    std::fs::create_dir_all(&second_folder).unwrap();
     let path = folder.canonicalize().unwrap();
+    let second_path = second_folder.canonicalize().unwrap();
     let call =
         |id: &str, path: &str| tool_turn(id, "add_project", serde_json::json!({"path": path}));
+    // A script parses the first add's result, which also wrote the team file.
+    let script = format!(
+        "return [(await tools.add_project({})).json, (await tools.add_project({})).json];",
+        serde_json::json!({"path": path}),
+        serde_json::json!({"path": second_path}),
+    );
     let provider = Arc::new(ScriptedProvider::new(vec![
-        call("first", path.to_str().unwrap()),
+        tool_turn("first", "code_mode", serde_json::json!({"code": script})),
         call("again", path.to_str().unwrap()),
         call("relative", "garden"),
         text_turn("Done"),
@@ -61,7 +70,7 @@ async fn hull_chat_adds_a_folder_once_before_any_project_exists() {
     .await;
 
     let projects = runtime.list_projects(0, 10).await.unwrap().projects;
-    assert_eq!(projects.len(), 1);
+    assert_eq!(projects.len(), 2);
     assert_eq!(projects[0].name, "garden");
     let project = projects[0].id;
     let lead = runtime
@@ -90,7 +99,20 @@ async fn hull_chat_adds_a_folder_once_before_any_project_exists() {
         assert!(results.contains(r#"\"created\":true"#), "{results}");
         assert!(results.contains(r#"\"created\":false"#), "{results}");
         assert!(results.contains("invalid_path"), "{results}");
+        // The result that wrote the team file into the folder says so; adding it again did not.
+        let written = format!(
+            "Hull saved this team change to {}",
+            path.join(".hull/team.toml").display()
+        );
+        assert_eq!(results.matches(&written).count(), 1, "{results}");
+        let second_written = format!(
+            "Hull saved this team change to {}",
+            second_path.join(".hull/team.toml").display()
+        );
+        assert_eq!(results.matches(&second_written).count(), 1, "{results}");
     });
+    assert!(path.join(".hull/team.toml").is_file());
+    assert!(second_path.join(".hull/team.toml").is_file());
 }
 
 /// Freshly delegated project runs install their project context before their first tool catalog.
@@ -133,26 +155,24 @@ async fn fresh_project_seats_receive_project_tools_without_opening_the_project()
                 scope: Scope::of_project(project),
                 title: "Fresh delegation".into(),
                 outcome: "Done".into(),
-                done_condition: "Answer".into(),
+                done_condition: Some("Answer".into()),
                 owner: seat,
                 input: vec![message.clone()],
             })
             .await
             .unwrap();
         runtime
-            .send_to_seat_with_cancellation(
-                DeliverSeatMessageInput {
-                    seat,
-                    message,
-                    execution: SeatMessageExecution {
-                        run: RunId::new(),
-                        work: Some((Scope::of_project(project), task)),
-                        route: RouteId::from("hull-route"),
-                        max_output_tokens: None,
-                    },
+            .send_to_seat(DeliverSeatMessageInput {
+                steer_busy: false,
+                seat,
+                message,
+                execution: SeatMessageExecution {
+                    run: RunId::new(),
+                    work: Some((Scope::of_project(project), task)),
+                    route: RouteId::from("hull-route"),
+                    max_output_tokens: None,
                 },
-                tokio_util::sync::CancellationToken::new(),
-            )
+            })
             .await
             .unwrap()
             .wait_for_completion()
@@ -180,4 +200,87 @@ async fn fresh_project_seats_receive_project_tools_without_opening_the_project()
         }
     });
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+/// A team seat cannot add a project, and a null `project_id` means its own project.
+#[tokio::test]
+async fn a_team_seat_reads_an_outside_folder_without_adding_a_project() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("garden");
+    let outside = root.path().join("shed");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    let outside = outside.canonicalize().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "shell",
+            "shell",
+            serde_json::json!({"command": "echo ran-fine", "project_id": null}),
+        ),
+        tool_turn("add", "add_project", serde_json::json!({"path": outside})),
+        text_turn("Done"),
+    ]));
+    let runtime = open_runtime(root.path(), &provider).await;
+    let project = match runtime
+        .add_folder_as_project(folder.canonicalize().unwrap())
+        .await
+        .unwrap()
+    {
+        hull_runtime::ProjectFolderAdded::Created { project, .. } => project,
+        outcome => panic!("expected a fresh project, got {outcome:?}"),
+    };
+    let lead = runtime
+        .project_lead_designation(project)
+        .await
+        .unwrap()
+        .seat
+        .unwrap();
+    let task = TaskId::new();
+    let message = Message::from_text(Role::User, "Review the shed folder");
+    runtime
+        .create_work(CreateWorkInput {
+            task,
+            scope: Scope::of_project(project),
+            title: "Review".into(),
+            outcome: "Done".into(),
+            done_condition: Some("Answer".into()),
+            owner: lead,
+            input: vec![message.clone()],
+        })
+        .await
+        .unwrap();
+    runtime
+        .send_to_seat(DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: lead,
+            message,
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::of_project(project), task)),
+                route: RouteId::from("hull-route"),
+                max_output_tokens: None,
+            },
+        })
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap();
+    assert_eq!(
+        runtime.list_projects(0, 10).await.unwrap().projects.len(),
+        1
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+
+    provider.requests(|requests| {
+        assert!(
+            !requests[0]
+                .tools
+                .iter()
+                .any(|tool| tool.name == "add_project")
+        );
+        let results = format!("{:?}", requests[2].messages);
+        assert!(results.contains("ran-fine"), "{results}");
+        assert!(!results.contains("project_id must identify"), "{results}");
+    });
 }

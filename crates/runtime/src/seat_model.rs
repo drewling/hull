@@ -413,6 +413,7 @@ impl Runtime {
                 .await
             }
         }?;
+        self.invalidate_context_usage(seat);
         // Messages the old model could not start go out now.
         self.deliver_saved_messages(project).await;
         Ok(selection)
@@ -448,6 +449,7 @@ pub(crate) fn resolve_target_route(
     }
     Ok(SeatModelRoute {
         route_id: route_id.to_owned(),
+        speed: target.and_then(|route| route.speed.clone()),
     })
 }
 

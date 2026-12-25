@@ -75,12 +75,11 @@ async fn generate_prepared_work(
     let owner = plan.create.owner;
     let delivery = fixture
         .runtime
-        .generate_prepared_work_with_stream(run, work, owner, plan.create.input)
+        .generate_prepared_work_delivery(run, work, owner, plan.create.input)
         .expect("the prepared work delivery is registered");
     let hull_runtime::PreparedWorkDelivery {
         admitted: admission,
         completion,
-        handle: _handle,
     } = delivery;
     let admitted = tokio::time::timeout(Duration::from_secs(5), admission)
         .await
@@ -100,6 +99,32 @@ async fn generate_prepared_work(
         .expect("the completion sender remains alive")
         .expect("the admitted run completes");
     admitted
+}
+
+#[test]
+fn shutdown_can_cancel_an_admitted_work_turn() {
+    let fixture = ComposerStartFixture::new();
+    fixture.executor.block_on(async {
+        let started = fixture
+            .data
+            .start_work_with_progress(fixture.plan("Keep working"), None)
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), fixture.provider_started.notified())
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            fixture.data.tracker.close_and_drain().await;
+            fixture
+                .runtime
+                .shutdown(ShutdownMode::CancelActive)
+                .await
+                .unwrap();
+        })
+        .await
+        .expect("shutdown must not wait for the active answer before cancelling it");
+        assert!(started.completion.await.unwrap().is_err());
+    });
 }
 
 #[test]

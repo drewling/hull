@@ -9,7 +9,9 @@ pub(in crate::routines_view) fn recurrence_label(recurrence: &hull_core::Recurre
             let at_utc = at.as_utc();
             format!(
                 "One-time · {} {}",
-                at_utc.to_zoned(TimeZone::system()).strftime("%a %-I:%M %p"),
+                at_utc
+                    .to_zoned_datetime(TimeZone::system())
+                    .strftime("%a %-I:%M %p"),
                 local_zone_label_at(at_utc)
             )
         }
@@ -49,7 +51,10 @@ pub(in crate::routines_view) fn append_zone_label(schedule: &str, zone: &str) ->
 
 pub(in crate::routines_view) fn local_zone_label_at(at_utc: jiff::Timestamp) -> String {
     let system_zone = TimeZone::system();
-    let offset_seconds = at_utc.to_zoned(system_zone.clone()).offset().seconds();
+    let offset_seconds = at_utc
+        .to_zoned_datetime(system_zone.clone())
+        .offset()
+        .seconds();
     local_zone_label(system_zone.iana_name(), offset_seconds)
 }
 
@@ -106,9 +111,25 @@ pub(in crate::routines_view) fn weekday_label(monday_one_offset: i8) -> &'static
         .unwrap_or("Day")
 }
 
-pub(in crate::routines_view) fn next_run_label(routine: &RoutineDefinition) -> String {
+pub(in crate::routines_view) fn next_run_label(
+    routine: &RoutineDefinition,
+    has_scheduled_occurrence: bool,
+) -> String {
+    if let hull_core::Recurrence::OneOff { at } = routine.recurrence
+        && at > Timestamp::now()
+    {
+        return format!("Next: {}", one_off_date_label(at));
+    }
     let Some(due) = routine.next_due.as_ref() else {
-        return "Next run pending".to_owned();
+        return if matches!(routine.recurrence, hull_core::Recurrence::OneOff { .. }) {
+            if has_scheduled_occurrence {
+                "—".to_owned()
+            } else {
+                "Expired".to_owned()
+            }
+        } else {
+            "Next run pending".to_owned()
+        };
     };
     let identity = match &due.nominal {
         NominalScheduledOccurrenceKey::OneOff {
@@ -130,12 +151,7 @@ pub(in crate::routines_view) fn next_run_label(routine: &RoutineDefinition) -> S
     };
     match &due.nominal {
         NominalScheduledOccurrenceKey::OneOff { .. } => {
-            let at_utc = resolved_at.as_utc();
-            format!(
-                "Next: {} {}",
-                at_utc.to_zoned(TimeZone::system()).strftime("%a %-I:%M %p"),
-                local_zone_label_at(at_utc)
-            )
+            format!("Next: {}", one_off_date_label(resolved_at))
         }
         NominalScheduledOccurrenceKey::Recurring {
             local, zone_name, ..
@@ -150,6 +166,17 @@ pub(in crate::routines_view) fn next_run_label(routine: &RoutineDefinition) -> S
             )
         }
     }
+}
+
+fn one_off_date_label(at: Timestamp) -> String {
+    let at_utc = at.as_utc();
+    format!(
+        "{} {}",
+        at_utc
+            .to_zoned_datetime(TimeZone::system())
+            .strftime("%a, %b %-d at %-I:%M %p"),
+        local_zone_label_at(at_utc)
+    )
 }
 
 pub(in crate::routines_view) fn next_run_tooltip(routine: &RoutineDefinition) -> Option<String> {
@@ -172,6 +199,7 @@ pub(in crate::routines_view) fn last_run_display(
     let state = match last_run.state {
         hull_core::RoutineLastRunState::Ok => "Succeeded",
         hull_core::RoutineLastRunState::Failed => "Failed",
+        hull_core::RoutineLastRunState::Interrupted => "Interrupted",
     };
     let (compact, full) = crate::format::format_local_timestamp(last_run.at, now, timezone);
     let label = if one_off && last_run.state == hull_core::RoutineLastRunState::Ok {
@@ -182,6 +210,18 @@ pub(in crate::routines_view) fn last_run_display(
     (label, Some(format!("{state} · {full}")))
 }
 
+/// Whether the routine's last run ended without finishing.
+pub(in crate::routines_view) fn last_run_failed(
+    last_run: Option<hull_core::RoutineLastRun>,
+) -> bool {
+    last_run.is_some_and(|run| {
+        matches!(
+            run.state,
+            hull_core::RoutineLastRunState::Failed | hull_core::RoutineLastRunState::Interrupted
+        )
+    })
+}
+
 pub(in crate::routines_view) fn render_last_run(
     last_run: Option<hull_core::RoutineLastRun>,
     routine_id: RoutineId,
@@ -190,12 +230,11 @@ pub(in crate::routines_view) fn render_last_run(
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
-    let failed =
-        !queued && last_run.is_some_and(|run| run.state == hull_core::RoutineLastRunState::Failed);
+    let failed = !queued && last_run_failed(last_run);
     let (label, full_tooltip) = if queued {
         (
-            "Waiting".to_owned(),
-            Some("Run now is waiting. The row updates when the run completes.".to_owned()),
+            "In progress".to_owned(),
+            Some("This routine is queued or running.".to_owned()),
         )
     } else {
         last_run_display(last_run, Timestamp::now(), &TimeZone::system(), one_off)

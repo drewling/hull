@@ -4,11 +4,9 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 
-use super::rows::status_dot;
 use super::{Active, Sidebar, SidebarEvent, SidebarProps};
 use crate::hull_row::HullRow;
-// Seat symbols draw at the inline icon size inside their 20px (list) or 24px (rail) slot.
-use crate::theme::{ActiveHullTheme as _, CONTROL_RADIUS, INLINE_ICON_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, CONTROL_RADIUS, ICON_SIZE, spacing};
 use crate::view_model::AppSeatStatus;
 
 pub(super) const SIDEBAR_RAIL_BUTTON: f32 = 32.0;
@@ -103,7 +101,7 @@ pub(super) fn rail_item(
     child: impl IntoElement,
 ) -> HullRow {
     let label = label.into();
-    HullRow::new(id)
+    HullRow::sidebar(id)
         .selected(selected)
         .keyboard_focused(keyboard_focused)
         .focusable()
@@ -168,6 +166,7 @@ pub(super) fn seat_list(
                 selected,
                 keyboard_focused: focused,
                 focus,
+                unread: props.unread_seats.contains(&seat.seat),
             };
             let row = div()
                 .id(format!("rail-seat-wrapper-{index}"))
@@ -214,14 +213,14 @@ fn seat_avatar(
     let status = app_seat_status_for_view(seat);
 
     let symbol = div()
-        .size(px(INLINE_ICON_SIZE))
+        .size(px(ICON_SIZE))
         .flex()
         .items_center()
         .justify_center()
         .child(
             gpui::svg()
                 .path(path)
-                .size(px(INLINE_ICON_SIZE))
+                .size(px(ICON_SIZE))
                 .text_color(crate::seat_symbol::seat_tone(&theme, tone)),
         );
     div()
@@ -233,13 +232,7 @@ fn seat_avatar(
         .justify_center()
         .child(symbol)
         .when(status == AppSeatStatus::Running, |avatar| {
-            avatar.child(
-                div()
-                    .absolute()
-                    .right(px(0.))
-                    .bottom(px(0.))
-                    .child(status_dot(status, cx)),
-            )
+            avatar.child(super::rows::running_dot(cx))
         })
 }
 
@@ -247,6 +240,7 @@ struct RailSeatRowState {
     selected: bool,
     keyboard_focused: bool,
     focus: FocusHandle,
+    unread: bool,
 }
 
 fn seat_rail_labels(seat: &hull_core::SeatView) -> (String, String) {
@@ -265,7 +259,12 @@ fn rail_seat_row(
     cx: &Context<Sidebar>,
 ) -> impl IntoElement + 'static {
     let seat_id = seat.seat;
-    let (label, tooltip) = seat_rail_labels(seat);
+    let (mut label, mut tooltip) = seat_rail_labels(seat);
+    let unread = state.unread && app_seat_status_for_view(seat) != AppSeatStatus::Running;
+    if unread {
+        label.push_str(", unread reply");
+        tooltip.push_str(" · Unread reply");
+    }
     let open = cx.weak_entity();
     rail_item(
         format!("seat-rail-{seat_id}"),
@@ -274,6 +273,15 @@ fn rail_seat_row(
         state.keyboard_focused,
         icons.slot(seat, SIDEBAR_RAIL_AVATAR_SIZE, cx),
     )
+    .relative()
+    .when(unread, |row| {
+        row.child(
+            super::rows::unread_dot(cx)
+                .absolute()
+                .top(px(spacing::XXS))
+                .right(px(spacing::XXS)),
+        )
+    })
     .track_focus(&state.focus)
     .tooltip(tooltip)
     .on_click(move |_, _, cx| Sidebar::send(&open, SidebarEvent::OpenSeat(seat_id), cx))

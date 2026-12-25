@@ -18,8 +18,6 @@ Use `HULL_CAPTURE_EMPTY_HULL=1 HULL_CAPTURE_SWITCHER_INITIAL_ERROR=1` with `swit
 
 Use `HULL_CAPTURE_EMPTY_HULL=1 HULL_CAPTURE_STARTUP_FAILURE=1` at 760×480 to show a synthetic startup failure notice over the no-route welcome; the notice offers Retry and Dismiss and the capture activates neither.
 
-Use `HULL_CAPTURE_TOOLS_CATALOG_ERROR=1` with `tools-catalog-error.scn` at 760×480 to show the initial built-in Tools catalog error without activating Retry or running a tool. Use `HULL_CAPTURE_TOOLS_CATALOG_ERROR=hold` with `tools-catalog-checking.scn` to hold the scratch retry in Checking; the fixture never runs a tool.
-
 Use `HULL_CAPTURE_INBOX_HISTORY_ERROR=1` with `inbox-compact-history-error.scn` at 760×480 for a synthetic selected-detail history read failure. The scenario selects the seeded question and scrolls without Answer, Retry or Ask Hull again.
 
 Use `1280x1000` for the checked page scenarios below. Each waits for a button specific to the target view before saving its image.
@@ -68,9 +66,9 @@ For a retained Learned profile after a refresh failure, set `HULL_CAPTURE_LEARNE
 
 `missing-without-saved-path` supplies a synthetic missing-folder outcome with no roster path. The notice should say “Project folder not saved” with no folder Retry. It does not change or delete the seeded directory or prove a normal Runtime read can produce that outcome.
 
-For a retained completed-results page failure, use `HULL_AWAY_CAPTURE=updates HULL_CAPTURE_COMPLETED_PAGE_ERROR=1` with `completed-results-page-failure.scn` at 1280x1000. The runner corrupts one synthetic result beyond the first page in its new scratch database. The scenario requests the next page and captures Retry without activating Retry or Accept.
+For a retained completed-results page failure, use `HULL_AWAY_CAPTURE=updates HULL_CAPTURE_COMPLETED_PAGE_ERROR=1` with `completed-results-page-failure.scn` at 1280x1000. The runner corrupts one synthetic result beyond the first page in its new scratch database. The scenario requests the next page and captures Retry without activating Retry.
 
-For completed-result evidence, set `HULL_CAPTURE_COMPLETED_RESULTS=1` and use `completed-results-evidence.scn` at 1280x1000. It restores scratch Project Home, opens the completed result, expands its conversation evidence and selects an unsupported ZIP. For the Markdown outcome body, use `HULL_CAPTURE_COMPLETED_RESULTS=markdown` and `completed-result-markdown.scn` at 1280x1200. It shows the 256-character outcome preview, then loads the 2,140-character outcome ending `End of the Markdown release review.` without activating Accept or the synthetic link.
+For a delivered result, set `HULL_CAPTURE_COMPLETED_RESULTS=1`, or `markdown` for a 2,140-character Markdown report, and open its row on Project Home.
 
 For expanded last-recorded queued message activity, set `HULL_CAPTURE_TOOL_ROWS=queued` and use `message-queued-expanded.scn`. The seeded call and result are synthetic transcript data; no message is dispatched. For a successful loaded skill result, use `HULL_CAPTURE_TOOL_ROWS=skill` with `skill-activity-expanded.scn`. It seeds the Runtime result shape, including a synthetic source path; no skill is invoked.
 

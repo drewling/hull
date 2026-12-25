@@ -94,7 +94,6 @@ fn live_run_cannot_mutate_an_archived_target() {
     let first_seat = SeatId::new();
     let delegated_seat = SeatId::new();
     let mission = hull_core::MissionId::new();
-    let slice = hull_core::SliceId::new();
     let create_seat = |seat| hull_core::CreateSeatInput {
         project: f.target,
         seat,
@@ -139,20 +138,6 @@ fn live_run_cannot_mutate_an_archived_target() {
                         name: "Mission".into(),
                         goal: None,
                         done_condition: None,
-                    },
-                    f.run,
-                    f.owner,
-                )
-                .map(|_| ()),
-        ),
-        (
-            "create slice",
-            f.store
-                .create_slice_for_run_owner(
-                    CreateSliceInput {
-                        parent: Scope::new(f.target, Some(f.mission), None).unwrap(),
-                        slice,
-                        name: "Slice".into(),
                     },
                     f.run,
                     f.owner,
@@ -247,14 +232,12 @@ fn live_run_cannot_mutate_an_archived_target() {
         .with_connection(|connection| {
             let uncommitted: i64 = connection.query_row(
                 "SELECT (SELECT COUNT(*) FROM pods WHERE id=?1)
-                     + (SELECT COUNT(*) FROM seats WHERE id IN (?2, ?5))
-                     + (SELECT COUNT(*) FROM missions WHERE id=?3)
-                     + (SELECT COUNT(*) FROM slices WHERE id=?4)",
+                     + (SELECT COUNT(*) FROM seats WHERE id IN (?2, ?4))
+                     + (SELECT COUNT(*) FROM missions WHERE id=?3)",
                 rusqlite::params![
                     pod.to_string(),
                     first_seat.to_string(),
                     mission.to_string(),
-                    slice.to_string(),
                     delegated_seat.to_string(),
                 ],
                 |row| row.get(0),
@@ -492,108 +475,6 @@ fn lead_mission_creation_persists_after_store_reopen() {
 }
 
 #[test]
-fn slice_creation_checks_run_owner_and_persists() {
-    let directory = tempfile::tempdir().unwrap();
-    let store_path = directory.path().join("team-composition.sqlite3");
-    let store = Store::open(&store_path).unwrap();
-    let project = ProjectId::new();
-    let other_project = ProjectId::new();
-    let lead = SeatId::new();
-    create_lead_project(&store, directory.path(), project, lead);
-    let other_root = directory.path().join(format!("project-{other_project}"));
-    std::fs::create_dir_all(&other_root).unwrap();
-    store
-        .create_project(other_project, "Other project", &other_root)
-        .unwrap();
-    let mission = hull_core::MissionId::new();
-    let other_mission = hull_core::MissionId::new();
-    create_test_mission(&store, project, mission, "Lead mission");
-    create_test_mission(&store, other_project, other_mission, "Other mission");
-    let authority = lead_run_authority(&store, project, lead);
-    let stale = lead_slice_input(project, mission, "Stale run slice");
-    assert!(matches!(
-        store.create_slice_for_run_owner(stale, RunId::new(), lead),
-        Err(StoreError::Run(crate::RunErrorKind::NotFound))
-    ));
-    let input = lead_slice_input(project, mission, "Lead slice");
-    store
-        .create_slice_for_run_owner(input.clone(), authority.run, lead)
-        .unwrap();
-    assert!(matches!(
-        store.create_slice_for_run_owner(input.clone(), authority.run, lead),
-        Err(StoreError::Persistence(crate::PersistenceError::Sqlite(_)))
-    ));
-    let foreign_slice = lead_slice_input(other_project, other_mission, "Foreign slice");
-    store
-        .create_slice_for_run_owner(foreign_slice.clone(), authority.run, lead)
-        .unwrap();
-    let other_snapshot = store.project_mission_snapshot(other_project).unwrap();
-    assert!(other_snapshot.missions.iter().any(|record| {
-        record.id == other_mission
-            && record
-                .slices
-                .iter()
-                .any(|slice| slice.id == foreign_slice.slice)
-    }));
-    drop(store);
-    let store = Store::open(&store_path).unwrap();
-    let snapshot = store.project_mission_snapshot(project).unwrap();
-    let mission_record = snapshot
-        .missions
-        .iter()
-        .find(|mission_record| mission_record.id == mission)
-        .expect("lead mission must remain after Store reopen");
-    assert_eq!(mission_record.slices.len(), 1);
-    assert!(
-        mission_record
-            .slices
-            .iter()
-            .any(|slice| { slice.id == input.slice && slice.name == input.name })
-    );
-}
-
-#[test]
-fn lead_slice_creation_rejects_mission_from_another_project() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = Store::open(directory.path().join("team-composition.sqlite3")).unwrap();
-    let project = ProjectId::new();
-    let other_project = ProjectId::new();
-    let lead = SeatId::new();
-    create_lead_project(&store, directory.path(), project, lead);
-    let other_root = directory.path().join(format!("project-{other_project}"));
-    std::fs::create_dir_all(&other_root).unwrap();
-    store
-        .create_project(other_project, "Other project", &other_root)
-        .unwrap();
-    let other_mission = hull_core::MissionId::new();
-    store
-        .create_mission(hull_core::CreateMissionInput {
-            project: other_project,
-            mission: other_mission,
-            name: "Other mission".to_owned(),
-            goal: None,
-            done_condition: None,
-        })
-        .unwrap();
-    let authority = lead_run_authority(&store, project, lead);
-    let before = store.project_mission_snapshot(project).unwrap();
-
-    assert!(matches!(
-        store.create_slice_for_run_owner(
-            CreateSliceInput {
-                parent: Scope::new(project, Some(other_mission), None).unwrap(),
-                slice: hull_core::SliceId::new(),
-                name: "Foreign mission slice".to_owned(),
-            },
-            authority.run,
-            lead,
-        ),
-        Err(StoreError::Work(crate::WorkErrorKind::MissionNotFound))
-    ));
-    assert_eq!(store.project_mission_snapshot(project).unwrap(), before);
-}
-
-#[test]
 fn a_new_seat_runs_nothing_and_its_brief_leads_its_first_task_only() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path().join("brief.sqlite3")).unwrap();
@@ -724,14 +605,14 @@ fn removing_a_sender_keeps_a_queued_recipient_brief() {
         owner: recipient,
         title: "Review".into(),
         outcome: "Reviewed".into(),
-        done_condition: "Review complete".into(),
+        done_condition: Some("Review complete".into()),
         input: vec![input],
     };
     store
         .insert_pending_message(&pending, Some((&work, None)))
         .unwrap();
     store
-        .remove_seat_for_run_owner(project, sender, authority.run, lead)
+        .remove_seat_for_run_owner(project, sender, authority.run, lead, || false)
         .unwrap();
     let input = store.task_input(project, task).unwrap().unwrap();
     let text: Vec<_> = input[0]
@@ -756,7 +637,7 @@ fn unused_team_objects_are_removed_but_referenced_ones_are_refused() {
     let f = archived_target();
     f.store.set_project_archived(f.target, false).unwrap();
     let pod = hull_core::TeamObject::Pod(f.pod);
-    // A seat in the pod blocks it; nothing is removed or moved.
+    // Removing a pod ungroupes its seats in the same transaction.
     f.store
         .set_seat_pod(hull_core::SetSeatPodInput {
             project: f.target,
@@ -765,36 +646,26 @@ fn unused_team_objects_are_removed_but_referenced_ones_are_refused() {
             actor: Actor::Seat(f.worker),
         })
         .unwrap();
-    let refused = f.store.remove_team_object(f.target, pod, f.run, f.owner);
-    assert!(matches!(
-        refused,
-        Err(StoreError::Team(crate::TeamErrorKind::ObjectInUse(usage))) if usage.seats == 1
-    ));
-    // A mission with a slice is refused; the slice goes first, then the mission.
+    assert_eq!(
+        f.store
+            .remove_team_object(f.target, pod, f.run, f.owner)
+            .unwrap(),
+        crate::TeamObjectRemoval::Deleted
+    );
+    assert_eq!(
+        f.store.project_roster(f.target, 10).unwrap().seats[0].pod,
+        None
+    );
+    // Finished slices leave with their mission.
     let slice = lead_slice_input(f.target, f.mission, "Part");
-    let slice_id = slice.slice;
-    f.store
-        .create_slice_for_run_owner(slice, f.run, f.owner)
-        .unwrap();
+    f.store.create_slice(slice).unwrap();
     let mission = hull_core::TeamObject::Mission(f.mission);
-    assert!(matches!(
-        f.store.remove_team_object(f.target, mission, f.run, f.owner),
-        Err(StoreError::Team(crate::TeamErrorKind::ObjectInUse(usage))) if usage.slices == 1
-    ));
     // Another project's run owner cannot reach them by ID, and nothing was removed.
     assert!(matches!(
         f.store
             .remove_team_object(f.owner_project, mission, f.run, f.owner),
         Err(StoreError::Work(crate::WorkErrorKind::MissionNotFound))
     ));
-    f.store
-        .remove_team_object(
-            f.target,
-            hull_core::TeamObject::Slice(slice_id),
-            f.run,
-            f.owner,
-        )
-        .unwrap();
     f.store
         .remove_team_object(f.target, mission, f.run, f.owner)
         .unwrap();
@@ -803,17 +674,6 @@ fn unused_team_objects_are_removed_but_referenced_ones_are_refused() {
             .remove_team_object(f.target, mission, f.run, f.owner),
         Err(StoreError::Work(crate::WorkErrorKind::MissionNotFound))
     ));
-    f.store
-        .set_seat_pod(hull_core::SetSeatPodInput {
-            project: f.target,
-            seat: f.worker,
-            pod: None,
-            actor: Actor::Seat(f.worker),
-        })
-        .unwrap();
-    f.store
-        .remove_team_object(f.target, pod, f.run, f.owner)
-        .unwrap();
 }
 
 #[test]
@@ -823,16 +683,14 @@ fn finished_scope_retires_without_losing_work_on_reopen() {
     f.store.set_project_archived(f.target, false).unwrap();
     let part = lead_slice_input(f.target, f.mission, "Part");
     let slice = part.slice;
-    f.store
-        .create_slice_for_run_owner(part, f.run, f.owner)
-        .unwrap();
+    f.store.create_slice(part).unwrap();
     let task = hull_core::TaskId::new();
     let work = hull_core::CreateWorkInput {
         task,
         scope: Scope::new(f.target, Some(f.mission), Some(slice)).unwrap(),
         title: "Proof".into(),
         outcome: "Verified".into(),
-        done_condition: "Saved".into(),
+        done_condition: Some("Saved".into()),
         owner: f.worker,
         input: vec![hull_core::Message::from_text(
             hull_core::Role::User,
@@ -870,7 +728,7 @@ fn finished_scope_retires_without_losing_work_on_reopen() {
     assert_eq!(store.work_snapshot(f.target, task, 10).unwrap(), before);
     assert!(
         store
-            .delegation_scope(f.target, None, Some(slice))
+            .delegation_scope(f.target, f.mission)
             .unwrap()
             .is_none()
     );

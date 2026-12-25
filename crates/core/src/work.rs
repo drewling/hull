@@ -16,7 +16,7 @@ pub struct CreateWorkInput {
     pub scope: Scope,
     pub title: String,
     pub outcome: String,
-    pub done_condition: String,
+    pub done_condition: Option<String>,
     pub owner: SeatId,
     /// The exact messages the owner's seat starts from, saved with the task.
     pub input: Vec<Message>,
@@ -27,8 +27,6 @@ pub struct CreateWorkInput {
 #[serde(rename_all = "snake_case")]
 pub enum WakeFailure {
     Transient,
-    TargetUnavailable,
-    StaleOwner,
     Cancelled,
 }
 
@@ -37,6 +35,7 @@ pub enum WakeFailure {
 #[serde(rename_all = "snake_case")]
 pub enum WakeStopReason {
     AttemptsExhausted,
+    Cancelled,
     SourceInterrupted,
 }
 
@@ -70,6 +69,14 @@ pub struct DueWakePage {
     pub wakes: Vec<WakeIntent>,
     /// Resume after this wake to read the next page, or `None` when the scan is complete.
     pub next_cursor: Option<WakeId>,
+}
+
+/// One stable-key page of projects with due continuation wakes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DueWakeProjectPage {
+    pub projects: Vec<ProjectId>,
+    /// Resume after this project to read the next page, or `None` when the scan is complete.
+    pub next_cursor: Option<ProjectId>,
 }
 
 /// Explicit scope and seat for a durable continuation wake.
@@ -148,21 +155,44 @@ pub struct ClearedResults {
     pub tasks: Vec<TaskId>,
 }
 
+/// The independently dismissible Project Home work surfaces.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WorkDismissalKind {
+    Inbox,
+    Delivered,
+}
+
+/// The immutable work revision a dismissal applies to.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct WorkDismissalIdentity {
+    pub work_id: String,
+    pub revision: u64,
+}
+
+/// The newest results Delivered shows.
+#[derive(Clone, Debug)]
+pub struct ProjectCompletedWorkPage {
+    pub items: Vec<ProjectCompletedWorkItem>,
+    pub has_more: bool,
+}
+
 /// Bounded Project Home row. Full outcome content is read through WorkOutcomePage.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectCompletedWorkItem {
+    pub scope: Scope,
     /// Newest delivery across the snapshot, including other pages.
     pub latest_delivery: Timestamp,
     pub task: TaskId,
     pub task_revision: u64,
-    pub title: String,
-    pub title_truncated: bool,
-    pub accepted_at: Option<Timestamp>,
+    pub delivered_at: Timestamp,
     pub outcome_revision: Option<u64>,
+    /// The start of the result, which the user reads as its title and summary.
     pub result_preview: Option<String>,
     pub result_preview_has_more: bool,
     /// The seat that declared the outcome, for following up in its chat.
     pub delivered_by: Option<SeatId>,
+    /// The folders the result's relative paths resolve against, when they were known.
+    pub path_context: Option<crate::MessagePathContext>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

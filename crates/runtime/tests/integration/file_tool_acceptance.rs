@@ -23,7 +23,6 @@ fn file_read_provider() -> ScriptedProvider {
 async fn file_read_runtime(
     scratch: &std::path::Path,
     project: ProjectId,
-    root: &std::path::Path,
     provider: Arc<ScriptedProvider>,
     route: &RouteId,
 ) -> Runtime {
@@ -36,7 +35,7 @@ async fn file_read_runtime(
             name: "scripted".into(),
             adapter: provider,
         }],
-        vec![ToolRegistration::project_file_read(project, root)],
+        vec![ToolRegistration::project_file_read(project)],
         None,
     )
     .await
@@ -77,7 +76,7 @@ async fn async_runtime_startup_pins_saved_project_roots() {
     let owner = SeatId::new();
     let task = TaskId::new();
     let route = RouteId::from("async-root");
-    let first = file_read_runtime(scratch.path(), project, &root, provider.clone(), &route).await;
+    let first = file_read_runtime(scratch.path(), project, provider.clone(), &route).await;
     create_file_project_and_task(&first, project, task, owner, root.clone()).await;
     first.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(first);
@@ -90,7 +89,7 @@ async fn async_runtime_startup_pins_saved_project_roots() {
             name: "scripted".into(),
             adapter: provider.clone(),
         }],
-        vec![ToolRegistration::project_file_read(project, &root)],
+        vec![ToolRegistration::project_file_read(project)],
         vec![],
         None,
     )
@@ -136,7 +135,7 @@ async fn unregistered_project_root_does_not_bind_on_first_tool_call() {
             name: "scripted".into(),
             adapter: provider.clone(),
         }],
-        vec![ToolRegistration::project_file_read(project, &root)],
+        vec![ToolRegistration::project_file_read(project)],
         None,
     )
     .await
@@ -183,7 +182,7 @@ async fn imported_project_pins_root_before_its_first_tool_call() {
         text_turn("done"),
     ]));
     let route = RouteId::from("imported-root");
-    let runtime = file_read_runtime(scratch.path(), project, &root, provider.clone(), &route).await;
+    let runtime = file_read_runtime(scratch.path(), project, provider.clone(), &route).await;
     runtime
         .import_project_folder(root.clone())
         .await
@@ -217,7 +216,7 @@ async fn missing_project_file_read_names_the_path_and_reason() {
     let provider = Arc::new(file_read_provider());
     let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
     let route = RouteId::from("missing-read");
-    let runtime = file_read_runtime(scratch.path(), project, &root, provider.clone(), &route).await;
+    let runtime = file_read_runtime(scratch.path(), project, provider.clone(), &route).await;
     create_file_project_and_task(&runtime, project, task, seat, root.clone()).await;
     generate_project_read(&runtime, project, seat, task, route)
         .await
@@ -256,7 +255,7 @@ async fn project_read_rejects_same_path_directory_replacement_after_registration
     let seat = SeatId::new();
     let task = TaskId::new();
     let route = RouteId::from("root-identity");
-    let runtime = file_read_runtime(scratch.path(), project, &root, provider.clone(), &route).await;
+    let runtime = file_read_runtime(scratch.path(), project, provider.clone(), &route).await;
     create_file_project_and_task(&runtime, project, task, seat, root.clone()).await;
     let generation = generate_project_read(&runtime, project, seat, task, route);
     let replace_root = async {
@@ -462,10 +461,7 @@ async fn public_runtime_file_tool_persists_effect_and_restart_does_not_repeat_it
             name: "QA scripted provider".into(),
             adapter: provider.clone(),
         }],
-        vec![ToolRegistration::project_file_write(
-            project,
-            project_root.clone(),
-        )],
+        vec![ToolRegistration::project_file_write(project)],
         None,
     )
     .await
@@ -509,10 +505,7 @@ async fn setup_file_acceptance() -> FileAcceptance {
             name: "QA scripted provider".into(),
             adapter: provider.clone(),
         }],
-        vec![ToolRegistration::project_file_write(
-            project,
-            project_root.clone(),
-        )],
+        vec![ToolRegistration::project_file_write(project)],
         None,
     )
     .await
@@ -656,7 +649,7 @@ async fn project_file_tools_accept_parent_absolute_and_symlink_paths() {
         tool_calls_turn(&calls),
         text_turn("done"),
     ]));
-    let tools = hull_runtime::host_tool_registrations(project, &project_root, scratch.path());
+    let tools = hull_runtime::host_tool_registrations(project, scratch.path());
     let runtime = Runtime::open_with_tools(
         scratch.path(),
         vec![file_route(&route, &provider_id)],

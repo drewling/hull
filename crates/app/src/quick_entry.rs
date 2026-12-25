@@ -488,19 +488,16 @@ impl QuickEntry {
                             project: None,
                             seat: data.hull_seat_id(),
                         };
-                        data.send_seat_message(target, None, text, run, blocks)
+                        data.send_seat_message(target, None, text, run, blocks, steer_busy)
                             .await
                     }
                     Some(project) => {
                         data.for_project(project, destination.name.to_string())
-                            .send_to_lead(text, run, blocks)
+                            .send_to_lead(text, run, blocks, steer_busy)
                             .await
                     }
                 },
             };
-            if steer_busy {
-                data.steer_if_queued(&result);
-            }
             entry
                 .update(cx, |entry, cx| {
                     entry.sending = None;
@@ -740,11 +737,11 @@ impl Render for QuickEntry {
                             .border_color(border)
                             .text_size(px(META_SIZE))
                             .child(div().flex_1().min_w_0().child(message.text))
-                            .when(message.dismissable, |row| {
+                            .when(error, |row| {
                                 row.child(
                                     crate::components::action_button(
                                         format!("{id}-dismiss"),
-                                        crate::components::ActionVariant::Quiet,
+                                        crate::components::ActionVariant::Default,
                                         crate::components::ActionSize::Small,
                                     )
                                     .label("Dismiss")
@@ -753,9 +750,9 @@ impl Render for QuickEntry {
                                         move |entry, _, _, cx| {
                                             // Our own failure goes first; the dictation failure is
                                             // dismissed only when it is the one showing.
-                                            if !(error && entry.error.take().is_some()) {
+                                            if entry.error.take().is_none() {
                                                 entry.composer.update(cx, |composer, cx| {
-                                                    composer.dismiss_dictation_message(error, cx);
+                                                    composer.dismiss_dictation_failure(cx);
                                                 });
                                             }
                                             entry.sync_composer(cx);

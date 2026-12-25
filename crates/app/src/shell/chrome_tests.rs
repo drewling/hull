@@ -66,6 +66,7 @@ fn mount_seat_project(
 ) {
     let project = view.project;
     let project_item = hull_core::ProjectListItem {
+        running: false,
         id: project,
         name: "Project".into(),
         root: std::env::temp_dir(),
@@ -176,6 +177,12 @@ async fn switching_seats_keeps_each_seats_terminal_running(test_cx: &mut gpui::T
             shell.update(cx, |shell, cx| {
                 shell.selected_index = shell.snapshot.seats.iter().position(|s| s.seat == seat);
                 shell.sync_seat_view(window, cx);
+                assert_eq!(
+                    shell
+                        .active_seat_view(cx)
+                        .map(|view| view.read(cx).target().seat),
+                    Some(seat)
+                );
             });
         });
     };
@@ -222,11 +229,6 @@ async fn switching_seats_keeps_each_seats_terminal_running(test_cx: &mut gpui::T
     assert!(height > panel.size.height, "the drag made the panel taller");
 
     select(second, window);
-    window
-        .real_condition_for(&shell, SHELL_WAIT, "the other seat is shown", |shell, _| {
-            shell.outgoing_seat_view.is_none()
-        })
-        .await;
     window.update(|window, cx| window.draw(cx).clear(cx));
     assert!(
         window.debug_bounds("terminal-panel").is_none(),
@@ -239,11 +241,6 @@ async fn switching_seats_keeps_each_seats_terminal_running(test_cx: &mut gpui::T
         .await;
 
     select(first.seat, window);
-    window
-        .real_condition_for(&shell, SHELL_WAIT, "the first seat is shown", |shell, _| {
-            shell.outgoing_seat_view.is_none()
-        })
-        .await;
     window.update(|window, cx| window.draw(cx).clear(cx));
     assert_eq!(
         window
@@ -284,14 +281,6 @@ async fn switching_seats_keeps_each_seats_terminal_running(test_cx: &mut gpui::T
             shell.apply_project_event_seat_snapshot(&snapshot, cx);
         });
     });
-    window
-        .real_condition_for(
-            &shell,
-            SHELL_WAIT,
-            "the old chat is released",
-            |shell, _| shell.outgoing_seat_view.is_none(),
-        )
-        .await;
     window.run_until_parked();
     window.update(|_, cx| {
         assert!(!shell.read(cx).seat_terminals.contains_key(&first_target));
@@ -357,6 +346,12 @@ async fn switching_seats_keeps_a_queued_message_that_can_be_taken_back(
             shell.update(cx, |shell, cx| {
                 shell.selected_index = shell.snapshot.seats.iter().position(|s| s.seat == seat);
                 shell.sync_seat_view(window, cx);
+                assert_eq!(
+                    shell
+                        .active_seat_view(cx)
+                        .map(|view| view.read(cx).target().seat),
+                    Some(seat)
+                );
             });
         });
     };
@@ -370,10 +365,11 @@ async fn switching_seats_keeps_a_queued_message_that_can_be_taken_back(
     select(first_seat, window);
     window
         .real_condition_for(&shell, SHELL_WAIT, "the seat history loads", |shell, cx| {
-            shell
-                .seat_view
-                .as_ref()
-                .is_some_and(|view| view.read(cx).is_history_settled(cx))
+            shell.seat_view.as_ref().is_some_and(|view| {
+                crate::seat_view::tests::transcript(view.read(cx))
+                    .read(cx)
+                    .is_history_settled()
+            })
         })
         .await;
     let send = |text: &str, window: &mut gpui::VisualTestContext| {
@@ -427,17 +423,7 @@ async fn switching_seats_keeps_a_queued_message_that_can_be_taken_back(
 
     wait_for_composer(window, "");
     select(second, window);
-    window
-        .real_condition_for(&shell, SHELL_WAIT, "the other seat is shown", |shell, _| {
-            shell.outgoing_seat_view.is_none()
-        })
-        .await;
     select(first_seat, window);
-    window
-        .real_condition_for(&shell, SHELL_WAIT, "the first seat is shown", |shell, _| {
-            shell.outgoing_seat_view.is_none()
-        })
-        .await;
     window.update(|window, cx| window.draw(cx).clear(cx));
     let take_back = window
         .debug_bounds("seat-chat.take-back-0")
@@ -472,14 +458,22 @@ async fn switching_seats_keeps_an_unsent_draft(test_cx: &mut gpui::TestAppContex
     let (shell, window) = mount_roster_shell_at(test_cx, root.path()).await;
     let host = window.update(|_, cx| shell.read(cx).host_runtime_data().unwrap());
     let project = hull_core::ProjectId::new();
-    let [first_seat, second] = [hull_core::SeatId::new(), hull_core::SeatId::new()];
+    let [first_seat, second, third] = [
+        hull_core::SeatId::new(),
+        hull_core::SeatId::new(),
+        hull_core::SeatId::new(),
+    ];
     executor
         .block_on(
             host.runtime
                 .create_project(project, "Project".into(), root.path().to_owned()),
         )
         .unwrap();
-    for (seat, name) in [(first_seat, "Builder"), (second, "Reviewer")] {
+    for (seat, name) in [
+        (first_seat, "Builder"),
+        (second, "Reviewer"),
+        (third, "Tester"),
+    ] {
         executor
             .block_on(
                 host.runtime
@@ -502,6 +496,12 @@ async fn switching_seats_keeps_an_unsent_draft(test_cx: &mut gpui::TestAppContex
             shell.update(cx, |shell, cx| {
                 shell.selected_index = shell.snapshot.seats.iter().position(|s| s.seat == seat);
                 shell.sync_seat_view(window, cx);
+                assert_eq!(
+                    shell
+                        .active_seat_view(cx)
+                        .map(|view| view.read(cx).target().seat),
+                    Some(seat)
+                );
             });
         });
     };
@@ -515,10 +515,11 @@ async fn switching_seats_keeps_an_unsent_draft(test_cx: &mut gpui::TestAppContex
     select(first_seat, window);
     window
         .real_condition_for(&shell, SHELL_WAIT, "the seat history loads", |shell, cx| {
-            shell
-                .seat_view
-                .as_ref()
-                .is_some_and(|view| view.read(cx).is_history_settled(cx))
+            shell.seat_view.as_ref().is_some_and(|view| {
+                crate::seat_view::tests::transcript(view.read(cx))
+                    .read(cx)
+                    .is_history_settled()
+            })
         })
         .await;
     window.update(|window, cx| {
@@ -526,15 +527,256 @@ async fn switching_seats_keeps_an_unsent_draft(test_cx: &mut gpui::TestAppContex
         view.update(cx, |view, cx| view.focus_composer(window, cx));
     });
     window.simulate_input("queued alpha");
+    // A historical notice has no project or task. Only the latest click should navigate.
+    let original = window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            let original = shell.active_seat_view(cx).unwrap().clone();
+            for recipient in [third, second] {
+                shell.open_seat_link(
+                    None,
+                    recipient,
+                    seat_selection::SeatLink::Handoff(None),
+                    window,
+                    cx,
+                );
+            }
+            original
+        })
+    });
+    window
+        .real_condition(&shell, "second recipient opens", |shell, cx| {
+            shell
+                .active_seat_view(cx)
+                .is_some_and(|view| view.read(cx).target().seat == second)
+        })
+        .await;
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.return_from_handoff(window, cx);
+        })
+    });
+    window
+        .real_condition(
+            &shell,
+            "Back restores the original conversation",
+            |shell, cx| shell.active_seat_view(cx) == Some(&original),
+        )
+        .await;
     for _ in 0..3 {
         select(second, window);
+        select(third, window);
         select(first_seat, window);
     }
-    let kept = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .any(|item| item.value() == Some("queued alpha"))
+    window
+        .real_condition_for(
+            &shell,
+            SHELL_WAIT,
+            "the composer keeps the unsent draft",
+            |shell, cx| {
+                shell.active_seat_view(cx).is_some_and(|view| {
+                    crate::seat_view::tests::composer_value(view.read(cx), cx) == "queued alpha"
+                })
+            },
+        )
+        .await;
+}
+
+#[gpui::test]
+async fn lead_navigation_uses_current_designation_without_project_home(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.update(crate::theme::init_test_app);
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (shell, window, root) = mount_roster_shell(test_cx).await;
+    let host = window.update(|_, cx| shell.read(cx).host_runtime_data().unwrap());
+    let project = hull_core::ProjectId::new();
+    executor
+        .block_on(
+            host.runtime
+                .create_project(project, "Project".into(), root.path().to_owned()),
+        )
+        .unwrap();
+    let lead = executor
+        .block_on(host.runtime.ensure_default_project_lead(project))
+        .unwrap()
+        .designation
+        .seat
+        .unwrap();
+    let next = hull_core::SeatId::new();
+    executor
+        .block_on(
+            host.runtime
+                .create_seat(project, next, "Next".into(), "worker".into()),
+        )
+        .unwrap();
+    let seats = executor
+        .block_on(host.runtime.seat_view_snapshot(project, 20))
+        .unwrap()
+        .seats;
+    let first = seats.iter().find(|seat| seat.seat == lead).unwrap().clone();
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            mount_seat_project(
+                shell,
+                host.for_project(project, "Project"),
+                first,
+                window,
+                cx,
+            );
+            shell.snapshot.seats = seats;
+            // The rest of Project Home stays loading throughout this lookup.
+            shell.open_lead_chat(window, cx);
+        })
     });
-    assert!(kept, "the composer keeps the unsent draft");
+    window
+        .real_condition(&shell, "lead opens", |shell, cx| {
+            shell
+                .active_seat_view(cx)
+                .is_some_and(|view| view.read(cx).target().seat == lead)
+        })
+        .await;
+    executor
+        .block_on(host.runtime.transfer_project_lead(project, lead, next))
+        .unwrap();
+    window.update(|window, cx| shell.update(cx, |shell, cx| shell.open_lead_chat(window, cx)));
+    window
+        .real_condition(&shell, "new lead opens", |shell, cx| {
+            shell
+                .active_seat_view(cx)
+                .is_some_and(|view| view.read(cx).target().seat == next)
+        })
+        .await;
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_lead_chat(window, cx);
+            shell.set_destination(AppDestination::Settings, cx);
+        })
+    });
+    window.run_until_parked();
+    window.update(|_, cx| assert_eq!(shell.read(cx).destination, AppDestination::Settings));
+}
+
+/// Keys go to the focused element, so every screen depends on the shell taking focus back when
+/// that element is no longer drawn.
+#[gpui::test]
+async fn shortcuts_still_work_after_the_focused_element_leaves_the_screen(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.update(crate::theme::init_test_app);
+    let (shell, window, _root) = mount_roster_shell(test_cx).await;
+    let draw = |window: &mut gpui::VisualTestContext| {
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        window.run_until_parked();
+    };
+    draw(window);
+    // Held, as a view holds the handle of an element it has stopped drawing.
+    let hidden = window.update(|window, cx| {
+        let hidden = cx.focus_handle();
+        hidden.focus(window, cx);
+        hidden
+    });
+    draw(window);
+    window.simulate_keystrokes("cmd-i");
+    window.update(|_, cx| assert_eq!(shell.read(cx).destination, AppDestination::Inbox));
+    window.simulate_keystrokes("cmd-k");
+    window.update(|_, cx| assert!(shell.read(cx).palette_is_open(cx)));
+    drop(hidden);
+}
+
+/// A seat that needs the user leads the project header, and its button opens that seat.
+#[gpui::test]
+async fn project_header_opens_the_seat_that_needs_attention(test_cx: &mut gpui::TestAppContext) {
+    use crate::project_home::ProjectHomeSection;
+    test_cx.update(crate::theme::init_test_app);
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (shell, window, root) = mount_roster_shell(test_cx).await;
+    let host = window.update(|_, cx| shell.read(cx).host_runtime_data().unwrap());
+    let project = hull_core::ProjectId::new();
+    executor
+        .block_on(
+            host.runtime
+                .create_project(project, "Project".into(), root.path().to_owned()),
+        )
+        .unwrap();
+    let lead = executor
+        .block_on(host.runtime.ensure_default_project_lead(project))
+        .unwrap()
+        .designation
+        .seat
+        .unwrap();
+    let broken = hull_core::SeatId::new();
+    executor
+        .block_on(
+            host.runtime
+                .create_seat(project, broken, "Broken".into(), "worker".into()),
+        )
+        .unwrap();
+    let seats = executor
+        .block_on(host.runtime.seat_view_snapshot(project, 20))
+        .unwrap()
+        .seats;
+    let first = seats.iter().find(|seat| seat.seat == lead).unwrap().clone();
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            mount_seat_project(
+                shell,
+                host.for_project(project, "Project"),
+                first,
+                window,
+                cx,
+            );
+            shell.snapshot.seats = seats;
+            shell.set_destination(AppDestination::ProjectHome, cx);
+            shell.request_project_home_load(cx);
+        })
+    });
+    window
+        .real_condition(&shell, "project home loads", |shell, _| {
+            // A read still in flight would replace the seat states set below.
+            shell.project_home_task.is_none()
+                && shell.project_home.as_ref().is_some_and(|home| {
+                    matches!(&home.seats, ProjectHomeSection::Ready(seats) if seats.len() == 2)
+                        && matches!(home.active_work, ProjectHomeSection::Ready(_))
+                })
+        })
+        .await;
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            let home = shell.project_home.as_mut().unwrap();
+            let ProjectHomeSection::Ready(seats) = &mut home.seats else {
+                unreachable!("loaded above");
+            };
+            let seat = seats.iter_mut().find(|seat| seat.view.seat == broken);
+            seat.unwrap().view.attention = hull_core::SeatAttention::NeedsAttention {
+                reason: hull_core::AttentionReason::Failed,
+            };
+            cx.notify();
+        })
+    });
+    window.run_until_parked();
+    let button = window
+        .debug_bounds("project-home-attention-failed")
+        .expect("the failed seat leads the header");
+    assert!(
+        window
+            .debug_bounds("project-home-attention-interrupted")
+            .is_none()
+    );
+    assert!(
+        button.size.width > button.size.height,
+        "the label is not clipped to an icon button"
+    );
+    window.simulate_click(button.center(), Modifiers::default());
+    window.update(|_, cx| {
+        let shell = shell.read(cx);
+        assert_eq!(shell.destination, AppDestination::Seats);
+        let index = shell.selected_index.unwrap();
+        assert_eq!(shell.snapshot.seats[index].seat, broken);
+    });
 }

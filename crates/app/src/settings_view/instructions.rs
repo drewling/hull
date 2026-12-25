@@ -10,15 +10,16 @@ use gpui_component::{
 };
 use hull_runtime::HullInstructions;
 
-use super::tools::tool_group;
 use crate::components::{
     ActionSize, ActionVariant, action_button, instructions_error, instructions_textarea,
-    settings_section,
+    settings_page,
 };
 use crate::runtime_data::{RuntimeHostData, instructions::InstructionsError};
-use crate::theme::{ActiveHullTheme as _, spacing};
+use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
 
-const EDITOR_HEIGHT: f32 = 150.0;
+const EDITOR_MIN_HEIGHT: f32 = 150.0;
+/// The window height the editor leaves to the titlebar, page header and the rows under it.
+const EDITOR_PAGE_CHROME: f32 = 280.0;
 
 pub(super) struct InstructionsView {
     window: gpui::AnyWindowHandle,
@@ -27,6 +28,8 @@ pub(super) struct InstructionsView {
     loaded: Option<HullInstructions>,
     error: Option<InstructionsError>,
     busy: bool,
+    /// What "Reset to default" removed, offered back until the empty editor changes.
+    reset: Option<String>,
     task: Option<Task<()>>,
     _editor_events: Subscription,
 }
@@ -54,6 +57,7 @@ impl InstructionsView {
             loaded: None,
             error: None,
             busy: false,
+            reset: None,
             task: None,
             _editor_events: events,
         }
@@ -71,6 +75,7 @@ impl InstructionsView {
         self.data = data;
         self.loaded = None;
         self.error = None;
+        self.reset = None;
         self.reload(cx);
     }
 
@@ -139,6 +144,23 @@ impl InstructionsView {
         cx.notify();
     }
 
+    fn reset_or_undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(previous) = self
+            .reset
+            .take()
+            .filter(|_| self.saved_text().is_empty() && self.editor.read(cx).value().is_empty())
+        {
+            self.editor.update(cx, |editor, cx| {
+                editor.set_value(previous.clone(), window, cx)
+            });
+            self.save(previous, cx);
+        } else {
+            let current = self.editor.read(cx).value().to_string();
+            self.reset = (!current.trim().is_empty()).then_some(current);
+            self.save(String::new(), cx);
+        }
+    }
+
     fn saved_text(&self) -> &str {
         self.loaded
             .as_ref()
@@ -148,15 +170,18 @@ impl InstructionsView {
 }
 
 impl Render for InstructionsView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
         let ready = self.data.is_some() && self.loaded.is_some();
         let unchanged = self.editor.read(cx).value().as_ref() == self.saved_text();
+        let can_undo = self.reset.is_some() && unchanged && self.saved_text().is_empty();
+        let height =
+            (f32::from(window.viewport_size().height) - EDITOR_PAGE_CHROME).max(EDITOR_MIN_HEIGHT);
         let message = self.error.map(|error| match error {
             InstructionsError::Changed => {
                 "These instructions changed elsewhere. Reload to see them."
             }
-            InstructionsError::TooLarge => "Instructions are over 32 KB.",
+            InstructionsError::TooLarge => "Instructions are over 1 MiB.",
             InstructionsError::Failed if self.loaded.is_none() => "Couldn’t read the instructions.",
             InstructionsError::Failed => "Couldn’t save the instructions.",
         });
@@ -177,14 +202,14 @@ impl Render for InstructionsView {
                     &self.editor,
                     "Hull instructions",
                     !ready || self.busy,
-                    EDITOR_HEIGHT,
+                    height,
                 ))
                 .when_some(message, |body, message| {
                     let reload = can_reload.then(|| {
                         action_button(
                             "reload-instructions",
                             ActionVariant::Default,
-                            ActionSize::Small,
+                            ActionSize::Default,
                         )
                         .label("Reload")
                         .disabled(self.busy)
@@ -209,43 +234,43 @@ impl Render for InstructionsView {
                                 ActionVariant::Default,
                                 ActionSize::Default,
                             )
-                            .label("Use default")
+                            .label(if can_undo {
+                                "Undo reset"
+                            } else {
+                                "Reset to default"
+                            })
                             .disabled(!ready || self.busy)
-                            .on_click(cx.listener(|this, _, _, cx| this.save(String::new(), cx))),
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.reset_or_undo(window, cx)),
+                            ),
                         )
-                        .child(
+                        .children((ready && !unchanged).then(|| {
                             action_button(
                                 "save-instructions",
                                 ActionVariant::Primary,
                                 ActionSize::Default,
                             )
                             .label("Save")
-                            .disabled(!ready || self.busy || unchanged)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let text = this.editor.read(cx).value().to_string();
-                                this.save(text, cx);
-                            })),
-                        ),
+                            .disabled(self.busy)
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    // Save goes once nothing is left to save; typing carries on.
+                                    this.editor
+                                        .update(cx, |editor, cx| editor.focus(window, cx));
+                                    let text = this.editor.read(cx).value().to_string();
+                                    this.save(text, cx);
+                                },
+                            ))
+                        })),
                 )
-                .child(tool_group(
-                    "Also included",
-                    vec![
-                        ("Hull’s built-in prompt".to_owned(), "Always included."),
-                        (
-                            "Project instructions".to_owned(),
-                            "AGENTS.md and CLAUDE.md in each project folder",
-                        ),
-                    ],
-                    cx,
-                ))
+                .child(
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("Also included: AGENTS.md and CLAUDE.md in each project folder."),
+                )
                 .into_any_element()
         };
-        settings_section(
-            "Instructions",
-            "Every seat starts with these. Saved as AGENTS.md in Hull’s data folder.",
-            None,
-            body,
-            cx,
-        )
+        settings_page("Instructions", "Every seat starts with these.", None, cx).child(body)
     }
 }

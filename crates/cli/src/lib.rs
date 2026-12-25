@@ -1,6 +1,6 @@
 //! Headless command surface over the public Runtime facade.
 
-use hull_core::SeatTurnLimit;
+use hull_core::ProjectSeatCursor;
 use hull_core::{
     Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, SeatModelRoute, TaskId, Timestamp,
 };
@@ -14,7 +14,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use hull_runtime::{Runtime, ShutdownMode};
+use hull_runtime::{Runtime, RuntimeError, ShutdownMode};
 use tokio_util::sync::CancellationToken;
 
 const ROSTER_LIMIT: usize = 500;
@@ -79,7 +79,9 @@ pub enum CliCommand {
         idle_after_seconds: Option<u64>,
     },
     Status,
-    Seats,
+    Seats {
+        cursor: Option<String>,
+    },
     SeatTranscript {
         seat: String,
         cursor: Option<hull_core::TranscriptCursor>,
@@ -91,11 +93,9 @@ pub enum CliCommand {
         effort: Option<ProviderEffort>,
         max_output_tokens: Option<u32>,
     },
-    SeatTurnLimit {
-        seat: String,
-        limit: Option<SeatTurnLimit>,
+    Projects {
+        offset: usize,
     },
-    Projects,
     WorkCreate {
         seat: Option<String>,
         project: Option<String>,
@@ -137,9 +137,11 @@ mod init;
 pub use init::is_init_request;
 mod inbox;
 mod runtime_setup;
-pub use runtime_setup::{default_data_dir, open_command_runtime, open_runtime};
+pub use runtime_setup::{
+    default_data_dir, open_command_runtime, open_runtime, shutdown_command_runtime,
+};
 mod install;
-pub use install::{CliInstall, install_cli};
+pub use install::{CliInstall, install_cli, installed_cli};
 mod mcp_server;
 pub use mcp_server::serve_mcp;
 mod remote;
@@ -205,9 +207,18 @@ pub async fn execute_with_cancellation(
             "run and mcp require the foreground command runner".into(),
         )),
         CliCommand::Status => status(runtime, project?).await,
-        CliCommand::Seats => {
-            let snapshot = runtime.seat_view_snapshot(project?, ROSTER_LIMIT).await?;
-            serde_json::to_value(snapshot).map_err(|error| json_error(&error))
+        CliCommand::Seats { cursor } => {
+            let cursor = cursor
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()
+                .map_err(|_| CliError("invalid seat cursor JSON".into()))?;
+            serde_json::to_value(
+                runtime
+                    .seat_view_page(project?, cursor, ROSTER_LIMIT)
+                    .await?,
+            )
+            .map_err(|error| json_error(&error))
         }
         CliCommand::SeatTranscript { seat, cursor } => {
             transcript::transcript(runtime, project?, seat, *cursor, cancellation).await
@@ -222,11 +233,8 @@ pub async fn execute_with_cancellation(
             ))
             .await
         }
-        CliCommand::SeatTurnLimit { seat, limit } => {
-            set_seat_turn_limit(runtime, project?, seat, *limit).await
-        }
-        CliCommand::Projects => {
-            let page = runtime.list_projects(0, PROJECT_LIST_LIMIT).await?;
+        CliCommand::Projects { offset } => {
+            let page = runtime.list_projects(*offset, PROJECT_LIST_LIMIT).await?;
             serde_json::to_value(page).map_err(|error| json_error(&error))
         }
         CliCommand::WorkCreate {
@@ -278,54 +286,30 @@ async fn load_host_routes(data_dir: &Path) -> Result<hull_runtime::HostProviderR
 
 async fn status(runtime: &Runtime, project: ProjectId) -> Result<Value, CliError> {
     let work = runtime.project_work_page(project, None, 1).await?;
-    let seats = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
+    let (mut seat_count, mut running_seats) = (0, 0);
+    let mut after: Option<ProjectSeatCursor> = None;
+    loop {
+        let page = runtime.seat_view_page(project, after, ROSTER_LIMIT).await?;
+        seat_count += page.snapshot.seats.len();
+        running_seats += page
+            .snapshot
+            .seats
+            .iter()
+            .filter(|seat| seat.execution == hull_core::ExecutionState::Running)
+            .count();
+        let Some(next) = page.next_cursor else { break };
+        after = Some(next);
+    }
     let wakes = runtime
         .pending_wakes_due(project, Timestamp::now(), ROSTER_LIMIT)
         .await?;
     Ok(json!({
         "project": project,
         "tasks": work.pending_count,
-        "seats": seats.seats.len(),
-        "running_seats": seats.seats.iter().filter(|seat| seat.execution == hull_core::ExecutionState::Running).count(),
+        "seats": seat_count,
+        "running_seats": running_seats,
         "due_wakes": wakes.len(),
     }))
-}
-
-async fn set_seat_turn_limit(
-    runtime: &Runtime,
-    project: ProjectId,
-    seat: &str,
-    limit: Option<SeatTurnLimit>,
-) -> Result<Value, CliError> {
-    let seat = parse_id::<SeatId>(seat, "seat")?;
-    runtime
-        .project_seat(project, seat)
-        .await
-        .map_err(project_seat_cli_error)?;
-    if let Some(limit) = limit {
-        runtime.set_seat_turn_limit(seat, limit).await?;
-    } else {
-        runtime.clear_seat_turn_limit(seat).await?;
-    }
-    let effective = runtime.seat_turn_limit(seat).await?;
-    let setting = match effective {
-        Some(SeatTurnLimit::Limited(rounds)) => json!({ "mode": "limited", "rounds": rounds }),
-        Some(SeatTurnLimit::Unlimited) => json!({ "mode": "unlimited" }),
-        None => json!({ "mode": "default" }),
-    };
-    Ok(json!({ "seat": seat, "turn_limit": setting }))
-}
-
-fn project_seat_cli_error(error: hull_runtime::RuntimeError) -> CliError {
-    match error {
-        error
-            if error.store_error_kind()
-                == Some(hull_runtime::RuntimeStoreErrorKind::SeatNotFound) =>
-        {
-            CliError("seat was not found in this project".into())
-        }
-        error => error.into(),
-    }
 }
 
 fn parse_id<T: for<'de> Deserialize<'de>>(value: &str, label: &str) -> Result<T, CliError> {

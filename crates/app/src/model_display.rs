@@ -1,8 +1,15 @@
-/// A readable label only; the original identifier remains the route target.
+/// The one name a model has everywhere: read from its identifier, which every surface holds, and not
+/// from the provider's display name, which only arrives with a model list. The identifier remains the
+/// route target.
 pub(crate) fn name(id: &str) -> String {
+    let id = crate::format::without_control_and_bidi(id);
+    // What comes before the last slash names a vendor or a folder, not the model.
+    let segment = id.rsplit('/').next().unwrap_or_default();
     let mut parts = Vec::new();
-    for part in id.split(['-', '_', '/']) {
-        if part.is_empty() {
+    for part in segment.split(['-', '_']) {
+        // A release date ("-20251001") is not part of the name.
+        let date = part.len() == 8 && part.bytes().all(|byte| byte.is_ascii_digit());
+        if part.is_empty() || date {
             continue;
         }
         let previous_number = parts
@@ -26,11 +33,4 @@ pub(crate) fn name(id: &str) -> String {
     label
         .strip_prefix("GPT ")
         .map_or(label.clone(), |rest| format!("GPT-{rest}"))
-}
-
-pub(crate) fn label(id: &str, display_name: Option<&str>) -> String {
-    let label = display_name
-        .filter(|name| !name.trim().is_empty())
-        .map_or_else(|| name(id), str::to_owned);
-    crate::format::without_control_and_bidi(&label)
 }

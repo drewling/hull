@@ -70,20 +70,33 @@ impl DecisionsView {
                 this.update(cx, |this, cx| {
                     if (this.submitted_decisions.contains_key(&decision)
                         || this.state.selected == Some(decision))
-                        && result.is_ok_and(|record| {
-                            record.is_some_and(|record| {
-                                record.continuation_stop
-                                    == Some(hull_core::WakeStopReason::SourceInterrupted)
-                            })
-                        })
+                        && let Ok(Some(record)) = result
                     {
-                        this.interrupted_decisions.insert(decision);
+                        this.record_continuation_stop(decision, &record);
                         cx.notify();
                     }
                 })
                 .ok();
             }
         }));
+    }
+
+    fn record_continuation_stop(
+        &mut self,
+        decision: DecisionId,
+        record: &hull_core::DecisionRecord,
+    ) {
+        match record.continuation_stop {
+            Some(stop) => self.continuation_stops.insert(decision, stop),
+            None => self.continuation_stops.remove(&decision),
+        };
+    }
+
+    /// Whether this question's earlier run was interrupted, so it can't resume.
+    pub(super) fn source_interrupted(&self, decision: DecisionId) -> bool {
+        self.continuation_stops
+            .get(&decision)
+            .is_some_and(|stop| *stop == hull_core::WakeStopReason::SourceInterrupted)
     }
 
     pub(crate) fn refresh_inline_answer(&mut self, cx: &mut Context<Self>) {
@@ -420,9 +433,7 @@ impl DecisionsView {
                 this.direct_decision_loading = None;
                 match result {
                     Ok((projects, names, Some(record))) => {
-                        if record.continuation_stop == Some(hull_core::WakeStopReason::SourceInterrupted) {
-                            this.interrupted_decisions.insert(decision);
-                        }
+                        this.record_continuation_stop(decision, &record);
                         let snapshot = record.snapshot;
                         if this.inline_source.is_some_and(|(seat, run, message, call)| {
                             snapshot.request.scope.project() != project
@@ -565,9 +576,21 @@ impl DecisionsView {
                                 })
                             });
                         this.recorded_answer = answer.map(|answer| (id, answer));
+                        this.answered_at = page
+                            .items
+                            .iter()
+                            .find(|activity| {
+                                activity.kind == hull_core::DecisionActivityKind::Answered
+                            })
+                            .map(|activity| (id, activity.at));
+                        // An opening alone says nothing the list's age doesn't.
+                        let happened = page.items.iter().any(|activity| {
+                            activity.kind != hull_core::DecisionActivityKind::Opened
+                        });
                         this.history = page
                             .items
                             .iter()
+                            .filter(|_| happened)
                             .map(|activity| {
                                 format_history_activity(
                                     activity,

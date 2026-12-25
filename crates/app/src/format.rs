@@ -31,6 +31,47 @@ pub(crate) fn relative_age(elapsed_seconds: i64) -> String {
     format!("{}y", months / 12)
 }
 
+/// When something happened, for a row: `Just now`, `2h ago`, `Yesterday`, then `12 Dec`.
+pub(crate) fn age_label(at: Timestamp) -> String {
+    age_label_at(at, Timestamp::now(), &TimeZone::system())
+}
+
+/// `12 Dec`, with the year when it is not this one.
+pub(crate) fn short_date(at: Timestamp) -> String {
+    short_date_at(at, Timestamp::now(), &TimeZone::system())
+}
+
+fn age_label_at(at: Timestamp, now: Timestamp, timezone: &TimeZone) -> String {
+    let day = at.as_utc().to_zoned_datetime(timezone.clone()).date();
+    let today = now.as_utc().to_zoned_datetime(timezone.clone()).date();
+    if day >= today {
+        let age = relative_age(
+            now.as_utc()
+                .as_second()
+                .saturating_sub(at.as_utc().as_second()),
+        );
+        return if age == "now" {
+            "Just now".to_owned()
+        } else {
+            format!("{age} ago")
+        };
+    }
+    if today.yesterday().is_ok_and(|yesterday| day == yesterday) {
+        return "Yesterday".to_owned();
+    }
+    short_date_at(at, now, timezone)
+}
+
+fn short_date_at(at: Timestamp, now: Timestamp, timezone: &TimeZone) -> String {
+    let local = at.as_utc().to_zoned_datetime(timezone.clone());
+    let format = if local.year() == now.as_utc().to_zoned_datetime(timezone.clone()).year() {
+        "%-d %b"
+    } else {
+        "%-d %b %Y"
+    };
+    local.strftime(format).to_string()
+}
+
 /// Control and bidirectional formatting characters, which display labels never keep.
 pub(crate) fn is_control_or_bidi(character: char) -> bool {
     character.is_control()
@@ -96,7 +137,7 @@ pub(crate) fn relative_age_since(at: hull_core::Timestamp) -> String {
 /// Local month, day and time for a last-updated label: `Oct 26, 3:04 PM`.
 pub(crate) fn local_month_day_time(at: hull_core::Timestamp) -> String {
     at.as_utc()
-        .to_zoned(TimeZone::system())
+        .to_zoned_datetime(TimeZone::system())
         .strftime("%b %-d, %-I:%M %p")
         .to_string()
 }
@@ -104,8 +145,8 @@ pub(crate) fn local_month_day_time(at: hull_core::Timestamp) -> String {
 /// A message's local time against an injected clock and timezone: `9:41 AM` today, otherwise
 /// the date too, as in `Dec 3, 9:41 AM`.
 pub(crate) fn message_time(at: Timestamp, now: Timestamp, timezone: &TimeZone) -> String {
-    let local = at.as_utc().to_zoned(timezone.clone());
-    if local.date() == now.as_utc().to_zoned(timezone.clone()).date() {
+    let local = at.as_utc().to_zoned_datetime(timezone.clone());
+    if local.date() == now.as_utc().to_zoned_datetime(timezone.clone()).date() {
         local.strftime("%-I:%M %p").to_string()
     } else {
         local.strftime("%b %-d, %-I:%M %p").to_string()
@@ -121,8 +162,8 @@ pub(crate) fn format_local_timestamp(
     now: Timestamp,
     timezone: &TimeZone,
 ) -> (String, String) {
-    let local = timestamp.as_utc().to_zoned(timezone.clone());
-    let local_now = now.as_utc().to_zoned(timezone.clone());
+    let local = timestamp.as_utc().to_zoned_datetime(timezone.clone());
+    let local_now = now.as_utc().to_zoned_datetime(timezone.clone());
     let compact = if local.date() == local_now.date() {
         local.strftime("%-I:%M %p").to_string()
     } else {
@@ -135,32 +176,18 @@ pub(crate) fn format_local_timestamp(
     )
 }
 
-/// Dollars with at least cents and no trailing zeros below them: `$1.50`, `$0.0123`.
-pub(crate) fn usd(micros: u64) -> String {
-    let mut fraction = format!("{:06}", micros % 1_000_000);
-    while fraction.ends_with('0') && fraction.len() > 2 {
-        fraction.pop();
-    }
-    format!("${}.{fraction}", micros / 1_000_000)
-}
-
-/// `Cost $X`, `At least $X` when some responses had no catalog price, or `Tokens only` when
-/// none did. `None` before any response is recorded, so an unknown cost never reads as zero.
+/// `$0.12`, or `At least $0.12` when some responses had no catalog price. `None` below a cent or
+/// with no price at all, so an unknown cost never reads as zero.
 pub(crate) fn cost_label(micros: u64, responses: u64, priced_responses: u64) -> Option<String> {
-    Some(match (responses, priced_responses) {
-        (0, _) => return None,
-        (_, 0) => "Tokens only".to_owned(),
-        (all, priced) if priced < all => format!("At least {}", usd(micros)),
-        _ => format!("Cost {}", usd(micros)),
-    })
-}
-
-/// Cost plus cache hit rate for one seat or mission.
-pub(crate) fn usage_label(usage: &hull_core::UsageTotals) -> Option<String> {
-    let cost = cost_label(usage.cost_microusd, usage.responses, usage.priced_responses)?;
-    Some(match usage.cache_hit_percent() {
-        Some(percent) => format!("{cost} · {percent}% cached"),
-        None => cost,
+    let cents = micros / 10_000;
+    if cents == 0 || priced_responses == 0 {
+        return None;
+    }
+    let amount = format!("${}.{:02}", cents / 100, cents % 100);
+    Some(if priced_responses < responses {
+        format!("At least {amount}")
+    } else {
+        amount
     })
 }
 
@@ -179,7 +206,7 @@ pub(crate) fn grouped_count(count: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{cost_label, grouped_count, message_time, without_control_and_bidi};
+    use super::{age_label_at, cost_label, grouped_count, message_time, without_control_and_bidi};
     use hull_core::Timestamp;
     use jiff::tz::TimeZone;
 
@@ -233,14 +260,25 @@ mod tests {
     }
 
     #[test]
+    fn ages_read_as_hours_then_yesterday_then_a_date() {
+        let at = |text: &str| Timestamp::from_utc(text.parse().unwrap()).unwrap();
+        let now = at("2026-12-22T18:00:00Z");
+        let age = |text: &str| age_label_at(at(text), now, &TimeZone::UTC);
+        assert_eq!(age("2026-12-22T18:00:00Z"), "Just now");
+        assert_eq!(age("2026-12-22T16:00:00Z"), "2h ago");
+        assert_eq!(age("2026-12-21T23:00:00Z"), "Yesterday");
+        assert_eq!(age("2026-12-12T09:00:00Z"), "12 Dec");
+        assert_eq!(age("2025-12-12T09:00:00Z"), "12 Dec 2025");
+    }
+
+    #[test]
     fn cost_label_never_reads_an_unknown_price_as_zero() {
         assert_eq!(cost_label(0, 0, 0), None);
-        assert_eq!(cost_label(0, 2, 0).as_deref(), Some("Tokens only"));
-        assert_eq!(
-            cost_label(12_300, 2, 1).as_deref(),
-            Some("At least $0.0123")
-        );
-        assert_eq!(cost_label(1_500_000, 2, 2).as_deref(), Some("Cost $1.50"));
+        assert_eq!(cost_label(0, 2, 0), None);
+        assert_eq!(cost_label(0, 2, 2), None);
+        assert_eq!(cost_label(9_999, 2, 2), None);
+        assert_eq!(cost_label(12_300, 2, 1).as_deref(), Some("At least $0.01"));
+        assert_eq!(cost_label(1_500_000, 2, 2).as_deref(), Some("$1.50"));
     }
 
     #[test]

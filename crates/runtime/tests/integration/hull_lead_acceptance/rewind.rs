@@ -21,19 +21,17 @@ async fn send(
     message: &Message,
 ) {
     runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                seat,
-                message: message.clone(),
-                execution: SeatMessageExecution {
-                    run: RunId::new(),
-                    work: work.map(|(project, task)| (Scope::of_project(project), task)),
-                    route: RouteId::from("rewind"),
-                    max_output_tokens: None,
-                },
+        .send_to_seat(DeliverSeatMessageInput {
+            steer_busy: false,
+            seat,
+            message: message.clone(),
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: work.map(|(project, task)| (Scope::of_project(project), task)),
+                route: RouteId::from("rewind"),
+                max_output_tokens: None,
             },
-            tokio_util::sync::CancellationToken::new(),
-        )
+        })
         .await
         .unwrap()
         .wait_for_completion()
@@ -169,13 +167,17 @@ async fn rewinding_a_seat_chat_leaves_other_seats_alone_and_waits_for_its_run() 
     release.notify_one();
     active.await.unwrap();
 
+    // The restored message is the one sent, now with the folder its links resolve against.
+    let restored = runtime
+        .rewind_chat(Some(project), first, wrong.id())
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(
-        runtime
-            .rewind_chat(Some(project), first, wrong.id())
-            .await
-            .unwrap(),
-        Some(wrong)
+        (restored.id(), restored.content()),
+        (wrong.id(), wrong.content())
     );
+    assert!(restored.path_context().is_some());
     send(
         &runtime,
         first,

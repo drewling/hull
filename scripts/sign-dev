@@ -12,16 +12,17 @@ fi
 sign() {
     binary=$1
     identifier=com.hull.desktop.app
-    [ "${binary##*/}" != cua-driver ] || identifier=com.hull.desktop.cua-driver
+    [ "${binary##*/}" != hull-desktop ] || identifier=com.hull.desktop.hull-desktop
     set -- --force --sign "$identity" --identifier "$identifier"
     if [ -n "$team" ]; then
         set -- "$@" --options runtime --timestamp
     else
         set -- "$@" --timestamp=none
     fi
-    if [ "${binary##*/}" = Hull.app ]; then
-        set -- "$@" --entitlements "$(dirname "$0")/macos/Hull.entitlements"
-    fi
+    # The desktop worker sends the Apple events that close and reload its browser tabs.
+    case ${binary##*/} in Hull.app | hull-desktop)
+        set -- "$@" --entitlements "$(dirname "$0")/macos/Hull.entitlements" ;;
+    esac
     codesign "$@" "$binary"
 }
 for file in "$@"; do sign "$file"; done

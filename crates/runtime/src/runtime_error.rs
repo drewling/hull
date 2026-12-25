@@ -167,14 +167,20 @@ pub enum RuntimeError {
     ProviderRoutePreflight(#[source] ProviderError),
     #[error("runtime is shutting down")]
     ShuttingDown,
+    #[error(
+        "Some finished background command results could not be saved before Hull closed. They are unavailable after shutdown."
+    )]
+    ShellCompletionPersistenceLost,
+    #[error("delegated work stopped before it could reply")]
+    DelegationStopped,
+    #[error("a teammate is waiting for your answer in the Inbox")]
+    DelegationQuestion,
     #[error("run is not active in this Runtime")]
     RunNotActive,
     #[error("queued message was added to the current run")]
     RunSteered,
     #[error("tool activity is already observed for this run")]
     ToolActivityAlreadyObserved,
-    #[error("live output is already observed for this run")]
-    RunOutputAlreadyObserved,
     #[error("requested provider route is not configured")]
     UnknownRoute,
     #[error("the saved seat model route is unavailable")]
@@ -194,6 +200,12 @@ pub enum RuntimeError {
     #[error("An attached file is missing, changed or unreadable. Attach it again.")]
     AttachmentUnavailable,
     #[error(
+        "Attachments are too large for {model}: {names}. Remove one or more files, then try again."
+    )]
+    AttachmentsTooLarge { model: String, names: String },
+    #[error("{model} takes only text. Choose a model that can see images, then try again.")]
+    ImagesUnsupported { model: String },
+    #[error(
         "Hull couldn't prepare an image in this chat for {model} ({reason}). Choose a model from another provider, or rewind to before the image, then try again."
     )]
     ImagePreparation { model: String, reason: String },
@@ -209,10 +221,6 @@ pub enum RuntimeError {
     McpSavedRefreshFailed,
     #[error("MCP sign-in did not complete.")]
     McpSignInFailed,
-    #[error(
-        "MCP server state could not be safely refreshed. Restart Hull before making MCP changes."
-    )]
-    McpRefreshUnavailable,
     #[error("MCP settings changed. Refresh the list and review your changes.")]
     McpRegistryChanged,
     #[error("MCP invocation was rejected before dispatch")]
@@ -223,19 +231,22 @@ pub enum RuntimeError {
     InvalidToolArguments,
     #[error("configured pre-dispatch hook failed ({0}); the provider or tool was not dispatched")]
     HookFailed(String),
-    #[error("provider exceeded the Runtime tool-round limit")]
-    ToolRoundLimit,
+    #[error(
+        "Instruction files alone use about {tokens} tokens, over the model’s {budget}-token input budget. Shorten {files}."
+    )]
+    InstructionsExceedBudget {
+        files: String,
+        budget: u32,
+        tokens: u32,
+    },
+    #[error("Instructions are too long for this provider. Shorten {files}.")]
+    SystemInstructionsExceedLimit { files: String },
     #[error("context cannot fit within the selected model's input budget after compaction")]
     ContextWindowExceeded,
-    #[error(
-        "the prompt is {prompt_tokens} tokens and the selected model's input budget is {budget_tokens} after compaction"
-    )]
-    PromptExceedsBudget {
-        prompt_tokens: u32,
-        budget_tokens: u32,
-    },
     #[error("context compaction is unavailable for this provider request")]
     ContextCompactionUnavailable,
+    #[error("Nothing to compact yet.")]
+    NothingToCompact,
     #[error("provider output exceeded the permitted byte limit")]
     ProviderOutputLimitExceeded,
     #[error("Wait for the run to finish, then clear")]
@@ -248,17 +259,17 @@ pub enum RuntimeError {
     ContextSourceUnavailableCause(#[source] ContextSourceCause),
     #[error("the requested project seat is unavailable for prompt inspection")]
     PromptContextSeatUnavailable,
-    #[error("instruction source must be a regular file no larger than 1048576 bytes: {0:?}")]
-    PromptInstructionSourceLimit(std::path::PathBuf),
+    #[error("instruction source must be a regular file: {0:?}")]
+    PromptInstructionSourceNotFile(std::path::PathBuf),
+    #[error("{} is over Hull's 1 MiB instruction limit. Shorten it, then try again.", .0.display())]
+    PromptInstructionSourceTooLarge(std::path::PathBuf),
     #[error("Hull instructions changed since you opened them. Reload and try again.")]
     HullInstructionsChanged,
-    #[error("Hull instructions are longer than 32 KiB. Shorten them.")]
+    #[error("Hull instructions are longer than 1 MiB. Shorten them.")]
     HullInstructionsTooLarge,
     #[error("could not read or write Hull instructions")]
     HullInstructionsIo(#[source] std::io::Error),
-    #[error("seat turn limit must be greater than zero")]
-    InvalidSeatTurnLimit,
-    #[error("File exceeds 5 MiB. Choose a smaller file.")]
+    #[error("File exceeds 32 MiB. Choose a smaller file.")]
     FileTooLarge,
     #[error("could not read file: {0}")]
     UserFileRead(#[source] std::io::Error),
@@ -294,8 +305,6 @@ pub enum RuntimeError {
     InvalidChatHistoryQuery(String),
     #[error("task input is missing or does not match its message")]
     InvalidWorkExecutionInput,
-    #[error("user-model rewrite has no eligible evidence or another rewrite is already active")]
-    UserModelRewriteUnavailable,
     #[error("user-model rewrite output is invalid or does not match its evidence")]
     InvalidUserModelRewriteOutput,
     #[error("seat message must be a non-empty user text message")]
@@ -304,6 +313,10 @@ pub enum RuntimeError {
     InvalidProjectSecret,
     #[error("Project secrets are unavailable. Unlock your login Keychain and try again.")]
     ProjectSecretsUnavailable,
+    #[error(
+        "The project was not deleted because its saved environment could not be restored. Unlock your login Keychain before trying again."
+    )]
+    ProjectSecretRestoreFailed,
     #[error("Skills management configuration could not be read or written")]
     SkillConfigurationIo(#[source] std::io::Error),
     #[error("Skills management configuration is invalid or unsafe")]
@@ -331,6 +344,16 @@ pub enum RuntimeError {
 }
 
 impl RuntimeError {
+    pub(crate) fn is_context_limit(&self) -> bool {
+        match self {
+            Self::ContextWindowExceeded => true,
+            Self::Provider(error) => {
+                error.failure_kind() == hull_providers::FailureKind::ContextWindowExceeded
+            }
+            _ => false,
+        }
+    }
+
     /// Classifies Store failures for App control flow and safe diagnostics without matching Store variants.
     /// Control-flow kinds stay direct-only; cursor and diagnostics inspect causes.
     #[must_use]

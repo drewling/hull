@@ -40,6 +40,19 @@ impl Runtime {
         Ok(())
     }
 
+    /// Creates work directly requested by the user.
+    pub async fn create_user_requested_work(
+        &self,
+        input: hull_core::CreateWorkInput,
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let project = input.scope.project();
+        self.store_change(Some(project), None, move |store| {
+            store.create_user_requested_work(input)
+        })
+        .await
+    }
+
     /// Blocks pending work with the reason its owner cannot continue, shown wherever the work is.
     ///
     /// # Errors
@@ -210,12 +223,7 @@ pub(super) fn verify_artifact_file(
     if actual_length != expected_length {
         return Err(RuntimeError::ArtifactWrite);
     }
-    let mut actual = String::with_capacity(64);
-    for byte in hash.finalize() {
-        use std::fmt::Write as _;
-        write!(&mut actual, "{byte:02x}").map_err(|_| RuntimeError::ArtifactWrite)?;
-    }
-    let actual_hash = ContentHash::new(actual).map_err(|_| RuntimeError::ArtifactWrite)?;
+    let actual_hash = ContentHash::from_sha256_digest(hash.finalize().into());
     if actual_hash != artifact.content_hash {
         return Err(RuntimeError::ArtifactWrite);
     }

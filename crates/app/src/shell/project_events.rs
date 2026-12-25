@@ -28,12 +28,9 @@ pub(super) fn project_changed(
 ) -> Result<bool, ()> {
     loop {
         match changes.try_recv() {
-            Ok(
-                hull_runtime::RuntimeChange::Data {
-                    project: changed, ..
-                }
-                | hull_runtime::RuntimeChange::Todo { project: changed },
-            ) if changed.is_none_or(|id| id == project) => return Ok(true),
+            Ok(hull_runtime::RuntimeChange::Data {
+                project: changed, ..
+            }) if changed.is_none_or(|id| id == project) => return Ok(true),
             Ok(hull_runtime::RuntimeChange::Run(change)) if change.project == Some(project) => {
                 return Ok(true);
             }
@@ -99,11 +96,10 @@ impl AppShell {
         &mut self,
         selection: ProjectSelection,
         failed_read: ProjectSelection,
-        destination: AppDestination,
         cx: &mut Context<Self>,
     ) {
         self.retry_project_section(
-            (selection, failed_read, destination),
+            (selection, failed_read, AppDestination::ProjectHome),
             |home| (&mut home.mission_tree_read, &mut home.mission_tree),
             |shell| &mut shell.project_mission_tree_task,
             |data| async move { data.load_project_mission_tree().await },
@@ -202,24 +198,58 @@ impl AppShell {
         let window = self.window_handle;
         self.completed_results_subscription = Some(cx.subscribe(
             &results,
-            move |_, _, event: &super::completed_results::FollowUpResult, cx| {
+            move |_, _, event: &super::completed_results::CompletedResultsEvent, cx| {
                 let shell = cx.entity();
-                let seat = event.seat;
-                let follow_up = event.follow_up.clone();
+                let event = event.clone();
                 // Opening a seat needs the window, which a plain subscription does not lend. The
                 // window may have closed by then.
                 cx.defer(move |cx| {
                     window
                         .update(cx, |_, window, cx| {
-                            shell.update(cx, |shell, cx| {
-                                shell.follow_up_result(seat, follow_up, window, cx);
+                            shell.update(cx, |shell, cx| match event {
+                                super::completed_results::CompletedResultsEvent::FollowUp {
+                                    seat,
+                                    follow_up,
+                                } => shell.follow_up_result(seat, follow_up, window, cx),
+                                super::completed_results::CompletedResultsEvent::OpenEvidence {
+                                    seat,
+                                    selection,
+                                } => {
+                                    shell.open_seat(seat, Some(selection.task), window, cx);
+                                    if let Some(view) = shell.active_seat_view(cx).cloned() {
+                                        view.update(cx, |view, cx| {
+                                            view.open_work_evidence(selection, window, cx)
+                                        });
+                                    }
+                                }
                             });
                         })
                         .ok();
                 });
             },
         ));
+        // The shell draws the list and the open result, so it redraws when they change.
+        self.completed_results_observation = Some(cx.observe(&results, |_, _, cx| cx.notify()));
         self.completed_results = Some(results);
+    }
+
+    /// Keeps the delivered results already shown for this project and reads them again; another
+    /// project or host gets its own.
+    fn show_completed_results(
+        &mut self,
+        data: &RuntimeProjectData,
+        selection: ProjectSelection,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(results) = &self.completed_results
+            && results.read(cx).reads(data)
+        {
+            results.update(cx, |results, cx| results.refresh(cx));
+            return;
+        }
+        let results = cx
+            .new(|cx| super::completed_results::CompletedResults::new(data.clone(), selection, cx));
+        self.set_completed_results(results, cx);
     }
 
     pub(super) fn request_project_home_load(&mut self, cx: &mut Context<Self>) {
@@ -238,11 +268,18 @@ impl AppShell {
         let Some(data) = self.runtime_data.clone() else {
             return;
         };
-        let scope = self
-            .destination
-            .scope()
-            .filter(|scope| scope.project() == data.project());
-        let selection = ProjectSelection::new_with_scope(data.project(), scope, CommandId::new());
+        // Until this project's seats arrive, its page shows them loading.
+        if ensure_project_context
+            && (self.snapshot.project_name.as_deref() != Some(data.project_name())
+                || self
+                    .snapshot
+                    .seats
+                    .iter()
+                    .any(|seat| seat.project != data.project()))
+        {
+            self.snapshot = SeatRoster::loading(data.project_name().to_owned());
+        }
+        let selection = ProjectSelection::new(data.project(), CommandId::new());
         drop(self.lead_read_retry_task.take());
         self.lead_read_failure = self.lead_read_failure.take().and_then(|failure| {
             (failure.selection.project() == selection.project()
@@ -254,57 +291,25 @@ impl AppShell {
                 })
             })
         });
-        let mut home = ProjectHomeModel::new(selection, data.project_name().to_owned());
-        if let Some(previous) = self
+        let previous = self
             .project_home
-            .as_ref()
-            .filter(|home| home.project == selection.project())
-        {
-            home.root_recovery_issue = previous.root_recovery_issue;
-            home.root_recovery_path
-                .clone_from(&previous.root_recovery_path);
-            home.root_recovery_checking = previous.root_recovery_checking;
-            home.root_recovery_result = previous.root_recovery_result;
-        }
-        if let Some(previous) = self.completed_results.take() {
-            let window = self.window_handle;
-            let key = ("completed-results-load", previous.entity_id());
-            cx.defer(move |cx| {
-                window
-                    .update(cx, |_, window, cx| {
-                        use crate::toast_stack::ToastWindowExt as _;
-                        window.remove_toast1::<super::completed_results::CompletedResults>(key, cx);
-                    })
-                    .ok();
-            });
-            previous.update(cx, |results, _| {
-                results.action_context.cancel();
-                drop(results.task.take());
-                results.refresh_pending = false;
-                // A last-painted Retry can still refer to the outgoing results entity.
-                if matches!(
-                    results.items,
-                    completed_results::CompletedResultsPage::Failed(_)
-                ) {
-                    results.items = completed_results::CompletedResultsPage::Loading;
-                }
-            });
-        }
-        let results = cx.new(|cx| {
-            super::completed_results::CompletedResults::new(
-                data.clone(),
-                selection,
-                self.window_handle,
-                cx,
-            )
-        });
-        self.set_completed_results(results, cx);
+            .take()
+            .filter(|home| home.project == selection.project());
+        let home = match previous {
+            Some(mut home) => {
+                home.reload(selection, data.project_name());
+                home
+            }
+            None => ProjectHomeModel::new(selection, data.project_name().to_owned()),
+        };
+        self.show_completed_results(&data, selection, cx);
         self.project_home = Some(home);
         self.sync_project_home_rows(cx);
-        self.refresh_selected_mission_usage(cx);
         let project_name = data.project_name().to_owned();
         let window_handle = self.window_handle;
+        // This load supersedes any in flight, and reads what was waiting to be read again.
         drop(self.project_home_task.take());
+        self.project_home_refresh_queued = false;
         #[cfg(feature = "offscreen-capture")]
         if crate::offscreen_capture::CaptureScenario::hold_project_home_loading(cx) {
             cx.notify();
@@ -319,20 +324,8 @@ impl AppShell {
             // A dropped task or released window no longer owns this projection.
             cx.update_window(window_handle, |_, window, app| {
                 this.update(app, |shell, cx| {
-                    match project_changed(&mut changes, selection.project()) {
-                        Ok(true) => {
-                            shell.refresh_change_home(data.clone(), window_handle, cx);
-                            return;
-                        }
-                        Ok(false) => {}
-                        Err(()) => {
-                            shell.new_work_notice =
-                                Some("Updates are unavailable. Reopen Hull to refresh.".to_owned());
-                            drop(shell.project_home_task.take());
-                            cx.notify();
-                            return;
-                        }
-                    }
+                    // A replaced load is dropped, so the stored task is this one.
+                    drop(shell.project_home_task.take());
                     let seat_snapshot = outcome.seat_view.as_ref().ok().cloned();
                     let current = shell.runtime_data.as_ref().map(RuntimeProjectData::project)
                         == Some(selection.project())
@@ -379,11 +372,10 @@ impl AppShell {
                             shell.project_home.as_mut(),
                             cx,
                         );
-                        drop(shell.project_home_task.take());
                         cx.notify();
                     }
                     shell.sync_seat_view(window, cx);
-                    shell.finish_pending_lead_chat(selection.project(), window, cx);
+                    shell.run_queued_home_refresh(&mut changes, selection.project(), cx);
                 })
                 .ok();
             })
@@ -392,48 +384,26 @@ impl AppShell {
         cx.notify();
     }
 
-    pub(super) fn finish_pending_lead_chat(
+    /// Reads the project once more when something changed while the last load was running.
+    pub(super) fn run_queued_home_refresh(
         &mut self,
+        changes: &mut tokio::sync::broadcast::Receiver<hull_runtime::RuntimeChange>,
         project: ProjectId,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.pending_lead_chat != Some((project, self.destination)) {
-            return;
-        }
-        self.pending_lead_chat = None;
-        if self
-            .runtime_data
-            .as_ref()
-            .is_none_or(|data| data.project() != project)
-        {
-            return;
-        }
-        if self.project_home.as_ref().is_some_and(|home| {
-            matches!(
-                home.lead_designation,
-                crate::project_home::ProjectHomeSection::Loading
-                    | crate::project_home::ProjectHomeSection::Failed(_)
-            )
-        }) {
-            let had_command = self.pending_lead_command.take().is_some();
-            if self.destination == AppDestination::ProjectHome && !had_command {
-                if let (Some(home), Some(data)) = (&self.project_home, &self.runtime_data) {
-                    self.lead_read_failure = Some(Rc::new(LeadReadFailure {
-                        selection: home.selection,
-                        host: data.host_data(),
-                    }));
-                    cx.notify();
-                }
-            } else if had_command {
-                self.lead_read_failure = None;
-                self.retain_pending_palette_draft(cx);
-                self.show_palette_draft_notice(window, cx);
-            } else {
-                Self::show_seat_notice("Couldn’t load project lead.", window, cx);
+        let changed = match project_changed(changes, project) {
+            Ok(changed) => changed,
+            Err(()) => {
+                self.new_work_notice =
+                    Some("Updates are unavailable. Reopen Hull to refresh.".to_owned());
+                cx.notify();
+                return;
             }
-        } else {
-            self.open_lead_chat(window, cx);
+        };
+        if (std::mem::take(&mut self.project_home_refresh_queued) || changed)
+            && let Some(data) = self.runtime_data.clone()
+        {
+            self.refresh_change_home(data, self.window_handle, cx);
         }
     }
 
@@ -517,139 +487,6 @@ impl AppShell {
         cx.notify();
     }
 
-    pub(super) fn sync_mission_usage_toast(&self, cx: &mut Context<Self>) {
-        let window = self.window_handle;
-        let weak = cx.weak_entity();
-        cx.defer(move |cx| {
-            window
-                .update(cx, |_, window, cx| {
-                    weak.update(cx, |shell, cx| shell.show_mission_usage_toast(window, cx))
-                        .ok();
-                })
-                .ok();
-        });
-    }
-
-    fn show_mission_usage_toast(&self, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::toast_stack::ToastWindowExt as _;
-        let key = ("mission-usage", cx.entity_id());
-        window.remove_toast1::<Self>(key, cx);
-        let (Some(scope), Some(failure), Some(home)) = (
-            self.destination.scope(),
-            self.mission_usage_failure.clone(),
-            self.project_home.as_ref(),
-        ) else {
-            return;
-        };
-        if scope.slice().is_some()
-            || home.project != scope.project()
-            || home.mission_usage_mission != scope.mission()
-            || !matches!(
-                home.mission_usage,
-                crate::project_home::ProjectHomeSection::Failed(_)
-            )
-        {
-            return;
-        }
-        let selection = home.selection;
-        let weak = cx.weak_entity();
-        window.push_toast(
-            crate::toast_stack::Notice::error()
-                .id1::<Self>(key)
-                .message("Couldn’t load mission usage.")
-                .action(move |_, _| {
-                    let weak = weak.clone();
-                    let failure = failure.clone();
-                    crate::components::toast_retry("mission-usage-retry").on_click(
-                        move |_, _, cx| {
-                            weak.update(cx, |shell, cx| {
-                                if shell.destination.scope() == Some(scope)
-                                    && shell
-                                        .mission_usage_failure
-                                        .as_ref()
-                                        .is_some_and(|current| Rc::ptr_eq(current, &failure))
-                                    && shell.project_home.as_ref().is_some_and(|home| {
-                                        home.selection == selection
-                                            && home.mission_usage_mission == scope.mission()
-                                            && matches!(
-                                                home.mission_usage,
-                                                crate::project_home::ProjectHomeSection::Failed(_)
-                                            )
-                                    })
-                                {
-                                    shell.refresh_selected_mission_usage(cx);
-                                }
-                            })
-                            .ok();
-                        },
-                    )
-                }),
-            cx,
-        );
-    }
-
-    pub(super) fn refresh_selected_mission_usage(&mut self, cx: &mut Context<Self>) {
-        let Some(scope) = self.destination.scope() else {
-            return;
-        };
-        if scope.slice().is_some() {
-            return;
-        }
-        let project = scope.project();
-        let Some(mission) = scope.mission() else {
-            return;
-        };
-        let Some(data) = self
-            .runtime_data
-            .as_ref()
-            .filter(|data| data.project() == project)
-            .cloned()
-        else {
-            return;
-        };
-        let Some(model) = self
-            .project_home
-            .as_mut()
-            .filter(|model| model.project == project)
-        else {
-            return;
-        };
-        if !self.mission_usage_refresh.request() {
-            return;
-        }
-        let selection = model.selection;
-        model.begin_mission_usage_load(mission);
-        self.mission_usage_failure = None;
-        self.sync_mission_usage_toast(cx);
-        self.mission_usage_task = Some(cx.spawn(async move |this, cx| {
-            let result = data.load_mission_usage(mission).await;
-            let failed = result.is_err();
-            // The view may have been closed.
-            this.update(cx, |shell, cx| {
-                let is_current = shell.destination.scope().is_some_and(|current| {
-                    current.project() == project
-                        && current.mission() == Some(mission)
-                        && current.slice().is_none()
-                });
-                let applied = is_current
-                    && shell.project_home.as_mut().is_some_and(|model| {
-                        model.apply_mission_usage(&selection, mission, result)
-                    });
-                drop(shell.mission_usage_task.take());
-                if applied {
-                    shell.mission_usage_failure = failed.then(|| Rc::new(()));
-                    shell.sync_mission_usage_toast(cx);
-                    cx.notify();
-                }
-                if shell.mission_usage_refresh.finish() {
-                    shell.refresh_selected_mission_usage(cx);
-                }
-            })
-            .ok();
-        }));
-        cx.notify();
-    }
-
     pub(super) fn apply_project_event_seat_snapshot(
         &mut self,
         snapshot: &hull_core::SeatViewSnapshot,
@@ -680,13 +517,10 @@ impl AppShell {
 
     /// Ends every Terminal of an archived or deleted project, including one on screen.
     pub(super) fn end_project_terminals(&mut self, project: ProjectId, cx: &mut Context<Self>) {
-        for view in [self.seat_view.clone(), self.outgoing_seat_view.clone()]
-            .into_iter()
-            .flatten()
+        if let Some(view) = &self.seat_view
+            && view.read(cx).target().project == Some(project)
         {
-            if view.read(cx).target().project == Some(project) {
-                view.update(cx, |view, cx| view.end_terminal(cx));
-            }
+            view.update(cx, |view, cx| view.end_terminal(cx));
         }
         self.seat_terminals
             .retain(|target, _| target.project != Some(project));
@@ -703,13 +537,10 @@ impl AppShell {
                 target.project == Some(project)
                     && !roster.seats.iter().any(|seat| seat.seat == target.seat)
             };
-            for view in [self.seat_view.clone(), self.outgoing_seat_view.clone()]
-                .into_iter()
-                .flatten()
+            if let Some(view) = &self.seat_view
+                && deleted(&view.read(cx).target())
             {
-                if deleted(&view.read(cx).target()) {
-                    view.update(cx, |view, cx| view.end_terminal(cx));
-                }
+                view.update(cx, |view, cx| view.end_terminal(cx));
             }
             self.seat_terminals.retain(|target, _| !deleted(target));
         }

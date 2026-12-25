@@ -28,7 +28,7 @@ pub(super) fn open(window: &mut Window, app: &mut App, weak: WeakEntity<McpSetti
         let context = view.dialog_context.clone();
         let intent = editor.intent.clone();
         let payload = editor.payload(app).ok();
-        let valid = payload.is_some() && !busy && !view.restart_required;
+        let valid = payload.is_some() && !busy;
         let close_weak = weak.clone();
         let close_context = context.clone();
         let save_weak = weak.clone();
@@ -40,7 +40,7 @@ pub(super) fn open(window: &mut Window, app: &mut App, weak: WeakEntity<McpSetti
                         std::rc::Rc::ptr_eq(&editor.intent, &intent)
                             && editor.payload(cx).ok() == payload
                     });
-                    if same && !view.restart_required {
+                    if same {
                         view.save_editor(window, cx);
                     }
                 }));
@@ -150,7 +150,7 @@ fn render(
                 .text_size(px(BODY_SIZE))
                 .line_height(px(BODY_LINE_HEIGHT))
                 .text_color(theme.text_muted)
-                .child("Enabled servers may start for all seats."),
+                .child("Once you turn a server on, every seat can use it."),
         )
         .child(
             div()

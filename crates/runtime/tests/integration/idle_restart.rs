@@ -50,19 +50,17 @@ async fn open_runtime(root: &Path, project: ProjectId, provider: Arc<ScriptedPro
 async fn send(runtime: &Runtime, target: (ProjectId, SeatId, TaskId), run: RunId, text: &str) {
     let (project, seat, task) = target;
     let result = runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                seat,
-                message: Message::from_text(Role::User, text),
-                execution: SeatMessageExecution {
-                    run,
-                    work: Some((Scope::of_project(project), task)),
-                    route: RouteId::from("route-a"),
-                    max_output_tokens: Some(256),
-                },
+        .send_to_seat(DeliverSeatMessageInput {
+            steer_busy: false,
+            seat,
+            message: Message::from_text(Role::User, text),
+            execution: SeatMessageExecution {
+                run,
+                work: Some((Scope::of_project(project), task)),
+                route: RouteId::from("route-a"),
+                max_output_tokens: Some(256),
             },
-            tokio_util::sync::CancellationToken::new(),
-        )
+        })
         .await
         .unwrap();
     result.wait_for_completion().await.unwrap();
@@ -91,6 +89,8 @@ async fn idle_seat_wakes_after_restart_with_saved_context_and_route() {
         status: TodoStatus::InProgress,
         blocked_reason: None,
     };
+    let mut new_item = serde_json::to_value(&item).unwrap();
+    new_item.as_object_mut().unwrap().remove("id");
     let provider = Arc::new(ScriptedProvider::new(vec![
         tool_calls_turn(&[
             (
@@ -101,7 +101,7 @@ async fn idle_seat_wakes_after_restart_with_saved_context_and_route() {
             (
                 "save-plan",
                 "todo",
-                serde_json::json!({"action":"replace", "expected_revision":0, "items":[item.clone()]}),
+                serde_json::json!({"action":"replace", "items":[new_item]}),
             ),
         ]),
         text_turn("First turn completed."),
@@ -136,7 +136,10 @@ async fn idle_seat_wakes_after_restart_with_saved_context_and_route() {
         .seat_todo_plan_page_for_user(&context, Some(project), seat, None)
         .await
         .unwrap();
-    assert_eq!(before.items, vec![item]);
+    assert_eq!(before.items.len(), 1);
+    assert_eq!(before.items[0].title, item.title);
+    assert_eq!(before.items[0].status, item.status);
+    assert_eq!(before.items[0].blocked_reason, item.blocked_reason);
     let snapshot = runtime.seat_view_snapshot(project, 10).await.unwrap();
     assert_eq!(snapshot.seats[0].execution, ExecutionState::Idle);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();

@@ -2,6 +2,7 @@
 //! the events this entity emits.
 
 use super::ProjectHomeRow;
+use super::project_missions_rendering::MissionRows;
 use crate::project_home::ProjectHomeModel;
 use gpui::{Context, EventEmitter, FocusHandle, ScrollHandle, Window};
 use hull_core::ProjectId;
@@ -18,6 +19,7 @@ pub(super) struct ProjectHomeView {
     row_focus: HashMap<ProjectHomeRow, FocusHandle>,
     pub(super) title_focus: FocusHandle,
     pub(super) scroll: ScrollHandle,
+    pub(super) missions: MissionRows,
 }
 
 impl EventEmitter<OpenProjectHomeRow> for ProjectHomeView {}
@@ -31,6 +33,7 @@ impl ProjectHomeView {
             row_focus: HashMap::new(),
             title_focus: cx.focus_handle().tab_stop(true),
             scroll: ScrollHandle::new(),
+            missions: MissionRows::default(),
         }
     }
 
@@ -45,9 +48,10 @@ impl ProjectHomeView {
         if project_changed {
             self.selected = None;
             self.row_focus.clear();
+            self.missions = MissionRows::default();
         }
         self.project = project;
-        let rows = model.map_or_else(Vec::new, ProjectHomeModel::selectable_rows);
+        let rows = model.map_or_default(ProjectHomeModel::selectable_rows);
         if !project_changed && self.rows == rows {
             return;
         }
@@ -87,7 +91,41 @@ impl ProjectHomeView {
             return false;
         }
         self.selected = Some(row);
-        cx.emit(OpenProjectHomeRow(row));
+        if let ProjectHomeRow::Mission(mission) = row {
+            // A mission opens in place.
+            if !self.missions.expanded.remove(&mission) {
+                self.missions.expanded.insert(mission);
+            }
+            cx.notify();
+        } else {
+            cx.emit(OpenProjectHomeRow(row));
+        }
+        true
+    }
+
+    /// Right and Left open and close the focused mission; false when none holds focus.
+    pub(super) fn expand_selected(
+        &mut self,
+        expanded: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(row @ ProjectHomeRow::Mission(mission)) = self.selected else {
+            return false;
+        };
+        if !self
+            .row_focus
+            .get(&row)
+            .is_some_and(|focus| focus.is_focused(window))
+        {
+            return false;
+        }
+        if expanded {
+            self.missions.expanded.insert(mission);
+        } else {
+            self.missions.expanded.remove(&mission);
+        }
+        cx.notify();
         true
     }
 
@@ -107,15 +145,6 @@ impl ProjectHomeView {
 impl super::AppShell {
     /// Keeps Project Home interaction state aligned with its latest model outside rendering.
     pub(super) fn sync_project_home_rows(&mut self, cx: &mut Context<Self>) {
-        if let Some(model) = self.project_home.as_mut()
-            && let crate::project_home::ProjectHomeSection::Ready(rows) = &mut model.needs_you
-            && let Some(prefs) = cx.try_global::<crate::voice_preferences::VoicePreferences>()
-        {
-            rows.retain(|row| {
-                !prefs.set_aside.contains(&row.request.id)
-                    || !crate::decisions::InboxState::can_set_aside(&row.request)
-            });
-        }
         let model = self.project_home.as_ref();
         self.project_home_view
             .update(cx, |view, cx| view.sync(model, cx));

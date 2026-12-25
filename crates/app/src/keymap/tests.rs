@@ -10,8 +10,8 @@ fn defaults_parse_and_have_no_conflicts() {
     assert_eq!(chord(ActionId::FindInChat), Some("secondary-f"));
     for action in [ActionId::NewWork, ActionId::AnswerInbox] {
         assert!(contexts_overlap(
-            binding(ActionId::Dictate).unwrap().context,
-            binding(action).unwrap().context
+            binding(ActionId::Dictate).unwrap().context.text(),
+            binding(action).unwrap().context.text()
         ));
     }
 }

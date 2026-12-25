@@ -3,9 +3,20 @@ use hull_core::{AttemptId, Message, MessageId, RunId, RunState, RunTarget, TaskI
 use hull_store::{CreateTaskWithInput, NewRun};
 use serde_json::{Value, json};
 
+fn caller(project: Option<ProjectId>) -> hull_core::RunContext {
+    hull_core::RunContext {
+        run: RunId::new(),
+        owner: SeatId::new(),
+        target: project.map_or(RunTarget::Host, |project| RunTarget::Project {
+            project,
+            task: TaskId::new(),
+        }),
+    }
+}
+
 async fn page(runtime: &Runtime, project: Option<ProjectId>, arguments: Value) -> Value {
     let call = ToolCall::new(ToolCallId::new(), "search_chat_history", arguments).unwrap();
-    let outcome = search(runtime, project, &call).await;
+    let outcome = search(runtime, &caller(project), &call).await;
     let ToolOutcome::Success { content } = outcome else {
         panic!("{outcome:?}")
     };
@@ -79,7 +90,10 @@ async fn search_pages_cleared_task_inputs_and_transcripts_in_caller_scope() {
                     Role::Tool,
                     vec![ContentBlock::ToolResult(hull_core::ToolResult::new(
                         hidden.id(),
-                        super::super::tool_success("Kelvin_100% tool result".into()),
+                        super::super::tool_success(format!(
+                            "Kelvin_100% tool result token_count:42 {} end",
+                            "x".repeat(5_000)
+                        )),
                     ))],
                 ),
             )?;
@@ -91,6 +105,49 @@ async fn search_pages_cleared_task_inputs_and_transcripts_in_caller_scope() {
         .clear_transcript_context(Some(project), seat)
         .await
         .unwrap();
+
+    let call = ToolCall::new(
+        ToolCallId::new(),
+        "search_chat_history",
+        json!({"run_id": run, "sequence": 2}),
+    )
+    .unwrap();
+    let caller = hull_core::RunContext {
+        run,
+        owner: seat,
+        target: RunTarget::Project { project, task },
+    };
+    let outcome = search(&runtime, &caller, &call).await;
+    assert!(
+        matches!(outcome, ToolOutcome::Success { ref content } if format!("{content:?}").contains("Kelvin_100% tool result"))
+    );
+    let ToolOutcome::Success { content } = outcome else {
+        panic!("result read failed")
+    };
+    let [ContentBlock::Text { text }] = content.as_slice() else {
+        panic!("expected text")
+    };
+    let first: Value = serde_json::from_str(text).unwrap();
+    assert!(first["text"].as_str().unwrap().contains("token_count:42"));
+    assert_eq!(first["next_offset"], 4000);
+    let next = ToolCall::new(
+        ToolCallId::new(),
+        "search_chat_history",
+        json!({"run_id":run, "sequence":2, "offset": first["next_offset"]}),
+    )
+    .unwrap();
+    let ToolOutcome::Success { content } = search(&runtime, &caller, &next).await else {
+        panic!("next page failed")
+    };
+    assert!(format!("{content:?}").contains("end"));
+    let other = hull_core::RunContext {
+        owner: SeatId::new(),
+        ..caller
+    };
+    assert!(matches!(
+        search(&runtime, &other, &call).await,
+        ToolOutcome::Error { .. }
+    ));
 
     let args = json!({"query":"kelvin_100%"});
     let first = page(&runtime, None, args.clone()).await;
@@ -111,6 +168,134 @@ async fn search_pages_cleared_task_inputs_and_transcripts_in_caller_scope() {
         page(&runtime, Some(ProjectId::new()), args).await["matches"],
         json!([])
     );
+}
+
+#[tokio::test]
+async fn search_skips_empty_batches_and_removed_seats_without_hiding_a_later_match() {
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = Runtime::open_local(directory.path()).await.unwrap();
+    let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
+    runtime
+        .create_project(project, "Search".into(), directory.path().into())
+        .await
+        .unwrap();
+    runtime
+        .create_seat(project, seat, "Builder".into(), "builder".into())
+        .await
+        .unwrap();
+    runtime
+        .store_call(move |store| {
+            store.create_task_with_input(CreateTaskWithInput {
+                project,
+                task,
+                owner: seat,
+                title: "test".into(),
+                input: vec![Message::from_text(Role::User, "start")],
+            })?;
+            store.begin_run(&NewRun {
+                id: run,
+                target: RunTarget::Project { project, task },
+                seat,
+                route_id: "route".into(),
+                model: "model".into(),
+            })?;
+            for _ in 0..super::SCAN_RECORDS * u16::from(super::SCAN_BATCHES) {
+                store.append_transcript(
+                    run,
+                    AttemptId::FIRST,
+                    &Message::from_text(Role::Assistant, "older empty history"),
+                )?;
+            }
+            for index in 0..51 {
+                store.append_transcript(
+                    run,
+                    AttemptId::FIRST,
+                    &Message::from_text(Role::Assistant, format!("needle {index}")),
+                )?;
+            }
+            // A removed seat's chat between pages must neither match nor end the history early.
+            let (removed, removed_run, removed_task) = (SeatId::new(), RunId::new(), TaskId::new());
+            store.create_seat(project, removed, "Removed", "builder")?;
+            store.create_task_with_input(CreateTaskWithInput {
+                project,
+                task: removed_task,
+                owner: removed,
+                title: "removed".into(),
+                input: vec![Message::from_text(Role::User, "needle removed input")],
+            })?;
+            store.begin_run(&NewRun {
+                id: removed_run,
+                target: RunTarget::Project {
+                    project,
+                    task: removed_task,
+                },
+                seat: removed,
+                route_id: "route".into(),
+                model: "model".into(),
+            })?;
+            for _ in 0..super::SCAN_RECORDS * 2 {
+                store.append_transcript(
+                    removed_run,
+                    AttemptId::FIRST,
+                    &Message::from_text(Role::Assistant, "needle removed"),
+                )?;
+            }
+            store.finish_run(removed_run, RunState::Completed, removed, None)?;
+            store.remove_seat_for_run_owner(project, removed, run, seat, || false)?;
+            for _ in 0..super::SCAN_RECORDS * 3 {
+                store.append_transcript(
+                    run,
+                    AttemptId::FIRST,
+                    &Message::from_text(Role::Assistant, "empty batch"),
+                )?;
+            }
+            store.finish_run(run, RunState::Completed, seat, None)
+        })
+        .await
+        .unwrap();
+
+    let first = page(&runtime, Some(project), json!({"query":"needle"})).await;
+    assert_eq!(first["matches"].as_array().unwrap().len(), 50);
+    let second = page(
+        &runtime,
+        None,
+        json!({"query":"needle","cursor":first["next_cursor"]}),
+    )
+    .await;
+    assert_eq!(second["matches"].as_array().unwrap().len(), 1);
+    assert!(second["next_cursor"].is_string());
+    let matches: Vec<_> = first["matches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(second["matches"].as_array().unwrap())
+        .map(|value| value["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(matches.len(), 51);
+    assert_eq!(
+        matches
+            .iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        51
+    );
+
+    let find = runtime
+        .search_chat_history(Some(project), Some(seat), "needle 0".into(), None)
+        .await
+        .unwrap();
+    assert_eq!(find.matches.len(), 1);
+    let missing = page(&runtime, Some(project), json!({"query":"missing"})).await;
+    assert!(missing["matches"].as_array().unwrap().is_empty());
+    assert!(missing["next_cursor"].is_string());
+    let end = page(
+        &runtime,
+        Some(project),
+        json!({"query":"missing","cursor":missing["next_cursor"]}),
+    )
+    .await;
+    assert!(end["matches"].as_array().unwrap().is_empty());
+    assert!(end["next_cursor"].is_null());
 }
 
 #[tokio::test]
@@ -284,7 +469,7 @@ async fn run_activity_shows_each_call_and_result_in_order_and_enforces_scope() {
             && !everything.contains("word word")
     );
     // Another project cannot read it; neither can a missing run.
-    for (caller, id) in [(Some(other), run), (Some(project), RunId::new())] {
+    for (project_caller, id) in [(Some(other), run), (Some(project), RunId::new())] {
         let call = ToolCall::new(
             ToolCallId::new(),
             "search_chat_history",
@@ -292,7 +477,7 @@ async fn run_activity_shows_each_call_and_result_in_order_and_enforces_scope() {
         )
         .unwrap();
         assert!(matches!(
-            search(&runtime, caller, &call).await,
+            search(&runtime, &caller(project_caller), &call).await,
             ToolOutcome::Error { .. }
         ));
     }

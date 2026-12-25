@@ -127,7 +127,7 @@ impl Runtime {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entry(id)
-            .or_insert(Some(bound_root));
+            .or_insert_with(|| crate::project_root::PinnedRoot::bound(bound_root));
         // A failed attempt can persist the project before it provisions its lead. Run the
         // idempotent provisioner on retry too, so an existing root cannot stay half-created.
         if self.provision_project_lead(id, None).await?.created {
@@ -138,6 +138,13 @@ impl Runtime {
                 decision: None,
             }));
             inner.routine_scheduler_changed.notify_one();
+        }
+        if matches!(outcome, hull_core::ProjectCreationOutcome::Created(_)) {
+            drop(
+                inner
+                    .changes
+                    .send(crate::RuntimeChange::Tools { project: None }),
+            );
         }
         Ok(outcome)
     }
@@ -171,7 +178,13 @@ impl Runtime {
         self.store_change(None, None, move |store| {
             store.set_project_archived(project, archived)
         })
-        .await
+        .await?;
+        drop(
+            self.inner
+                .changes
+                .send(crate::RuntimeChange::Tools { project: None }),
+        );
+        Ok(())
     }
 
     /// Changes a project's archived state only if it still matches the observed value.
@@ -202,6 +215,7 @@ impl Runtime {
                     project: None,
                     decision: None,
                 }));
+                drop(changes.send(crate::RuntimeChange::Tools { project: None }));
                 scheduler.notify_one();
             }
             Ok(if applied {
@@ -221,13 +235,23 @@ impl Runtime {
     pub async fn delete_project(&self, project: ProjectId) -> Result<(), RuntimeError> {
         self.stop_project(project).await?;
         let _operation = self.begin_public_operation()?;
-        self.store_change(None, None, move |store| store.delete_project(project))
-            .await?;
+        self.delete_project_data(project).await?;
         self.inner
             .project_roots
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&project);
+        // Hull chat may have had a question about one of its seats.
+        drop(self.inner.changes.send(crate::RuntimeChange::Data {
+            project: None,
+            decision: None,
+        }));
+        // Hull chat's project tools depend on whether any project is left.
+        drop(
+            self.inner
+                .changes
+                .send(crate::RuntimeChange::Tools { project: None }),
+        );
         Ok(())
     }
 

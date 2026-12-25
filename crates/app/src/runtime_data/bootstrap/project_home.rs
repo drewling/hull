@@ -32,31 +32,52 @@ pub(crate) struct ProjectHomeLoadOutcome {
 }
 
 impl RuntimeProjectData {
-    pub async fn accept_completed_work(
+    pub async fn completed_work_page(
         &self,
-        task: hull_core::TaskId,
-    ) -> Result<(), ProjectLoadError> {
+        limit: usize,
+    ) -> Result<ProjectCompletedWorkPage, ProjectLoadError> {
         let runtime = self.runtime.clone();
+        let project = self.project;
         self.tracker
             .drain_operation(&self.executor, async move {
-                runtime.accept_task(task, hull_core::Actor::User).await
+                runtime.project_completed_work_page(project, limit).await
             })
             .await
             .map_err(ProjectLoadError::from)?
             .map_err(ProjectLoadError::from)
     }
 
-    pub async fn completed_work_page(
+    pub async fn dismiss_delivered_through(
         &self,
-        offset: usize,
-        cleared: hull_core::ClearedResults,
-    ) -> Result<ProjectCompletedWorkPage, ProjectLoadError> {
+        through: hull_core::Timestamp,
+    ) -> Result<std::collections::HashSet<hull_core::WorkDismissalIdentity>, ProjectLoadError> {
+        let runtime = self.runtime.clone();
+        let project = self.project;
+        self.tracker
+            .drain_operation(&self.executor, async move {
+                runtime.dismiss_delivered_through(project, through).await
+            })
+            .await
+            .map_err(ProjectLoadError::from)?
+            .map_err(ProjectLoadError::from)
+    }
+
+    pub async fn set_delivered_dismissals(
+        &self,
+        dismissals: std::collections::HashSet<hull_core::WorkDismissalIdentity>,
+        dismissed: bool,
+    ) -> Result<(), ProjectLoadError> {
         let runtime = self.runtime.clone();
         let project = self.project;
         self.tracker
             .drain_operation(&self.executor, async move {
                 runtime
-                    .visible_completed_work_page(project, offset, cleared)
+                    .set_work_dismissals(
+                        Some(project),
+                        dismissals,
+                        hull_core::WorkDismissalKind::Delivered,
+                        dismissed,
+                    )
                     .await
             })
             .await
@@ -64,16 +85,16 @@ impl RuntimeProjectData {
             .map_err(ProjectLoadError::from)
     }
 
-    /// Reads one authorized task's complete title for explicit Project Home detail requests.
-    pub async fn project_task_title(
+    pub async fn delivered_dismissals(
         &self,
-        task: hull_core::TaskId,
-    ) -> Result<String, ProjectLoadError> {
+    ) -> Result<std::collections::HashSet<hull_core::WorkDismissalIdentity>, ProjectLoadError> {
         let runtime = self.runtime.clone();
         let project = self.project;
         self.tracker
-            .drain_operation(&self.executor, async move {
-                runtime.project_task_title(project, task).await
+            .run_read(&self.executor, async move {
+                runtime
+                    .work_dismissals(Some(project), hull_core::WorkDismissalKind::Delivered)
+                    .await
             })
             .await
             .map_err(ProjectLoadError::from)?
@@ -97,16 +118,15 @@ impl RuntimeProjectData {
             .map_err(ProjectLoadError::from)
     }
 
-    /// Reads authenticated text for a specific completed-work evidence artifact.
-    pub async fn work_evidence_text(
+    pub async fn work_evidence_file(
         &self,
         selection: WorkEvidenceArtifactSelection,
-    ) -> Result<(Option<String>, String), ProjectLoadError> {
+    ) -> Result<(PathBuf, hull_core::ArtifactRef, Vec<u8>), ProjectLoadError> {
         let runtime = self.runtime.clone();
         let project = self.project;
         self.tracker
             .drain_operation(&self.executor, async move {
-                runtime.work_evidence_text(project, selection).await
+                runtime.work_evidence_file(project, selection).await
             })
             .await
             .map_err(ProjectLoadError::from)?
@@ -206,23 +226,6 @@ impl RuntimeProjectData {
                 hull_runtime::ReadExecutionError::Closed | hull_runtime::ReadExecutionError::Busy,
             ) => ProjectHomeLoadOutcome::stopped(selection),
         }
-    }
-
-    pub async fn load_mission_usage(
-        &self,
-        mission: hull_core::MissionId,
-    ) -> Result<hull_core::UsageTotals, ProjectLoadError> {
-        let runtime = self.runtime.clone();
-        let project = self.project;
-        self.tracker
-            .wait_and_drain(&self.executor, async move {
-                runtime
-                    .mission_usage_totals(project, mission)
-                    .await
-                    .map_err(ProjectLoadError::from)
-            })
-            .await
-            .map_err(ProjectLoadError::from)?
     }
 
     pub async fn locate_project_root(&self, folder: PathBuf) -> ProjectRootRecoveryOutcome {

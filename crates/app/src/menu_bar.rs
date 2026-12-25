@@ -2,15 +2,12 @@
 //! project, mirrors the keep-awake setting and brings Hull forward. Rebuilt only when what it
 //! shows changes.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    time::Duration,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 use gpui::App;
 use hull_core::ProjectId;
 use objc2::{
-    DefinedClass as _, MainThreadOnly, define_class, msg_send,
+    AnyThread as _, DefinedClass as _, MainThreadOnly, define_class, msg_send,
     rc::Retained,
     runtime::{AnyObject, NSObject, NSObjectProtocol},
     sel,
@@ -19,14 +16,13 @@ use objc2_app_kit::{
     NSControlStateValueOn, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem,
     NSVariableStatusItemLength,
 };
-use objc2_foundation::{MainThreadMarker, NSString, ns_string};
-use tokio::sync::broadcast::error::TryRecvError;
+use objc2_foundation::{MainThreadMarker, NSData, NSSize, NSString, ns_string};
+use tokio::sync::broadcast::error::RecvError;
 
 use crate::{
     shell::RuntimeHostGlobal, sidebar::PROJECT_PAGE_SIZE, voice_preferences::VoicePreferences,
 };
 
-const POLL: Duration = Duration::from_secs(2);
 const MAX_PROJECT_ROWS: usize = 5;
 
 #[derive(Clone, Copy)]
@@ -87,6 +83,20 @@ pub(crate) fn start(cx: &mut App) {
         unsafe { msg_send![super(this), init] }
     };
     let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
+    if let Some(button) = item.button(mtm) {
+        let data = NSData::with_bytes(include_bytes!(
+            "../../../assets/icon/Hull.icon/Assets/icon.svg"
+        ));
+        if let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) {
+            image.setSize(NSSize::new(21., 21.));
+            image.setTemplate(true);
+            image.setAccessibilityDescription(Some(ns_string!("Hull")));
+            button.setImage(Some(&image));
+        } else {
+            tracing::error!("Could not load the Hull menu bar symbol");
+        }
+    }
+    let mut preferences = crate::keep_awake::subscribe_desktop_changes();
     cx.spawn(async move |cx| {
         let mut shown = None;
         let mut names = BTreeMap::new();
@@ -100,22 +110,6 @@ pub(crate) fn start(cx: &mut App) {
             });
             if let Some(data) = &data {
                 changes.get_or_insert_with(|| data.subscribe_changes());
-            }
-            let mut renamed = false;
-            while let Some(received) = changes.as_mut().map(|receiver| receiver.try_recv()) {
-                match received {
-                    Ok(hull_runtime::RuntimeChange::Data {
-                        project: None,
-                        decision: None,
-                    })
-                    | Err(TryRecvError::Lagged(_)) => renamed = true,
-                    Ok(_) => {}
-                    Err(_) => break,
-                }
-            }
-            if renamed {
-                names.clear();
-                shown = None;
             }
             if shown.as_ref() != Some(&snapshot) {
                 if snapshot
@@ -139,7 +133,33 @@ pub(crate) fn start(cx: &mut App) {
                 render(mtm, &item, &target, &snapshot, &names);
                 shown = Some(snapshot);
             }
-            cx.background_executor().timer(POLL).await;
+            let received = tokio::select! {
+                received = async {
+                    match changes.as_mut() {
+                        Some(changes) => changes.recv().await,
+                        None => std::future::pending().await,
+                    }
+                } => Some(received),
+                changed = preferences.changed() => {
+                    if changed.is_err() { return; }
+                    shown = None;
+                    None
+                },
+            };
+            match received {
+                None => {}
+                Some(Ok(hull_runtime::RuntimeChange::Data {
+                    project: None,
+                    decision: None,
+                }))
+                | Some(Err(RecvError::Lagged(_))) => {
+                    names.clear();
+                    shown = None;
+                }
+                // Other changes show up in the next snapshot, which is compared before rendering.
+                Some(Ok(_)) => {}
+                Some(Err(RecvError::Closed)) => return,
+            }
         }
     })
     .detach();
@@ -221,15 +241,6 @@ fn render(
 ) {
     let total: usize = snapshot.working.values().sum();
     if let Some(button) = item.button(mtm) {
-        let symbol = if total > 0 { "diamond.fill" } else { "diamond" };
-        let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
-            &NSString::from_str(symbol),
-            Some(ns_string!("Hull")),
-        );
-        if let Some(image) = &image {
-            image.setTemplate(true);
-        }
-        button.setImage(image.as_deref());
         button.setTitle(&*if total > 0 {
             NSString::from_str(&format!(" {total}"))
         } else {

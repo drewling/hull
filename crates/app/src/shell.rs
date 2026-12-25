@@ -19,17 +19,12 @@ use crate::sidebar::{SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH};
 use crate::{
     launch::AppLaunch,
     palette::CommandPalette,
-    theme::{
-        BODY_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE, META_SIZE, SURFACE_RADIUS,
-        TITLE_SIZE, spacing,
-    },
+    theme::{BODY_SIZE, CONTROL_RADIUS, META_SIZE, SURFACE_RADIUS, TITLE_SIZE, spacing},
     view_model::{AppSeatStatus, SeatRoster},
 };
 
 use crate::keymap::{self, ActionId, KeymapState};
-use crate::project_home::{
-    ProjectCostSummary, ProjectHomeModel, ProjectHomeRow, ProjectHomeSection,
-};
+use crate::project_home::{ProjectHomeModel, ProjectHomeRow, ProjectHomeSection};
 
 const PROJECT_RENAME_SAVE_ERROR: &str = "Couldn’t rename project.";
 
@@ -46,6 +41,7 @@ use seat_selection::HandoffReturn;
 mod sidebar_events;
 mod startup_error;
 mod stop_team;
+mod unread;
 mod zoom;
 pub(crate) use stop_team::STOP_TEAM_TOOLTIP;
 #[cfg(test)]
@@ -58,7 +54,7 @@ use helpers::{
     selected_seat_position, set_keyboard_navigation_active, sidebar_is_visible, step_roster_index,
     step_wide_focus_target, toggle_sidebar_state, watch_contrast_preference,
 };
-pub(crate) use widgets::{OpenFolder, empty_state, open_folder_bindings, overlay_bindings};
+pub(crate) use widgets::{OpenFolder, open_folder_bindings, overlay_bindings};
 mod completed_results;
 mod destination_navigation;
 mod destination_persistence;
@@ -70,9 +66,9 @@ mod project_home_rendering;
 mod project_home_view;
 mod project_instructions;
 mod project_management;
+mod project_missions_rendering;
 mod project_rename;
 mod project_root_recovery;
-mod project_scope_slices;
 mod project_secrets;
 mod run_changes;
 use crate::routines_view::RoutinesView;
@@ -110,7 +106,7 @@ impl gpui::Global for RuntimeHostGlobal {}
 
 struct SettingsReturnState {
     destination: AppDestination,
-    selected_index: Option<usize>,
+    selected_seat: Option<(hull_core::ProjectId, hull_core::SeatId)>,
     focus: Option<WeakFocusHandle>,
 }
 
@@ -122,16 +118,14 @@ pub struct AppShell {
     inbox: Option<gpui::Entity<crate::decisions_view::DecisionsView>>,
     inbox_subscription: Option<Subscription>,
     inbox_seat_subscription: Option<Subscription>,
-    pending_inbox_seat: Option<(hull_core::ProjectId, hull_core::SeatId)>,
     routines_view: Option<gpui::Entity<RoutinesView>>,
     routines_subscription: Option<gpui::Subscription>,
     hull_conversation: Option<gpui::Entity<SeatViewEntity>>,
-    hull_conversation_subscription: Option<Subscription>,
     settings_view: Option<gpui::Entity<crate::settings_view::SettingsView>>,
     settings_subscription: Option<gpui::Subscription>,
     new_work_notice: Option<String>,
     pending_data_reset_notice: Option<String>,
-    pending_lead_chat: Option<(ProjectId, AppDestination)>,
+    seat_navigation_task: Option<gpui::Task<()>>,
     pending_lead_command: Option<String>,
     pending_palette_draft: Option<Rc<crate::palette::PaletteDraft>>,
     lead_read_failure: Option<Rc<project_events::LeadReadFailure>>,
@@ -142,7 +136,6 @@ pub struct AppShell {
     away: Entity<crate::away::AwayView>,
     sidebar: Entity<Sidebar>,
     sidebar_toggle_focus: FocusHandle,
-    project_files_focus: FocusHandle,
     sidebar_region_focus: FocusHandle,
     sidebar_resize_focus: FocusHandle,
     sidebar_switcher_focus: FocusHandle,
@@ -168,6 +161,7 @@ pub struct AppShell {
     startup_cancellation: tokio_util::sync::CancellationToken,
     runtime_host: Option<Arc<RuntimeHost>>,
     runtime_startup_error: Option<Rc<str>>,
+    startup_retry_allowed: bool,
     startup_composer: gpui::Entity<crate::composer_pill::Composer>,
     startup_composer_failure: Option<Rc<str>>,
     startup_composer_synced: bool,
@@ -194,9 +188,6 @@ pub struct AppShell {
         SeatViewTarget,
         (gpui::Entity<crate::seat_view::TerminalTabs>, Subscription),
     >,
-    /// The previous seat's view, drawn over `seat_view` until its first history load settles so a
-    /// switch changes the screen in one frame instead of showing a loading skeleton.
-    outgoing_seat_view: Option<gpui::Entity<SeatViewEntity>>,
     /// The project's seat chats tiled beside the lead, while the seat header's toggle is on.
     team_tiles: Option<gpui::Entity<crate::seat_view::TeamTiles>>,
     /// The chat a handoff was opened from, kept alive so Back restores its scroll and draft.
@@ -208,21 +199,22 @@ pub struct AppShell {
     project_load_task: Option<Task<()>>,
     project_home: Option<ProjectHomeModel>,
     project_home_task: Option<Task<()>>,
+    /// A change arrived during that load, so one more follows it.
+    project_home_refresh_queued: bool,
     project_metadata_task: Option<(ProjectSelection, Task<()>)>,
     project_mission_tree_task: Option<(ProjectSelection, Task<()>)>,
     project_seats_task: Option<(ProjectSelection, Task<()>)>,
     completed_results: Option<gpui::Entity<completed_results::CompletedResults>>,
     completed_results_subscription: Option<gpui::Subscription>,
-    mission_usage_task: Option<Task<()>>,
-    mission_usage_failure: Option<Rc<()>>,
-    mission_usage_refresh: crate::project_home::MissionUsageRefresh,
+    completed_results_observation: Option<gpui::Subscription>,
     project_root_recovery_task: Option<Task<()>>,
     run_change_task: Option<Task<()>>,
-    decision_notification_task: Option<Task<()>>,
+    unread: unread::UnreadState,
     actionable_decisions:
         Option<std::collections::HashSet<(Option<ProjectId>, hull_core::DecisionId)>>,
     _appearance_subscription: Subscription,
     _window_bounds_subscription: Subscription,
+    _contrast_observer: helpers::ContrastObserver,
     _contrast_task: Task<()>,
     ui: ShellUiState,
     pub(crate) focus_handle: FocusHandle,
@@ -242,8 +234,6 @@ pub struct AppShell {
 
 #[derive(Default)]
 struct ShellUiState {
-    increase_contrast: bool,
-    appearance_override: Option<gpui::WindowAppearance>,
     roster: RosterUiState,
     palette_enter_key_up_pending: bool,
     loading_scroll_handle: ScrollHandle,
@@ -296,8 +286,8 @@ impl AppShell {
             self.destination_restore_overridden = false;
         }
         self.runtime_startup_error = None;
+        self.startup_retry_allowed = true;
         self.runtime_startup_toast_dismissed = None;
-        self.runtime_data = host.selected_project_data();
         let provider_data = host.data();
         if let Some(root) = provider_data.data_dir().map(std::path::Path::to_owned) {
             self.start_destination_storage(root, cx);
@@ -351,6 +341,56 @@ impl AppShell {
         cx.notify();
     }
 
+    /// Imports before attaching the host, so no Inbox, Delivered or composer reads stale preferences.
+    fn attach_runtime_host_after_legacy_import(
+        &mut self,
+        host: Arc<RuntimeHost>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(legacy) = cx
+            .try_global::<crate::voice_preferences::VoicePreferences>()
+            .and_then(crate::voice_preferences::VoicePreferences::legacy)
+        else {
+            self.attach_runtime_host(host, cx);
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = host.data().import_legacy(legacy.clone()).await {
+                tracing::warn!(%error, "could not import legacy dismissals and drafts; they will retry at next launch");
+                this.update(cx, |shell, cx| {
+                    shell.pending_data_reset_notice = Some(
+                        "Couldn’t move your saved drafts and dismissals. They are safe; restart Hull to retry."
+                            .to_owned(),
+                    );
+                    shell.attach_runtime_host(host, cx);
+                })
+                .ok();
+                return;
+            }
+            this.update(cx, |shell, cx| {
+                let Some(preferences) = cx.try_global::<crate::voice_preferences::VoicePreferences>() else {
+                    shell.attach_runtime_host(host, cx);
+                    return;
+                };
+                // A concurrent legacy change is another complete import unit; leave it for retry.
+                if preferences.legacy().as_ref() == Some(&legacy)
+                    && let Err(error) = cx
+                        .global_mut::<crate::voice_preferences::VoicePreferences>()
+                        .clear_legacy()
+                {
+                    tracing::warn!(%error, "legacy dismissals and drafts were imported but could not be removed from preferences");
+                    shell.pending_data_reset_notice = Some(
+                        "Saved drafts and dismissals were moved, but cleanup will retry when Hull restarts."
+                            .to_owned(),
+                    );
+                }
+                shell.attach_runtime_host(host, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn on_updater_event(
         &mut self,
         _: &Entity<Updater>,
@@ -397,6 +437,9 @@ impl AppShell {
             }
             None => {
                 cx.set_global(RuntimeHostGlobal(host.clone()));
+                #[cfg(target_os = "macos")]
+                crate::keep_awake::notify_desktop_changed();
+                crate::skill_install_notice::install(host.data().runtime.clone(), cx);
                 Ok(host)
             }
         }
@@ -443,18 +486,23 @@ impl AppShell {
             }
         })
         .detach();
-        let appearance_subscription =
-            cx.observe_window_appearance(window, |shell, _window, cx| shell.apply_theme(cx));
+        // Coming back to Hull counts as seeing the open chat.
+        cx.observe_window_activation(window, |shell, window, cx| shell.see_open_chat(window, cx))
+            .detach();
+        let appearance_subscription = cx.observe_window_appearance(window, |_, _, cx| {
+            apply_theme(cx.window_appearance(), cx);
+        });
+        // Reduce transparency also changes the window behind the sidebar.
+        cx.observe_global_in::<crate::theme::Theme>(window, |_, window, cx| {
+            crate::configure_sidebar_material(window, cx);
+        })
+        .detach();
         let window_bounds_subscription = cx.observe_window_bounds(window, |shell, window, cx| {
             shell.close_sidebar_overlay_after_resize(window, cx);
         });
-        Self::install_decision_notification_response(window, cx);
+        Self::install_notification_response(window, cx);
         zoom::restore_zoom(window, cx);
-        let increase_contrast = current_increase_contrast(cx);
-        let appearance_override = cx
-            .try_global::<crate::voice_preferences::VoicePreferences>()
-            .and_then(|preferences| preferences.appearance);
-        let contrast_task = watch_contrast_preference(cx);
+        let (contrast_observer, contrast_task) = watch_contrast_preference(cx);
         let focus_handle = cx.focus_handle();
         let window_handle = window.window_handle();
         let main_content_focus = cx.focus_handle();
@@ -469,6 +517,11 @@ impl AppShell {
             .detach();
         let overlay_focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
+        // Shortcuts follow focus: if the focused element leaves the screen, the shell takes it.
+        cx.on_focus_lost(window, |shell, window, cx| {
+            shell.focus_handle.focus(window, cx)
+        })
+        .detach();
         let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("Project name"));
         let rename_subscription = cx.subscribe(&rename_input, |shell, _, event, cx| match event {
             InputEvent::Change => {
@@ -505,22 +558,29 @@ impl AppShell {
         }
         let workspace_inbox_count =
             cx.new(|_| crate::decisions_view::WorkspaceInboxCount::default());
-        cx.observe(&workspace_inbox_count, |_, _, cx| cx.notify())
-            .detach();
+        cx.observe_in(
+            &workspace_inbox_count,
+            window,
+            |shell, count, window, cx| {
+                if let Some(decisions) = count.read(cx).decisions.clone() {
+                    shell.reconcile_decision_notifications(decisions, window, cx);
+                }
+                cx.notify();
+            },
+        )
+        .detach();
         let mut shell = Self {
             inbox: None,
             inbox_subscription: None,
             inbox_seat_subscription: None,
-            pending_inbox_seat: None,
             routines_view: None,
             routines_subscription: None,
             hull_conversation: None,
-            hull_conversation_subscription: None,
             settings_view: None,
             settings_subscription: None,
             new_work_notice: None,
             pending_data_reset_notice: None,
-            pending_lead_chat: None,
+            seat_navigation_task: None,
             pending_lead_command: None,
             pending_palette_draft: None,
             lead_read_failure: None,
@@ -548,6 +608,7 @@ impl AppShell {
             startup_cancellation: tokio_util::sync::CancellationToken::new(),
             runtime_host: None,
             runtime_startup_error: None,
+            startup_retry_allowed: true,
             startup_composer,
             startup_composer_failure: None,
             startup_composer_synced: false,
@@ -557,7 +618,6 @@ impl AppShell {
             runtime_data: None,
             sidebar,
             sidebar_toggle_focus,
-            project_files_focus: cx.focus_handle().tab_stop(true),
             sidebar_region_focus,
             sidebar_resize_focus,
             sidebar_switcher_focus,
@@ -575,7 +635,6 @@ impl AppShell {
             started_seat_to_select: None,
             seat_view: None,
             seat_terminals: std::collections::HashMap::new(),
-            outgoing_seat_view: None,
             team_tiles: None,
             handoff_return: None,
             runtime_bootstrap_task: None,
@@ -585,24 +644,22 @@ impl AppShell {
             project_load_task: None,
             project_home: None,
             project_home_task: None,
+            project_home_refresh_queued: false,
             project_metadata_task: None,
             project_mission_tree_task: None,
             project_seats_task: None,
             completed_results: None,
             completed_results_subscription: None,
-            mission_usage_task: None,
-            mission_usage_failure: None,
-            mission_usage_refresh: crate::project_home::MissionUsageRefresh::default(),
+            completed_results_observation: None,
             project_root_recovery_task: None,
             run_change_task: None,
-            decision_notification_task: None,
             actionable_decisions: None,
+            unread: Default::default(),
             _appearance_subscription: appearance_subscription,
             _window_bounds_subscription: window_bounds_subscription,
+            _contrast_observer: contrast_observer,
             _contrast_task: contrast_task,
             ui: ShellUiState {
-                increase_contrast,
-                appearance_override,
                 ..Default::default()
             },
             focus_handle,
@@ -637,6 +694,7 @@ impl AppShell {
             if window.window_title() != title {
                 window.set_window_title(title);
             }
+            shell.see_open_chat(window, cx);
             shell.sync_sidebar(cx);
             shell.ensure_hull_view(window, cx);
             if let Some(view) = &shell.seat_view {
@@ -651,6 +709,20 @@ impl AppShell {
             if destination_changed {
                 shell.persist_current_destination();
             }
+            if shell.destination == AppDestination::Settings
+                && let Some(settings) = &shell.settings_view
+            {
+                let projects = shell
+                    .sidebar
+                    .read(cx)
+                    .projects()
+                    .iter()
+                    .filter(|project| project.archived_at.is_none())
+                    .map(|project| (project.id, project.name.clone()))
+                    .collect();
+                let current = shell.runtime_data.as_ref().map(|data| data.project());
+                settings.update(cx, |view, cx| view.set_projects(projects, current, cx));
+            }
             if shell.destination == AppDestination::AwayBriefing {
                 let projects = shell.sidebar.read(cx).projects().to_vec();
                 shell
@@ -659,20 +731,20 @@ impl AppShell {
             }
         })
         .detach();
-        shell.apply_theme(cx);
+        apply_theme(cx.window_appearance(), cx);
         shell.sync_sidebar(cx);
         shell
     }
 
-    fn install_decision_notification_response(window: &mut Window, cx: &mut Context<Self>) {
+    fn install_notification_response(window: &mut Window, cx: &mut Context<Self>) {
         let shell = cx.entity().downgrade();
         let window_handle = window.window_handle();
         cx.on_system_notification_response(move |response, cx| {
-            let Some((project, decision)) =
-                project_events::parse_decision_notification_tag(&response.tag)
-            else {
+            let decision = project_events::parse_decision_notification_tag(&response.tag);
+            let chat = unread::parse_chat_notification_tag(&response.tag);
+            if decision.is_none() && chat.is_none() {
                 return;
-            };
+            }
             // The view or window may already be closed.
             window_handle
                 .update(cx, |_, window, cx| {
@@ -680,7 +752,12 @@ impl AppShell {
                     // The view or window may already be closed.
                     shell
                         .update(cx, |shell, cx| {
-                            shell.open_notified_decision(project, decision, window, cx);
+                            if let Some((project, decision)) = decision {
+                                shell.open_notified_decision(project, decision, window, cx);
+                            } else if let Some((project, seat)) = chat {
+                                let link = seat_selection::SeatLink::Inbox;
+                                shell.open_seat_link(project, seat, link, window, cx);
+                            }
                         })
                         .ok();
                 })
@@ -694,7 +771,7 @@ impl AppShell {
         }
         match self.use_global_runtime_host(cx) {
             Ok(Some(host)) => {
-                self.attach_runtime_host(host, cx);
+                self.attach_runtime_host_after_legacy_import(host, cx);
                 return;
             }
             Ok(None) => {}
@@ -738,10 +815,12 @@ impl AppShell {
                                 return;
                             }
                         };
-                        shell.attach_runtime_host(host, cx);
+                        shell.attach_runtime_host_after_legacy_import(host, cx);
                         eprintln!("hull: runtime host attached to shell");
                     }
                     Err(error) => {
+                        shell.startup_retry_allowed =
+                            error.issue != crate::runtime_data::HostStartupIssue::NewerData;
                         shell.runtime_startup_error =
                             Some(startup_error::startup_error_copy(error).into());
                         if let Some(view) = &shell.settings_view {
@@ -758,7 +837,11 @@ impl AppShell {
     }
 
     pub(crate) fn retry_runtime_host(&mut self, cx: &mut Context<Self>) {
-        if self.runtime_bootstrap_task.is_some() || self.runtime_host.is_some() {
+        if self.runtime_bootstrap_task.is_some() {
+            return;
+        }
+        if let Some(host) = &self.runtime_host {
+            host.data().retry_shell_environment();
             return;
         }
         self.start_runtime_host(cx);
@@ -859,18 +942,28 @@ fn selected_seat_unavailability(
     (!snapshot.seats.iter().any(|seat| seat.seat == seat_id)).then_some("Seat was removed")
 }
 
-#[cfg(target_os = "macos")]
-fn system_increase_contrast_enabled() -> bool {
-    NSWorkspace::sharedWorkspace().accessibilityDisplayShouldIncreaseContrast()
-}
-
-#[cfg(not(target_os = "macos"))]
-fn system_increase_contrast_enabled() -> bool {
-    false
-}
-
-pub(crate) fn current_increase_contrast(cx: &gpui::App) -> bool {
-    cx.try_global::<crate::theme::AppearanceOverrides>()
+/// Applies the theme from the saved Appearance choices. What was never chosen follows macOS.
+pub(crate) fn apply_theme(system: gpui::WindowAppearance, cx: &mut gpui::App) {
+    #[cfg(target_os = "macos")]
+    let (system_contrast, system_transparency) = {
+        let workspace = NSWorkspace::sharedWorkspace();
+        (
+            workspace.accessibilityDisplayShouldIncreaseContrast(),
+            workspace.accessibilityDisplayShouldReduceTransparency(),
+        )
+    };
+    #[cfg(not(target_os = "macos"))]
+    let (system_contrast, system_transparency) = (false, false);
+    let preferences = cx.try_global::<crate::voice_preferences::VoicePreferences>();
+    let appearance = preferences.and_then(|preferences| preferences.appearance);
+    let contrast = cx
+        .try_global::<crate::theme::AppearanceOverrides>()
         .and_then(|overrides| overrides.increase_contrast)
-        .unwrap_or_else(system_increase_contrast_enabled)
+        .or_else(|| preferences.and_then(|preferences| preferences.increase_contrast))
+        .unwrap_or(system_contrast);
+    let transparency = preferences
+        .and_then(|preferences| preferences.reduce_transparency)
+        .unwrap_or(system_transparency);
+    let appearance = appearance.unwrap_or_else(|| crate::theme::effective_appearance(system, cx));
+    crate::theme::Theme::set_active(appearance, contrast, transparency, cx);
 }

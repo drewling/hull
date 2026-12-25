@@ -3,12 +3,13 @@ use gpui::{
     Context, Focusable, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled,
     Window, div, px, svg,
 };
+use gpui_component::button::ButtonVariants as _;
 use gpui_component::{ElementExt as _, FocusableExt as _, Icon, button::Button};
 use gpui_kit::TestSupportExt;
-use hull_runtime::commands::{CommandEntry, CommandRegistry};
+use hull_runtime::commands::{CommandEntry, CommandKind, CommandRegistry, is_file_mention_start};
 
-use crate::components::{ActionVariant, MenuStyle as _, variant_button};
-use crate::theme::{ActiveHullTheme as _, INLINE_ICON_SIZE, META_SIZE, spacing};
+use crate::components::MenuStyle as _;
+use crate::theme::{ActiveHullTheme as _, ICON_SIZE, META_SIZE, spacing};
 
 use super::SeatView;
 use crate::command_origin::{CommandOrigin, other_definitions_hint};
@@ -47,12 +48,25 @@ pub(super) enum CommandSuggestionKeyAction {
     Enter { secondary: bool, shift: bool },
 }
 
-fn command_query(text: &str) -> Option<String> {
-    let name = text.strip_prefix('/')?;
-    (!name.contains(char::is_whitespace)).then(|| name.to_lowercase())
+/// Commands run only from the start of a message; a later `/word` can only name a skill.
+fn skills_only(text: &str, word_start: usize) -> bool {
+    text.get(..word_start)
+        .is_some_and(|before| !before.trim().is_empty())
 }
 
 impl SeatView {
+    /// The `/word` the cursor ends, outside the chips already picked: its byte range and its name
+    /// so far, in lowercase.
+    fn slash_word(&self, cx: &gpui::App) -> Option<(std::ops::Range<usize>, String)> {
+        let editor = self.editor.read(cx);
+        let (range, name) = word_query(&editor.value(), editor.cursor(), '/')?;
+        (!editor
+            .tokens()
+            .iter()
+            .any(|chip| chip.range().contains(&range.start)))
+        .then(|| (range, name.to_lowercase()))
+    }
+
     pub(super) fn sync_command_error_toast(&self, cx: &mut Context<Self>) {
         let weak = cx.weak_entity();
         let window = self.window_handle;
@@ -77,7 +91,7 @@ impl SeatView {
         if !self.active
             || self.command_task.is_some()
             || self.command_dismissed.as_deref() == Some(text.as_str())
-            || command_query(&text).as_ref() != Some(&error.query)
+            || self.slash_word(cx).map(|(_, query)| query).as_ref() != Some(&error.query)
             || self
                 .command_error_dismissed
                 .as_ref()
@@ -126,7 +140,8 @@ impl SeatView {
                                     && view.command_task.is_none()
                                     && view.command_dismissed.as_deref() != Some(text.as_str())
                                     && !view.transcript.read(cx).is_initial_hull_history_pending()
-                                    && command_query(&text).as_ref() == Some(&query)
+                                    && view.slash_word(cx).map(|(_, query)| query).as_ref()
+                                        == Some(&query)
                                     && view
                                         .command_registry
                                         .as_ref()
@@ -155,8 +170,7 @@ impl SeatView {
     pub(super) fn update_command_suggestions(&mut self, cx: &mut Context<Self>) {
         self.sync_command_error_toast(cx);
         self.update_file_mentions(cx);
-        let text = self.editor.read(cx).value();
-        let Some(query) = command_query(&text) else {
+        let Some((_, query)) = self.slash_word(cx) else {
             self.command_task = None;
             self.command_registry = None;
             return;
@@ -210,14 +224,21 @@ impl SeatView {
         let (panel, footer) = match self.file_mention(cx) {
             Some((_, query)) => (self.render_file_mention_panel(&query, window, cx)?, None),
             None => {
-                let query = command_query(&text)?;
+                let (range, query) = self.slash_word(cx)?;
                 if self.command_task.is_some() {
                     return None;
                 }
                 let Ok(registry) = self.command_registry.as_ref()? else {
                     return None;
                 };
-                let panel = self.render_command_panel(registry, &query, &text, window, cx);
+                let skills_only = skills_only(&text, range.start);
+                let indices = command_suggestion_indices(registry, &query, skills_only);
+                // Mid-message, a word that names no skill is only text.
+                if skills_only && indices.is_empty() {
+                    return None;
+                }
+                let panel =
+                    self.render_command_panel(registry, &query, &indices, &text, window, cx);
                 (panel, Some(self.render_command_footer(&text, cx)))
             }
         };
@@ -360,7 +381,8 @@ impl SeatView {
         selected: bool,
         cx: &Context<Self>,
     ) -> Button {
-        variant_button(id, ActionVariant::Quiet)
+        gpui_component::button::Button::new(id)
+            .ghost()
             .w_full()
             .h(px(crate::theme::CONTROL_HEIGHT))
             .menu_row_style()
@@ -395,7 +417,7 @@ impl SeatView {
                         row.child(
                             svg()
                                 .path("icons/corner-down-left.svg")
-                                .size(px(INLINE_ICON_SIZE))
+                                .size(px(ICON_SIZE))
                                 .flex_shrink_0()
                                 .text_color(cx.hull_theme().text_faint),
                         )
@@ -407,7 +429,7 @@ impl SeatView {
     fn file_mention(&self, cx: &gpui::App) -> Option<(std::ops::Range<usize>, String)> {
         self.project_seat.as_ref()?;
         let editor = self.editor.read(cx);
-        file_mention_query(&editor.value(), editor.cursor())
+        word_query(&editor.value(), editor.cursor(), '@')
     }
 
     /// Lists the project's files once while an `@` mention is open, and forgets them after it.
@@ -547,30 +569,34 @@ impl SeatView {
         &self,
         registry: &CommandRegistry,
         query: &str,
+        indices: &[usize],
         text: &str,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let mut panel = self.suggestion_list();
-        let indices = command_suggestion_indices(registry, query);
-        let selected = self.selected_suggestion(&indices);
-        let mut found = false;
-        for source in CommandOrigin::ORDER {
-            let mut heading = false;
-            for (index, entry) in matching_commands(registry, query, source) {
-                if !heading {
-                    panel = panel.child(Self::suggestion_heading(source.heading(), found, cx));
-                    heading = true;
-                }
-                found = true;
-                let highlighted = selected == Some(index)
-                    && self.editor.read(cx).focus_handle(cx).is_focused(window);
-                let row =
-                    Self::render_command_entry(index, entry, highlighted, (text, self.target), cx);
-                panel = panel.child(self.suggestion_item(index, highlighted, row, cx));
+        let selected = self.selected_suggestion(indices);
+        let mut previous = None;
+        for &index in indices {
+            let Some(entry) = registry.entries().get(index) else {
+                continue;
+            };
+            let source = CommandOrigin::of(entry);
+            if previous != Some(source) {
+                panel = panel.child(Self::suggestion_heading(
+                    source.heading(),
+                    previous.is_some(),
+                    cx,
+                ));
+                previous = Some(source);
             }
+            let highlighted =
+                selected == Some(index) && self.editor.read(cx).focus_handle(cx).is_focused(window);
+            let row =
+                Self::render_command_entry(index, entry, highlighted, (text, self.target), cx);
+            panel = panel.child(self.suggestion_item(index, highlighted, row, cx));
         }
-        if !found {
+        if indices.is_empty() {
             panel = panel.child(Self::suggestion_status(
                 "command-no-matches",
                 format!("No commands or skills match “{query}”"),
@@ -598,7 +624,7 @@ impl SeatView {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let fallback = self.command_fallback.1.get();
-        let manage_skills = variant_button("manage-skills", ActionVariant::Quiet);
+        let manage_skills = gpui_component::button::Button::new("manage-skills").ghost();
         let target = self.target;
         let rendered_draft = text.to_string();
         div()
@@ -634,7 +660,6 @@ impl SeatView {
                             .gap(px(spacing::ICON_GAP))
                             .child(
                                 Icon::new(gpui_kit::assets::IconName::Settings2)
-                                    .size(px(crate::theme::ICON_SIZE))
                                     .text_color(cx.hull_theme().text_muted),
                             )
                             .child("Manage skills…"),
@@ -667,7 +692,6 @@ impl SeatView {
         let rendered_entry = entry.clone();
         let source = CommandOrigin::of(entry).label();
         let also = other_definitions_hint(entry);
-        let value = format!("/{} ", entry.name);
         let mut label = format!("/{} · {} · {}", entry.name, source, entry.description);
         if let Some(also) = &also {
             label = format!("{label} · {also}");
@@ -700,19 +724,20 @@ impl SeatView {
                 && current.as_str() == rendered_draft
                 && !view.transcript.read(cx).is_initial_hull_history_pending()
                 && view.command_task.is_none()
-                && view.command_dismissed.as_deref() != Some(current.as_str())
-                && command_query(&current).is_some_and(|query| {
-                    view.command_registry
-                        .as_ref()
-                        .and_then(|result| result.as_ref().ok())
-                        .is_some_and(|registry| {
-                            command_suggestion_indices(registry, &query)
-                                .into_iter()
-                                .any(|index| registry.entries().get(index) == Some(&rendered_entry))
-                        })
-                });
-            if eligible {
-                view.select_command_suggestion(&value, window, cx);
+                && view.command_dismissed.as_deref() != Some(current.as_str());
+            let word = view.slash_word(cx).filter(|(range, query)| {
+                view.command_registry
+                    .as_ref()
+                    .and_then(|result| result.as_ref().ok())
+                    .is_some_and(|registry| {
+                        let skills_only = skills_only(&current, range.start);
+                        command_suggestion_indices(registry, query, skills_only)
+                            .into_iter()
+                            .any(|index| registry.entries().get(index) == Some(&rendered_entry))
+                    })
+            });
+            if eligible && let Some((range, _)) = word {
+                view.select_command_suggestion(range, &rendered_entry.name, window, cx);
             }
         }))
     }
@@ -732,7 +757,7 @@ impl SeatView {
         if let Some((range, query)) = self.file_mention(cx) {
             return self.handle_file_mention_action(action, range, &query, text, window, cx);
         }
-        let Some(query) = command_query(&text) else {
+        let Some((range, query)) = self.slash_word(cx) else {
             return false;
         };
         if self.command_task.is_some() {
@@ -742,9 +767,13 @@ impl SeatView {
             .command_registry
             .as_ref()
             .and_then(|result| result.as_ref().ok());
-        let indices = registry.map_or_else(Vec::new, |registry| {
-            command_suggestion_indices(registry, &query)
-        });
+        let skills_only = skills_only(&text, range.start);
+        let indices = registry
+            .map_or_default(|registry| command_suggestion_indices(registry, &query, skills_only));
+        // No menu shows mid-message without a skill to offer, so the keys stay the editor's.
+        if skills_only && indices.is_empty() {
+            return false;
+        }
         match action {
             CommandSuggestionKeyAction::Escape => {
                 self.dismiss_suggestions(text, cx);
@@ -757,7 +786,7 @@ impl SeatView {
                 )) else {
                     return false;
                 };
-                let scroll_index = command_suggestion_scroll_index(registry, &query, selected);
+                let scroll_index = command_suggestion_scroll_index(registry, &indices, selected);
                 self.select_suggestion(selected, scroll_index, cx);
                 true
             }
@@ -771,7 +800,7 @@ impl SeatView {
                     .map(|entry| entry.name.clone());
                 // Enter belongs to the visible menu, even when it has no choice to insert.
                 if let Some(name) = name {
-                    self.select_command_suggestion(&format!("/{name} "), window, cx);
+                    self.select_command_suggestion(range, &name, window, cx);
                 }
                 true
             }
@@ -875,25 +904,34 @@ impl SeatView {
         cx.notify();
     }
 
+    /// Replaces the `/word` at `range` with a chip and a space to keep typing.
     fn select_command_suggestion(
         &mut self,
-        value: &str,
+        range: std::ops::Range<usize>,
+        name: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let inserted = self.editor.update(cx, |editor, cx| {
-            let end = editor.value().len();
-            let label = value.trim_end();
-            let token = gpui_component::input::InlineToken::new(label.to_owned(), value.to_owned())
-                .with_label(label.to_owned());
+            let label = format!("/{name}");
+            let spaced = editor
+                .value()
+                .get(range.end..)
+                .is_some_and(|rest| rest.starts_with(char::is_whitespace));
+            let text = if spaced {
+                label.clone()
+            } else {
+                format!("{label} ")
+            };
+            let token =
+                gpui_component::input::InlineToken::new(label.clone(), text).with_label(label);
             editor
-                .replace_range_with_token(0..end, token, window, cx)
+                .replace_range_with_token(range, token, window, cx)
                 .is_ok()
         });
         if !inserted {
             return;
         }
-        self.command_dismissed = Some(value.to_owned());
         self.command_selected_index = None;
         self.command_scroll.scroll_to_item(0);
         self.focus_composer(window, cx);
@@ -903,17 +941,14 @@ impl SeatView {
 
 const FILE_MENTION_LIMIT: usize = 50;
 
-/// The `@query` that ends at the cursor, when `@` starts a word and the query has no space.
-fn file_mention_query(text: &str, cursor: usize) -> Option<(std::ops::Range<usize>, String)> {
+/// The `@file` or `/name` word that ends at the cursor, when `sigil` starts a word and no space
+/// follows it: its byte range from the sigil, and what comes after the sigil.
+fn word_query(text: &str, cursor: usize, sigil: char) -> Option<(std::ops::Range<usize>, String)> {
     let before = text.get(..cursor)?;
-    let at = before.rfind('@')?;
-    let query = before.get(at + 1..)?;
-    (before[..at]
-        .chars()
-        .next_back()
-        .is_none_or(char::is_whitespace)
-        && !query.contains(char::is_whitespace))
-    .then(|| (at..cursor, query.to_owned()))
+    let at = before.rfind(sigil)?;
+    let query = before.get(at + sigil.len_utf8()..)?;
+    (is_file_mention_start(before, at) && !query.contains(char::is_whitespace))
+        .then(|| (at..cursor, query.to_owned()))
 }
 
 /// Files whose name starts with the query come first, then names and then paths containing it.
@@ -956,44 +991,49 @@ fn file_mention_indices(files: &[String], query: &str) -> Vec<usize> {
         .collect()
 }
 
-fn matching_commands<'a>(
-    registry: &'a CommandRegistry,
-    query: &'a str,
-    origin: CommandOrigin,
-) -> impl Iterator<Item = (usize, &'a CommandEntry)> + 'a {
-    registry
-        .entries()
-        .iter()
-        .enumerate()
-        .filter(move |(_, entry)| {
-            CommandOrigin::of(entry) == origin && entry.name.to_lowercase().starts_with(query)
-        })
-}
-
-fn command_suggestion_indices(registry: &CommandRegistry, query: &str) -> Vec<usize> {
-    CommandOrigin::ORDER
+fn command_suggestion_indices(
+    registry: &CommandRegistry,
+    query: &str,
+    skills_only: bool,
+) -> Vec<usize> {
+    let mut groups = CommandOrigin::ORDER.map(|source| {
+        let mut matches = registry
+            .entries()
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| CommandOrigin::of(entry) == source)
+            .filter(|(_, entry)| !skills_only || entry.kind == CommandKind::Skill)
+            .filter_map(|(index, entry)| {
+                crate::command_origin::command_score(&entry.name, &entry.description, query)
+                    .map(|score| (score, index))
+            })
+            .collect::<Vec<_>>();
+        matches.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+        matches
+    });
+    groups.sort_by_key(|group| std::cmp::Reverse(group.first().map(|(score, _)| *score)));
+    groups
         .into_iter()
-        .flat_map(|source| matching_commands(registry, query, source).map(|(index, _)| index))
+        .flatten()
+        .map(|(_, index)| index)
         .collect()
 }
 
 fn command_suggestion_scroll_index(
     registry: &CommandRegistry,
-    query: &str,
+    indices: &[usize],
     selected: usize,
 ) -> Option<usize> {
-    let mut item_index = 0;
-    for source in CommandOrigin::ORDER {
-        let mut has_heading = false;
-        for (index, _) in matching_commands(registry, query, source) {
-            if !has_heading {
-                item_index += 1;
-                has_heading = true;
-            }
-            if index == selected {
-                return Some(item_index);
-            }
-            item_index += 1;
+    let mut headings = 0;
+    let mut previous = None;
+    for (position, &index) in indices.iter().enumerate() {
+        let source = CommandOrigin::of(registry.entries().get(index)?);
+        if previous != Some(source) {
+            headings += 1;
+            previous = Some(source);
+        }
+        if index == selected {
+            return Some(position + headings);
         }
     }
     None

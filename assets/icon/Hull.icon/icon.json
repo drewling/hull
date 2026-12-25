@@ -1,127 +1,35 @@
 {
-  "features" : [
-    "refractivity"
-  ],
-  "fill" : {
-    "automatic-gradient" : "extended-srgb:0.00000,0.53333,1.00000,1.00000"
+  "features": [],
+  "fill": {
+    "automatic-gradient": "extended-srgb:1.00000,0.31694,0.00000,1.00000"
   },
-  "groups" : [
+  "groups": [
     {
-      "blur-material" : 0.05,
-      "layers" : [
+      "layers": [
         {
-          "blend-mode" : "normal",
-          "fill" : {
-            "automatic-gradient" : "display-p3:0.95528,1.00000,0.99869,0.98687"
-          },
-          "glass" : true,
-          "image-name" : "icon.svg",
-          "name" : "icon",
-          "opacity-specializations" : [
-            {
-              "value" : 0.8
-            },
-            {
-              "appearance" : "dark",
-              "value" : 0.8
-            }
-          ],
-          "position" : {
-            "scale" : 0.95,
-            "translation-in-points" : [
+          "blend-mode": "normal",
+          "image-name": "icon.svg",
+          "name": "icon",
+          "position": {
+            "scale": 1.38,
+            "translation-in-points": [
               0,
               0
             ]
           }
         }
       ],
-      "lighting" : "individual",
-      "refractivity" : {
-        "depth" : 0.1796875,
-        "enabled" : true,
-        "strength" : 0.1390625
-      },
-      "shadow" : {
-        "kind" : "neutral",
-        "opacity" : 0.5
-      },
-      "translucency" : {
-        "enabled" : true,
-        "value" : 0.3
-      }
-    },
-    {
-      "blur-material" : null,
-      "layers" : [
-        {
-          "blend-mode" : "soft-light",
-          "image-name" : "overlay 2.png",
-          "name" : "overlay 2",
-          "opacity" : 0.1,
-          "position" : {
-            "scale" : 1,
-            "translation-in-points" : [
-              0,
-              -698
-            ]
-          }
-        },
-        {
-          "image-name" : "overlay-sub.png",
-          "name" : "overlay-sub",
-          "position" : {
-            "scale" : 1.05,
-            "translation-in-points" : [
-              0,
-              -400
-            ]
-          }
-        },
-        {
-          "blend-mode" : "soft-light",
-          "image-name" : "overlay 2.png",
-          "name" : "overlay 2",
-          "opacity" : 0.1,
-          "position" : {
-            "scale" : 1,
-            "translation-in-points" : [
-              0,
-              -77
-            ]
-          }
-        },
-        {
-          "image-name" : "bg-image 2.png",
-          "name" : "bg-image 2",
-          "position" : {
-            "scale" : 0.53,
-            "translation-in-points" : [
-              0,
-              7
-            ]
-          }
-        }
-      ],
-      "lighting" : "individual",
-      "refractivity" : {
-        "depth" : 0.25359375,
-        "enabled" : true,
-        "strength" : -0.1335546875
-      },
-      "shadow" : {
-        "kind" : "neutral",
-        "opacity" : 0.5
-      },
-      "translucency" : {
-        "enabled" : true,
-        "value" : 0.5
+      "lighting": "individual",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.48
       }
     }
   ],
-  "supported-platforms" : {
-    "circles" : [
+  "supported-platforms": {
+    "circles": [
       "watchOS"
     ],
-    "squares" : "shared"
+    "squares": "shared"
   }
 }

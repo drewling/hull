@@ -97,6 +97,7 @@ fn snapshot(project: ProjectId, usages: Vec<hull_core::UsageTotals>) -> SeatView
                 attention: SeatAttention::None,
                 current_task: Ok(None),
                 current_run: Ok(None),
+                background_run: None,
                 route_label: Err(ViewError::Unknown),
                 last_activity: LastActivity::Unknown,
                 usage,
@@ -110,7 +111,7 @@ fn usage(cost_microusd: u64, responses: u64, priced_responses: u64) -> hull_core
         cost_microusd,
         responses,
         priced_responses,
-        ..hull_core::UsageTotals::empty(hull_core::UsageSubject::Seat(SeatId::new()))
+        ..hull_core::UsageTotals::empty(SeatId::new())
     }
 }
 
@@ -126,7 +127,7 @@ fn home_outcome(
         active_work: Ok(empty_active_work(selection.project())),
         completed_work: Ok(hull_runtime::ProjectCompletedWorkPage {
             items: Vec::new(),
-            next_offset: None,
+            has_more: false,
         }),
         lead_designation: Err(ProjectLoadError::Busy),
         needs_you: Err(ProjectLoadError::Busy),

@@ -9,7 +9,7 @@ use thiserror::Error;
 
 use crate::project_file_write::{ProjectFileWriteError, atomic_replace_project_file};
 use crate::{Runtime, project_file_write::ProjectMutationTarget};
-use hull_core::{ContentHash, ProjectId, RunContext, ToolCall, ToolOutcome};
+use hull_core::{ContentHash, ProjectId, RunContext, ToolCall, ToolCallId, ToolOutcome};
 use tokio_util::sync::CancellationToken;
 
 const BEGIN: &str = "*** Begin Patch";
@@ -100,6 +100,7 @@ impl Runtime {
         root: PathBuf,
         run: &RunContext,
         tool_round: u64,
+        code_mode_scope: Option<ToolCallId>,
         call: &ToolCall,
         cancellation: CancellationToken,
     ) -> ToolOutcome {
@@ -131,7 +132,13 @@ impl Runtime {
                 Operation::Update { path, .. } | Operation::Delete { path } => path,
             };
             let receipt = match crate::project_edit::read_receipt(
-                self, project, run.owner, run.run, tool_round, path,
+                self,
+                project,
+                run.owner,
+                run.run,
+                tool_round,
+                code_mode_scope,
+                path,
             ) {
                 Ok(receipt) => receipt,
                 Err(reason) => return patch_error("read_required", &format!("{path}: {reason}")),
@@ -198,7 +205,7 @@ impl Runtime {
                             // The agent saw the whole file and wrote this content, so it may patch again.
                             crate::project_edit::record_read(
                                 &runtime,
-                                (project, owner, run_id, tool_round, change.path.clone()),
+                                (project, owner, run_id, tool_round, code_mode_scope, change.path.clone()),
                                 crate::project_edit::ReadReceipt {
                                     hash,
                                     page_range: None,

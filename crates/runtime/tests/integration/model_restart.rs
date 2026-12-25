@@ -73,14 +73,8 @@ async fn host_lead_keeps_its_model_for_the_running_turn_and_uses_the_new_one_aft
         .unwrap();
     let first = RunId::new();
     let worker = runtime.clone();
-    let active = tokio::spawn(async move {
-        worker
-            .send_to_seat_with_cancellation(
-                host_model_message(seat, first),
-                tokio_util::sync::CancellationToken::new(),
-            )
-            .await
-    });
+    let active =
+        tokio::spawn(async move { worker.send_to_seat(host_model_message(seat, first)).await });
     tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
         .await
         .unwrap();
@@ -112,10 +106,7 @@ async fn host_lead_keeps_its_model_for_the_running_turn_and_uses_the_new_one_aft
         .selection;
     assert_eq!(saved.current, Some(target.clone()));
     let duplicate = reopened
-        .send_to_seat_with_cancellation(
-            host_model_message(seat, first),
-            tokio_util::sync::CancellationToken::new(),
-        )
+        .send_to_seat(host_model_message(seat, first))
         .await
         .unwrap();
     let duplicate_started = duplicate.admitted.await;
@@ -142,10 +133,7 @@ async fn host_lead_keeps_its_model_for_the_running_turn_and_uses_the_new_one_aft
     );
     let next = RunId::new();
     let next_delivery = reopened
-        .send_to_seat_with_cancellation(
-            host_model_message(seat, next),
-            tokio_util::sync::CancellationToken::new(),
-        )
+        .send_to_seat(host_model_message(seat, next))
         .await
         .unwrap();
     let next_started = next_delivery.admitted.await;
@@ -173,6 +161,7 @@ async fn host_lead_keeps_its_model_for_the_running_turn_and_uses_the_new_one_aft
 
 fn host_model_message(seat: SeatId, run: RunId) -> DeliverSeatMessageInput {
     DeliverSeatMessageInput {
+        steer_busy: false,
         seat,
         message: Message::from_text(Role::User, "Hello"),
         execution: SeatMessageExecution {

@@ -30,9 +30,8 @@ impl RuntimeHostData {
     }
 
     pub(crate) fn seat_preference(&self) -> hull_runtime::SeatPreference {
-        self.data_dir().map_or_else(Default::default, |dir| {
-            self.runtime.seat_preference(std::path::Path::new(dir))
-        })
+        self.data_dir()
+            .map_or_default(|dir| self.runtime.seat_preference(std::path::Path::new(dir)))
     }
 
     pub(crate) async fn set_seat_preference(
@@ -55,11 +54,14 @@ impl RuntimeHostData {
             .map_err(|_| ProviderConnectionError::RuntimeUnavailable)
     }
 
-    pub(crate) async fn save_provider_route_effort(
+    pub(crate) fn auto_compact_percent(&self) -> u8 {
+        self.runtime.auto_compact_percent()
+    }
+
+    pub(crate) async fn set_auto_compact_percent(
         &self,
-        route: hull_runtime::RouteId,
-        effort: Option<hull_runtime::ProviderEffort>,
-    ) -> Result<hull_runtime::HostProviderRouteSettings, ProviderConnectionError> {
+        percent: u8,
+    ) -> Result<(), ProviderConnectionError> {
         let data_dir = provider_data_dir(self)?;
         let guard = self
             .tracker
@@ -69,7 +71,32 @@ impl RuntimeHostData {
         self.executor
             .spawn_blocking(move || {
                 let _guard = guard;
-                runtime.set_provider_route_effort(&data_dir, &route, effort)
+                runtime.set_auto_compact_percent(&data_dir, percent)
+            })
+            .await
+            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
+            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)
+    }
+
+    pub(crate) async fn save_seat_effort(
+        &self,
+        project: Option<hull_core::ProjectId>,
+        seat: hull_core::SeatId,
+        route: hull_runtime::RouteId,
+        effort: Option<hull_runtime::ProviderEffort>,
+    ) -> Result<(), ProviderConnectionError> {
+        let data_dir = provider_data_dir(self)?;
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or(ProviderConnectionError::RuntimeUnavailable)?;
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                runtime
+                    .set_seat_effort(&data_dir, project, seat, &route, effort)
+                    .await
             })
             .await
             .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?

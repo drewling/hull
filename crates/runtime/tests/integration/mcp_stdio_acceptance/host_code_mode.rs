@@ -58,19 +58,17 @@ async fn run_hull_chat(root: &Path) -> Vec<Message> {
         .runtime;
     let run = RunId::new();
     runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                seat: runtime.hull_seat_id(),
-                message: Message::from_text(Role::User, "use the echo tool"),
-                execution: SeatMessageExecution {
-                    run,
-                    work: None,
-                    route: RouteId::from("local"),
-                    max_output_tokens: Some(64),
-                },
+        .send_to_seat(DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: runtime.hull_seat_id(),
+            message: Message::from_text(Role::User, "use the echo tool"),
+            execution: SeatMessageExecution {
+                run,
+                work: None,
+                route: RouteId::from("local"),
+                max_output_tokens: Some(64),
             },
-            tokio_util::sync::CancellationToken::new(),
-        )
+        })
         .await
         .unwrap()
         .wait_for_completion()
@@ -170,19 +168,52 @@ async fn code_mode_calls_a_host_mcp_server_saved_in_settings() {
         root.path().join("mcp.json"),
         serde_json::json!({"mcpServers": {"fixture": {
             "command": "python3", "args": [fixture(), "stdio"], "cwd": root.path(),
-            "env": {"MCP_CALL_LOG": root.path().join("calls")},
+            // A whole 1x1 PNG, so Hull keeps it for the model.
+            "env": {"MCP_CALL_LOG": root.path().join("calls"), "MCP_IMAGE": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC"},
         }}})
         .to_string(),
     )
     .unwrap();
     let (endpoint, server) = provider(vec![
         sse_tool_call("code_mode", &serde_json::json!({"code": CALL_ECHO})),
+        sse_tool_call("code_mode", &serde_json::json!({"code":r#"
+            const results = [];
+            for (let i = 0; i < 12; i++) {
+                const result = await tools.mcp__fixture__echo({text: 'Window 123 ' + '🌱'.repeat(300000) + 'last-window'});
+                if (result.status !== 'success' || !result.output_id || result.output_bytes <= 1000000) throw new Error('missing metadata');
+                const preview = result.detail.content[0].value.text;
+                if (!/Window \d+/.test(preview) || preview.length > 32768) throw new Error('invalid preview');
+                results.push(result);
+            }
+            const result = results[results.length - 1];
+            let page = codeOutput(result.output_id, 0), bytes = 0, found = false;
+            do {
+                if (page.status !== 'success') throw new Error('page failed');
+                found ||= page.text[0].includes('last-window');
+                if (page.next_offset == null) break;
+                if (page.next_offset <= bytes) throw new Error('no progress');
+                bytes = page.next_offset;
+                page = codeOutput(result.output_id, bytes);
+            } while (true);
+            image(result);
+            return found && bytes > 1000000 ? 'paged all windows' : 'missing data';
+        "#})),
         "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".into(),
     ]);
     write_route(root.path(), &endpoint);
     let results = echo_results(&run_hull_chat(root.path()).await);
     server.join().unwrap();
     assert!(results.contains("via host"), "{results}");
+    assert!(results.contains("paged all windows"), "{results}");
+    // The model gets only the images a script asks for, also from a result too large to inline.
+    let [unasked, asked] = results.lines().collect::<Vec<_>>()[..] else {
+        panic!("{results}");
+    };
+    assert!(
+        !unasked.contains("Image {") && unasked.contains("returned image(s) not sent"),
+        "{unasked}"
+    );
+    assert!(asked.contains("Image {"), "{asked}");
 }
 
 #[tokio::test]

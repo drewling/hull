@@ -36,7 +36,6 @@ uuid.workspace = true
 
 [dev-dependencies]
 hull-runtime = { path = "../runtime", features = ["test-support"] }
-futures-util.workspace = true
 hull-providers = { path = "../providers" }
 hull-store = { path = "../store" }
 rusqlite.workspace = true

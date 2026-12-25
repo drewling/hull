@@ -1,35 +1,36 @@
 use super::{NativeSearchContext, Runtime, RuntimeError, ToolOutcome, ToolResult};
-use crate::provider_stream::ProviderTurn;
-use crate::{Provider, Route, turn_loop};
-use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role, RunContext};
+use crate::{Provider, Route};
+use hull_core::{
+    AttemptId, ContentBlock, Message, MessageId, Role, RunContext, ToolCall, ToolCallId,
+};
 use std::collections::HashSet;
 use tokio_util::sync::CancellationToken;
 
 pub(super) struct ToolTurnInput<'a> {
-    pub(super) turn: ProviderTurn,
+    pub(super) text: String,
+    pub(super) reasoning: String,
+    pub(super) tool_calls: Vec<ToolCall>,
+    pub(super) unrequested_tool_calls: Vec<ToolCallId>,
+    pub(super) tool_round: u64,
     pub(super) attempt: AttemptId,
     pub(super) context: &'a RunContext,
     pub(super) provider_adapter: &'a std::sync::Arc<dyn Provider>,
     pub(super) route: &'a Route,
-    pub(super) request_tool_names: &'a [String],
-    pub(super) code_tools: &'a [String],
+    pub(super) request_tools: &'a [hull_core::ToolSchema],
+    pub(super) available_tool_names: &'a [String],
     pub(super) cancellation: &'a CancellationToken,
 }
 
 pub(super) struct ToolTurnState<'a> {
-    pub(super) transcript_sequence: &'a mut u64,
     pub(super) compaction_history: &'a mut Vec<Message>,
     pub(super) current_transcript_ids: &'a mut HashSet<MessageId>,
-    pub(super) conversation: &'a mut Vec<Message>,
+    pub(super) last_anchor: &'a mut Option<MessageId>,
     pub(super) provider_error: &'a mut Option<RuntimeError>,
     pub(super) awaiting_user_answer: &'a mut bool,
     pub(super) final_text: &'a mut String,
     pub(super) final_reasoning: &'a mut String,
-    pub(super) handoff: &'a mut crate::tools::messaging::Handoff,
     pub(super) yielding_for_reply: &'a mut bool,
-    pub(super) delivered_answer: &'a mut Option<String>,
     pub(super) protected_context: &'a mut Vec<Message>,
-    pub(super) turn_loop: &'a mut turn_loop::TurnLoop,
 }
 
 #[expect(
@@ -42,55 +43,48 @@ pub(super) async fn run(
     state: ToolTurnState<'_>,
 ) -> Result<bool, RuntimeError> {
     let ToolTurnInput {
-        turn,
+        text,
+        reasoning,
+        tool_calls,
+        unrequested_tool_calls,
+        tool_round,
         attempt,
         context,
         provider_adapter,
         route,
-        request_tool_names,
-        code_tools,
+        request_tools,
+        available_tool_names,
         cancellation,
     } = input;
     let ToolTurnState {
-        transcript_sequence,
         compaction_history,
         current_transcript_ids,
-        conversation,
+        last_anchor,
         provider_error,
         awaiting_user_answer,
         final_text,
         final_reasoning,
-        handoff,
         yielding_for_reply,
-        delivered_answer,
         protected_context,
-        turn_loop,
     } = state;
 
     let run = context.run;
-    let narration = turn.text.clone();
-    // The answer a successful `project.complete_work` leaves as the run's final reply.
-    let mut completed_answer: Option<String> = None;
     let mut wait_for_reply = false;
-    let mut all_tools_succeeded = true;
-    let mut assistant_content = Vec::with_capacity(turn.tool_calls.len() + 1);
-    if !turn.text.is_empty() {
-        assistant_content.push(ContentBlock::Text { text: turn.text });
+    let mut assistant_content = Vec::with_capacity(tool_calls.len() + 1);
+    if !text.is_empty() {
+        assistant_content.push(ContentBlock::Text { text });
     }
-    assistant_content.extend(turn.tool_calls.iter().cloned().map(ContentBlock::ToolCall));
+    assistant_content.extend(tool_calls.iter().cloned().map(ContentBlock::ToolCall));
     let assistant_message = Message::new(MessageId::new(), Role::Assistant, assistant_content)
-        .with_reasoning_summary(&turn.reasoning);
+        .with_reasoning_summary(&reasoning);
     let assistant_message_id = assistant_message.id();
-    *transcript_sequence = transcript_sequence.saturating_add(1);
     runtime
         .persist_transcript(run, attempt, assistant_message.clone())
         .await?;
-    compaction_history.push(assistant_message.clone());
+    *last_anchor = Some(assistant_message.id());
     current_transcript_ids.insert(assistant_message.id());
-    conversation.push(assistant_message);
-    let unrequested_tool_calls = turn.unrequested_tool_calls;
-    let tool_round = turn_loop.current_tool_round();
-    for call in turn.tool_calls {
+    compaction_history.push(assistant_message);
+    for call in tool_calls {
         let call_id = call.id();
         let effect = std::sync::Arc::<std::sync::OnceLock<crate::tools::TurnEffect>>::default();
         let (code_mode, mut feedback_receiver) = if call.name() == "code_mode" {
@@ -98,7 +92,7 @@ pub(super) async fn run(
             (
                 Some(std::sync::Arc::new(
                     crate::tools::code_mode::CodeModeContext {
-                        available_tools: [request_tool_names, code_tools].concat(),
+                        available_tools: available_tool_names.to_vec(),
                         feedback: sender,
                     },
                 )),
@@ -107,18 +101,7 @@ pub(super) async fn run(
         } else {
             (None, None)
         };
-        let completion_landing_already_pending = completed_answer.is_some();
-        let (effective_call, tool_result) = if completion_landing_already_pending {
-            (
-                call,
-                ToolResult::new(call_id,
-                    ToolOutcome::Error {
-                        code: "run_completed".to_owned(),
-                        message: "This tool call was not dispatched because the work was already completed in this provider turn.".to_owned(),
-                    },
-                ),
-            )
-        } else if *awaiting_user_answer {
+        let (effective_call, tool_result) = if *awaiting_user_answer {
             (
                 call,
                 ToolResult::new(call_id,
@@ -130,13 +113,17 @@ pub(super) async fn run(
                 ),
             )
         } else if unrequested_tool_calls.contains(&call_id) {
-            let message = if request_tool_names.is_empty() {
+            let message = if request_tools.is_empty() {
                 "This tool name is unavailable for the current request. No tools were available."
                     .to_owned()
             } else {
                 format!(
                     "This tool name is unavailable for the current request. Available tools: {}.",
-                    request_tool_names.join(", ")
+                    request_tools
+                        .iter()
+                        .map(|tool| tool.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 )
             };
             (
@@ -163,6 +150,7 @@ pub(super) async fn run(
                         tool_round,
                         effect: effect.clone(),
                         code_mode,
+                        code_mode_scope: None,
                         run: context.clone(),
                         attempt,
                         assistant_message: assistant_message_id,
@@ -181,7 +169,6 @@ pub(super) async fn run(
             }
         };
         let succeeded = matches!(tool_result.outcome(), ToolOutcome::Success { .. });
-        all_tools_succeeded &= succeeded;
         let cancelled = matches!(tool_result.outcome(), ToolOutcome::Cancelled);
         let invalid_project_root = matches!(
             tool_result.outcome(),
@@ -192,21 +179,22 @@ pub(super) async fn run(
             Role::Tool,
             vec![ContentBlock::ToolResult(tool_result)],
         );
-        *transcript_sequence = transcript_sequence.saturating_add(1);
         runtime
             .persist_transcript(run, attempt, result_message.clone())
             .await?;
+        *last_anchor = Some(result_message.id());
         compaction_history.push(result_message.clone());
         current_transcript_ids.insert(result_message.id());
-        conversation.push(result_message.clone());
         while let Some(Ok(feedback)) = feedback_receiver
             .as_mut()
             .map(|receiver| receiver.try_recv())
         {
             match feedback {
                 Ok(feedback) => {
+                    if let Some(message) = feedback.last() {
+                        *last_anchor = Some(message.id());
+                    }
                     protected_context.extend(feedback.iter().cloned());
-                    conversation.extend(feedback);
                 }
                 Err(error) => *provider_error = Some(error),
             }
@@ -214,7 +202,7 @@ pub(super) async fn run(
         if provider_error.is_some() {
             break;
         }
-        if completion_landing_already_pending || invalid_project_root {
+        if invalid_project_root {
             continue;
         }
         if cancelled {
@@ -238,9 +226,10 @@ pub(super) async fn run(
                 cancellation.clone(),
             )
             .await?;
+        if let Some(message) = feedback.last() {
+            *last_anchor = Some(message.id());
+        }
         protected_context.extend(feedback.iter().cloned());
-        conversation.extend(feedback);
-        all_tools_succeeded &= post_hooks_succeeded;
         if cancellation.is_cancelled() {
             *provider_error = Some(RuntimeError::Provider(
                 hull_providers::ProviderError::Cancelled,
@@ -249,23 +238,8 @@ pub(super) async fn run(
         }
         if succeeded && let Some(effect) = effect.get() {
             match effect {
-                crate::tools::TurnEffect::Assigned {
-                    task,
-                    wait,
-                    continue_task,
-                } => {
-                    handoff.sent(*task, *continue_task);
+                crate::tools::TurnEffect::Assigned { wait } => {
                     wait_for_reply |= *wait && post_hooks_succeeded;
-                }
-                crate::tools::TurnEffect::FinalReplyDelivered(answer) => {
-                    *delivered_answer = Some(answer.clone());
-                }
-                crate::tools::TurnEffect::Completed(answer) => {
-                    completed_answer = Some(if answer.trim().is_empty() {
-                        narration.clone()
-                    } else {
-                        answer.clone()
-                    });
                 }
                 crate::tools::TurnEffect::Asked(decision) => {
                     if post_hooks_succeeded {
@@ -291,22 +265,8 @@ pub(super) async fn run(
             }
         }
     }
-    if !all_tools_succeeded {
-        *delivered_answer = None;
-    }
-    if let (Some(answer), None) = (completed_answer.as_ref(), provider_error.as_ref()) {
-        *final_text = answer.clone();
-    }
-    let should_stop_generation = provider_error.is_some()
-        || *awaiting_user_answer
-        || completed_answer.is_some()
-        || (wait_for_reply && all_tools_succeeded);
-    *yielding_for_reply = wait_for_reply && all_tools_succeeded && completed_answer.is_none();
-    if *yielding_for_reply && !*awaiting_user_answer && provider_error.is_none() {
-        handoff.group(runtime, context).await?;
-    }
-    if !should_stop_generation {
-        turn_loop.record_tool_round();
-    }
+    let should_stop_generation =
+        provider_error.is_some() || *awaiting_user_answer || wait_for_reply;
+    *yielding_for_reply = wait_for_reply;
     Ok(should_stop_generation)
 }

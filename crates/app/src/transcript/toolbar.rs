@@ -2,12 +2,11 @@
 
 use std::sync::Arc;
 
-use crate::theme::{ActiveHullTheme as _, INLINE_ICON_SIZE, META_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
 use gpui::{Context, div, prelude::*, px};
-use gpui_component::{FocusableExt as _, Icon, IconName, Sizable as _};
-use gpui_kit::TestSupportExt as _;
+use gpui_component::{FocusableExt as _, Icon, IconName};
 
-use super::{TranscriptPageLoadState, TranscriptView};
+use super::TranscriptView;
 const TRANSCRIPT_STATUS_ROW_HEIGHT: f32 = 36.0;
 const FOLLOW_LATEST_WIDTH: f32 = 126.0;
 
@@ -15,22 +14,6 @@ impl TranscriptView {
     pub(crate) fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
         if self.active != active {
             self.active = active;
-            if !active {
-                if let Some(presenter) = &self.skill_install_presenter {
-                    presenter.set_available(false);
-                }
-            } else {
-                let window = self.window;
-                let weak = cx.weak_entity();
-                cx.defer(move |cx| {
-                    window
-                        .update(cx, |_, window, cx| {
-                            weak.update(cx, |view, _| view.sync_skill_install_presenter(window))
-                                .ok();
-                        })
-                        .ok();
-                });
-            }
             self.sync_error_toast(cx);
         }
     }
@@ -110,10 +93,7 @@ impl TranscriptView {
 
     pub(super) fn render_toolbar(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
-        let has_content = self.page_label().is_some()
-            || self.current_cursor().is_some()
-            || self.current_page_state().is_loading()
-            || self.error.is_some();
+        let has_content = self.page_label().is_some() || self.error.is_some();
         let toolbar = div().track_focus(&self.toolbar_focus).tab_stop(false);
         if !has_content {
             return toolbar;
@@ -124,11 +104,12 @@ impl TranscriptView {
             .flex_shrink_0()
             .flex()
             .items_center()
+            // Centred, so it never sits under the Hull chat's floating actions or Back.
+            .justify_center()
             .gap_2()
             .px_4()
             .border_b_1()
-            .border_color(theme.border)
-            .child(div().flex_1());
+            .border_color(theme.border);
         if let Some(label) = self.page_label() {
             toolbar = toolbar.child(
                 div()
@@ -137,7 +118,7 @@ impl TranscriptView {
                     .child(label),
             );
         }
-        self.append_toolbar_controls(toolbar, cx)
+        toolbar
     }
 
     pub(super) fn follow_latest_overlay(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
@@ -186,11 +167,7 @@ impl TranscriptView {
                 }
             }
         }))
-        .icon(
-            Icon::new(IconName::ArrowDown)
-                .with_size(px(INLINE_ICON_SIZE))
-                .text_color(theme.accent),
-        )
+        .icon(Icon::new(IconName::ArrowDown).text_color(theme.accent))
         .label("Follow latest");
         let mut focus_shadows = vec![crate::theme::follow_latest_shadow()];
         focus_shadows.push(crate::theme::outer_focus_shadow(theme.focus));
@@ -211,58 +188,5 @@ impl TranscriptView {
                 .child(button)
                 .into_any_element(),
         )
-    }
-
-    fn append_toolbar_controls(&self, mut toolbar: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
-        if let Some(cursor) = self.current_cursor()
-            && !self.current_page_state().is_loading()
-            && self.error.is_none()
-        {
-            let target = self.target;
-            let host = self.data.clone();
-            let (id, label) = if self.fragment_progress().is_some() {
-                ("transcript-load-next-fragment", "Load next chunk")
-            } else {
-                ("transcript-load-next-page", "Load next page")
-            };
-            toolbar = toolbar.child(
-                crate::components::action_button(
-                    id,
-                    crate::components::ActionVariant::Quiet,
-                    crate::components::ActionSize::Small,
-                )
-                .debug_selector(move || id.to_owned())
-                .label(label)
-                .on_click(cx.listener(move |this, event, window, cx| {
-                    if this.target != target
-                        || !this.data.same_host(&host)
-                        || this.current_cursor() != Some(cursor)
-                        || this.error.is_some()
-                        || this.current_page_state().is_loading()
-                    {
-                        return;
-                    }
-                    let keyboard_owned = matches!(event, gpui::ClickEvent::Keyboard(_))
-                        && this.toolbar_focus.contains_focused(window, cx);
-                    this.load_next_page(cx);
-                    if keyboard_owned
-                        && this.current_page_state() == TranscriptPageLoadState::LoadingNextPage
-                    {
-                        this.toolbar_focus.focus(window, cx);
-                    }
-                })),
-            );
-        } else if self.current_page_state() == TranscriptPageLoadState::LoadingNextPage {
-            let label = if self.fragment_progress().is_some() {
-                "Loading next chunk"
-            } else {
-                "Loading next page"
-            };
-            toolbar = toolbar.child(
-                crate::components::loading_status("transcript-continuation-loading", label, cx)
-                    .test_support(),
-            );
-        }
-        toolbar
     }
 }

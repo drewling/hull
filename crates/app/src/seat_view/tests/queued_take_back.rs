@@ -24,6 +24,10 @@ async fn a_queued_message_can_be_taken_back_before_the_seat_reads_it(
     let mut host =
         crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
     let data = host.data();
+    let tokio_runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     let target = SeatViewTarget {
         project: None,
         seat: data.hull_seat_id(),
@@ -110,12 +114,15 @@ async fn a_queued_message_can_be_taken_back_before_the_seat_reads_it(
         })
         .await;
 
-    window.update(|_, cx| {
-        let view = view.read(cx);
-        let (draft, error) = load_seat_composer_draft(&view.draft_preferences_path, &data, target);
-        assert_eq!(error, None);
-        assert_eq!(draft.text, format!("{correction}\n\nalso run the tests"));
-    });
+    window
+        .condition(&view, |_, _| {
+            tokio_runtime
+                .block_on(data.runtime.composer_draft(target.seat))
+                .ok()
+                .flatten()
+                .is_some_and(|draft| draft.text == format!("{correction}\n\nalso run the tests"))
+        })
+        .await;
 
     reply();
     window
@@ -237,7 +244,7 @@ async fn a_teammates_queued_message_names_its_sender_and_cannot_be_taken_back(
                 .map(|(text, sender)| crate::runtime_data::QueuedMessage {
                     run: hull_core::RunId::new(),
                     text: text.into(),
-                    steering: false,
+                    steering: sender.is_some(),
                     sender,
                 })
                 .collect();
@@ -273,6 +280,10 @@ async fn a_message_that_comes_back_after_a_chat_switch_joins_its_own_chats_draft
     let mut host =
         crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
     let data = host.data();
+    let tokio_runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     let target = SeatViewTarget {
         project: None,
         seat: data.hull_seat_id(),
@@ -284,20 +295,34 @@ async fn a_message_that_comes_back_after_a_chat_switch_joins_its_own_chats_draft
         project: Some(hull_core::ProjectId::new()),
         seat: hull_core::SeatId::new(),
     };
-    let preferences = crate::voice_preferences::preferences_path(data.data_dir());
-    let saved = |text: &str| crate::voice_preferences::SeatComposerDraft {
-        text: text.to_owned(),
-        schedule: false,
-        token: None,
-    };
-    crate::voice_preferences::save_seat_composer_draft(
-        &preferences,
-        data.data_dir(),
-        origin.project,
-        origin.seat,
-        &saved("typed there since"),
-    )
-    .unwrap();
+    let project = origin.project.unwrap();
+    tokio_runtime
+        .block_on(
+            data.runtime
+                .create_project(project, "Origin".into(), root.path().to_owned()),
+        )
+        .unwrap();
+    tokio_runtime
+        .block_on(data.runtime.create_seat(
+            project,
+            origin.seat,
+            "Origin seat".into(),
+            "worker".into(),
+        ))
+        .unwrap();
+    // Runtime performs this merge atomically with removing the queued message. The switched
+    // view only restores files and a notice; it must never re-merge text or revive the retired
+    // preferences.json draft store.
+    tokio_runtime
+        .block_on(data.runtime.save_composer_draft(
+            origin.seat,
+            hull_core::ComposerDraft {
+                text: "the message\n\ntyped there since".into(),
+                schedule: false,
+                token: None,
+            },
+        ))
+        .unwrap();
     window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
     window.simulate_input("typed here");
     window.update(|window, cx| {
@@ -315,14 +340,10 @@ async fn a_message_that_comes_back_after_a_chat_switch_joins_its_own_chats_draft
         });
     });
     window.update(|_, cx| assert_eq!(view.read(cx).editor.read(cx).value(), "typed here"));
-    let draft = crate::voice_preferences::load_seat_composer_draft(
-        &preferences,
-        data.data_dir(),
-        origin.project,
-        origin.seat,
-    )
-    .unwrap()
-    .unwrap();
+    let draft = tokio_runtime
+        .block_on(data.runtime.composer_draft(origin.seat))
+        .unwrap()
+        .unwrap();
     assert_eq!(draft.text, "the message\n\ntyped there since");
     drop(data);
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
@@ -444,7 +465,7 @@ async fn switching_before_the_queue_receipt_does_not_restore_sent_text(
         SeatView::new(host.clone(), target, None, window, cx).unwrap()
     });
     let _busy = executor
-        .block_on(host.send_seat_message(target, None, "first".into(), RunId::new(), vec![]))
+        .block_on(host.send_seat_message(target, None, "first".into(), RunId::new(), vec![], false))
         .unwrap();
     for return_early in [true, false] {
         let run = RunId::new();
@@ -463,7 +484,7 @@ async fn switching_before_the_queue_receipt_does_not_restore_sent_text(
         });
         // Hold the receipt until after navigation, while Runtime already owns the row.
         let receipt = executor
-            .block_on(host.send_seat_message(target, None, "queued".into(), run, vec![]))
+            .block_on(host.send_seat_message(target, None, "queued".into(), run, vec![], false))
             .unwrap();
         assert!(matches!(
             receipt,
@@ -501,7 +522,7 @@ async fn switching_before_the_queue_receipt_does_not_restore_sent_text(
                 })
             });
         }
-        let taken = executor.block_on(host.take_back_seat_message(run)).unwrap();
+        let taken = host.take_back_seat_message(run).await.unwrap();
         window.update(|window, cx| {
             view.update(cx, |view, cx| {
                 view.finish_take_back(run, Ok(taken), window, cx);

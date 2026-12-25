@@ -8,6 +8,7 @@ pub mod ids;
 pub mod json_size;
 pub mod mcp;
 pub mod messages;
+pub mod oauth_callback;
 pub mod paths;
 pub mod project;
 pub mod project_folders;
@@ -20,7 +21,6 @@ pub mod sign_in_page;
 pub mod todo;
 pub mod usage;
 pub mod user_profile;
-pub mod voice;
 pub mod work;
 pub mod workflows;
 
@@ -34,10 +34,7 @@ pub use decision_history::{
     DecisionActivity, DecisionActivityKind, DecisionHistoryPage, DecisionInboxFilter,
     DecisionInboxPage, DecisionRecord,
 };
-pub use events::{
-    Actor, AwayTriage, AwayTriageExpectation, AwayTriageRetry, DecisionBlockerPin,
-    DecisionSnapshot, RunState,
-};
+pub use events::{Actor, AwayTriage, DecisionBlockerPin, DecisionSnapshot, RunState};
 pub use ids::{
     AttemptId, AwayIntervalId, CommandId, DecisionId, DecisionOptionId, EventId,
     InvalidProviderCallId, InvalidRevision, MessageId, MissionId, OccurrenceId, PodId, ProjectId,
@@ -46,19 +43,20 @@ pub use ids::{
 };
 pub use mcp::McpCall;
 pub use messages::{
-    ContentBlock, InvalidToolName, Message, Role, ToolCall, ToolOutcome, ToolResult, ToolSchema,
+    ContentBlock, InvalidToolName, Message, MessageDiagnostic, MessagePathContext, Role, ToolCall,
+    ToolOutcome, ToolResult, ToolSchema,
 };
 pub use paths::{
     ArtifactRef, ContentHash, InvalidContentHash, InvalidProjectRelativePath, ProjectRelativePath,
-    SourceRevision,
+    SourceRevision, image_media_type,
 };
 pub use project::{
     CreateMissionInput, CreatePodInput, CreateSeatInput, CreateSliceInput,
-    MAX_SEAT_ROLE_PROMPT_BYTES, PodRecord, ProjectCreationOutcome, ProjectLeadDesignation,
-    ProjectLeadProvision, ProjectLeadState, ProjectListItem, ProjectListPage, ProjectMission,
-    ProjectMissionSnapshot, ProjectRecord, ProjectRoster, ProjectSeatCursor, ProjectSeatPage,
-    ProjectSlice, RenamePodInput, RenameSeatInput, SEAT_ICON_NAMES, SeatRecord, SetSeatPodInput,
-    TeamObject,
+    MAX_SEAT_ROLE_PROMPT_BYTES, MissionTaskState, PodRecord, ProjectCreationOutcome,
+    ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState, ProjectListItem,
+    ProjectListPage, ProjectMission, ProjectMissionSnapshot, ProjectMissionTask, ProjectRecord,
+    ProjectRoster, ProjectSeatCursor, ProjectSeatPage, ProjectSlice, RenamePodInput,
+    RenameSeatInput, SEAT_ICON_NAMES, SeatRecord, SetSeatPodInput, TeamObject,
 };
 pub use project_folders::{ProjectFolder, ProjectFolders};
 pub use routine_commands::{
@@ -71,33 +69,34 @@ pub use seat_model::{
     InvalidSeatModelRoute, MAX_SEAT_MODEL_ROUTE_ID_BYTES, SeatModelRoute, SeatModelSelection,
 };
 pub use seat_view::{
-    AttentionReason, ExecutionState, LastActivity, SeatAttention, SeatPod, SeatTaskSummary,
-    SeatTurnLimit, SeatView, SeatViewSnapshot, TranscriptCursor, TranscriptFragmentCursor,
-    TranscriptJsonFragment, TranscriptMessageBlock, TranscriptPage, TranscriptRecord, ViewError,
+    AttentionReason, ComposerDraft, ExecutionState, LastActivity, SeatAttention, SeatPod,
+    SeatTaskSummary, SeatView, SeatViewPage, SeatViewSnapshot, TranscriptCursor,
+    TranscriptFragmentCursor, TranscriptJsonFragment, TranscriptMessageBlock, TranscriptPage,
+    TranscriptRecord, UnreadChat, ViewError,
 };
 pub use seat_working_directory::SeatWorkingDirectory;
 pub use todo::{
-    ReplaceSeatTodoPlanInput, TODO_PLAN_PAGE_SIZE, TodoItem, TodoPlan, TodoPlanContent,
-    TodoPlanCursor, TodoPlanError, TodoPlanPage, TodoStatus,
+    ReplaceSeatTodoPlanInput, TODO_PLAN_PAGE_SIZE, TodoItem, TodoItemPatch, TodoPlan,
+    TodoPlanContent, TodoPlanCursor, TodoPlanError, TodoPlanPage, TodoStatus,
 };
 pub use usage::{
     CacheWriteDetails, CostAmount, CurrencyCode, InvalidCurrencyCode, ResponseUsage, TokenUsage,
-    UsageBy, UsageSubject, UsageTotals,
+    UsageTotals,
 };
 pub use user_profile::{
     ProfileEvidence, ProfileEvidenceSource, USER_PROFILE_MAX_BYTES, USER_PROFILE_MAX_EVIDENCE,
-    UserProfileSnapshot,
+    USER_PROFILE_MAX_TEXT_BYTES, UserProfileSnapshot,
 };
-pub use voice::{InvalidTranscriptText, TranscriptText};
 pub use work::{
-    ClearedResults, CreateWorkInput, DueWakePage, MAX_DUE_WAKE_PAGE_SIZE,
+    ClearedResults, CreateWorkInput, DueWakePage, DueWakeProjectPage, MAX_DUE_WAKE_PAGE_SIZE,
     PROJECT_COMPLETED_WORK_PAGE_SIZE, PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT,
     PendingWorkObligations, ProjectActiveWorkCandidate, ProjectActiveWorkListItem,
-    ProjectActiveWorkListPage, ProjectActiveWorkPage, ProjectCompletedWorkItem, ProjectWorkItem,
-    ProjectWorkPage, TaskState, WORK_OUTCOME_EVIDENCE_PAGE_SIZE, WORK_OUTCOME_TEXT_PAGE_BYTES,
-    WakeFailure, WakeIntent, WakeState, WakeStopReason, WakeTarget, WorkCancellationRecord,
-    WorkEvidenceArtifactSelection, WorkEvidenceRecord, WorkOutcomeCursor, WorkOutcomeKind,
-    WorkOutcomePage, WorkOutcomeRecord, WorkSnapshot,
+    ProjectActiveWorkListPage, ProjectActiveWorkPage, ProjectCompletedWorkItem,
+    ProjectCompletedWorkPage, ProjectWorkItem, ProjectWorkPage, TaskState,
+    WORK_OUTCOME_EVIDENCE_PAGE_SIZE, WORK_OUTCOME_TEXT_PAGE_BYTES, WakeFailure, WakeIntent,
+    WakeState, WakeStopReason, WakeTarget, WorkCancellationRecord, WorkDismissalIdentity,
+    WorkDismissalKind, WorkEvidenceArtifactSelection, WorkEvidenceRecord, WorkOutcomeCursor,
+    WorkOutcomeKind, WorkOutcomePage, WorkOutcomeRecord, WorkSnapshot,
 };
 pub use workflows::{
     AnswerDecisionInput, AnswerOrigin, BlockedWorkContext, BlockedWorkItem, CreateDecisionInput,

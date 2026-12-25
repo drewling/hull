@@ -7,7 +7,7 @@ The app and CLI share data. The app bundles the command at `Hull.app/Contents/Ma
 
 With Hull open, status, seat, work, inbox and project commands run inside the app through `hull.sock` in the data directory, so changes appear in the app at once. With Hull closed they run standalone.
 
-`hull -p` sends its prompt (stdin included) to the app's CLI seat and prints the answer in the terminal. Once the app has it, a lost connection never resubmits it, and Ctrl-C stops that run only. `hull run`, `auth` and `voice install` always run in the terminal and need Hull closed or another `HULL_DATA_DIR`.
+`hull -p` sends its prompt (stdin included) to the app's CLI seat and prints the answer in the terminal. When the lead delegates a check, the command waits for the lead’s final answer. A lost connection never resubmits the prompt. Ctrl-C stops the active turns for that request, including delegated work, without stopping unrelated work. `hull run`, `auth` and `voice install` always run in the terminal and need Hull closed or another `HULL_DATA_DIR`.
 
 ## Which project a command uses
 
@@ -23,7 +23,7 @@ Only `hull -p PROMPT` starts a project: with none to use, it creates "My workspa
 - `hull seat SEAT_ID transcript` reads one page; pass `next_cursor` to `--cursor`. `hull seat SEAT_ID send TEXT [--route ID] [--effort LEVEL] [--max-output-tokens N]` sends.
 - `hull work create [--seat ID] [--project ID] [--detach] PROMPT`, `hull work list [--project ID] [--after TASK_ID]`, `hull work status TASK_ID` and `hull work accept TASK_ID` manage work. The list is paged. `--detach` returns the task ID once work starts and needs Hull open.
 - `hull inbox` lists decisions; `hull inbox answer DECISION OPTION [RESPONSE]` answers.
-- **Settings > Input** or `hull voice install` downloads the Parakeet v3 int8 dictation model (CC BY 4.0). It is never installed automatically.
+- **Settings > General** or `hull voice install` downloads the Parakeet v3 int8 dictation model (CC BY 4.0). It is never installed automatically.
 
 ## Serve your team over MCP
 

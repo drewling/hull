@@ -11,7 +11,7 @@ use crate::{
 };
 use base64::Engine as _;
 use hull_core::{ContentBlock, Role, ToolOutcome};
-use reqwest::{Client, Response};
+use reqwest::Response;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -20,6 +20,7 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
+mod files;
 mod model_list;
 mod stream;
 #[cfg(test)]
@@ -31,10 +32,11 @@ use stream::AnthropicStreamState;
 /// HTTP client initialization failures are returned as transient provider errors when an
 /// operation is attempted, rather than panicking during adapter construction.
 pub struct AnthropicAdapter {
-    client: Result<Client, ProviderError>,
+    client: super::PooledClient,
     provider_id: ProviderId,
     base_url: String,
     credentials: AnthropicCredentials,
+    files: files::UploadedFiles,
 }
 
 #[derive(Clone)]
@@ -44,8 +46,8 @@ enum AnthropicCredentials {
 }
 
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(600);
-const DEFAULT_CANONICAL_MAX_OUTPUT_TOKENS: u32 = 16_384;
+const DEFAULT_IDLE_TIMEOUT: Duration =
+    Duration::from_secs(crate::route_config::MEASURED_STREAM_IDLE_TIMEOUT_SECONDS);
 const OAUTH_BETA_HEADERS: &str = "oauth-2025-04-20,interleaved-thinking-2025-05-14,context-management-2025-06-27,prompt-caching-scope-2026-01-05,effort-2025-11-24";
 /// Request shape learned from jcode (crates/jcode-provider-anthropic/src/lib.rs).
 const SUBSCRIPTION_BILLING_HEADER: &str =
@@ -104,19 +106,9 @@ impl AnthropicAdapter {
         connect_timeout: Duration,
         idle_timeout: Option<Duration>,
     ) -> Self {
-        let mut builder = Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent(HULL_USER_AGENT)
-            .connect_timeout(connect_timeout);
-        if let Some(idle_timeout) = idle_timeout {
-            builder = builder.read_timeout(idle_timeout);
-        }
         Self {
-            // Client construction can fail while initializing the TLS backend. Keep adapter
-            // creation infallible, then report the redacted failure from provider operations.
-            client: builder
-                .build()
-                .map_err(|error| ProviderError::with_source(FailureKind::Transient, error)),
+            files: files::UploadedFiles::default(),
+            client: super::PooledClient::new(connect_timeout, idle_timeout, Some(HULL_USER_AGENT)),
             provider_id,
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             credentials,
@@ -164,7 +156,7 @@ impl AnthropicAdapter {
         mut body: Value,
         cancellation: &CancellationToken,
     ) -> Result<(Response, bool, Secret), ProviderError> {
-        let client = self.client.as_ref().map_err(ProviderError::clone)?;
+        let client = self.client.get()?;
         let (secret, oauth) = match &self.credentials {
             AnthropicCredentials::ApiKey(source) => (
                 source
@@ -177,13 +169,18 @@ impl AnthropicAdapter {
                     .valid_access_token(credential_ref)
                     .await
                     .map_err(|source| {
-                        ProviderError::with_source(FailureKind::Authentication, source)
+                        source.temporary_provider_error().unwrap_or_else(|| {
+                            ProviderError::with_source(FailureKind::Authentication, source)
+                        })
                     })?,
                 true,
             ),
         };
         if oauth {
             prepend_subscription_billing_header(&mut body);
+            // Claude subscription sign-in only: an API key's files are open to its whole
+            // workspace and fall outside zero data retention.
+            self.name_files(&mut body, &secret, cancellation).await?;
         }
         let request = client
             .post(Self::endpoint_url(&self.base_url, path, oauth))
@@ -196,12 +193,28 @@ impl AnthropicAdapter {
         } else {
             request.header("x-api-key", secret.expose())
         };
-        let request = request.json(&body);
-        // The request holds the serialized body; the JSON tree is not needed while it waits.
+        // Text, tool schemas and JSON escaping also count against the wire limit.
+        let mut bytes = serde_json::to_vec(&body).map_err(|_| ProviderError::InvalidRequest)?;
         drop(body);
-        let response = super::shared::send_cancellable(request, cancellation).await?;
+        if bytes.len() > crate::provider::CLAUDE_REQUEST_BYTES {
+            return Err(ProviderError::ContextWindowExceeded);
+        }
+        // History shrinks by about 40% or more, which is most of the send on a long chat.
+        // Only Anthropic is sent this: compatible endpoints may not read it.
+        let request = if self.base_url == API_BASE_URL.trim_end_matches('/') {
+            // Replaced, not shadowed: the plain text is not held while the small one is sent.
+            bytes = gzip(&bytes)?;
+            request.header("content-encoding", "gzip")
+        } else {
+            request
+        };
         let response =
-            super::shared::checked_response(response, cancellation, Some(secret.expose())).await?;
+            super::shared::send_upload(request, bytes, || self.client.renew(), cancellation)
+                .await?;
+        let response =
+            super::shared::checked_response(response, cancellation, Some(secret.expose()))
+                .await
+                .map_err(|error| self.files.forget_missing(error))?;
         Ok((response, oauth, secret))
     }
 
@@ -220,9 +233,24 @@ impl AnthropicAdapter {
     }
 }
 
+fn gzip(bytes: &[u8]) -> Result<Vec<u8>, ProviderError> {
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    std::io::Write::write_all(&mut encoder, bytes)
+        .and_then(|()| encoder.finish())
+        .map_err(|_| ProviderError::InvalidRequest)
+}
+
 impl Provider for AnthropicAdapter {
     fn image_limits(&self, _route: &Route, image_count: usize) -> Option<ImageLimits> {
         Some(ImageLimits::claude(image_count))
+    }
+
+    fn request_output_limit(
+        &self,
+        configured: Option<u32>,
+        model_max_output_tokens: Option<u32>,
+    ) -> Option<u32> {
+        configured.or(model_max_output_tokens)
     }
 
     fn list_models(
@@ -305,43 +333,6 @@ impl Provider for AnthropicAdapter {
                     && route.endpoint().trim_end_matches('/') == self.base_url
                     && route.credential.is_some()
             })
-    }
-
-    fn count_input_tokens(
-        &self,
-        request: ProviderRequest,
-        cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<u32, ProviderError>> {
-        Box::pin(async move {
-            if cancellation.is_cancelled() {
-                return Err(ProviderError::Cancelled);
-            }
-            let route = request.route();
-            if route.provider != self.provider_id
-                || route.endpoint().trim_end_matches('/') != self.base_url
-            {
-                return Err(ProviderError::UnsupportedCapability);
-            }
-            let credential_ref = route
-                .credential
-                .as_ref()
-                .ok_or(ProviderError::Authentication)?;
-            let mut body = request_body(&request)?;
-            {
-                let body = body.as_object_mut().ok_or(ProviderError::InvalidRequest)?;
-                body.remove("max_tokens");
-                body.remove("stream");
-            }
-            let (response, _, _) = self
-                .authorized_post("messages/count_tokens", credential_ref, body, &cancellation)
-                .await?;
-            let value = super::shared::response_json_bounded(response, &cancellation).await?;
-            let tokens = value
-                .get("input_tokens")
-                .and_then(Value::as_u64)
-                .ok_or(ProviderError::Protocol)?;
-            u32::try_from(tokens).map_err(|_| ProviderError::Protocol)
-        })
     }
 
     fn stream(
@@ -663,10 +654,7 @@ fn shares_thinking_summary(model: &str) -> bool {
 
 fn effective_max_output_tokens(request: &ProviderRequest) -> u32 {
     request.max_output_tokens().unwrap_or_else(|| {
-        crate::model_info(&request.route().model).map_or(4096, |info| {
-            info.max_output_tokens
-                .min(DEFAULT_CANONICAL_MAX_OUTPUT_TOKENS)
-        })
+        crate::model_info(&request.route().model).map_or(4096, |info| info.max_output_tokens)
     })
 }
 

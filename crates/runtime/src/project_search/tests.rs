@@ -13,7 +13,7 @@ fn grep_sync(
     context: usize,
     mode: &str,
     limit: usize,
-) -> Result<String, ()> {
+) -> Result<String, super::SearchError> {
     super::grep_sync(
         &std::fs::canonicalize(root).unwrap(),
         path,
@@ -32,7 +32,7 @@ fn glob_sync(
     path: Option<&str>,
     pattern: &str,
     limit: usize,
-) -> Result<String, ()> {
+) -> Result<String, super::SearchError> {
     super::glob_sync(
         &std::fs::canonicalize(root).unwrap(),
         path,
@@ -130,28 +130,51 @@ fn grep_and_glob_stop_when_scan_cancellation_is_requested() {
 }
 
 #[test]
-fn grep_discloses_oversized_file_instead_of_reporting_no_matches() {
+fn grep_searches_large_files_in_every_output_mode() {
     let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().join("oversized.txt");
-    let mut contents = vec![b'x'; crate::MAX_PROJECT_FILE_BYTES + 1];
-    contents.extend_from_slice(b"\nneedle\n");
+    let path = temp.path().join("large.txt");
+    let lines = 1_500_000;
+    let mut contents = b"x\n".repeat(lines);
+    contents.extend_from_slice(b"needle\n");
     fs::write(path, contents).unwrap();
 
-    let output = grep_sync(
-        temp.path(),
-        None,
-        "needle",
-        None,
-        false,
-        0,
-        "files_with_matches",
-        250,
+    assert_eq!(
+        grep_sync(
+            temp.path(),
+            None,
+            "needle",
+            None,
+            false,
+            0,
+            "files_with_matches",
+            250,
+        )
+        .unwrap(),
+        "large.txt"
+    );
+    assert_eq!(
+        grep_sync(temp.path(), None, "needle", None, false, 0, "count", 250).unwrap(),
+        "large.txt:1"
+    );
+    assert_eq!(
+        grep_sync(temp.path(), None, "needle", None, false, 0, "content", 250).unwrap(),
+        format!("large.txt:{}:needle", lines + 1)
+    );
+}
+
+#[test]
+fn grep_reports_an_incomplete_scan_for_a_line_over_the_memory_limit() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(
+        temp.path().join("long.txt"),
+        "x".repeat(crate::MAX_PROJECT_FILE_BYTES + 1),
     )
     .unwrap();
 
-    assert!(output.contains("oversized.txt"), "got: {output}");
+    let output = grep_sync(temp.path(), None, "needle", None, false, 0, "content", 250).unwrap();
+
+    assert!(output.contains("Search incomplete"), "got: {output}");
     assert!(output.contains("matches may be missing"), "got: {output}");
-    assert_ne!(output, "No matches.");
 }
 
 #[cfg(unix)]
@@ -223,6 +246,83 @@ fn glob_patterns_reject_parent_components_and_absolute_paths() {
     assert!(compile_relative_glob("../secret").is_err());
     assert!(compile_relative_glob("src/../../secret").is_err());
     assert!(compile_relative_glob("/etc/passwd").is_err());
+}
+
+#[tokio::test]
+async fn search_reports_the_argument_that_needs_fixing() {
+    let temp = tempfile::tempdir().unwrap();
+    for (pattern, glob, path, expected) in [
+        ("[", None, None, "`pattern`"),
+        ("text", Some("../*"), None, "`glob`"),
+        ("text", None, Some("missing"), "`path`"),
+    ] {
+        let root = temp.path().to_owned();
+        let outcome = super::run_scan(
+            tokio_util::sync::CancellationToken::new(),
+            move |_| grep_sync(&root, path, pattern, glob, false, 0, "content", 1),
+            "search_failed",
+            "project search could not be completed",
+        )
+        .await;
+        let hull_core::ToolOutcome::Error { message, .. } = outcome else {
+            panic!("expected error");
+        };
+        assert!(message.contains(expected), "got: {message}");
+    }
+}
+
+#[test]
+fn grep_accepts_path_like_regular_expressions() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(temp.path().join("routes.txt"), "/api/users\n../parent\n").unwrap();
+    assert_eq!(
+        grep_sync(
+            temp.path(),
+            None,
+            r"/api/users|\.\./parent",
+            None,
+            false,
+            0,
+            "content",
+            250,
+        )
+        .unwrap(),
+        "routes.txt:1:/api/users\nroutes.txt:2:../parent"
+    );
+}
+
+#[test]
+fn searches_outside_the_working_folder_return_an_absolute_path() {
+    let temp = tempfile::tempdir().unwrap();
+    let working = temp.path().join("working");
+    let sibling = temp.path().join("sibling");
+    fs::create_dir(&working).unwrap();
+    fs::create_dir(&sibling).unwrap();
+    fs::write(working.join("same.txt"), "wrong copy").unwrap();
+    fs::write(sibling.join("same.txt"), "needle").unwrap();
+
+    let expected = fs::canonicalize(sibling.join("same.txt"))
+        .unwrap()
+        .to_string_lossy()
+        .replace('\\', "/");
+    assert_eq!(
+        grep_sync(
+            &working,
+            Some("../sibling"),
+            "needle",
+            None,
+            false,
+            0,
+            "files_with_matches",
+            250,
+        )
+        .unwrap(),
+        expected
+    );
+    assert_eq!(
+        glob_sync(&working, sibling.to_str(), "*.txt", 250).unwrap(),
+        expected
+    );
 }
 
 #[test]

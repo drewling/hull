@@ -37,8 +37,7 @@ mod resize;
 mod tests;
 mod tree;
 use crate::theme::{
-    ActiveHullTheme as _, BODY_SIZE, CONTROL_HEIGHT, ICON_SIZE, INLINE_ICON_SIZE, META_SIZE,
-    spacing,
+    ActiveHullTheme as _, BODY_SIZE, CONTROL_HEIGHT, ICON_SIZE, META_SIZE, spacing,
 };
 
 const FILE_VIEWER_HEADER_HEIGHT: f32 = 56.0;
@@ -133,6 +132,10 @@ pub(crate) struct FilePreview {
     file_viewer_task: Option<Task<()>>,
     /// A hash of the bytes the open file was drawn from, to tell a real change from a no-op save.
     loaded: Option<(PathBuf, u64)>,
+    /// Visited bounded text pages; this avoids re-scanning a large file to find Previous.
+    text_pages: Vec<TextPage>,
+    text_page: Option<usize>,
+    text_identity: Option<hull_runtime::UserConfirmedFileIdentity>,
     /// A folder event arrived while the first read was still in flight.
     refresh_after_initial_load: bool,
     reload_task: Option<Task<()>>,
@@ -166,12 +169,99 @@ struct Closing {
 
 pub(super) struct FileViewer {
     pub(super) path: PathBuf,
+    /// Saved Delivered evidence must not offer destructive file actions.
+    pub(super) saved_evidence: bool,
     /// The lines a link cited, kept so a retry reopens at them.
     pub(super) lines: Option<CitedLines>,
     pub(super) content: FileContent,
 }
 
+struct TextPage {
+    offset: u64,
+    next: Option<u64>,
+    first_line: usize,
+    last_line: usize,
+    ends_with_newline: bool,
+}
+
+impl TextPage {
+    fn new(page: &hull_runtime::UserConfirmedFilePage, first_line: usize) -> Self {
+        Self {
+            offset: page.offset,
+            next: page.next_offset,
+            first_line,
+            last_line: (first_line + text_page_line_count(&page.bytes)).saturating_sub(1),
+            ends_with_newline: page.bytes.last() == Some(&b'\n'),
+        }
+    }
+
+    /// The line the page after this one starts at.
+    fn next_first_line(&self) -> usize {
+        self.last_line + usize::from(self.ends_with_newline)
+    }
+
+    /// The cited lines this page shows, numbered within the page.
+    fn cited_lines(&self, cited: &CitedLines) -> Option<CitedLines> {
+        cited_lines_in_page(cited, self.first_line, self.last_line)
+    }
+}
+
 impl FilePreview {
+    pub(crate) fn request_work_evidence(
+        &mut self,
+        data: crate::runtime_data::RuntimeProjectData,
+        selection: hull_core::WorkEvidenceArtifactSelection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.clear_open_file_state();
+        self.file_viewer = Some(FileViewer {
+            path: PathBuf::from("Saved evidence"),
+            saved_evidence: true,
+            lines: None,
+            content: FileContent::Loading,
+        });
+        self.focus_file_preview(window, cx);
+        // Replacing or clearing `file_viewer_task` cancels this load.
+        self.file_viewer_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = match data.work_evidence_file(selection).await {
+                Ok((path, artifact, bytes)) => {
+                    let display_path = evidence_display_path(&path, artifact.media_type.as_deref());
+                    let file =
+                        ReadFile::parse(&display_path, bytes, cx.background_executor()).await;
+                    Some((path, display_path, file))
+                }
+                Err(_) => None,
+            };
+            this.update_in(cx, |this, window, cx| {
+                // The panel may have closed, or shown the file tree, while this loaded.
+                if !this.file_viewer.as_ref().is_some_and(|viewer| {
+                    viewer.saved_evidence && matches!(viewer.content, FileContent::Loading)
+                }) {
+                    return;
+                }
+                let (path, content) = match result {
+                    Some((path, display_path, file)) => {
+                        let content = file.content(&display_path, 1, None, true, window, cx);
+                        (Some(path), content)
+                    }
+                    None => (
+                        None,
+                        FileContent::Error("The saved evidence is unavailable.".into()),
+                    ),
+                };
+                if let Some(viewer) = &mut this.file_viewer {
+                    if let Some(path) = path {
+                        viewer.path = path;
+                    }
+                    viewer.content = content;
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
     pub(crate) fn new(
         data: RuntimeHostData,
         origin: Option<(hull_core::ProjectId, hull_core::SeatId)>,
@@ -192,6 +282,9 @@ impl FilePreview {
             project_folders: None,
             file_viewer_task: None,
             loaded: None,
+            text_pages: Vec::new(),
+            text_page: None,
+            text_identity: None,
             refresh_after_initial_load: false,
             reload_task: None,
             stale: None,
@@ -218,28 +311,6 @@ impl FilePreview {
         self.file_viewer.is_some()
     }
 
-    /// Hands what this panel shows to `next` to draw shutting, for a host replaced by another seat's
-    /// while the split stays on screen. This panel is left closed.
-    pub(crate) fn hand_over(&mut self, next: &mut Self) {
-        let closing = match (self.file_viewer.take(), self.file_tree.take()) {
-            (Some(viewer), tree) => Some(Closing {
-                viewer,
-                tree,
-                started: false,
-            }),
-            (None, _) => self.closing.take().map(|closing| Closing {
-                started: false,
-                ..closing
-            }),
-        };
-        self.closing = None;
-        self.clear_open_file_state();
-        self.file_request_task = None;
-        next.file_viewer_width = self.file_viewer_width;
-        next.file_tree_width = self.file_tree_width;
-        next.closing = closing.filter(|_| next.file_viewer.is_none());
-    }
-
     pub(crate) fn set_active(&mut self, active: bool) {
         self.active = active;
     }
@@ -255,6 +326,11 @@ impl FilePreview {
         self.data = data;
         self.origin = origin;
         self.project_name = project_name;
+        self.reset_panel();
+        cx.notify();
+    }
+
+    pub(super) fn reset_panel(&mut self) {
         self.file_request_task = None;
         self.clear_open_file_state();
         self.project_folders_task = None;
@@ -264,13 +340,15 @@ impl FilePreview {
         self.project_folders = None;
         self.file_viewer_resize_owner = Rc::new(());
         self.file_viewer_focus = None;
-        cx.notify();
     }
 
     fn clear_open_file_state(&mut self) {
         self.file_viewer_task = None;
         self.reload_task = None;
         self.loaded = None;
+        self.text_page = None;
+        self.text_pages.clear();
+        self.text_identity = None;
         self.refresh_after_initial_load = false;
         self.stale = None;
         self.file_watch = None;
@@ -280,6 +358,7 @@ impl FilePreview {
         &mut self,
         path: PathBuf,
         lines: Option<CitedLines>,
+        fragment: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -288,23 +367,23 @@ impl FilePreview {
         let focus = window.focused(cx);
         drop(self.file_request_task.take());
         self.file_request_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let (result, folders) = match origin {
-                Some(origin) => {
-                    let folders = data.seat_folders(origin).await;
-                    let result = if path.is_absolute() || path.starts_with("~") {
-                        data.resolve_user_file_path(None, path.clone()).await
-                    } else {
-                        folders
-                            .as_ref()
-                            .map(|folders| folders.resolve(folders.root(), &path))
-                            .map_err(Clone::clone)
-                    };
-                    (result, folders.ok())
-                }
-                None => (data.resolve_user_file_path(None, path.clone()).await, None),
-            };
+            let (result, folders) = data.resolve_seat_path(origin, path.clone()).await;
+            let folder = result.as_ref().ok().cloned();
+            let is_folder = cx
+                .background_spawn(async move { folder.is_some_and(|path| path.is_dir()) })
+                .await;
             // The seat or window can close while the project root is loading.
             this.update_in(cx, |this, window, cx| {
+                if is_folder && let Ok(directory) = &result {
+                    crate::transcript::links::open_external_file(directory.clone(), window, cx);
+                    return;
+                }
+                if let Ok(resolved) = &result
+                    && crate::transcript::links::is_html_path(resolved)
+                {
+                    crate::transcript::links::open_html(resolved, fragment.as_deref(), window, cx);
+                    return;
+                }
                 this.project_folders = folders;
                 if this.file_viewer.is_none() && this.file_viewer_focus.is_none() {
                     this.file_viewer_focus = focus;
@@ -324,6 +403,7 @@ impl FilePreview {
                         drop(this.file_viewer_task.take());
                         this.file_viewer = Some(FileViewer {
                             path,
+                            saved_evidence: false,
                             lines,
                             content: FileContent::ResolutionError(reason.into()),
                         });
@@ -348,6 +428,7 @@ impl FilePreview {
         self.clear_open_file_state();
         self.file_viewer = Some(FileViewer {
             path: path.clone(),
+            saved_evidence: false,
             lines: None,
             content: FileContent::Loading,
         });
@@ -390,6 +471,7 @@ impl FilePreview {
         self.clear_open_file_state();
         self.file_viewer = Some(FileViewer {
             path: path.clone(),
+            saved_evidence: false,
             lines: lines.clone(),
             content: FileContent::Loading,
         });
@@ -397,23 +479,52 @@ impl FilePreview {
         self.watch_open_file(&path, window, cx);
         self.focus_file_preview(window, cx);
         self.file_viewer_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let result = data.read_user_confirmed_file(path.clone()).await;
-            let hash = result.as_ref().ok().map(|bytes| bytes_hash(bytes));
-            // A PDF is parsed once here; an unreadable one fails the whole file.
-            let (result, pdf) = match result {
-                Ok(bytes) if is_pdf(&path) => {
-                    let pages = cx.background_spawn(async move {
-                        let document = pdf::PdfDocument::open(&bytes)?;
-                        let image = document.render(1);
-                        Some(PdfPages {
-                            document: Arc::new(document),
-                            page: 1,
-                            image,
+            let result = if is_complete_format(&path) {
+                data.read_user_confirmed_file(path.clone())
+                    .await
+                    .map(|bytes| (bytes, None))
+            } else {
+                let first_line = lines.as_ref().map_or(1, |lines| *lines.start());
+                let page = if lines.is_some() {
+                    data.read_user_confirmed_file_page_at_line(path.clone(), first_line)
+                        .await
+                } else {
+                    data.read_user_confirmed_file_page(path.clone(), 0).await
+                };
+                page.map(|page| {
+                    let text_page = TextPage::new(&page, first_line);
+                    (page.bytes, Some((text_page, page.identity)))
+                })
+            };
+            let hash = result.as_ref().ok().and_then(|(bytes, page)| {
+                page.as_ref()
+                    .is_none_or(|(page, _)| page.next.is_none())
+                    .then(|| bytes_hash(bytes))
+            });
+            // A bare name an agent wrote may sit outside the folder it was joined to.
+            let result = match result {
+                Err(reason) => {
+                    let missing = path.clone();
+                    let missing = cx
+                        .background_spawn(async move {
+                            std::fs::symlink_metadata(&missing)
+                                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
                         })
-                    });
-                    (None, Some(pages.await))
+                        .await;
+                    Err(if missing {
+                        format!(
+                            "Nothing is at {}. If an agent named this file, ask it for the full path.",
+                            path.display()
+                        )
+                    } else {
+                        reason
+                    })
                 }
-                result => (Some(result), None),
+                ok => ok,
+            };
+            let result = match result {
+                Ok((bytes, page)) => Ok((ReadFile::parse(&path, bytes, cx.background_executor()).await, page)),
+                Err(reason) => Err(reason),
             };
             // The seat or window may close before the read finishes.
             this.update_in(cx, |this, window, cx| {
@@ -421,11 +532,40 @@ impl FilePreview {
                     viewer.path == path && matches!(viewer.content, FileContent::Loading)
                 }) {
                     this.loaded = hash.map(|hash| (path.clone(), hash));
-                    let content = match (result, pdf) {
-                        (_, Some(Some(pages))) => FileContent::Pdf(pages),
-                        (Some(Ok(bytes)), _) => file_content(&path, bytes, lines, window, cx),
-                        (Some(Err(reason)), _) => FileContent::Error(reason.into()),
-                        _ => FileContent::Error("the PDF could not be rendered".into()),
+                    let content = match result {
+                        Ok((file, page)) => {
+                            let first_line = page.as_ref().map_or(1, |(page, _)| page.first_line);
+                            let content_lines = match &page {
+                                Some((page, _)) => lines.as_ref().and_then(|cited| page.cited_lines(cited)),
+                                None => lines.clone(),
+                            };
+                            // A Markdown renderer can hide incomplete constructs at a chunk
+                            // boundary, so only a whole file renders.
+                            let render_markdown =
+                                page.as_ref().is_none_or(|(page, _)| page.next.is_none());
+                            let content = file.content(
+                                &path,
+                                first_line,
+                                content_lines,
+                                render_markdown,
+                                window,
+                                cx,
+                            );
+                            // Binary and image pages have no lines to page through.
+                            if let Some((page, identity)) =
+                                page.filter(|_| matches!(content, FileContent::Source(_)))
+                            {
+                                this.stale = None;
+                                // A page from a cited line can page back even when it ends the file.
+                                if page.next.is_some() || page.offset > 0 {
+                                    this.text_pages = vec![page];
+                                    this.text_page = Some(0);
+                                    this.text_identity = Some(identity);
+                                }
+                            }
+                            content
+                        }
+                        Err(reason) => FileContent::Error(reason.into()),
                     };
                     if let Some(viewer) = &mut this.file_viewer {
                         viewer.content = content;
@@ -525,7 +665,42 @@ impl FilePreview {
         if let Some(path) = self.file_viewer.as_ref().and_then(|viewer| {
             matches!(viewer.content, FileContent::GitChanges(_, _)).then(|| viewer.path.clone())
         }) {
-            self.request_git_diff(path, window, cx);
+            self.reload_git_diff(path, window, cx);
+            return;
+        }
+        if let Some(identity) = self.text_identity.clone()
+            && let Some(path) = self.file_viewer.as_ref().map(|viewer| viewer.path.clone())
+        {
+            let data = self.data.clone();
+            self.reload_task = Some(cx.spawn_in(window, async move |this, cx| {
+                let refreshed = data.user_confirmed_file_identity(path.clone()).await;
+                this.update_in(cx, |this, window, cx| {
+                    if this.text_identity.as_ref() != Some(&identity)
+                        || !this
+                            .file_viewer
+                            .as_ref()
+                            .is_some_and(|viewer| viewer.path == path)
+                    {
+                        return;
+                    }
+                    match refreshed {
+                        Ok(refreshed) if refreshed == identity && refreshed.is_reliable() => {
+                            this.stale = None
+                        }
+                        // An insert before this chunk invalidates its byte offset and every
+                        // cached line range, so the page is found again by its first line.
+                        Ok(_) => this.reload_text_page(path.clone(), window, cx),
+                        Err(reason) => {
+                            this.stale = Some(
+                                format!("Couldn’t refresh; showing the last version. {reason}")
+                                    .into(),
+                            );
+                        }
+                    }
+                    cx.notify();
+                })
+                .ok();
+            }));
             return;
         }
         let Some((path, hash)) = self.loaded.clone() else {
@@ -609,6 +784,115 @@ impl FilePreview {
         }));
     }
 
+    /// Reads the shown page again from the line it starts on, keeping it on screen until the
+    /// new text arrives and the reader where they were in it.
+    fn reload_text_page(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(first_line) = self
+            .text_page
+            .and_then(|index| self.text_pages.get(index))
+            .map(|page| page.first_line)
+        else {
+            return;
+        };
+        let data = self.data.clone();
+        self.reload_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let read = data
+                .read_user_confirmed_file_page_at_line(path.clone(), first_line)
+                .await;
+            this.update_in(cx, |this, window, cx| {
+                let Some(FileViewer {
+                    path: shown,
+                    content: FileContent::Source(editor),
+                    ..
+                }) = &this.file_viewer
+                else {
+                    return;
+                };
+                if *shown != path {
+                    return;
+                }
+                match read {
+                    Ok(page) => {
+                        let Ok(text) = std::str::from_utf8(&page.bytes) else {
+                            let lines = this
+                                .file_viewer
+                                .as_ref()
+                                .and_then(|viewer| viewer.lines.clone());
+                            this.open_confirmed_file(path.clone(), lines, window, cx);
+                            return;
+                        };
+                        replace_text(editor, text, window, cx);
+                        let text_page = TextPage::new(&page, first_line);
+                        // A file cut down to one page is watched like any other from here on.
+                        if text_page.offset == 0 && text_page.next.is_none() {
+                            this.loaded = Some((path.clone(), bytes_hash(&page.bytes)));
+                            this.text_pages.clear();
+                            this.text_page = None;
+                            this.text_identity = None;
+                        } else {
+                            this.text_pages = vec![text_page];
+                            this.text_page = Some(0);
+                            this.text_identity = Some(page.identity);
+                        }
+                        this.stale = None;
+                    }
+                    Err(reason) => {
+                        this.stale = Some(
+                            format!("Couldn’t refresh; showing the last version. {reason}").into(),
+                        );
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Reads the shown diff again, keeping it on screen until the new one arrives.
+    fn reload_git_diff(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self
+            .file_tree
+            .as_ref()
+            .and_then(|tree| tree.git_root_for(&path))
+        else {
+            return;
+        };
+        let data = self.data.clone();
+        self.reload_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = data.git_file_diff(root, path.clone()).await;
+            this.update_in(cx, |this, window, cx| {
+                let Some(viewer) = this
+                    .file_viewer
+                    .as_mut()
+                    .filter(|viewer| viewer.path == path)
+                else {
+                    return;
+                };
+                let FileContent::GitChanges(editor, truncated) = &mut viewer.content else {
+                    return;
+                };
+                match result {
+                    Ok(Some(diff)) => {
+                        replace_text(editor, &diff.text, window, cx);
+                        *truncated = diff.truncated;
+                        this.stale = None;
+                    }
+                    Ok(None) => {
+                        viewer.content =
+                            FileContent::Error("No uncommitted changes were found.".into());
+                    }
+                    Err(reason) => {
+                        this.stale = Some(
+                            format!("Couldn’t refresh; showing the last version. {reason}").into(),
+                        );
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
     /// Swaps in new bytes: a source file keeps its editor, so scroll, focus and a still-valid
     /// selection stay; anything else is drawn afresh and the old image is released.
     fn redraw_open_file(
@@ -625,21 +909,10 @@ impl FilePreview {
             .ok()
             .filter(|text| !text.contains('\0'));
         if let (FileContent::Source(editor), Some(text)) = (&viewer.content, text) {
-            editor.update(cx, |state, cx| {
-                let (scroll, selection) = (state.scroll_offset(), state.selected_range());
-                let reversed = state.is_selection_reversed();
-                let old = state.value();
-                let keep = old.get(selection.clone()) == text.get(selection.clone())
-                    && text.get(selection.clone()).is_some();
-                state.set_value(text.to_owned(), window, cx);
-                state.set_scroll_offset(scroll, cx);
-                if keep {
-                    state.set_selected_range_with_direction(selection, reversed, cx);
-                }
-            });
+            replace_text(editor, text, window, cx);
             return;
         }
-        viewer.content = file_content(path, bytes, viewer.lines.clone(), window, cx);
+        viewer.content = file_content(path, bytes, 1, viewer.lines.clone(), true, window, cx);
     }
 
     pub(crate) fn close_file_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -750,11 +1023,11 @@ impl FilePreview {
             let step = step.clone();
             crate::components::action_button(
                 format!("{}-{id}", direction.to_lowercase()),
-                crate::components::ActionVariant::Icon,
+                crate::components::ActionVariant::Quiet,
                 crate::components::ActionSize::Small,
             )
             .accessibility_label(label.clone())
-            .child(Icon::new(icon).size(px(INLINE_ICON_SIZE)))
+            .child(Icon::new(icon))
             .tooltip(label)
             .disabled(!enabled)
             .on_click(cx.listener(move |this, _, window, cx| step(this, delta, window, cx)))
@@ -848,6 +1121,121 @@ impl FilePreview {
         )
     }
 
+    fn turn_text_page(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((index, page)) = self
+            .text_page
+            .and_then(|index| Some((index, self.text_pages.get(index)?)))
+        else {
+            return;
+        };
+        // A page opened at a cited line has no earlier page yet; read the one that ends there.
+        let before = step < 0 && index == 0 && page.offset > 0;
+        let target = match step.signum() {
+            _ if before => Some((0, page.offset)),
+            -1 => index
+                .checked_sub(1)
+                .and_then(|previous| Some((previous, self.text_pages.get(previous)?.offset))),
+            0 => Some((index, page.offset)),
+            _ => page.next.map(|offset| (index + 1, offset)),
+        };
+        let Some((target_index, target)) = target else {
+            return;
+        };
+        let Some(path) = self.file_viewer.as_ref().map(|viewer| viewer.path.clone()) else {
+            return;
+        };
+        let data = self.data.clone();
+        self.file_viewer_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let page = if before {
+                data.read_user_confirmed_file_page_before(path.clone(), target)
+                    .await
+            } else {
+                data.read_user_confirmed_file_page(path.clone(), target)
+                    .await
+            };
+            this.update_in(cx, |this, window, cx| {
+                let page = match page {
+                    Ok(page) => page,
+                    Err(reason) => {
+                        this.stale = Some(
+                            format!("Couldn’t load this range; showing the last version. {reason}")
+                                .into(),
+                        );
+                        cx.notify();
+                        return;
+                    }
+                };
+                let Some(viewer) = this
+                    .file_viewer
+                    .as_ref()
+                    .filter(|viewer| viewer.path == path)
+                else {
+                    return;
+                };
+                // A change since the first page moves every offset and line number; start over.
+                if this.text_identity.as_ref() != Some(&page.identity) {
+                    let lines = viewer.lines.clone();
+                    this.open_confirmed_file(path.clone(), lines, window, cx);
+                    return;
+                }
+                let first_line = match this.text_pages.get(target_index) {
+                    // The page ends at a line start, so each newline in it is one line.
+                    Some(known) if before => known
+                        .first_line
+                        .saturating_sub(page.bytes.iter().filter(|byte| **byte == b'\n').count()),
+                    Some(known) => known.first_line,
+                    None => match this.text_pages.get(index) {
+                        Some(previous) => previous.next_first_line(),
+                        None => return,
+                    },
+                };
+                let text_page = TextPage::new(&page, first_line);
+                let cited = viewer.lines.clone();
+                // Bounded chunks stay source, so every loaded byte remains discoverable.
+                let content = file_content(
+                    &path,
+                    page.bytes,
+                    first_line,
+                    cited
+                        .as_ref()
+                        .and_then(|cited| text_page.cited_lines(cited)),
+                    false,
+                    window,
+                    cx,
+                );
+                this.stale = None;
+                if let Some(viewer) = &mut this.file_viewer {
+                    viewer.content = content;
+                }
+                match this.text_pages.get_mut(target_index) {
+                    _ if before => this.text_pages.insert(0, text_page),
+                    Some(existing) => existing.next = text_page.next,
+                    None => this.text_pages.push(text_page),
+                }
+                this.text_page = Some(target_index);
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn render_text_pager(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let index = self.text_page?;
+        let page = self.text_pages.get(index)?;
+        Some(
+            self.render_pager(
+                "text-page",
+                "chunk",
+                format!("Lines {}–{}", page.first_line, page.last_line),
+                (index > 0 || page.offset > 0, page.next.is_some()),
+                Self::turn_text_page,
+                None,
+                cx,
+            )
+            .into_any_element(),
+        )
+    }
+
     /// The muted line under the viewer title: the file's folder within the project, named by its
     /// project folder when there are several, the project name for a file at a single root, or
     /// the full folder outside a project.
@@ -855,7 +1243,7 @@ impl FilePreview {
         if matches!(viewer.content, FileContent::Browse) {
             return "Project files".to_owned();
         }
-        let mut subtitle = viewer.path.parent().map_or_else(String::new, |parent| {
+        let mut subtitle = viewer.path.parent().map_or_default(|parent| {
             let folder = match self
                 .project_folders
                 .as_ref()
@@ -923,10 +1311,16 @@ impl FilePreview {
         let showing_changes = matches!(viewer.content, FileContent::GitChanges(_, _));
         let open_file_menu =
             (!close_browse && git_status != Some(GitFileStatus::Deleted)).then(|| {
-                let (path, weak) = (path.clone(), cx.weak_entity());
+                let (path, saved_evidence, weak) =
+                    (path.clone(), viewer.saved_evidence, cx.weak_entity());
                 std::rc::Rc::new(
                     move |menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>| {
-                        file_menu(menu, &path, MenuTarget::File, &weak, window, cx)
+                        let target = if saved_evidence {
+                            MenuTarget::SavedEvidence
+                        } else {
+                            MenuTarget::File
+                        };
+                        file_menu(menu, &path, target, &weak, window, cx)
                     },
                 )
             });
@@ -979,11 +1373,7 @@ impl FilePreview {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(
-                                Icon::new(IconName::FileText)
-                                    .size(px(ICON_SIZE))
-                                    .text_color(theme.text_muted),
-                            ),
+                            .child(Icon::new(IconName::FileText).text_color(theme.text_muted)),
                     )
                     .child(
                         div()
@@ -1028,7 +1418,7 @@ impl FilePreview {
                                 header.child(
                                     crate::components::action_button(
                                         "show-file-preview",
-                                        crate::components::ActionVariant::Quiet,
+                                        crate::components::ActionVariant::Default,
                                         crate::components::ActionSize::Small,
                                     )
                                     .label("File")
@@ -1050,7 +1440,7 @@ impl FilePreview {
                             .child(
                                 crate::components::action_button(
                                     "show-file-changes",
-                                    crate::components::ActionVariant::Quiet,
+                                    crate::components::ActionVariant::Default,
                                     crate::components::ActionSize::Small,
                                 )
                                 .label("Changes")
@@ -1099,11 +1489,9 @@ impl FilePreview {
                                 }
                             });
                             header.child(
-                                super::header::header_glass_button("toggle-project-file-tree")
+                                super::header::header_button("toggle-project-file-tree")
                                     .accessibility_label(label)
-                                    .child(
-                                        Icon::new(IconName::PanelLeft).size(px(INLINE_ICON_SIZE)),
-                                    )
+                                    .child(Icon::new(IconName::PanelLeft))
                                     .selected(tree_visible)
                                     .tooltip(label)
                                     .on_click(toggle),
@@ -1111,9 +1499,9 @@ impl FilePreview {
                         },
                     )
                     .child(
-                        super::header::header_glass_button("close-file-viewer")
+                        super::header::header_button("close-file-viewer")
                             .accessibility_label("Close file")
-                            .child(Icon::new(IconName::Close).size(px(INLINE_ICON_SIZE)))
+                            .child(Icon::new(IconName::Close))
                             .tooltip("Close file")
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 if this.active
@@ -1145,7 +1533,6 @@ impl FilePreview {
                         .border_color(theme.border)
                         .child(
                             Icon::new(IconName::TriangleAlert)
-                                .size(px(INLINE_ICON_SIZE))
                                 .flex_shrink_0()
                                 .text_color(theme.status_waiting),
                         )
@@ -1280,7 +1667,7 @@ impl FilePreview {
                         Some(self.render_pdf_pager(pages, cx).into_any_element())
                     }
                     FileContent::GitChanges(_, _) => self.render_change_pager(viewer, cx),
-                    _ => None,
+                    _ => self.render_text_pager(cx),
                 },
                 ParentElement::child,
             )
@@ -1355,7 +1742,13 @@ impl FilePreview {
                                     content: FileContent::ResolutionError(live),
                                     ..
                                 }) if resolve && Arc::ptr_eq(live, &failure) => {
-                                    this.request_file(path.clone(), lines.clone(), window, cx);
+                                    this.request_file(
+                                        path.clone(),
+                                        lines.clone(),
+                                        None,
+                                        window,
+                                        cx,
+                                    );
                                 }
                                 Some(FileViewer {
                                     content: FileContent::Error(live),
@@ -1584,12 +1977,18 @@ impl FilePreview {
                             Some(OpenLink::File(path, lines)) => {
                                 // The panel may have closed before the click.
                                 weak.update(cx, |this, cx| {
-                                    this.request_file(path, lines, window, cx);
+                                    this.request_file(path, lines, None, window, cx);
+                                })
+                                .ok();
+                            }
+                            Some(OpenLink::Html(path, fragment)) => {
+                                weak.update(cx, |this, cx| {
+                                    this.request_file(path, None, fragment, window, cx);
                                 })
                                 .ok();
                             }
                             Some(OpenLink::Web(url)) => open_browser(url, cx),
-                            None => {}
+                            None => crate::transcript::links::notify_file_unavailable(window, cx),
                         }
                     })
                     .selectable(true)
@@ -1617,11 +2016,9 @@ fn file_viewer_error(
         .flex_col()
         .items_center()
         .child(
-            div().mb(px(spacing::SM)).child(
-                Icon::new(IconName::TriangleAlert)
-                    .size(px(ICON_SIZE))
-                    .text_color(theme.status_waiting),
-            ),
+            div()
+                .mb(px(spacing::SM))
+                .child(Icon::new(IconName::TriangleAlert).text_color(theme.status_waiting)),
         )
         .child(
             div()
@@ -1653,24 +2050,64 @@ fn file_viewer_error(
         .into_any_element()
 }
 
+/// A file's bytes as read, with a PDF parsed once off the UI thread and its first page drawn.
+enum ReadFile {
+    Bytes(Vec<u8>),
+    /// `None` when the PDF could not be parsed, which fails the whole file.
+    Pdf(Option<PdfPages>),
+}
+
+impl ReadFile {
+    async fn parse(
+        path: &std::path::Path,
+        bytes: Vec<u8>,
+        executor: &gpui::BackgroundExecutor,
+    ) -> Self {
+        if !is_pdf(path) {
+            return Self::Bytes(bytes);
+        }
+        Self::Pdf(
+            executor
+                .spawn(async move {
+                    let document = pdf::PdfDocument::open(&bytes)?;
+                    let image = document.render(1);
+                    Some(PdfPages {
+                        document: Arc::new(document),
+                        page: 1,
+                        image,
+                    })
+                })
+                .await,
+        )
+    }
+
+    fn content(
+        self,
+        path: &std::path::Path,
+        first_line: usize,
+        lines: Option<CitedLines>,
+        render_markdown: bool,
+        window: &mut Window,
+        cx: &mut Context<FilePreview>,
+    ) -> FileContent {
+        match self {
+            Self::Bytes(bytes) => {
+                file_content(path, bytes, first_line, lines, render_markdown, window, cx)
+            }
+            Self::Pdf(Some(pages)) => FileContent::Pdf(pages),
+            Self::Pdf(None) => FileContent::Error("the PDF could not be rendered".into()),
+        }
+    }
+}
+
 fn is_pdf(path: &std::path::Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
 }
 
-fn file_content(
-    path: &std::path::Path,
-    bytes: Vec<u8>,
-    lines: Option<CitedLines>,
-    window: &mut Window,
-    cx: &mut Context<FilePreview>,
-) -> FileContent {
-    let extension = path
-        .extension()
-        .and_then(|value| value.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let image = match extension.as_str() {
+/// The image format the viewer draws for a lowercase file extension.
+fn image_format(extension: &str) -> Option<ImageFormat> {
+    match extension {
         "png" => Some(ImageFormat::Png),
         "jpg" | "jpeg" => Some(ImageFormat::Jpeg),
         "gif" => Some(ImageFormat::Gif),
@@ -1679,16 +2116,78 @@ fn file_content(
         "tif" | "tiff" => Some(ImageFormat::Tiff),
         "svg" => Some(ImageFormat::Svg),
         _ => None,
+    }
+}
+
+/// Files the viewer reads whole instead of a page at a time.
+fn is_complete_format(path: &std::path::Path) -> bool {
+    is_pdf(path)
+        || path
+            .extension()
+            .and_then(|value| value.to_str())
+            .and_then(|extension| image_format(&extension.to_ascii_lowercase()))
+            .is_some()
+}
+
+fn evidence_display_path(path: &std::path::Path, media_type: Option<&str>) -> PathBuf {
+    let extension = match media_type {
+        Some("text/markdown") => Some("md"),
+        Some(_) if path.extension().is_some() => None,
+        Some("application/pdf") => Some("pdf"),
+        Some("image/png") => Some("png"),
+        Some("image/jpeg") => Some("jpg"),
+        Some("image/gif") => Some("gif"),
+        Some("image/webp") => Some("webp"),
+        Some("image/bmp") => Some("bmp"),
+        Some("image/tiff") => Some("tiff"),
+        Some("image/svg+xml") => Some("svg"),
+        _ => None,
     };
-    if let Some(format) = image {
+    extension.map_or_else(
+        || path.to_path_buf(),
+        |extension| path.with_extension(extension),
+    )
+}
+
+/// The line range a chunk visibly contributes. A trailing newline terminates the last visible
+/// line rather than adding an empty one; a chunk that splits a line repeats that line number in
+/// the following chunk so no text is implied to have been skipped.
+fn text_page_line_count(bytes: &[u8]) -> usize {
+    let newlines = bytes.iter().filter(|byte| **byte == b'\n').count();
+    if bytes.last() == Some(&b'\n') {
+        newlines.max(1)
+    } else {
+        newlines + 1
+    }
+}
+
+fn cited_lines_in_page(
+    cited: &CitedLines,
+    first_line: usize,
+    last_line: usize,
+) -> Option<CitedLines> {
+    let first = first_line.max(*cited.start());
+    let last = last_line.min(*cited.end());
+    (first <= last).then(|| (first - first_line + 1)..=(last - first_line + 1))
+}
+
+fn file_content(
+    path: &std::path::Path,
+    bytes: Vec<u8>,
+    first_line: usize,
+    lines: Option<CitedLines>,
+    render_markdown: bool,
+    window: &mut Window,
+    cx: &mut Context<FilePreview>,
+) -> FileContent {
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if let Some(format) = image_format(&extension) {
         // A closing split still draws its image. Release the decoded asset with its last viewer.
-        return FileContent::Image(cx.new(|cx: &mut Context<Arc<Image>>| {
-            let image = Arc::new(Image::from_bytes(format, bytes));
-            image.claim_asset(cx);
-            cx.on_release(|image, cx| image.clone().release_asset(cx))
-                .detach();
-            image
-        }));
+        return FileContent::Image(crate::transcript::images::claimed(format, bytes, cx));
     }
     // Any UTF-8 file without NUL bytes is text, whatever its extension.
     let Ok(text) = String::from_utf8(bytes) else {
@@ -1698,7 +2197,8 @@ fn file_content(
         return FileContent::Unsupported;
     }
     // The rendered preview has no source lines to cite, so a cited Markdown file opens as source.
-    if lines.is_none() && matches!(extension.as_str(), "md" | "markdown" | "mdx") {
+    if render_markdown && lines.is_none() && matches!(extension.as_str(), "md" | "markdown" | "mdx")
+    {
         return FileContent::Markdown(text.into());
     }
     let language = (text.len() <= crate::components::MAX_CODE_BLOCK_HIGHLIGHT_BYTES)
@@ -1737,6 +2237,7 @@ fn file_content(
             .folding(false)
             // The file menu carries Copy and Select All.
             .context_menu(false)
+            .first_line_number(first_line)
             .default_value(text);
         if let Some(language) = language {
             editor.language(language)
@@ -1763,6 +2264,31 @@ fn file_content(
     FileContent::Source(editor)
 }
 
+/// Gives a source view new text, keeping its scroll position and a selection that still reads
+/// the same.
+fn replace_text(
+    editor: &Entity<EditorState>,
+    text: &str,
+    window: &mut Window,
+    cx: &mut Context<FilePreview>,
+) {
+    editor.update(cx, |state, cx| {
+        let (scroll, selection) = (state.scroll_offset(), state.selected_range());
+        let reversed = state.is_selection_reversed();
+        let old = state.value();
+        if old.as_str() == text {
+            return;
+        }
+        let keep = old.get(selection.clone()) == text.get(selection.clone())
+            && text.get(selection.clone()).is_some();
+        state.set_value(text.to_owned(), window, cx);
+        state.set_scroll_offset(scroll, cx);
+        if keep {
+            state.set_selected_range_with_direction(selection, reversed, cx);
+        }
+    });
+}
+
 fn git_diff_content(
     text: String,
     truncated: bool,
@@ -1772,7 +2298,9 @@ fn git_diff_content(
     match file_content(
         std::path::Path::new("changes.diff"),
         text.into_bytes(),
+        1,
         None,
+        true,
         window,
         cx,
     ) {

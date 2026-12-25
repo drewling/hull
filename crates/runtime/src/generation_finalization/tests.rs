@@ -17,4 +17,8 @@ fn failure_reasons_are_actionable_and_hide_hook_output_and_paths() {
     )));
     assert!(!file.contains("/Users"));
     assert!(detail(&RuntimeError::EmptyResponse).contains("without an answer"));
+    let large = detail(&RuntimeError::PromptInstructionSourceTooLarge(
+        "/project/AGENTS.md".into(),
+    ));
+    assert!(large.contains("/project/AGENTS.md") && large.contains("1 MiB"));
 }

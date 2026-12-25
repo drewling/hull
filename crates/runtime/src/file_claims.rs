@@ -172,7 +172,7 @@ impl Runtime {
         ToolOutcome::Success { content }
     }
 
-    async fn seat_display_name(&self, seat: SeatId) -> String {
+    pub(crate) async fn seat_display_name(&self, seat: SeatId) -> String {
         self.store_call(move |store| store.seat_label(seat))
             .await
             .ok()

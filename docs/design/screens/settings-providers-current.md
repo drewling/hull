@@ -7,11 +7,12 @@ The Providers row states, copy and failure messages are owned by [settings-short
 
 ## Approved now
 - Disconnected: frame 64424512529, OpenAI / ChatGPT and Anthropic subscription rows.
-- Connected: sample 64424513912, the connected state with Disconnect.
+- Connected: the row opens the account's page, which has Disconnect above its models.
 - Default model is selected from the available configured models.
 - Subscription rows never show keys, endpoints or raw IDs.
 
 ## Provider routes
+The page follows [Settings](settings.md): Add provider on the title line, accounts first under "Connected", then "New seats" ([layout](settings.md#providers)). A saved provider reads "API key saved" or "Endpoint saved", with "· Default" when it is. The interface never says "route".
 - Saved routes appear beside subscription rows with their credential mode and default status; expand a route to manage its models.
 - Choosing a newly discovered model from More models opens its provider and focuses its checkbox. Only checking the box enables it. Keep the current default and seat selection.
 - Add provider opens a chooser for OpenAI, Anthropic, OpenRouter and OpenAI-compatible. Each opens its own setup.

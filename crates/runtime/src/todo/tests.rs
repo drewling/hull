@@ -1,6 +1,6 @@
 use super::*;
 use crate::runtime_error::RuntimeStoreFailure;
-use crate::{ProviderRegistration, Runtime, SeatTurnLimit};
+use crate::{ProviderRegistration, Runtime};
 use futures_util::stream;
 use hull_core::{ContentBlock, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId, TodoStatus};
 use hull_providers::{
@@ -92,19 +92,23 @@ struct TodoToolProvider {
     observed_outcomes: Arc<std::sync::Mutex<Vec<ToolOutcome>>>,
     observed_messages: ObservedRequests,
     items: Vec<TodoItem>,
-    finish_after_nudge: bool,
+    /// Marks every item completed on this model call.
+    finish_on_call: Option<usize>,
     block_second_call: Option<Arc<tokio::sync::Notify>>,
 }
 
-fn todo_replace_response(
-    call_id: &str,
-    expected_revision: u64,
-    items: &[TodoItem],
-) -> ProviderStream {
+fn todo_replace_response(call_id: &str, items: &[TodoItem]) -> ProviderStream {
     let provider_call_id = hull_core::ProviderCallId::new(call_id).unwrap();
+    let items = items
+        .iter()
+        .map(|item| {
+            let mut item = serde_json::to_value(item).unwrap();
+            item.as_object_mut().unwrap().remove("id");
+            item
+        })
+        .collect::<Vec<_>>();
     let arguments = json!({
         "action": "replace",
-        "expected_revision": expected_revision,
         "items": items
     });
     let events = vec![
@@ -155,8 +159,8 @@ impl Provider for TodoToolProvider {
         if call_number == 0 {
             assert!(request.tools().iter().any(|tool| tool.name == TOOL_NAME));
             let items = self.items.clone();
-            Box::pin(async move { Ok(todo_replace_response("todo-call", 0, &items)) })
-        } else if call_number == 1 && self.finish_after_nudge {
+            Box::pin(async move { Ok(todo_replace_response("todo-call", &items)) })
+        } else if self.finish_on_call == Some(call_number) {
             let items = self
                 .items
                 .iter()
@@ -167,7 +171,7 @@ impl Provider for TodoToolProvider {
                     item
                 })
                 .collect::<Vec<_>>();
-            Box::pin(async move { Ok(todo_replace_response("todo-finish-call", 1, &items)) })
+            Box::pin(async move { Ok(todo_replace_response("todo-finish-call", &items)) })
         } else {
             let observed_outcomes = self.observed_outcomes.clone();
             if let Some(started) = self.block_second_call.clone() {
@@ -247,7 +251,7 @@ fn todo_provider(
         observed_outcomes,
         observed_messages,
         items,
-        finish_after_nudge: false,
+        finish_on_call: None,
         block_second_call,
     })
 }
@@ -296,6 +300,44 @@ async fn generate_todo_run_with_message(
         .await
 }
 
+#[tokio::test]
+async fn a_later_run_replaces_its_plan_without_reading_it_first() {
+    let root = tempfile::tempdir().unwrap();
+    let outcomes = Arc::new(Mutex::new(Vec::new()));
+    let item = TodoItem {
+        id: TodoItemId::new(),
+        title: "Ship it".into(),
+        status: TodoStatus::Pending,
+        blocked_reason: None,
+    };
+    let mut provider = todo_provider(
+        vec![item],
+        outcomes.clone(),
+        ObservedRequests::default(),
+        None,
+    );
+    // The third model call, the second run's first, saves the plan as completed.
+    Arc::get_mut(&mut provider).unwrap().finish_on_call = Some(2);
+    let (runtime, route) = todo_runtime(root.path(), provider);
+    let (project, seat) = (ProjectId::new(), SeatId::new());
+    let (first, second) = (TaskId::new(), TaskId::new());
+    create_todo_work(&runtime, project, seat, first).await;
+    generate_todo_run(&runtime, route.clone(), project, seat, first, RunId::new())
+        .await
+        .unwrap();
+    runtime
+        .create_task(project, second, "Another request".into(), seat)
+        .await
+        .unwrap();
+    generate_todo_run(&runtime, route, project, seat, second, RunId::new())
+        .await
+        .unwrap();
+
+    let saved = format!("{:?}", outcomes.lock().unwrap().last().unwrap());
+    assert!(saved.contains(r#"\"revision\":2"#), "{saved}");
+    assert!(saved.contains("item_ids"), "{saved}");
+}
+
 async fn assert_host_read_is_project_scoped(
     runtime: &Runtime,
     project: ProjectId,
@@ -323,64 +365,6 @@ async fn assert_host_read_is_project_scoped(
             hull_store::TodoErrorKind::NotAuthorized
         ))))
     ));
-}
-
-fn has_nudge_for_titles(messages: &[Vec<(Role, Vec<String>)>], titles: &[&str]) -> bool {
-    messages.iter().any(|request| {
-        request.iter().any(|(role, blocks)| {
-            *role == Role::System
-                && blocks.iter().any(|text| {
-                    titles.iter().all(|title| text.contains(title))
-                        && text.to_ascii_lowercase().contains("current request")
-                })
-        })
-    })
-}
-
-fn assert_unfinished_plan_nudge(
-    messages: &[Vec<(Role, Vec<String>)>],
-    active_title: &str,
-    pending_title: &str,
-    expected_user_message: &str,
-) {
-    let is_nudge = |text: &str| {
-        text.contains(active_title)
-            && text.contains(pending_title)
-            && text.to_ascii_lowercase().contains("current request")
-    };
-    let nudge_requests = messages
-        .iter()
-        .filter(|request| {
-            request.iter().any(|(role, blocks)| {
-                *role == Role::System && blocks.iter().any(|text| is_nudge(text))
-            })
-        })
-        .count();
-    assert_eq!(
-        nudge_requests, 1,
-        "unfinished saved work needs one harness nudge"
-    );
-
-    let request = messages
-        .iter()
-        .find(|request| {
-            request.iter().any(|(role, blocks)| {
-                *role == Role::System && blocks.iter().any(|text| is_nudge(text))
-            })
-        })
-        .expect("the unfinished plan nudge is present");
-    let user_messages = request
-        .iter()
-        .filter(|(role, _)| *role == Role::User)
-        .collect::<Vec<_>>();
-    assert_eq!(user_messages.len(), 1, "nudge must not be a user message");
-    assert!(
-        user_messages
-            .iter()
-            .flat_map(|(_, blocks)| blocks)
-            .any(|text| text == expected_user_message),
-        "only the current user message is present"
-    );
 }
 
 mod nudge;

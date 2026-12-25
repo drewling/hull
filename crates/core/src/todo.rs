@@ -63,7 +63,19 @@ pub struct ReplaceSeatTodoPlanInput {
     pub attempt: AttemptId,
     pub owner: SeatId,
     pub expected_revision: u64,
+    /// IDs allocated by the trusted runtime for items created in this replacement.
+    pub new_item_ids: Vec<TodoItemId>,
     pub content: TodoPlanContent,
+}
+
+/// A partial change to an existing plan item.
+#[derive(Clone, Debug)]
+pub struct TodoItemPatch {
+    pub id: TodoItemId,
+    pub title: Option<String>,
+    pub status: Option<TodoStatus>,
+    /// An omitted field preserves the blocker. An explicit null removes it.
+    pub blocked_reason: Option<Option<String>>,
 }
 
 /// A replacement request before Store assigns the next revision.
@@ -76,14 +88,14 @@ pub struct TodoPlanContent {
 pub enum TodoPlanError {
     #[error("todo item IDs must be unique")]
     DuplicateItemId,
+    #[error("todo plan references an item that is not in the saved plan")]
+    UnknownItemId,
     #[error("todo item title must be non-empty and at most 256 characters")]
     InvalidTitle,
     #[error("todo blocker reason must be non-empty and at most 1024 characters")]
     InvalidBlockedReason,
-    #[error("only the in-progress todo item may have a blocked reason")]
+    #[error("only an unfinished todo item may have a blocked reason")]
     UnexpectedBlockedReason,
-    #[error("an unfinished todo plan must have exactly one item in_progress, found {found}")]
-    InvalidActiveItemCount { found: usize },
 }
 
 impl TodoPlanContent {
@@ -91,11 +103,9 @@ impl TodoPlanContent {
     ///
     /// # Errors
     ///
-    /// Returns a [`TodoPlanError`] if item data or the active-item invariant is invalid.
+    /// Returns a [`TodoPlanError`] if item data is invalid.
     pub fn validate(&self) -> Result<(), TodoPlanError> {
         let mut ids = std::collections::HashSet::new();
-        let mut active_count = 0;
-        let mut unfinished = false;
         for item in &self.items {
             if item.title.len() > MAX_TODO_TITLE_CHARS * 4 {
                 return Err(TodoPlanError::InvalidTitle);
@@ -115,7 +125,7 @@ impl TodoPlanContent {
                 return Err(TodoPlanError::InvalidTitle);
             }
             match (&item.status, &item.blocked_reason) {
-                (TodoStatus::InProgress, Some(reason))
+                (TodoStatus::Pending | TodoStatus::InProgress, Some(reason))
                     if !reason.trim().is_empty()
                         && reason.trim().chars().count() <= MAX_BLOCKED_REASON_CHARS => {}
                 (_, Some(reason))
@@ -124,22 +134,10 @@ impl TodoPlanContent {
                 {
                     return Err(TodoPlanError::InvalidBlockedReason);
                 }
-                (TodoStatus::InProgress, _) => {}
+                (TodoStatus::Pending | TodoStatus::InProgress, _) => {}
                 (_, Some(_)) => return Err(TodoPlanError::UnexpectedBlockedReason),
                 _ => {}
             }
-            if item.status == TodoStatus::InProgress {
-                active_count += 1;
-            }
-            if matches!(item.status, TodoStatus::Pending | TodoStatus::InProgress) {
-                unfinished = true;
-            }
-        }
-
-        if active_count != usize::from(unfinished) {
-            return Err(TodoPlanError::InvalidActiveItemCount {
-                found: active_count,
-            });
         }
         Ok(())
     }
@@ -160,23 +158,14 @@ mod tests {
     }
 
     #[test]
-    fn unfinished_plan_requires_exactly_one_in_progress_item() {
-        for (items, found) in [
-            (vec![item(TodoStatus::Pending)], 0),
-            (
-                vec![item(TodoStatus::InProgress), item(TodoStatus::InProgress)],
-                2,
-            ),
-        ] {
-            assert_eq!(
-                TodoPlanContent { items }.validate(),
-                Err(TodoPlanError::InvalidActiveItemCount { found })
-            );
-        }
-
+    fn unfinished_plan_allows_queued_blocked_and_parallel_work() {
         assert!(
             TodoPlanContent {
-                items: vec![item(TodoStatus::InProgress), item(TodoStatus::Pending)]
+                items: vec![
+                    item(TodoStatus::Pending),
+                    item(TodoStatus::InProgress),
+                    item(TodoStatus::InProgress),
+                ]
             }
             .validate()
             .is_ok()
@@ -197,7 +186,7 @@ mod tests {
             .validate(),
             Err(TodoPlanError::UnexpectedBlockedReason)
         );
-        let mut blocked_active = item(TodoStatus::InProgress);
+        let mut blocked_active = item(TodoStatus::Pending);
         blocked_active.blocked_reason = Some("Waiting for input".to_owned());
         assert!(
             TodoPlanContent {

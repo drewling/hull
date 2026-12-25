@@ -31,7 +31,7 @@ fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> TaskId {
             scope: Scope::new(project, None, None).unwrap(),
             title: "Implement a feature".to_owned(),
             outcome: "Feature is usable".to_owned(),
-            done_condition: "Public behavior is verified".to_owned(),
+            done_condition: Some("Public behavior is verified".to_owned()),
             owner,
             input: crate::work_input(),
         })
@@ -55,7 +55,7 @@ fn foreign_scope_and_owner_rejections_leave_no_work() {
         scope: Scope::new(other_project, None, None).unwrap(),
         title: "Foreign".to_owned(),
         outcome: "Outcome".to_owned(),
-        done_condition: "Done".to_owned(),
+        done_condition: Some("Done".to_owned()),
         owner,
         input: crate::work_input(),
     });
@@ -116,18 +116,5 @@ fn blocker_gates_run_admission() {
             Some("Pause before provider attempt".to_owned()),
         )
         .unwrap();
-    assert!(matches!(
-        store.switch_route(
-            run,
-            "route",
-            "model",
-            &hull_core::Message::new(
-                hull_core::MessageId::new(),
-                hull_core::Role::Assistant,
-                vec![]
-            )
-        ),
-        Err(StoreError::Work(hull_store::WorkErrorKind::Blocked))
-    ));
     store.set_task_blocked(task, owner, None).unwrap();
 }

@@ -1,5 +1,5 @@
 use hull_core::{
-    ArtifactRef, ContentBlock, ContentHash, CreateWorkInput, Message, ProjectId,
+    ArtifactRef, AttemptId, ContentBlock, ContentHash, CreateWorkInput, Message, ProjectId,
     ProjectRelativePath, Role, RunId, Scope, SeatId, TaskId, TodoItem, TodoItemId, TodoStatus,
     ToolOutcome,
 };
@@ -9,6 +9,7 @@ use hull_runtime::{
     SeatMessageExecution, ShutdownMode, ToolRegistration,
     testing::{ScriptedProvider, text_turn, tool_turn},
 };
+use hull_store::{NewRun, Store};
 use std::{path::Path, sync::Arc};
 
 async fn runtime(
@@ -53,19 +54,17 @@ async fn create_seat_and_task(runtime: &Runtime, project: ProjectId, seat: SeatI
 
 async fn send(runtime: &Runtime, project: ProjectId, seat: SeatId, task: TaskId, text: &str) {
     runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                seat,
-                execution: SeatMessageExecution {
-                    run: RunId::new(),
-                    work: Some((Scope::of_project(project), task)),
-                    route: RouteId::from("fixture"),
-                    max_output_tokens: None,
-                },
-                message: Message::from_text(Role::User, text),
+        .send_to_seat(DeliverSeatMessageInput {
+            steer_busy: false,
+            seat,
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::of_project(project), task)),
+                route: RouteId::from("fixture"),
+                max_output_tokens: None,
             },
-            tokio_util::sync::CancellationToken::new(),
-        )
+            message: Message::from_text(Role::User, text),
+        })
         .await
         .unwrap()
         .wait_for_completion()
@@ -117,22 +116,35 @@ fn todo_items(count: usize) -> Vec<TodoItem> {
         .collect()
 }
 
+fn new_todo_item_arguments(items: &[TodoItem]) -> Vec<serde_json::Value> {
+    items
+        .iter()
+        .map(|item| {
+            serde_json::json!({
+                "title": item.title,
+                "status": item.status,
+                "blocked_reason": item.blocked_reason,
+            })
+        })
+        .collect()
+}
+
 #[tokio::test]
 async fn todo_save_receipt_and_continuation_preserve_authorized_pages_and_cursor_errors() {
     let root = tempfile::tempdir().unwrap();
     let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
-    let items = todo_items(12);
-    let save_provider = Arc::new(
-        ScriptedProvider::new(vec![
-            tool_turn(
-                "replace",
-                "todo",
-                serde_json::json!({"action":"replace","expected_revision":0,"items":items.clone()}),
-            ),
-            text_turn("saved"),
-        ])
-        .with_input_tokens(1),
-    );
+    let mut items = todo_items(12);
+    for item in items.iter_mut().take(3) {
+        item.blocked_reason = Some("Waiting".into());
+    }
+    let save_provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "replace",
+            "todo",
+            serde_json::json!({"action":"replace","items":new_todo_item_arguments(&items)}),
+        ),
+        text_turn("saved"),
+    ]));
     let save_runtime = runtime(root.path(), save_provider.clone(), Vec::new()).await;
     create_project_and_task(&save_runtime, root.path(), project, seat, task).await;
     save_runtime.pin_project_roots().await.unwrap();
@@ -165,28 +177,47 @@ async fn todo_save_receipt_and_continuation_preserve_authorized_pages_and_cursor
 
     let mut invalid_cursor = cursor.clone();
     invalid_cursor.offset = 0;
-    let read_provider = Arc::new(
-        ScriptedProvider::new(vec![
-            tool_turn("first-page", "todo", serde_json::json!({"action":"read"})),
-            tool_turn(
-                "next-page",
-                "todo",
-                serde_json::json!({"action":"read","cursor":cursor.clone()}),
-            ),
-            tool_turn(
-                "invalid-page",
-                "todo",
-                serde_json::json!({"action":"read","cursor":invalid_cursor}),
-            ),
-            text_turn("read complete"),
-        ])
-        .with_input_tokens(1),
-    );
+    let read_provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn("first-page", "todo", serde_json::json!({"action":"read"})),
+        tool_turn(
+            "next-page",
+            "todo",
+            serde_json::json!({"action":"read","cursor":cursor.clone()}),
+        ),
+        tool_turn(
+            "invalid-page",
+            "todo",
+            serde_json::json!({"action":"read","cursor":invalid_cursor}),
+        ),
+        tool_turn(
+            "update",
+            "todo",
+            serde_json::json!({"action":"update","items":[
+                {"id":first_page.items[0].id,"status":"completed"},
+                {"id":first_page.items[1].id,"blocked_reason":null},
+                {"id":first_page.items[2].id,"title":"Renamed"},
+                {"title":"Last step","status":"pending"}
+            ]}),
+        ),
+        text_turn("read complete"),
+    ]));
     let read_runtime = runtime(root.path(), read_provider.clone(), Vec::new()).await;
     read_runtime.pin_project_roots().await.unwrap();
     send(&read_runtime, project, seat, task, "Read the rest").await;
     let read_outcomes = latest_tool_outcomes(&read_provider);
-    assert_eq!(read_outcomes.len(), 4);
+    assert_eq!(read_outcomes.len(), 5);
+    let receipt: serde_json::Value = serde_json::from_str(success_text(&read_outcomes[4])).unwrap();
+    assert_eq!(receipt["total_items"], 13);
+    let changed = read_runtime
+        .seat_todo_plan_page_for_user(&context, Some(project), seat, None)
+        .await
+        .unwrap();
+    assert_eq!(changed.items[0].status, TodoStatus::Completed);
+    assert_eq!(changed.items[0].title, first_page.items[0].title);
+    assert_eq!(changed.items[0].blocked_reason, None);
+    assert_eq!(changed.items[1].blocked_reason, None);
+    assert_eq!(changed.items[2].blocked_reason.as_deref(), Some("Waiting"));
+    assert_eq!(changed.items[2].title, "Renamed");
     let prior_receipt = read_outcomes
         .first()
         .expect("saved receipt remains in transcript");
@@ -213,17 +244,14 @@ async fn todo_save_receipt_and_continuation_preserve_authorized_pages_and_cursor
 
     let mut revised_items = items;
     revised_items.first_mut().expect("first todo item").title = "Step 0 revised".into();
-    let revise_provider = Arc::new(
-        ScriptedProvider::new(vec![
-            tool_turn(
-                "revise",
-                "todo",
-                serde_json::json!({"action":"replace","expected_revision":1,"items":revised_items}),
-            ),
-            text_turn("revised"),
-        ])
-        .with_input_tokens(1),
-    );
+    let revise_provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "revise",
+            "todo",
+            serde_json::json!({"action":"replace","items":new_todo_item_arguments(&revised_items)}),
+        ),
+        text_turn("revised"),
+    ]));
     let revise_runtime = runtime(root.path(), revise_provider, Vec::new()).await;
     revise_runtime.pin_project_roots().await.unwrap();
     send(&revise_runtime, project, seat, task, "Update my plan").await;
@@ -281,18 +309,10 @@ async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope(
             }
         })
         .collect();
-    let complete_provider = Arc::new(
-        ScriptedProvider::new(vec![tool_turn(
-            "complete",
-            "project.complete_work",
-            serde_json::json!({"result":result.clone(),"evidence":evidence}),
-        )])
-        .with_input_tokens(1),
-    );
     let complete_runtime = runtime(
         root.path(),
-        complete_provider.clone(),
-        vec![ToolRegistration::project_complete_work(project)],
+        Arc::new(ScriptedProvider::new(vec![])),
+        Vec::new(),
     )
     .await;
     complete_runtime
@@ -311,7 +331,7 @@ async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope(
             scope: Scope::of_project(project),
             title: "Recorded result".into(),
             outcome: "Persist the result".into(),
-            done_condition: "Record a completion".into(),
+            done_condition: Some("Record a completion".into()),
             owner: worker,
             input: vec![hull_core::Message::from_text(
                 hull_core::Role::User,
@@ -320,18 +340,46 @@ async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope(
         })
         .await
         .unwrap();
-    complete_runtime.pin_project_roots().await.unwrap();
-    send(
-        &complete_runtime,
-        project,
-        worker,
-        target_task,
-        "Record the result",
-    )
-    .await;
-    let first_page = complete_runtime
-        .work_outcome_page(project, target_task, None)
+    let other_project = ProjectId::new();
+    let other_root = root.path().join("other-outcomes");
+    std::fs::create_dir(&other_root).unwrap();
+    complete_runtime
+        .create_project(other_project, "Other project".into(), other_root)
         .await
+        .unwrap();
+    complete_runtime
+        .shutdown(ShutdownMode::Drain)
+        .await
+        .unwrap();
+    drop(complete_runtime);
+    // This test covers continuation paging, not how a run reaches completion. Seed the
+    // historical result through the Store boundary so its nine durable evidence references
+    // still exercise both pages after ordinary answers replaced the completion tool.
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let source_run = NewRun {
+        id: RunId::new(),
+        target: hull_core::RunTarget::Project {
+            project,
+            task: target_task,
+        },
+        seat: worker,
+        route_id: "fixture".into(),
+        model: "model".into(),
+    };
+    store.begin_run(&source_run).unwrap();
+    store
+        .finish_run_completing_work(
+            source_run.id,
+            worker,
+            AttemptId::FIRST,
+            target_task,
+            result.clone(),
+            &evidence,
+            None,
+        )
+        .unwrap();
+    let first_page = store
+        .get_work_outcome_page_for_user(&[project], project, target_task, None)
         .unwrap()
         .expect("completion outcome exists");
     let cursor = first_page.next_cursor.expect("more evidence");
@@ -345,56 +393,40 @@ async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope(
         cursor.evidence_offset = 1;
         cursor
     };
-    assert!(matches!(
-        complete_runtime
-            .work_outcome_page(project, target_task, Some(forged.clone()))
-            .await,
-        Err(RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::InvalidContinuationCursor
-    ));
-    let other_project = ProjectId::new();
-    let other_root = root.path().join("other-outcomes");
-    std::fs::create_dir(&other_root).unwrap();
-    complete_runtime
-        .create_project(other_project, "Other project".into(), other_root)
-        .await
-        .unwrap();
-    assert!(matches!(
-        complete_runtime
-            .work_outcome_page(other_project, target_task, None)
-            .await,
-        Err(RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::ProjectNotFound
-    ));
-    complete_runtime
-        .shutdown(ShutdownMode::Drain)
-        .await
-        .unwrap();
-    drop(complete_runtime);
-    let read_provider = Arc::new(
-        ScriptedProvider::new(vec![
-            tool_turn(
-                "first-page",
-                "project.read_work_outcome",
-                serde_json::json!({"task_id":target_task}),
-            ),
-            tool_turn(
-                "next-page",
-                "project.read_work_outcome",
-                serde_json::json!({"task_id":target_task,"cursor":cursor}),
-            ),
-            tool_turn(
-                "invalid-offsets",
-                "project.read_work_outcome",
-                serde_json::json!({"task_id":target_task,"cursor":invalid_offsets}),
-            ),
-            tool_turn(
-                "wrong-project",
-                "project.read_work_outcome",
-                serde_json::json!({"task_id":target_task,"cursor":forged}),
-            ),
-            text_turn("read complete"),
-        ])
-        .with_input_tokens(1),
+    assert!(
+        store
+            .get_work_outcome_page_for_user(&[project], project, target_task, Some(forged.clone()))
+            .is_err()
     );
+    assert!(
+        store
+            .get_work_outcome_page_for_user(&[project], other_project, target_task, None)
+            .is_err()
+    );
+    drop(store);
+    let read_provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "first-page",
+            "project.read_work_outcome",
+            serde_json::json!({"task_id":target_task}),
+        ),
+        tool_turn(
+            "next-page",
+            "project.read_work_outcome",
+            serde_json::json!({"task_id":target_task,"cursor":cursor}),
+        ),
+        tool_turn(
+            "invalid-offsets",
+            "project.read_work_outcome",
+            serde_json::json!({"task_id":target_task,"cursor":invalid_offsets}),
+        ),
+        tool_turn(
+            "wrong-project",
+            "project.read_work_outcome",
+            serde_json::json!({"task_id":target_task,"cursor":forged}),
+        ),
+        text_turn("read complete"),
+    ]));
     let read_runtime = runtime(
         root.path(),
         read_provider.clone(),
@@ -415,6 +447,8 @@ async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope(
     assert_eq!(outcomes.len(), 4);
     let first: serde_json::Value = serde_json::from_str(success_text(&outcomes[0])).unwrap();
     let second: serde_json::Value = serde_json::from_str(success_text(&outcomes[1])).unwrap();
+    let first = &first["outcome"];
+    let second = &second["outcome"];
     assert_eq!(first["source_task"], target_task.to_string());
     assert_eq!(first["text_offset"], 0);
     assert_eq!(first["evidence_offset"], 0);
@@ -451,51 +485,4 @@ async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope(
                 && message == "Use the work outcome cursor with its original project and task."
     ));
     read_runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn project_task_title_reads_a_long_multibyte_title_in_full_for_its_own_project() {
-    let root = tempfile::tempdir().unwrap();
-    let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
-    let expected = format!("A🧵{}", "title-".repeat(2_500));
-    let title_runtime = runtime(
-        root.path(),
-        Arc::new(ScriptedProvider::new(vec![])),
-        Vec::new(),
-    )
-    .await;
-    title_runtime
-        .create_project(
-            project,
-            "Title continuation".into(),
-            root.path().to_path_buf(),
-        )
-        .await
-        .unwrap();
-    create_seat(&title_runtime, project, seat).await;
-    title_runtime
-        .create_task(project, task, expected.clone(), seat)
-        .await
-        .unwrap();
-
-    assert_eq!(
-        title_runtime
-            .project_task_title(project, task)
-            .await
-            .unwrap(),
-        expected
-    );
-
-    let other_project = ProjectId::new();
-    let other_root = root.path().join("other");
-    std::fs::create_dir(&other_root).unwrap();
-    title_runtime
-        .create_project(other_project, "Other project".into(), other_root)
-        .await
-        .unwrap();
-    assert!(matches!(
-        title_runtime.project_task_title(other_project, task).await,
-        Err(RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::ProjectNotFound
-    ));
-    title_runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

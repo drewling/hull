@@ -1,17 +1,15 @@
-use crate::{ProvisionalOutput, RunAdmitted, RuntimeError};
-use tokio::sync::{mpsc, oneshot};
+use crate::{RunAdmitted, RuntimeError};
+use tokio::sync::oneshot;
 
-/// Admission, completion, and provisional deltas for one user-initiated seat message.
+/// Admission and completion for one user-initiated seat message.
 pub struct RunHandle {
     /// True when the seat was busy, so the message waits for its current turn and can still be
     /// taken back with [`Runtime::take_back_seat_message`](crate::Runtime::take_back_seat_message).
     pub queued: bool,
     /// Authoritative receipt sent after durable admission.
     pub admitted: oneshot::Receiver<Result<RunAdmitted, RuntimeError>>,
-    /// Authoritative run completion. Closing the provisional stream does not complete the run.
+    /// Authoritative run completion.
     pub completion: oneshot::Receiver<Result<(), RuntimeError>>,
-    /// Bounded provisional output for this run only.
-    pub deltas: mpsc::Receiver<ProvisionalOutput>,
 }
 
 impl RunHandle {
@@ -23,10 +21,8 @@ impl RunHandle {
         let Self {
             admitted,
             completion,
-            deltas,
             ..
         } = self;
-        drop(deltas);
         admitted
             .await
             .map_err(|_| RuntimeError::StoreWorkerFailed)??;

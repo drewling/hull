@@ -42,10 +42,50 @@ pub(super) async fn invoke_registered_mcp(
     let run = execution.run.run;
     let attempt = execution.attempt;
     let call_id = call.id();
-    let (mut outcome, images) = invoke_mcp_tool(&request, session, cancellation, move || {
-        activity.begin(run, attempt, call_id, None)
-    })
-    .await?;
+    #[cfg(target_os = "macos")]
+    let active;
+    #[cfg(target_os = "macos")]
+    let worker = if let Some(server) = session.run_server() {
+        active = runtime
+            .inner
+            .active
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+            .get(&run)
+            .cloned()
+            .ok_or(RuntimeError::McpCallRejected)?;
+        tokio::select! {
+            () = cancellation.cancelled() => return Ok(ToolOutcome::Cancelled),
+            result = runtime.desktop_worker(&active,session,server) => match result {
+                Ok(worker) => Some(worker),
+                Err(error) => {
+                    tracing::warn!(%error, "Desktop worker failed to start");
+                    return Ok(crate::tools::tool_error("mcp_call_not_sent", "The desktop worker could not start. Nothing ran."));
+                }
+            },
+        }
+    } else {
+        None
+    };
+    #[cfg(target_os = "macos")]
+    let target = worker.as_deref().unwrap_or(session);
+    #[cfg(not(target_os = "macos"))]
+    let target = session.as_ref();
+    let started = std::time::Instant::now();
+    let (mut outcome, images) =
+        invoke_mcp_tool(&request, session, target, cancellation, move || {
+            activity.begin(run, attempt, call_id, None)
+        })
+        .await?;
+    // The name and the time only: arguments and results can hold window titles and content.
+    if session.run_server().is_some() && started.elapsed() > std::time::Duration::from_secs(2) {
+        let tool = call.name();
+        tracing::warn!(
+            tool,
+            seconds = started.elapsed().as_secs_f32(),
+            "Slow desktop call"
+        );
+    }
     if let ToolOutcome::Success { content } = &mut outcome {
         for (media_type, bytes) in images {
             content.push(
@@ -56,7 +96,7 @@ pub(super) async fn invoke_registered_mcp(
                     Ok(artifact) => hull_core::ContentBlock::Image { artifact },
                     Err(_) => hull_core::ContentBlock::Text {
                         text: format!(
-                            "[{media_type} image left out: only PNG or JPEG up to 5 MiB]"
+                            "[{media_type} image left out: only PNG, JPEG or WebP up to 32 MiB]"
                         ),
                     },
                 },
@@ -85,11 +125,12 @@ fn cause_summary(cause: Option<FailureCause>) -> String {
 pub(super) async fn invoke_mcp_tool(
     request: &McpCall,
     session: &McpSession,
+    target: &McpSession,
     cancellation: CancellationToken,
     dispatch_started: impl FnOnce() -> Option<super::super::tool_activity::ToolActivityGuard> + Send,
 ) -> Result<(ToolOutcome, Vec<(String, Vec<u8>)>), RuntimeError> {
     let mut error = match session
-        .invoke_with_dispatch_hook(request, &cancellation, dispatch_started)
+        .invoke_on(target, request, &cancellation, dispatch_started)
         .await
     {
         Ok((result, images)) => return Ok((result.outcome().clone(), images)),
@@ -106,7 +147,7 @@ pub(super) async fn invoke_mcp_tool(
         // These two are rejected before the server runs anything, so the call is safe to repeat.
         McpError::CallFailed(_) if cause == Some(FailureCause::AuthRejected) => ToolOutcome::Error {
             code: "mcp_needs_sign_in".into(),
-            message: "The MCP server rejected authentication, so the call did not run. The user signs in again from Settings > MCP.".into(),
+            message: "The MCP server rejected authentication, so the call did not run. The user signs in again from Settings > MCP servers.".into(),
         },
         McpError::CallFailed(_) if cause == Some(FailureCause::SessionExpired) => ToolOutcome::Error {
             code: "mcp_session_expired".into(),
@@ -126,7 +167,7 @@ pub(super) async fn invoke_mcp_tool(
         McpError::ScopeMismatch => return Err(RuntimeError::McpCallRejected),
         McpError::SignInNeeded => ToolOutcome::Error {
             code: "mcp_needs_sign_in".into(),
-            message: "This MCP server needs sign-in, so the call was not sent. The user signs in from Settings > MCP.".into(),
+            message: "This MCP server needs sign-in, so the call was not sent. The user signs in from Settings > MCP servers.".into(),
         },
         _ => ToolOutcome::Error {
             code: "mcp_call_not_sent".into(),

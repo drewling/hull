@@ -102,9 +102,7 @@ fn app_runtime_host_hook_veto_child_process() {
         uuid::Uuid::parse_str(&fs::read_to_string(data_dir.join("project-id")).unwrap()).unwrap(),
     );
     let mut host = crate::runtime_data::test_support::start_test_host(data_dir).unwrap();
-    let data = host
-        .selected_project_data()
-        .expect("saved hook test project");
+    let data = host.data().for_project(project, "App hook proof");
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -157,7 +155,7 @@ fn app_hook_work_plan(project: ProjectId, title: &str, prompt: &str) -> WorkStar
             scope: Scope::new(project, None, None).unwrap(),
             title: title.into(),
             outcome: "A configured prompt hook controls provider dispatch".into(),
-            done_condition: "The applied hook result is visible in the transcript".into(),
+            done_condition: Some("The applied hook result is visible in the transcript".into()),
             owner: SeatId::new(),
             input: vec![Message::from_text(Role::User, prompt)],
         },

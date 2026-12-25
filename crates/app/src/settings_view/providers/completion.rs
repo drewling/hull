@@ -48,20 +48,16 @@ pub(super) fn sign_in_error_completion(error: &ProviderConnectionError) -> Actio
             AuthError::InvalidMetadata
             | AuthError::InvalidMetadataJson(_)
             | AuthError::SerializeMetadata(_),
-        ) => "Provider connection metadata is invalid.",
+        ) => "This provider’s saved settings are invalid.",
         ProviderConnectionError::Authentication(
             AuthError::MetadataIo | AuthError::MetadataIoCause(_) | AuthError::MetadataWorker(_),
         ) => "Couldn’t save provider connection.",
         ProviderConnectionError::Authentication(AuthError::ProfileNotConfigured)
-        | ProviderConnectionError::ProfileUnavailable => {
-            "Provider profile is no longer configured."
-        }
+        | ProviderConnectionError::ProfileUnavailable => "This provider was removed.",
         ProviderConnectionError::Configuration(_) => {
             "Provider settings are invalid or unavailable."
         }
-        ProviderConnectionError::SafeUpdateUnavailable => {
-            "Couldn’t safely update provider settings."
-        }
+        ProviderConnectionError::SafeUpdateUnavailable => "Couldn’t update the provider settings.",
         ProviderConnectionError::RuntimeUnavailable => "Hull is unavailable. Reopen the project.",
         ProviderConnectionError::Authentication(_) => "Couldn’t connect provider. Check settings.",
     };
@@ -131,7 +127,7 @@ impl ProviderProfiles {
             window.push_toast(
                 crate::toast_stack::Notice::error()
                     .id1::<SettingsView>(key.clone())
-                    .message("Couldn’t load provider profiles.")
+                    .message("Couldn’t load providers.")
                     .with_dismiss("provider-profiles-dismiss")
                     .on_dismiss(move |_, cx| {
                         dismiss
@@ -163,8 +159,7 @@ impl ProviderProfiles {
                                             .as_ref()
                                             .is_some_and(|current| Rc::ptr_eq(current, &failure))
                                     {
-                                        let data = view.provider_profiles.data.clone();
-                                        view.provider_profiles.set_data(data, cx);
+                                        view.provider_profiles.reload_profiles(cx);
                                     }
                                 })
                                 .ok();

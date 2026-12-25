@@ -53,3 +53,28 @@ impl RealCondition for TestAppContext {
         }
     }
 }
+
+/// Click the thumbnail and dismiss the lightbox before interacting with the next row.
+pub(crate) async fn open_and_close_image(
+    window: &mut gpui::VisualTestContext,
+    thumbnail: gpui::Bounds<gpui::Pixels>,
+) -> gpui::Bounds<gpui::Pixels> {
+    window.simulate_click(thumbnail.center(), gpui::Modifiers::default());
+    let mut opened = None;
+    for _ in 0..120 {
+        window.run_until_parked();
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        opened = window.debug_bounds("transcript-lightbox");
+        if opened.is_some() {
+            break;
+        }
+        window.executor().timer(Duration::from_millis(16)).await;
+    }
+    let bounds = opened.expect("clicking the thumbnail opens the image");
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    assert!(!window.update(gpui_component::WindowExt::has_active_dialog));
+    // The closing lightbox covers the window until its exit finishes.
+    window.executor().timer(Duration::from_millis(500)).await;
+    bounds
+}

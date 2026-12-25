@@ -46,8 +46,8 @@ async fn project_edit_rejects_a_file_changed_after_the_authorized_read() {
             large_page_edit: false,
         }),
         vec![
-            ToolRegistration::project_file_read(project, project_root.clone()),
-            ToolRegistration::project_edit(project, project_root.clone()),
+            ToolRegistration::project_file_read(project),
+            ToolRegistration::project_edit(project),
         ],
     );
     create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
@@ -108,8 +108,8 @@ async fn project_patch_accepts_paged_read_of_large_file() {
         root.path(),
         provider.clone(),
         vec![
-            ToolRegistration::project_file_read(project, project_root.clone()),
-            ToolRegistration::project_apply_patch(project, project_root.clone()),
+            ToolRegistration::project_file_read(project),
+            ToolRegistration::project_apply_patch(project),
         ],
     );
     let seat = SeatId::new();
@@ -213,9 +213,9 @@ async fn project_edits_and_patches_chain_after_one_full_read() {
         root.path(),
         provider,
         vec![
-            ToolRegistration::project_file_read(project, project_root.clone()),
-            ToolRegistration::project_edit(project, project_root.clone()),
-            ToolRegistration::project_apply_patch(project, project_root.clone()),
+            ToolRegistration::project_file_read(project),
+            ToolRegistration::project_edit(project),
+            ToolRegistration::project_apply_patch(project),
         ],
     );
     create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
@@ -268,8 +268,8 @@ async fn two_edits_in_one_batch_follow_one_full_read() {
         root.path(),
         provider,
         vec![
-            ToolRegistration::project_file_read(project, project_root.clone()),
-            ToolRegistration::project_edit(project, project_root.clone()),
+            ToolRegistration::project_file_read(project),
+            ToolRegistration::project_edit(project),
         ],
     );
     create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
@@ -336,10 +336,10 @@ async fn failed_patch_and_edit_keep_the_read_and_a_whole_file_page_authorizes_ed
         root.path(),
         provider,
         vec![
-            ToolRegistration::project_file_read(project, project_root.clone()),
-            ToolRegistration::project_edit(project, project_root.clone()),
-            ToolRegistration::project_file_write(project, project_root.clone()),
-            ToolRegistration::project_apply_patch(project, project_root.clone()),
+            ToolRegistration::project_file_read(project),
+            ToolRegistration::project_edit(project),
+            ToolRegistration::project_file_write(project),
+            ToolRegistration::project_apply_patch(project),
         ],
     );
     create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
@@ -386,10 +386,7 @@ async fn project_patch_requires_a_prior_read_for_an_existing_file() {
     let runtime = test_runtime_with_tools(
         root.path(),
         tool_then_done("project.apply_patch", serde_json::json!({"patch":patch})),
-        vec![ToolRegistration::project_apply_patch(
-            project,
-            project_root.clone(),
-        )],
+        vec![ToolRegistration::project_apply_patch(project)],
     );
     create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
     run_task(&runtime, run, project, task, seat, "patch the file", 64)
@@ -438,8 +435,8 @@ async fn project_patch_rejects_file_changed_after_paged_read() {
         root.path(),
         provider,
         vec![
-            ToolRegistration::project_file_read(project, project_root.clone()),
-            ToolRegistration::project_apply_patch(project, project_root.clone()),
+            ToolRegistration::project_file_read(project),
+            ToolRegistration::project_apply_patch(project),
         ],
     );
     create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
@@ -510,8 +507,8 @@ async fn paged_read_cannot_authorize_delete_or_unseen_patch_hunk() {
             root.path(),
             provider,
             vec![
-                ToolRegistration::project_file_read(project, project_root.clone()),
-                ToolRegistration::project_apply_patch(project, project_root.clone()),
+                ToolRegistration::project_file_read(project),
+                ToolRegistration::project_apply_patch(project),
             ],
         );
         create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
@@ -542,26 +539,40 @@ async fn code_mode_keeps_oversized_output_and_the_effects_of_its_calls() {
                 "code":"await tools[\"project.write_file\"]({path:\"made.txt\", content:\"done\", expected_hash:null}); return 'x'.repeat(100000);"
             }),
         ),
+        tool_turn(
+            "throw",
+            "code_mode",
+            serde_json::json!({
+                "code":r#"text('kept'); text('x'.repeat(100000)); const hidden = 'private'; await tools["project.write_file"]({path:"once.txt", content:"once", expected_hash:null}); throw new Error("late failure");"#
+            }),
+        ),
+        tool_turn(
+            "limit",
+            "code_mode",
+            serde_json::json!({
+                "code":r#"for (let i=0; i<35; i++) await tools["project.read_file"]({path:"made.txt"});"#
+            }),
+        ),
         text_turn("ok"),
     ]));
     let runtime = test_runtime_with_tools(
         root.path(),
         provider,
-        host_tool_registrations(project, &project_root, root.path()),
+        host_tool_registrations(project, root.path()),
     );
     create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
     run_task(&runtime, run, project, task, seat, "run code", 64)
         .await
         .unwrap();
     let transcript = runtime.load_transcript_history(run).await.unwrap();
-    let outcome = transcript
+    let mut outcomes = transcript
         .iter()
         .flat_map(|message| message.content())
-        .find_map(|block| match block {
+        .filter_map(|block| match block {
             ContentBlock::ToolResult(result) => Some(result.outcome().clone()),
             _ => None,
-        })
-        .unwrap();
+        });
+    let outcome = outcomes.next().unwrap();
     let text = format!("{outcome:?}");
     assert!(matches!(outcome, ToolOutcome::Success { .. }), "{text}");
     assert!(
@@ -569,13 +580,111 @@ async fn code_mode_keeps_oversized_output_and_the_effects_of_its_calls() {
         "{text}"
     );
     assert_file_contents(&project_root.join("made.txt"), "done");
+    let failure = format!("{:?}", outcomes.next().unwrap());
+    assert!(
+        failure.contains("kept")
+            && failure.contains("late failure")
+            && failure.contains("Output truncated"),
+        "{failure}"
+    );
+    assert!(failure.len() < 70_000, "failure output must stay capped");
+    assert!(!failure.contains("private"));
+    assert_eq!(failure.matches("project.write_file: success").count(), 1);
+    assert_file_contents(&project_root.join("once.txt"), "once");
+    let ToolOutcome::Error { code, message } = outcomes.next().unwrap() else {
+        panic!("refused calls must fail the script")
+    };
+    assert_eq!(code, "tool_limit");
+    assert_eq!(message.matches("project.read_file: success").count(), 32);
+    assert!(message.contains("3 calls were not started"), "{message}");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn code_mode_can_edit_or_patch_a_file_after_reading_it() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let path = project_root.join("notes.txt");
+    fs::write(&path, "one\ntwo\n").unwrap();
+    let project = ProjectId::new();
+    let (seat, task, run) = (SeatId::new(), TaskId::new(), RunId::new());
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "edit-in-code",
+            "code_mode",
+            serde_json::json!({
+                "code": r#"await tools["project.read_file"]({path:"notes.txt"}); return await tools["project.edit"]({path:"notes.txt", old_string:"one", new_string:"ONE"});"#
+            }),
+        ),
+        tool_turn(
+            "patch-in-code",
+            "code_mode",
+            serde_json::json!({
+                "code": r#"await tools["project.read_file"]({path:"notes.txt"}); return await tools["project.apply_patch"]({patch:"*** Begin Patch\n*** Update File: notes.txt\n@@\n-two\n+TWO\n*** End Patch"});"#
+            }),
+        ),
+        text_turn("done"),
+    ]));
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        provider,
+        host_tool_registrations(project, root.path()),
+    );
+    create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
+    run_task(&runtime, run, project, task, seat, "update the file", 64)
+        .await
+        .unwrap();
+    assert_file_contents(&path, "ONE\nTWO\n");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn one_code_mode_script_cannot_edit_from_another_scripts_read() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let path = project_root.join("notes.txt");
+    fs::write(&path, "before\n").unwrap();
+    let project = ProjectId::new();
+    let (seat, task, run) = (SeatId::new(), TaskId::new(), RunId::new());
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_calls_turn(&[
+            (
+                "read-in-code",
+                "code_mode",
+                serde_json::json!({"code": r#"return await tools["project.read_file"]({path:"notes.txt"});"#}),
+            ),
+            (
+                "edit-in-other-code",
+                "code_mode",
+                serde_json::json!({"code": r#"return await tools["project.edit"]({path:"notes.txt", old_string:"before", new_string:"after"});"#}),
+            ),
+        ]),
+        text_turn("done"),
+    ]));
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        provider,
+        host_tool_registrations(project, root.path()),
+    );
+    create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
+    run_task(&runtime, run, project, task, seat, "update the file", 64)
+        .await
+        .unwrap();
+    assert_file_contents(&path, "before\n");
+    let transcript = runtime.load_transcript_history(run).await.unwrap();
+    assert!(transcript.iter().flat_map(|message| message.content()).any(|block| matches!(
+        block,
+        ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Success { content } if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("read_required"))))
+    )));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 async fn tool_error_for(
     tool: &str,
     arguments: serde_json::Value,
-    registration: impl Fn(ProjectId, std::path::PathBuf) -> ToolRegistration,
+    registration: impl Fn(ProjectId) -> ToolRegistration,
 ) -> (String, String, String) {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
@@ -586,7 +695,7 @@ async fn tool_error_for(
     let runtime = test_runtime_with_tools(
         root.path(),
         tool_then_done(tool, arguments),
-        vec![registration(project, project_root.clone())],
+        vec![registration(project)],
     );
     create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
     run_task(&runtime, run, project, task, seat, "use the tool", 64)
@@ -700,8 +809,8 @@ async fn a_page_edit_needs_an_offset_only_to_choose_between_matches() {
         root.path(),
         provider,
         vec![
-            ToolRegistration::project_file_read(project, project_root.clone()),
-            ToolRegistration::project_edit(project, project_root.clone()),
+            ToolRegistration::project_file_read(project),
+            ToolRegistration::project_edit(project),
         ],
     );
     create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
@@ -759,19 +868,17 @@ async fn read_image_turn(
         work = Some((Scope::of_project(project), task));
     }
     runtime
-        .send_to_seat_with_cancellation(
-            crate::DeliverSeatMessageInput {
-                seat,
-                message: Message::new(MessageId::new(), Role::User, content),
-                execution: crate::SeatMessageExecution {
-                    run,
-                    work,
-                    route: RouteId::from("local"),
-                    max_output_tokens: None,
-                },
+        .send_to_seat(crate::DeliverSeatMessageInput {
+            steer_busy: false,
+            seat,
+            message: Message::new(MessageId::new(), Role::User, content),
+            execution: crate::SeatMessageExecution {
+                run,
+                work,
+                route: RouteId::from("local"),
+                max_output_tokens: None,
             },
-            CancellationToken::new(),
-        )
+        })
         .await
         .unwrap()
         .wait_for_completion()
@@ -806,6 +913,7 @@ async fn hull_chat_and_seats_see_a_local_image_by_path() {
     sheet.save(&path).unwrap();
     let original = fs::read(&path).unwrap();
     fs::write(root.join("broken.png"), &original[..original.len() / 2]).unwrap();
+    sheet.save(root.join("sheet.webp")).unwrap();
 
     let routes = serde_json::json!({
         "default_route": "local", "routes": [{
@@ -838,6 +946,8 @@ async fn hull_chat_and_seats_see_a_local_image_by_path() {
                 "chat",
                 serde_json::json!({"path": path, "project_id": project}),
             ),
+            text_turn("seen"),
+            read("webp", serde_json::json!({"path": "sheet.webp"})),
             text_turn("seen"),
             read("broken", serde_json::json!({"path": "broken.png"})),
             text_turn("told"),
@@ -876,10 +986,26 @@ async fn hull_chat_and_seats_see_a_local_image_by_path() {
             panic!("expected one image")
         };
         assert_eq!(sent, artifact);
-        assert!(**bytes == original);
+        // A smaller WebP copy of the same picture is sent.
+        assert!(bytes.len() <= original.len());
+        let copy = image::load_from_memory(bytes).unwrap();
+        assert_eq!((copy.width(), copy.height()), (2_576, 322));
     }
 
-    // The image the tool returned counts toward the many-image limit with twenty from the user.
+    // A WebP file is read the same way.
+    let (_, outcome, images) =
+        read_image_turn(&runtime, &provider, (Some(project), seat), look()).await;
+    let ToolOutcome::Success { content } = outcome else {
+        panic!("{outcome:?}")
+    };
+    let Some(ContentBlock::Image { artifact }) = content.last() else {
+        panic!("{content:?}")
+    };
+    assert_eq!(artifact.media_type.as_deref(), Some("image/webp"));
+    let (_, bytes) = images.iter().find(|(sent, _)| sent == artifact).unwrap();
+    assert_eq!(image::load_from_memory(bytes).unwrap().width(), 2_576);
+
+    // Twenty newer images push the earlier one out of the request.
     let mut small = std::io::Cursor::new(Vec::new());
     image::DynamicImage::new_rgb8(8, 8)
         .write_to(&mut small, image::ImageFormat::Png)
@@ -888,21 +1014,28 @@ async fn hull_chat_and_seats_see_a_local_image_by_path() {
         .write_image_attachment(small.into_inner(), "image/png".into())
         .await
         .unwrap();
-    let twenty = vec![ContentBlock::Image { artifact: small }; 20];
+    let twenty = vec![
+        ContentBlock::Image {
+            artifact: small.clone()
+        };
+        20
+    ];
     let (_, outcome, images) =
         read_image_turn(&runtime, &provider, (Some(project), seat), twenty).await;
     assert!(
         matches!(&outcome, ToolOutcome::Error { code, .. } if code == "image_read_failed"),
         "{outcome:?}"
     );
-    let widths = images.iter().map(|(_, bytes)| {
-        let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Png);
-        image.unwrap().width()
+    let [(_, sent)] = images.as_slice() else {
+        panic!("only the newer picture is sent")
+    };
+    assert_eq!(image::load_from_memory(sent).unwrap().width(), 8);
+    provider.requests(|requests| {
+        assert!(format!("{:?}", requests.last().unwrap().messages).contains("left out"));
     });
-    assert_eq!(widths.max(), Some(3_000));
     assert!(fs::read(&path).unwrap() == original);
 
-    // A model listed as text-only is told so, and its history gains no image.
+    // A text-only route retains history but does not send its old images.
     let run = runtime
         .run_record(Some(project), seat_run.unwrap())
         .await
@@ -912,6 +1045,7 @@ async fn hull_chat_and_seats_see_a_local_image_by_path() {
     let discovered = crate::RouteModels {
         outcome: crate::RouteModelDiscovery::Complete {
             models: vec![hull_providers::ProviderModel {
+                speeds: Vec::new(),
                 accepts_images: Some(false),
                 id: run.model.clone(),
                 display_name: None,
@@ -937,6 +1071,44 @@ async fn hull_chat_and_seats_see_a_local_image_by_path() {
     };
     assert_eq!(code, "images_unsupported");
     assert!(message.contains(&run.model), "{message}");
-    assert_eq!(images.len(), 1, "only the image read before");
+    assert!(
+        images.is_empty(),
+        "old images stay out of the text-only request"
+    );
+
+    let task = TaskId::new();
+    runtime
+        .create_task(project, task, "new image".into(), teammate)
+        .await
+        .unwrap();
+    let error = runtime
+        .send_to_seat(crate::DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: teammate,
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![
+                    ContentBlock::Text {
+                        text: "Look at this".into(),
+                    },
+                    ContentBlock::Image {
+                        artifact: small.clone(),
+                    },
+                ],
+            ),
+            execution: crate::SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::of_project(project), task)),
+                route,
+                max_output_tokens: None,
+            },
+        })
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap_err();
+    assert!(matches!(error, RuntimeError::ImagesUnsupported { .. }));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

@@ -5,6 +5,20 @@ use super::{
     json, tool_description, tool_parameters, tool_result_images, tool_result_text,
 };
 
+/// The ChatGPT sign-in `instructions` string: every system text block, newline-joined.
+pub(super) fn system_instructions(messages: &[hull_core::Message]) -> String {
+    messages
+        .iter()
+        .filter(|message| message.role() == Role::System)
+        .flat_map(hull_core::Message::content)
+        .filter_map(|block| match block {
+            ContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 pub(super) fn request_body(request: &ProviderRequest, siwc: bool) -> Result<Value, ProviderError> {
     let names = WireToolNames::new(request.tools())?;
     let input = request_input(request, siwc, &names)?;
@@ -19,21 +33,14 @@ pub(super) fn request_body(request: &ProviderRequest, siwc: bool) -> Result<Valu
     if let Some(cache_key) = request.cache_key() {
         body["prompt_cache_key"] = json!(cache_key);
     }
+    if let Some(tier) = &request.route().service_tier {
+        body["service_tier"] = json!(tier);
+    }
     if let Some(effort) = request.effort() {
         body["reasoning"] = json!({ "effort": effort.as_str(), "summary": "auto" });
     }
     if siwc {
-        let instructions = request
-            .messages()
-            .iter()
-            .filter(|message| message.role() == Role::System)
-            .flat_map(hull_core::Message::content)
-            .filter_map(|block| match block {
-                ContentBlock::Text { text } => Some(text.as_str()),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
+        let instructions = system_instructions(request.messages());
         body["instructions"] = json!(if instructions.is_empty() {
             "You are a helpful assistant.".to_owned()
         } else {

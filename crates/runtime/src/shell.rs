@@ -2,16 +2,17 @@ use hull_core::{ProjectId, RunId, SeatId, ToolCallId};
 use std::{
     collections::HashMap,
     os::unix::fs::FileExt,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, PoisonError, atomic::AtomicBool},
 };
-use tokio::{
-    sync::{Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore},
-    task::JoinHandle,
-};
+use tokio::{sync::Mutex as AsyncMutex, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 
-pub(super) const MAX_ACTIVE_TASKS: usize = 128;
 pub(super) const MAX_READ_BYTES: usize = 64 * 1024;
+/// What a command's result keeps of output longer than one read. Errors end up last.
+const RESULT_HEAD_BYTES: usize = 8 * 1024;
+const RESULT_TAIL_BYTES: usize = 24 * 1024;
+// Each registered command holds an open output file, even when delivery fails.
+const MAX_REGISTERED_TASKS: usize = 1024;
 const WAKE_TASK_RETENTION: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 #[derive(Clone)]
@@ -23,7 +24,6 @@ pub(super) struct ShellTaskCompletion {
     pub status: &'static str,
     pub exit_code: Option<i32>,
     pub detail: Option<String>,
-    pub cleanup_complete: Option<bool>,
 }
 
 /// A finished waking command, as its seat is told about it.
@@ -31,10 +31,16 @@ pub(super) struct ShellCompletion {
     pub id: String,
     /// The run that started the command.
     pub run: RunId,
+    /// The tool call that started this command. Its eventual result is attached to this call.
+    pub call: ToolCallId,
     pub command: String,
     pub status: &'static str,
     pub exit_code: Option<i32>,
     pub output_bytes: u64,
+    pub output: String,
+    pub output_truncated: bool,
+    pub output_unavailable: bool,
+    pub detail: Option<String>,
 }
 
 struct ShellTaskState {
@@ -47,12 +53,12 @@ struct ShellTaskState {
     run_over: bool,
     /// The seat was stopped, or was already told, so nothing more announces this command.
     announced: bool,
-    /// Its message is being saved, so the request it serves is still owed an answer.
-    saving: bool,
+    /// Its message is being saved, so the request it serves is still owed an answer. Cancelled
+    /// once that save settles, saved or not.
+    saving: Option<CancellationToken>,
     status: &'static str,
     exit_code: Option<i32>,
     detail: Option<String>,
-    cleanup_complete: Option<bool>,
     output: std::fs::File,
     output_failed: bool,
     pending_output: HashMap<String, Vec<u8>>,
@@ -63,11 +69,23 @@ struct ShellTaskState {
     /// Stream of the last bytes written and whether they ended a line, so labels appear only on switches.
     last_stream: String,
     at_line_start: bool,
-    active_permit: Option<OwnedSemaphorePermit>,
-    finished_at: Option<std::time::Instant>,
+    /// Set when the command finishes and reset once its completion message is saved; retention
+    /// counts from here.
+    retained_since: Option<std::time::Instant>,
+    /// Another request still waits for this command, so stopping it is reported too.
+    report_stop: bool,
+}
+
+impl ShellTaskState {
+    fn outstanding(&self) -> bool {
+        self.wake && (self.retained_since.is_none() || !self.announced || self.saving.is_some())
+    }
 }
 
 struct ShellTask {
+    id: String,
+    // A command can target another project. Its originating seat still owns the wake.
+    owner_project: Option<ProjectId>,
     project: Option<ProjectId>,
     owner: SeatId,
     run: RunId,
@@ -79,18 +97,41 @@ struct ShellTask {
     join: AsyncMutex<Option<JoinHandle<()>>>,
 }
 
-pub(super) struct ShellTasks {
-    tasks: Mutex<HashMap<String, Arc<ShellTask>>>,
-    active_slots: Arc<Semaphore>,
-}
-
-impl Default for ShellTasks {
-    fn default() -> Self {
-        Self {
-            tasks: Mutex::new(HashMap::new()),
-            active_slots: Arc::new(Semaphore::new(MAX_ACTIVE_TASKS)),
+impl ShellTask {
+    /// Stopping the command wakes nobody, even if it finishes before it notices.
+    fn suppress_wake(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.announced = true;
         }
     }
+
+    /// Waits for a stopped command's worker. One that ended without recording an outcome is
+    /// recorded as failed, so nothing waits for it.
+    async fn join(&self, operation: &'static str) {
+        let mut join = self.join.lock().await;
+        let Some(worker) = join.take() else { return };
+        if let Err(error) = worker.await {
+            tracing::warn!(
+                cancelled = error.is_cancelled(),
+                %operation,
+                "shell task join failed"
+            );
+        }
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.retained_since.is_none() {
+            state.status = "failed";
+            state.detail = Some("the command's outcome could not be recorded".into());
+            state.retained_since = Some(std::time::Instant::now());
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct ShellTasks {
+    tasks: Mutex<HashMap<String, Arc<ShellTask>>>,
+    /// A completion save failed while Hull was quitting. No writer tries again until the next
+    /// quit, which would otherwise wait out the locked database once for each of them.
+    pub(super) quit_save_failed: AtomicBool,
 }
 
 pub(super) struct ShellTaskHandle {
@@ -116,7 +157,6 @@ pub(super) struct ShellTaskView {
     pub status: &'static str,
     pub exit_code: Option<i32>,
     pub detail: Option<String>,
-    pub cleanup_complete: Option<bool>,
     /// Everything retained so far, so empty output reads differently from unavailable output.
     pub output_bytes: u64,
     pub output: String,
@@ -128,31 +168,22 @@ pub(super) struct ShellTaskView {
 impl ShellTaskView {
     /// A finished command read to its last byte.
     pub(super) fn read_to_end(&self) -> bool {
-        !self.has_more && !matches!(self.status, "queued" | "running")
+        !self.has_more && self.status != "running"
     }
 }
 
 impl ShellTasks {
-    pub(super) async fn acquire_active_slot(
-        &self,
-        cancellation: &CancellationToken,
-    ) -> Result<OwnedSemaphorePermit, ShellTaskAdmissionError> {
-        let result = tokio::select! {
-            biased;
-            () = cancellation.cancelled() => return Err(ShellTaskAdmissionError::Cancelled),
-            result = self.active_slots.clone().acquire_owned() => result,
-        };
-        let permit = result.map_err(|_| ShellTaskAdmissionError::Unavailable)?;
-        if cancellation.is_cancelled() {
-            return Err(ShellTaskAdmissionError::Cancelled);
+    /// Removes a task that failed before its worker was spawned.
+    pub(super) fn discard(&self, id: &str) {
+        if let Ok(mut tasks) = self.tasks.lock() {
+            tasks.remove(id);
         }
-        Ok(permit)
     }
 
     pub(super) fn start(
         &self,
         project: Option<ProjectId>,
-        owner: SeatId,
+        (owner_project, owner): crate::SeatKey,
         (run, call): (RunId, ToolCallId),
         output: std::fs::File,
         command: &str,
@@ -160,9 +191,26 @@ impl ShellTasks {
         mut redactions: Vec<String>,
     ) -> Result<ShellTaskHandle, ()> {
         let mut tasks = self.tasks.lock().map_err(|_| ())?;
+        if tasks.len() >= MAX_REGISTERED_TASKS {
+            // Never evict a pending wake or a command still owned by a foreground call.
+            let oldest = tasks
+                .iter()
+                .filter_map(|(id, task)| {
+                    let state = task.state.lock().ok()?;
+                    (state.wake && state.announced && state.run_over && state.saving.is_none())
+                        .then_some((state.retained_since?, id))
+                })
+                .min_by_key(|(at, _)| *at)
+                .ok_or(())?
+                .1
+                .clone();
+            tasks.remove(&oldest);
+        }
         redactions.sort_by_key(|value| std::cmp::Reverse(value.len()));
         let id = hull_core::CommandId::new().to_string();
         let task = Arc::new(ShellTask {
+            id: id.clone(),
+            owner_project,
             project,
             owner,
             run,
@@ -178,11 +226,10 @@ impl ShellTasks {
                 moved: false,
                 run_over: false,
                 announced: false,
-                saving: false,
-                status: "queued",
+                saving: None,
+                status: "running",
                 exit_code: None,
                 detail: None,
-                cleanup_complete: None,
                 output,
                 output_failed: false,
                 pending_output: HashMap::new(),
@@ -195,8 +242,8 @@ impl ShellTasks {
                 next_offset: 0,
                 last_stream: "stdout".to_owned(),
                 at_line_start: true,
-                active_permit: None,
-                finished_at: None,
+                retained_since: None,
+                report_stop: false,
             }),
             join: AsyncMutex::new(None),
         });
@@ -206,35 +253,6 @@ impl ShellTasks {
             output: ShellTaskOutput { task: task.clone() },
             cancellation: task.cancellation.clone(),
         })
-    }
-
-    pub(super) fn mark_running(
-        &self,
-        id: &str,
-        active_permit: Option<OwnedSemaphorePermit>,
-    ) -> Result<(), ShellTaskAdmissionError> {
-        let tasks = self
-            .tasks
-            .lock()
-            .map_err(|_| ShellTaskAdmissionError::Unavailable)?;
-        let task = tasks.get(id).ok_or(ShellTaskAdmissionError::Unavailable)?;
-        if task.cancellation.is_cancelled() {
-            return Err(ShellTaskAdmissionError::Cancelled);
-        }
-        let mut state = task
-            .state
-            .lock()
-            .map_err(|_| ShellTaskAdmissionError::Unavailable)?;
-        if state.status != "queued" || task.cancellation.is_cancelled() {
-            return Err(if task.cancellation.is_cancelled() {
-                ShellTaskAdmissionError::Cancelled
-            } else {
-                ShellTaskAdmissionError::Unavailable
-            });
-        }
-        state.status = "running";
-        state.active_permit = active_permit;
-        Ok(())
     }
 
     pub(super) async fn attach(&self, id: &str, join: JoinHandle<()>) -> Result<(), ()> {
@@ -263,7 +281,7 @@ impl ShellTasks {
         let Ok(mut state) = task.state.lock() else {
             return false;
         };
-        if state.finished_at.is_some() || task.cancellation.is_cancelled() {
+        if state.retained_since.is_some() || task.cancellation.is_cancelled() {
             return false;
         }
         state.wake = true;
@@ -280,8 +298,9 @@ impl ShellTasks {
         tasks.retain(|_, task| {
             task.state.lock().map_or(true, |state| {
                 !state.wake
+                    || !state.announced
                     || state
-                        .finished_at
+                        .retained_since
                         .is_none_or(|at| at.elapsed() < WAKE_TASK_RETENTION)
             })
         });
@@ -304,14 +323,10 @@ impl ShellTasks {
         } else {
             completion.detail
         };
-        state.cleanup_complete = completion.cleanup_complete;
-        state.finished_at = Some(std::time::Instant::now());
-        // Stopping the command wakes nobody.
-        let wakes = state.wake && state.status != "cancelled";
-        let active_permit = state.active_permit.take();
-        drop(state);
-        drop(active_permit);
-        wakes
+        state.retained_since = Some(std::time::Instant::now());
+        // Stopping the command wakes nobody, unless someone else still waits for it.
+        state.announced |= state.status == "cancelled" && !state.report_stop;
+        state.wake && !state.announced
     }
 
     pub(super) fn read(
@@ -365,12 +380,40 @@ impl ShellTasks {
             status: state.status,
             exit_code: state.exit_code,
             detail: state.detail.clone(),
-            cleanup_complete: state.cleanup_complete,
             output: String::from_utf8_lossy(bytes).into_owned(),
             next_offset: buffer_start.saturating_add(end_index as u64),
             has_more: buffer_start.saturating_add(end_index as u64) < state.next_offset,
             gap: false,
         })
+    }
+
+    /// A command's own result: its whole output, or the start and end of output longer than one
+    /// read, with `next_offset` at the start of what was left out.
+    pub(super) fn read_result(
+        &self,
+        id: &str,
+        project: Option<ProjectId>,
+        owner: SeatId,
+        run: RunId,
+    ) -> Result<ShellTaskView, ShellTaskAccessError> {
+        let mut view = self.read(id, project, owner, run, 0, MAX_READ_BYTES)?;
+        if view.output_bytes <= MAX_READ_BYTES as u64 {
+            return Ok(view);
+        }
+        let head = self.read(id, project, owner, run, 0, RESULT_HEAD_BYTES)?;
+        let tail_start = view.output_bytes - RESULT_TAIL_BYTES as u64;
+        let tail = self.read(id, project, owner, run, tail_start, RESULT_TAIL_BYTES)?;
+        view.output = format!(
+            "{}\n[... {} bytes left out; read them with action read and after_offset {} ...]\n{}",
+            head.output,
+            tail_start - head.next_offset,
+            head.next_offset,
+            tail.output,
+        );
+        view.next_offset = head.next_offset;
+        view.has_more = true;
+        view.gap = true;
+        Ok(view)
     }
 
     /// The tail of the output a run's `shell` call has retained so far. Reads the output file.
@@ -383,61 +426,37 @@ impl ShellTasks {
             .find(|task| task.run == run && task.call == call)
             .cloned()?;
         let state = task.state.lock().ok()?;
-        if state.output_failed {
-            return None;
-        }
-        let start = state.next_offset.saturating_sub(MAX_READ_BYTES as u64);
-        let mut tail = vec![0; usize::try_from(state.next_offset - start).ok()?];
-        state.output.read_exact_at(&mut tail, start).ok()?;
+        let (output, truncated) = output_tail(&state)?;
         drop(state);
-        // The page may begin inside a character; drop its continuation bytes.
-        let first = tail
-            .iter()
-            .position(|byte| byte & 0xC0 != 0x80)
-            .unwrap_or(tail.len());
-        let tail = &tail[first..];
-        // A bounded read can begin inside a line, including inside a credential. Show only
-        // complete lines rather than handing a partial token to the display redactor.
-        let tail = if start > 0 {
-            tail.iter()
-                .position(|byte| *byte == b'\n')
-                .map_or(&[][..], |newline| &tail[newline + 1..])
-        } else {
-            tail
-        };
         Some(LiveShellOutput {
             elapsed: task.started.elapsed(),
-            output: String::from_utf8_lossy(tail).into_owned(),
-            truncated: start > 0,
+            output,
+            truncated,
         })
     }
 
+    /// Stops a command. Its wake stays when `keep_wake`, to report the stopped command.
     pub(super) async fn cancel(
         self: &Arc<Self>,
         id: &str,
         project: Option<ProjectId>,
         owner: SeatId,
         run: RunId,
+        keep_wake: bool,
     ) -> Result<ShellTaskView, ShellTaskAccessError> {
         let task = self.lookup(id, project, owner, run)?;
-        task.cancellation.cancel();
-        let mut join = task.join.lock().await;
-        if let Some(join) = join.take()
-            && let Err(error) = join.await
-        {
-            tracing::warn!(
-                cancelled = error.is_cancelled(),
-                "shell task join failed during cancellation"
-            );
+        if !keep_wake {
+            task.suppress_wake();
+        } else if let Ok(mut state) = task.state.lock() {
+            state.report_stop = true;
         }
-        drop(join);
+        task.cancellation.cancel();
+        task.join("cancellation").await;
         let manager = self.clone();
         let id = id.to_owned();
-        tokio::task::spawn_blocking(move || {
-            manager.read(&id, project, owner, run, 0, MAX_READ_BYTES)
-        })
-        .await
-        .map_err(|_| ShellTaskAccessError::Unavailable)?
+        tokio::task::spawn_blocking(move || manager.read_result(&id, project, owner, run))
+            .await
+            .map_err(|_| ShellTaskAccessError::Unavailable)?
     }
 
     /// The run that started a command has read its finished output to the end, so nothing needs
@@ -449,48 +468,105 @@ impl ShellTasks {
             && let Ok(mut state) = task.state.lock()
         {
             state.announced = true;
-        }
-    }
-
-    /// Whether `run` started a waking command that is still running, or has finished without
-    /// the seat hearing of it, so the turn that reads the result still owes the answer.
-    pub(super) fn waiting_for(&self, run: RunId) -> bool {
-        let Ok(tasks) = self.tasks.lock() else {
-            return false;
-        };
-        tasks.values().filter(|task| task.run == run).any(|task| {
-            task.state.lock().is_ok_and(|state| {
-                state.wake
-                    && state.status != "cancelled"
-                    && (state.finished_at.is_none() || !state.announced || state.saving)
-            })
-        })
-    }
-
-    /// The message for a command taken by `take_completions` is saved, or could not be.
-    pub(super) fn message_saved(&self, id: &str) {
-        let Ok(tasks) = self.tasks.lock() else { return };
-        if let Some(task) = tasks.get(id)
-            && let Ok(mut state) = task.state.lock()
-        {
-            state.saving = false;
-        }
-    }
-
-    /// Records that a run ended. A stopped run's waking commands never announce themselves.
-    pub(super) fn run_ended(&self, run: RunId, stopped: bool) {
-        let Ok(tasks) = self.tasks.lock() else { return };
-        for task in tasks.values().filter(|task| task.run == run) {
-            if let Ok(mut state) = task.state.lock() {
-                state.run_over = true;
-                state.announced |= stopped;
+            if let Some(claim) = state.saving.take() {
+                claim.cancel();
             }
         }
     }
 
-    /// Finished waking commands of runs that have ended, each returned once, so a seat hears
-    /// about several of them in one message.
-    pub(super) fn take_completions(&self, owner: SeatId) -> Vec<ShellCompletion> {
+    /// Whether a command of this seat will still wake it.
+    pub(super) fn seat_waiting(&self, seat: SeatId) -> bool {
+        !self.outstanding_tasks(|_, owner| owner == seat).is_empty()
+    }
+
+    /// The waking commands of these seats still running or still owed to their seat.
+    fn outstanding_tasks(
+        &self,
+        matches: impl Fn(Option<ProjectId>, SeatId) -> bool,
+    ) -> Vec<Arc<ShellTask>> {
+        self.tasks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .filter(|task| {
+                matches(task.owner_project, task.owner)
+                    && task
+                        .state
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .outstanding()
+            })
+            .cloned()
+            .collect()
+    }
+
+    pub(super) fn outstanding_seats(&self) -> impl Iterator<Item = crate::SeatKey> {
+        self.outstanding_tasks(|_, _| true)
+            .into_iter()
+            .map(|task| (task.owner_project, task.owner))
+    }
+
+    pub(super) fn outstanding_run(
+        &self,
+        matches: impl Fn(Option<ProjectId>, SeatId) -> bool,
+    ) -> Option<RunId> {
+        self.outstanding_tasks(matches).first().map(|task| task.run)
+    }
+
+    /// Release a failed claim for retry. Only a committed message settles the wake.
+    pub(super) fn finish_delivery(&self, id: &str, saved: bool) {
+        let Ok(tasks) = self.tasks.lock() else { return };
+        if let Some(task) = tasks.get(id)
+            && let Ok(mut state) = task.state.lock()
+        {
+            if saved {
+                // Give the queued message a full retention window even after a long wait.
+                state.announced = true;
+                state.retained_since = Some(std::time::Instant::now());
+            }
+            if let Some(done) = state.saving.take() {
+                done.cancel();
+            }
+        }
+    }
+
+    /// A store write owns a completion claim until it reports success or failure. Shutdown must
+    /// not mistake such a write for an already durable wake: stealing it can race the writer and
+    /// produce a duplicate wake, while dropping it loses the retained result.
+    pub(super) fn has_delivery_claims(&self) -> bool {
+        self.tasks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .any(|task| {
+                task.state
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .saving
+                    .is_some()
+            })
+    }
+
+    /// Records that a run ended and returns whether it left waking commands that may still have
+    /// a saved result to deliver. A stopped run's waking commands never announce themselves.
+    pub(super) fn run_ended(&self, run: RunId, stopped: bool) -> bool {
+        let Ok(tasks) = self.tasks.lock() else {
+            return false;
+        };
+        let mut wakes = false;
+        for task in tasks.values().filter(|task| task.run == run) {
+            if let Ok(mut state) = task.state.lock() {
+                state.run_over = true;
+                state.announced |= stopped;
+                wakes |= state.wake && !stopped;
+            }
+        }
+        wakes
+    }
+
+    /// Finished waking commands, one claim at a time. Persistence happens when the worker exits;
+    /// the store separately defers dispatch until its source run has ended.
+    pub(super) fn take_completions_for(&self, owner: SeatId) -> Vec<ShellCompletion> {
         let Ok(tasks) = self.tasks.lock() else {
             return Vec::new();
         };
@@ -499,21 +575,29 @@ impl ShellTasks {
             .filter(|(_, task)| task.owner == owner)
             .filter_map(|(id, task)| {
                 let mut state = task.state.lock().ok()?;
-                if !state.wake || !state.run_over || state.announced || state.finished_at.is_none()
+                if !state.wake
+                    || state.announced
+                    || state.saving.is_some()
+                    || state.retained_since.is_none()
                 {
                     return None;
                 }
-                state.announced = true;
-                state.saving = true;
+                state.saving = Some(CancellationToken::new());
+                let (output, output_truncated, output_unavailable) = completion_output(&state);
                 Some((
-                    state.finished_at,
+                    state.retained_since,
                     ShellCompletion {
                         id: id.clone(),
                         run: task.run,
+                        call: task.call,
                         command: task.command.clone(),
                         status: state.status,
                         exit_code: state.exit_code,
                         output_bytes: state.next_offset,
+                        output,
+                        output_truncated,
+                        output_unavailable,
+                        detail: state.detail.clone(),
                     },
                 ))
             })
@@ -528,63 +612,79 @@ impl ShellTasks {
     /// Stops the commands that end with their run: all but waking ones, and when the run was
     /// stopped, also those it was waiting for when a message moved them to the background.
     pub(super) async fn finish_run(&self, run: RunId, stopped: bool) {
-        let tasks = self
+        let (ids, tasks): (Vec<_>, Vec<_>) = self
             .tasks
             .lock()
-            .map(|tasks| {
-                tasks
-                    .iter()
-                    .filter(|(_, task)| {
-                        task.run == run
-                            && task
-                                .state
-                                .lock()
-                                .map_or(true, |state| !state.wake || (stopped && state.moved))
-                    })
-                    .map(|(id, task)| (id.clone(), task.clone()))
-                    .collect::<Vec<_>>()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|(_, task)| {
+                let state = task.state.lock().unwrap_or_else(PoisonError::into_inner);
+                task.run == run && (!state.wake || (stopped && state.moved))
             })
-            .unwrap_or_default();
-        for (_, task) in &tasks {
-            task.cancellation.cancel();
-        }
-        for (_, task) in &tasks {
-            let mut join = task.join.lock().await;
-            if let Some(join) = join.take()
-                && let Err(error) = join.await
-            {
-                tracing::warn!(
-                    cancelled = error.is_cancelled(),
-                    "shell task join failed during run cleanup"
-                );
-            }
-        }
-        if let Ok(mut registered) = self.tasks.lock() {
-            for (id, _) in tasks {
-                registered.remove(&id);
-            }
+            .map(|(id, task)| (id.clone(), task.clone()))
+            .unzip();
+        tasks.iter().for_each(|task| task.suppress_wake());
+        Self::cancel_and_join(tasks, "run cleanup").await;
+        let mut registered = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
+        for id in ids {
+            registered.remove(&id);
         }
     }
 
+    /// Suppress and stop the waking commands for these seats before their messages are drained.
+    pub(super) async fn stop_wakes(&self, matches: impl Fn(Option<ProjectId>, SeatId) -> bool) {
+        let tasks = self.outstanding_tasks(matches);
+        tasks.iter().for_each(|task| task.suppress_wake());
+        Self::cancel_and_join(tasks, "stop").await;
+    }
+
+    /// This project's outstanding waking commands and the runs that started them, without those
+    /// already stopped for good, so a caller that repeats until none are left always ends.
+    pub(super) fn unstopped_commands(&self, project: ProjectId) -> Vec<(String, RunId)> {
+        self.outstanding_tasks(|owner, _| owner == Some(project))
+            .into_iter()
+            .filter(|task| {
+                let state = task.state.lock().unwrap_or_else(PoisonError::into_inner);
+                !(state.announced && task.cancellation.is_cancelled())
+            })
+            .map(|task| (task.id.clone(), task.run))
+            .collect()
+    }
+
+    /// Suppress and stop these waking commands.
+    pub(super) async fn stop_commands(&self, ids: &[String]) {
+        let mut tasks = self.outstanding_tasks(|_, _| true);
+        tasks.retain(|task| ids.contains(&task.id));
+        tasks.iter().for_each(|task| task.suppress_wake());
+        Self::cancel_and_join(tasks, "stop").await;
+    }
+
+    /// Shutdown owns every shell worker, including retained completed commands.
     pub(super) async fn shutdown(&self) {
         let tasks = self
             .tasks
             .lock()
             .map(|tasks| tasks.values().cloned().collect::<Vec<_>>())
             .unwrap_or_default();
+        // A worker can record a completion while shutdown joins it; the final flush saves it.
+        Self::cancel_and_join(tasks, "shutdown").await;
+    }
+
+    async fn cancel_and_join(tasks: Vec<Arc<ShellTask>>, operation: &'static str) {
         for task in &tasks {
             task.cancellation.cancel();
         }
         for task in tasks {
-            let mut join = task.join.lock().await;
-            if let Some(join) = join.take()
-                && let Err(error) = join.await
-            {
-                tracing::warn!(
-                    cancelled = error.is_cancelled(),
-                    "shell task join failed during shutdown"
-                );
+            // Another worker can be saving it. Drain messages only after that write.
+            let saving = task
+                .state
+                .lock()
+                .ok()
+                .and_then(|state| state.saving.clone());
+            if let Some(done) = saving {
+                done.cancelled().await;
             }
+            task.join(operation).await;
         }
     }
 
@@ -609,6 +709,40 @@ impl ShellTasks {
         }
         Ok(task)
     }
+}
+
+/// The last page of retained output and whether earlier output was left out. Output has
+/// already passed through the task's streaming redactor before it reaches this file.
+fn output_tail(state: &ShellTaskState) -> Option<(String, bool)> {
+    if state.output_failed {
+        return None;
+    }
+    let start = state.next_offset.saturating_sub(MAX_READ_BYTES as u64);
+    let mut tail = vec![0; usize::try_from(state.next_offset - start).ok()?];
+    state.output.read_exact_at(&mut tail, start).ok()?;
+    // The page may begin inside a character; drop its continuation bytes.
+    let first = tail
+        .iter()
+        .position(|byte| byte & 0xC0 != 0x80)
+        .unwrap_or(tail.len());
+    let tail = &tail[first..];
+    // A bounded read can begin inside a line, including inside a credential. Show only
+    // complete lines rather than handing a partial token to the display redactor.
+    let tail = if start > 0 {
+        tail.iter()
+            .position(|byte| *byte == b'\n')
+            .map_or(&[][..], |newline| &tail[newline + 1..])
+    } else {
+        tail
+    };
+    Some((String::from_utf8_lossy(tail).into_owned(), start > 0))
+}
+
+/// The final page a wake reports: the output's tail, where errors and summaries end up.
+fn completion_output(state: &ShellTaskState) -> (String, bool, bool) {
+    output_tail(state).map_or((String::new(), false, true), |(output, truncated)| {
+        (output, truncated, false)
+    })
 }
 
 impl ShellTaskOutput {
@@ -660,26 +794,6 @@ impl ShellTaskOutput {
             .ok()
             .and_then(|state| state.exit_code)
     }
-
-    pub(super) fn set_cleanup_complete(&self, cleanup_complete: bool) {
-        if let Ok(mut state) = self.task.state.lock() {
-            state.cleanup_complete = Some(cleanup_complete);
-        }
-    }
-
-    pub(super) fn cleanup_complete(&self) -> Option<bool> {
-        self.task
-            .state
-            .lock()
-            .ok()
-            .and_then(|state| state.cleanup_complete)
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum ShellTaskAdmissionError {
-    Cancelled,
-    Unavailable,
 }
 
 fn complete_utf8_prefix_len(bytes: &[u8]) -> usize {
@@ -729,7 +843,7 @@ fn append_output_bytes(state: &mut ShellTaskState, stream: &str, bytes: &[u8]) {
     state.at_line_start = bytes.ends_with(b"\n");
 }
 
-fn redact_text(text: &str, redactions: &[String]) -> String {
+pub(crate) fn redact_text(text: &str, redactions: &[String]) -> String {
     redactions
         .iter()
         .filter(|value| !value.is_empty())
@@ -823,6 +937,13 @@ fn next_utf8_unit_end(bytes: &[u8], start: usize) -> usize {
 
 fn utf8_boundary_before(bytes: &[u8], target: usize) -> usize {
     let target = target.min(bytes.len());
+    // `next_utf8_unit_end` deliberately always advances: readers use it to make progress over
+    // malformed bytes. Only a final-page boundary may discard an incomplete suffix.
+    if let Err(error) = std::str::from_utf8(&bytes[..target])
+        && error.error_len().is_none()
+    {
+        return error.valid_up_to();
+    }
     let mut boundary = 0;
     while boundary < target {
         let next = next_utf8_unit_end(bytes, boundary);

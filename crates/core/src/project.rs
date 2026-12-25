@@ -98,6 +98,7 @@ pub struct ProjectListItem {
     pub root: PathBuf,
     pub created_at: Timestamp,
     pub order: u64,
+    pub running: bool,
     /// Archived projects remain visible at the end of the list and can be restored.
     pub archived_at: Option<Timestamp>,
     /// Folders added beside the root, in order.
@@ -149,8 +150,14 @@ pub struct ProjectSeatCursor {
 /// One page of the project roster.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectSeatPage {
-    /// Each seat's saved route, absent when it uses the host default.
-    pub seats: Vec<(SeatRecord, Option<crate::SeatModelRoute>)>,
+    /// Each seat's saved route, absent when it uses the host default, and whether it has
+    /// standing instructions (a non-blank role prompt), and when its latest run last worked.
+    pub seats: Vec<(
+        SeatRecord,
+        Option<crate::SeatModelRoute>,
+        bool,
+        Option<String>,
+    )>,
     pub next_cursor: Option<ProjectSeatCursor>,
 }
 
@@ -258,6 +265,44 @@ pub struct ProjectMission {
     /// Open decisions routed to the user in this mission or any of its slices.
     pub needs_you_count: u64,
     pub slices: Vec<ProjectSlice>,
+    /// What Project home lists under the mission. Agents read the work tools instead.
+    #[serde(skip)]
+    pub tasks: Vec<ProjectMissionTask>,
+}
+
+impl ProjectMission {
+    /// Every task is done and nothing in it waits on the user.
+    #[must_use]
+    pub fn is_finished(&self) -> bool {
+        self.needs_you_count == 0
+            && !self.tasks.is_empty()
+            && self
+                .tasks
+                .iter()
+                .all(|task| task.state == MissionTaskState::Done)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MissionTaskState {
+    NotStarted,
+    Working,
+    WaitingOnYou,
+    Failed,
+    Done,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProjectMissionTask {
+    pub id: crate::TaskId,
+    pub title: String,
+    pub owner: Option<SeatId>,
+    pub owner_name: Option<String>,
+    pub state: MissionTaskState,
+    /// When its last run or result was recorded.
+    pub moved_at: Option<crate::Timestamp>,
+    /// The finished result its row opens, cleared from Delivered or not.
+    pub result: Option<crate::ProjectCompletedWorkItem>,
 }
 
 /// One slice in a project sidebar mission row.

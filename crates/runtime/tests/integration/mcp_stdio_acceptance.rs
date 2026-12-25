@@ -135,13 +135,14 @@ fn idle_mcp_provider() -> Arc<ScriptedProvider> {
     ]))
 }
 
-/// MCP tools are offered as signatures in the `code_mode` description, not as direct tools.
+/// MCP tools are listed in the `code_mode` description, not as direct tools.
 fn offers_in_code_mode(request: &RecordedRequest, tool: &str) -> bool {
     request.tools.iter().any(|schema| {
         schema.name == "code_mode"
-            && schema.schema["description"]
-                .as_str()
-                .is_some_and(|text| text.contains(&format!("tools[\"{tool}\"]")))
+            && schema.schema["description"].as_str().is_some_and(|text| {
+                // The name is followed by its arguments, or by the summary when none fit.
+                text.contains(&format!("\n- {tool}(")) || text.contains(&format!("\n- {tool}:"))
+            })
     })
 }
 
@@ -675,7 +676,7 @@ async fn seat_code_mode_runs_project_mcp_and_file_tools() {
         scratch.path(),
         vec![route],
         vec![provider_registration],
-        hull_runtime::host_tool_registrations(project, &root, scratch.path()),
+        hull_runtime::host_tool_registrations(project, scratch.path()),
         vec![stdio_registration(project, &root, &calls, &exit, None)],
         Some(shell_environment(scratch.path()).await),
     )
@@ -712,7 +713,7 @@ async fn seat_code_mode_runs_project_mcp_and_file_tools() {
         // `Object.keys(tools)` lists what code can call, not tools that need a direct call.
         assert!(text.contains(&format!(r#""{ECHO}""#)), "{text}");
         assert!(text.contains(r#""project.read_file""#), "{text}");
-        for direct in ["code_mode", "project.ask_user", "project.complete_work"] {
+        for direct in ["code_mode", "project.ask_user"] {
             assert!(!text.contains(&format!(r#""{direct}""#)), "{text}");
         }
     });

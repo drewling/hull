@@ -2,12 +2,12 @@ use crate::runtime_error::RuntimeStoreFailure;
 use crate::seat_checkout::{CheckoutKind, Git};
 use crate::tools::{tool_error, tool_success as success};
 use crate::{
-    Actor, CreateMissionInput, CreatePodInput, CreateSliceInput, PodId, ProjectId, RenamePodInput,
-    RenameSeatInput, RunId, Runtime, RuntimeError, SeatId, SetSeatPodInput, ToolCall, ToolOutcome,
+    Actor, CreateMissionInput, CreatePodInput, PodId, ProjectId, RenamePodInput, RenameSeatInput,
+    RunId, Runtime, RuntimeError, SeatId, SetSeatPodInput, ToolCall, ToolOutcome,
 };
 use hull_core::RunContext;
 use hull_core::TeamObject;
-use hull_core::{MissionId, ProjectRelativePath, Scope, SliceId};
+use hull_core::{MissionId, ProjectRelativePath};
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
@@ -15,15 +15,13 @@ const PROJECT_SEAT_LOOKUP_LIMIT: usize = 500;
 
 mod reads;
 pub(crate) mod seat_route;
-mod task_result;
 mod work_outcome;
 pub(crate) use reads::MissionListTool;
 pub(super) use reads::{
     list_active_work_of_project, list_project_active_work, list_project_seats,
     list_seats_of_project, seat_model_and_effort,
 };
-pub(super) use task_result::{read_host_task_result, read_project_task_result};
-pub(super) use work_outcome::read_project_work_outcome;
+pub(super) use work_outcome::read_work_outcome;
 
 pub(super) async fn list_retained_worktrees(
     context: &crate::ToolExecutionContext,
@@ -74,8 +72,6 @@ pub(super) async fn list_retained_worktrees(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CreateMissionArguments {
-    #[serde(rename = "project_id")]
-    _project_id: Option<ProjectId>,
     name: String,
     goal: Option<String>,
     done_condition: Option<String>,
@@ -83,24 +79,13 @@ struct CreateMissionArguments {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct CreateSliceArguments {
-    #[serde(rename = "project_id")]
-    _project_id: Option<ProjectId>,
-    mission_id: MissionId,
-    name: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct CreateSeatArguments {
-    #[serde(rename = "project_id")]
-    _project_id: Option<ProjectId>,
     name: String,
     icon: Option<String>,
     role_prompt: Option<String>,
     instructions: Option<String>,
     instructions_path: Option<String>,
-    pod: Option<PodId>,
+    pod: Option<String>,
     model: Option<String>,
     source: Option<String>,
     effort: Option<String>,
@@ -161,47 +146,6 @@ pub(super) async fn create_mission(
     }
 }
 
-pub(super) async fn create_slice(
-    runtime: &Runtime,
-    project: ProjectId,
-    run: RunId,
-    owner: SeatId,
-    call: &ToolCall,
-    cancellation: CancellationToken,
-) -> ToolOutcome {
-    if cancellation.is_cancelled() {
-        return ToolOutcome::Cancelled;
-    }
-    let Ok(arguments) = serde_json::from_value::<CreateSliceArguments>(call.arguments().clone())
-    else {
-        return invalid_slice_arguments();
-    };
-    if arguments.name.trim().is_empty() {
-        return invalid_slice_arguments();
-    }
-    if cancellation.is_cancelled() {
-        return ToolOutcome::Cancelled;
-    }
-    let Ok(parent) = Scope::new(project, Some(arguments.mission_id), None) else {
-        return invalid_slice_arguments();
-    };
-    let slice = SliceId::from_uuid(call.id().as_uuid());
-    let input = CreateSliceInput {
-        parent,
-        slice,
-        name: arguments.name,
-    };
-    match runtime
-        .store_change_with_team_definition(project, Some(project), None, move |store| {
-            store.create_slice_for_run_owner(input, run, owner)
-        })
-        .await
-    {
-        Ok(_) => success(format!("Created slice {slice}.")),
-        Err(error) => slice_command_failure(error),
-    }
-}
-
 pub(super) async fn create_seat(
     runtime: &Runtime,
     project: ProjectId,
@@ -221,6 +165,10 @@ pub(super) async fn create_seat(
         Ok(arguments) => arguments,
         Err(outcome) => return outcome,
     };
+    let pod = match resolve_pod(runtime, project, arguments.pod.as_deref()).await {
+        Ok(pod) => pod.map(|pod| pod.id),
+        Err(outcome) => return outcome,
+    };
     if arguments.name.trim().is_empty()
         || arguments
             .icon
@@ -236,8 +184,9 @@ pub(super) async fn create_seat(
     let project_root = match project_root_for_seat_creation(
         runtime,
         project,
-        arguments.pod.as_ref(),
+        pod.as_ref(),
         arguments.instructions_path.is_some(),
+        context,
     )
     .await
     {
@@ -288,10 +237,9 @@ pub(super) async fn create_seat(
         }
     };
     let name = arguments.name.clone();
-    let model = runtime.route_registry_snapshot().map_or_else(
-        |_| (None, None),
-        |registry| reads::seat_model_and_effort(&registry, initial_model.as_ref()),
-    );
+    let model = runtime
+        .route_registry_snapshot()
+        .map_or_default(|registry| reads::seat_model_and_effort(&registry, initial_model.as_ref()));
     let worktree = checkout.clone().flatten();
     let created = runtime
         .store_change_with_team_definition(project, Some(project), None, move |store| {
@@ -306,9 +254,9 @@ pub(super) async fn create_seat(
                     actor: Actor::Seat(creator.1),
                     initial_model,
                     checkout: worktree,
-                    first_brief: Some(instructions),
+                    first_brief: instructions,
                 },
-                arguments.pod,
+                pod,
                 (run, owner),
             )
         })
@@ -345,7 +293,8 @@ pub(super) async fn create_seat(
         }
         _ => " Model: none selected yet.".to_owned(),
     };
-    let unguided = reads::seats_without_role_prompt(runtime, project)
+    let unguided = runtime
+        .store_call(move |store| store.project_seats_without_role_prompt(project))
         .await
         .unwrap_or_default()
         .into_iter()
@@ -371,7 +320,7 @@ async fn seat_git<'a>(
     project: ProjectId,
     context: &'a RunContext,
 ) -> Result<(Git<'a>, std::path::PathBuf), ToolOutcome> {
-    let Some(environment) = runtime.inner.shell_environment.as_ref() else {
+    let Some(environment) = runtime.inner.shell_environment.current() else {
         return Err(tool_error(
             "shell_environment_unavailable",
             "Login shell environment is unavailable, so Git cannot run.",
@@ -383,7 +332,7 @@ async fn seat_git<'a>(
         .map_err(|error| tool_error("project_root_unavailable", error.to_string()))?;
     Ok((
         Git {
-            environment: environment.values(),
+            environment: environment.values().to_vec(),
             context,
         },
         root,
@@ -420,7 +369,8 @@ async fn project_root_for_seat_creation(
     project: ProjectId,
     pod: Option<&PodId>,
     instructions_path: bool,
-) -> Result<Option<std::path::PathBuf>, ToolOutcome> {
+    context: &RunContext,
+) -> Result<Option<(hull_core::ProjectFolders, std::path::PathBuf)>, ToolOutcome> {
     if pod.is_none() && !instructions_path {
         return Ok(None);
     }
@@ -443,25 +393,57 @@ async fn project_root_for_seat_creation(
             "the requested pod was not found in this project",
         ));
     }
-    Ok(Some(roster.project.root))
+    if instructions_path && context.project() == Some(project) {
+        let (folders, folder) = runtime
+            .resolved_seat_working_directory(project, context.owner)
+            .await
+            .map_err(|_| {
+                tool_error(
+                    "working_folder_unavailable",
+                    "the current working folder is unavailable",
+                )
+            })?;
+        return Ok(Some((folders, folder)));
+    }
+    let folders = runtime.project_folders(project).await.map_err(|_| {
+        tool_error(
+            "project_root_unavailable",
+            "the current project folders are unavailable",
+        )
+    })?;
+    Ok(Some((folders, roster.project.root)))
 }
 
 async fn resolve_seat_instructions(
     instructions: Option<String>,
     instructions_path: Option<String>,
-    project_root: Option<std::path::PathBuf>,
-) -> Result<String, ToolOutcome> {
+    project_root: Option<(hull_core::ProjectFolders, std::path::PathBuf)>,
+) -> Result<Option<String>, ToolOutcome> {
     let instructions = match (instructions, instructions_path) {
         (Some(instructions), None) => instructions,
         (None, Some(path)) => {
             let Ok(relative) = ProjectRelativePath::new(path) else {
                 return Err(invalid_seat_arguments());
             };
-            let Some(root) = project_root else {
+            let Some((folders, mut root)) = project_root else {
                 return Err(tool_error(
                     "project_root_unavailable",
                     "the current project root is unavailable for seat instructions",
                 ));
+            };
+            let relative = if let Some((folder, rest)) =
+                folders.named(std::path::Path::new(relative.as_str()))
+            {
+                root = folder.root.clone();
+                let Some(rest) = rest.to_str() else {
+                    return Err(invalid_seat_arguments());
+                };
+                let Ok(relative) = ProjectRelativePath::new(rest) else {
+                    return Err(invalid_seat_arguments());
+                };
+                relative
+            } else {
+                relative
             };
             match tokio::task::spawn_blocking(move || {
                 crate::project_file_read::read_project_text(&root, &relative)
@@ -477,12 +459,7 @@ async fn resolve_seat_instructions(
                 }
             }
         }
-        (None, None) => {
-            return Err(tool_error(
-                "invalid_seat_command",
-                "provide exactly one nonempty `instructions` or `instructions_path`",
-            ));
-        }
+        (None, None) => return Ok(None),
         (Some(_), Some(_)) => {
             return Err(tool_error(
                 "invalid_seat_command",
@@ -496,23 +473,19 @@ async fn resolve_seat_instructions(
             "`instructions` must be nonempty and fit within the project file limit",
         ));
     }
-    Ok(instructions)
+    Ok(Some(instructions))
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SetSeatPodArguments {
-    #[serde(rename = "project_id")]
-    _project_id: Option<ProjectId>,
     seat: SeatId,
-    pod: Option<PodId>,
+    pod: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RenamePodArguments {
-    #[serde(rename = "project_id")]
-    _project_id: Option<ProjectId>,
     pod: PodId,
     name: String,
 }
@@ -520,16 +493,12 @@ struct RenamePodArguments {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RemoveSeatArguments {
-    #[serde(rename = "project_id")]
-    _project_id: Option<ProjectId>,
     seat: SeatId,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RenameSeatArguments {
-    #[serde(rename = "project_id")]
-    _project_id: Option<ProjectId>,
     seat: SeatId,
     name: String,
 }
@@ -537,8 +506,6 @@ struct RenameSeatArguments {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SeatRolePromptArguments {
-    #[serde(rename = "project_id")]
-    _project_id: Option<ProjectId>,
     seat: SeatId,
     role_prompt: Option<String>,
 }
@@ -693,16 +660,18 @@ pub(super) async fn set_seat_pod(
     else {
         return invalid_arguments();
     };
-    let assignment = arguments
-        .pod
-        .map_or_else(|| "Ungrouped".to_owned(), |pod| pod.to_string());
+    let (pod, assignment) = match resolve_pod(runtime, project, arguments.pod.as_deref()).await {
+        Ok(Some(pod)) => (Some(pod.id), format!("pod {} ({})", pod.name, pod.id)),
+        Ok(None) => (None, "Ungrouped".to_owned()),
+        Err(outcome) => return outcome,
+    };
     match runtime
         .store_change_with_team_definition(project, Some(project), None, move |store| {
             store.set_seat_pod_for_run_owner(
                 SetSeatPodInput {
                     project,
                     seat: arguments.seat,
-                    pod: arguments.pod,
+                    pod,
                     actor: Actor::Seat(actor),
                 },
                 run,
@@ -749,6 +718,45 @@ pub(super) async fn rename_pod(
         .await
     {
         Ok(_) => success(format!("Renamed pod {pod}.")),
+        Err(error) => command_failure(error),
+    }
+}
+
+/// Hull chat renames any project; a lead only the one it leads. The folder keeps its name.
+pub(super) async fn rename_project(
+    runtime: &Runtime,
+    project: ProjectId,
+    context: &RunContext,
+    call: &ToolCall,
+) -> ToolOutcome {
+    if context.project().is_some() {
+        let lead = runtime
+            .project_lead_designation(project)
+            .await
+            .ok()
+            .and_then(|designation| designation.seat);
+        if context.project() != Some(project) || lead != Some(context.owner) {
+            return tool_error(
+                "not_authorized",
+                "Only Hull chat or this project's lead can rename it; ask the lead.",
+            );
+        }
+    }
+    let Some(name) = call
+        .arguments()
+        .get("name")
+        .and_then(serde_json::Value::as_str)
+    else {
+        return invalid_arguments();
+    };
+    let new_name = name.to_owned();
+    match runtime
+        .store_change_with_team_definition(project, None, None, move |store| {
+            store.rename_project(project, &new_name)
+        })
+        .await
+    {
+        Ok(()) => success(format!("Renamed the project to {}.", name.trim())),
         Err(error) => command_failure(error),
     }
 }
@@ -806,21 +814,29 @@ pub(super) async fn remove_seat(
         return invalid_arguments();
     };
     let seat = arguments.seat;
+    let host = runtime.clone();
     let checkout = runtime
         .store_call(move |store| store.seat_working_directory(project, seat))
         .await
         .map(|folder| folder.checkout);
-    if let Err(error) = runtime
+    let questions = match runtime
         .store_change_with_team_definition(project, Some(project), None, move |store| {
-            store.remove_seat_for_run_owner(project, seat, run, owner)
+            store.remove_seat_for_run_owner(project, seat, run, owner, || {
+                host.background_run(project, Some(seat)).is_some()
+            })
         })
         .await
     {
-        return command_failure(error);
-    }
-    let removed = format!(
+        Ok(questions) => questions,
+        Err(error) => return command_failure(error),
+    };
+    let mut removed = format!(
         "Removed seat {seat}. Its pending work was cancelled and its queued messages were dropped."
     );
+    if !questions.is_empty() {
+        removed.push_str(" Open questions about it were withdrawn.");
+    }
+    runtime.settle_withdrawn_questions(run, questions).await;
     let worktree = match checkout {
         Ok(Some(worktree)) => worktree,
         Ok(None) => return success(removed),
@@ -850,8 +866,6 @@ pub(super) async fn remove_team_object(
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Arguments {
-        #[serde(rename = "project_id")]
-        _project_id: Option<ProjectId>,
         kind: String,
         id: String,
     }
@@ -934,6 +948,37 @@ fn invalid_arguments() -> ToolOutcome {
     tool_error("invalid_team_command", "pod command arguments are invalid")
 }
 
+async fn resolve_pod(
+    runtime: &Runtime,
+    project: ProjectId,
+    pod: Option<&str>,
+) -> Result<Option<hull_core::PodRecord>, ToolOutcome> {
+    let Some(pod) = pod else {
+        return Ok(None);
+    };
+    let roster = runtime
+        .project_roster_internal(project, PROJECT_SEAT_LOOKUP_LIMIT)
+        .await
+        .map_err(|_| {
+            tool_error(
+                "project_roster_unavailable",
+                "the current project roster is unavailable",
+            )
+        })?;
+    pod_from_roster(roster.pods, pod)
+        .map(Some)
+        .ok_or_else(|| tool_error("pod_not_found", "the pod was not found in this project"))
+}
+
+/// The pod with this ID, or else with this name.
+fn pod_from_roster(pods: Vec<hull_core::PodRecord>, pod: &str) -> Option<hull_core::PodRecord> {
+    let by_id = pods
+        .iter()
+        .position(|candidate| candidate.id.to_string().eq_ignore_ascii_case(pod));
+    let index = by_id.or_else(|| pods.iter().position(|candidate| candidate.name == pod))?;
+    pods.into_iter().nth(index)
+}
+
 fn parse_create_seat_arguments(
     arguments: &serde_json::Value,
 ) -> Result<CreateSeatArguments, ToolOutcome> {
@@ -946,23 +991,13 @@ fn parse_create_seat_arguments(
             "seat creation is missing the required `name` field",
         ));
     }
-    serde_json::from_value(arguments.clone()).map_err(|_| {
-        match arguments.get("pod") {
-            Some(pod) if !pod.is_null() && serde_json::from_value::<PodId>(pod.clone()).is_err() => {
-                tool_error(
-                    "invalid_seat_command",
-                    "`pod` must be the pod ID returned by project.create_pod or listed in the project roster, not the pod name",
-                )
-            }
-            _ => invalid_seat_arguments(),
-        }
-    })
+    serde_json::from_value(arguments.clone()).map_err(|_| invalid_seat_arguments())
 }
 
 fn invalid_seat_arguments() -> ToolOutcome {
     tool_error(
         "invalid_seat_command",
-        "seat creation requires a nonempty name, a supported icon and nonempty role prompt when provided, and exactly one nonempty instruction source within the project file limit",
+        "seat creation requires a nonempty name, a supported icon and nonempty role prompt when provided; instructions and instructions_path are optional but cannot both be set",
     )
 }
 
@@ -984,7 +1019,7 @@ fn team_failure(error: RuntimeError, fallback: &str) -> ToolOutcome {
             hull_store::TeamErrorKind::SeatRunning,
         ))) => tool_error(
             "seat_running",
-            "the seat is running; wait until it is idle, then remove it",
+            "Wait for the seat and its background commands to finish or stop the seat before removing it.",
         ),
         RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::Team(
             hull_store::TeamErrorKind::LeadSeatRemoval,
@@ -1042,44 +1077,48 @@ fn mission_command_failure(error: RuntimeError) -> ToolOutcome {
     }
 }
 
-fn invalid_slice_arguments() -> ToolOutcome {
-    tool_error(
-        "invalid_slice_command",
-        "slice creation requires an existing mission ID and a nonempty name",
-    )
-}
-
-fn slice_command_failure(error: RuntimeError) -> ToolOutcome {
-    match error {
-        RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::Work(
-            hull_store::WorkErrorKind::MissionNotFound,
-        ))) => tool_error(
-            "mission_not_found",
-            "the mission was not found in this project; read the project mission list and use one of its IDs",
-        ),
-        RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::Project(
-            hull_store::ProjectErrorKind::Archived,
-        ))) => tool_error(
-            "project_archived",
-            "slices cannot be created in an archived project",
-        ),
-        error => tool_error("slice_creation_failed", error.to_string()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::parse_create_seat_arguments;
-    use hull_core::ToolOutcome;
+    use super::{parse_create_seat_arguments, pod_from_roster, resolve_seat_instructions};
+    use hull_core::{PodId, PodRecord, ProjectId, Timestamp};
 
     #[test]
-    fn a_pod_name_instead_of_an_id_is_named_in_the_seat_error() {
+    fn pod_id_wins_when_another_pod_uses_it_as_its_name() {
+        let id = PodId::new();
+        let named_after_id = PodId::new();
+        let pods = vec![
+            PodRecord {
+                id: named_after_id,
+                project: ProjectId::new(),
+                name: id.to_string(),
+                created_at: Timestamp::now(),
+            },
+            PodRecord {
+                id,
+                project: ProjectId::new(),
+                name: "Platform".to_owned(),
+                created_at: Timestamp::now(),
+            },
+        ];
+
+        assert_eq!(
+            pod_from_roster(pods, &id.to_string()).map(|pod| pod.id),
+            Some(id)
+        );
+    }
+
+    #[test]
+    fn a_pod_name_is_accepted_for_seat_creation() {
         let arguments =
             serde_json::json!({"name": "Alpha", "instructions": "go", "pod": "Frontend"});
-        let Err(ToolOutcome::Error { message, .. }) = parse_create_seat_arguments(&arguments)
-        else {
-            panic!("a pod name is not a pod ID");
-        };
-        assert!(message.contains("`pod`") && message.contains("project.create_pod"));
+        assert!(parse_create_seat_arguments(&arguments).is_ok());
+    }
+
+    #[tokio::test]
+    async fn accepts_a_standing_seat_without_a_first_brief() {
+        assert_eq!(
+            resolve_seat_instructions(None, None, None).await.unwrap(),
+            None
+        );
     }
 }

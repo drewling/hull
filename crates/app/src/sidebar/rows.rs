@@ -6,10 +6,13 @@ use gpui::{
 use gpui_component::{Icon, IconName};
 
 use super::nav::{self, Morph, NavItem};
-use super::{Sidebar, SidebarEvent, SidebarProps};
+use super::{
+    SIDEBAR_TRAILING_BUTTON_INSET, SIDEBAR_TRAILING_INSET, Sidebar, SidebarEvent, SidebarProps,
+};
 use crate::away::footer::{AwayBriefingState, AwayFooterState, AwayFooterStatus};
 use crate::decisions::InboxCountState;
-use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT_SM, META_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
+use crate::view_model::AppSeatStatus;
 use gpui_component::ActiveTheme as _;
 use gpui_kit::base::motion::{ReducedMotion, Transition};
 
@@ -55,11 +58,7 @@ pub(super) fn hull_chat_row(
     .on_click(move |_, cx| Sidebar::send(&click, SidebarEvent::OpenHullChat, cx));
     if props.chat_unread {
         item = item.badge(
-            div()
-                .debug_selector(|| "hull-unread-dot".to_owned())
-                .size(px(crate::theme::STATUS_DOT_SIZE))
-                .rounded_full()
-                .bg(cx.hull_theme().accent),
+            unread_dot(cx).debug_selector(|| "hull-unread-dot".to_owned()),
             true,
         );
     }
@@ -72,6 +71,15 @@ pub(super) fn hull_chat_row(
                 cx.stop_propagation();
             }
         })
+}
+
+/// Marks a chat, or a closed project holding one, with a reply the user has not seen.
+pub(super) fn unread_dot(cx: &gpui::App) -> Div {
+    div()
+        .flex_none()
+        .size(px(crate::theme::STATUS_DOT_SIZE))
+        .rounded_full()
+        .bg(cx.hull_theme().accent)
 }
 
 /// Fixed Inbox entry above the project list. Dispatches the same action as the palette so every
@@ -115,10 +123,9 @@ pub(super) fn inbox_row(
         window.dispatch_action(Box::new(crate::decisions_view::ShowInbox), cx);
     });
     if let Some((text, color)) = trailing {
-        // Align the count with project rows, which reserve space for their actions.
         item = item.trailing(
             div().text_size(px(META_SIZE)).text_color(color).child(text),
-            CONTROL_HEIGHT_SM + spacing::XXXS * 1.5,
+            SIDEBAR_TRAILING_INSET,
         );
     }
     item.render()
@@ -196,7 +203,7 @@ pub(super) fn away_row(
         status.tooltip()
     })
     .focus(focus)
-    .trailing(switch, spacing::SM)
+    .trailing(switch, SIDEBAR_TRAILING_INSET)
     .rail_only_action();
     if checked {
         item = item.label_color(theme.accent).badge(
@@ -280,22 +287,23 @@ pub(super) fn briefing_row(
     .focus(focus);
     if shown {
         let (open, clear) = (weak.clone(), weak.clone());
+        let button = crate::components::action_button(
+            "away-briefing-clear",
+            crate::components::ActionVariant::Quiet,
+            crate::components::ActionSize::Small,
+        );
         item = item
             .on_click(move |_, cx| Sidebar::send(&open, SidebarEvent::ShowAwayBriefing, cx))
             .trailing(
-                crate::components::action_button(
-                    "away-briefing-clear",
-                    crate::components::ActionVariant::QuietIcon,
-                    crate::components::ActionSize::Small,
-                )
-                .icon(IconName::Close)
-                .tooltip("Clear briefing")
-                .accessibility_label("Clear briefing")
-                .on_click(move |_, _, cx| {
-                    Sidebar::send(&clear, SidebarEvent::ClearAwayBriefing, cx);
-                    cx.stop_propagation();
-                }),
-                spacing::XXS,
+                super::row_button(button, cx.hull_theme().on_sidebar().selected, cx)
+                    .icon(IconName::Close)
+                    .tooltip("Clear briefing")
+                    .accessibility_label("Clear briefing")
+                    .on_click(move |_, _, cx| {
+                        Sidebar::send(&clear, SidebarEvent::ClearAwayBriefing, cx);
+                        cx.stop_propagation();
+                    }),
+                SIDEBAR_TRAILING_BUTTON_INSET,
             );
     }
     let height = nav::lerp(FOOTER_SLOTS.0, FOOTER_SLOTS.1, morph.progress);
@@ -325,14 +333,14 @@ pub(super) fn briefing_row(
     )
 }
 
-pub(crate) fn status_dot(
-    status: crate::view_model::AppSeatStatus,
-    cx: &gpui::App,
-) -> impl IntoElement + use<> {
+pub(super) fn running_dot(cx: &gpui::App) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
     div()
+        .absolute()
+        .right(px(0.))
+        .bottom(px(0.))
         .size(px(crate::theme::STATUS_DOT_SIZE))
         .flex_shrink_0()
         .rounded_full()
-        .bg(theme.status_mark_color(status, theme.increase_contrast))
+        .bg(theme.status_mark_color(AppSeatStatus::Running, theme.increase_contrast))
 }

@@ -6,7 +6,7 @@ use gpui_component::{
 };
 
 use crate::theme::ActiveHullTheme as _;
-use crate::theme::{BODY_SIZE, CONTROL_HEIGHT, INLINE_ICON_SIZE, META_SIZE, spacing};
+use crate::theme::{BODY_SIZE, ICON_SIZE, spacing};
 
 use super::{RuntimeSeatView, SeatView};
 
@@ -15,17 +15,13 @@ const SEAT_ACTIONS_MENU_WIDTH: f32 = 176.0;
 const HEADER_HEIGHT: f32 = 49.0;
 const WORK_PLAN_VERTICAL_GAP: f32 = 25.0;
 
-/// A header action: a round glass button as large as the composer's round controls.
-pub(super) fn header_glass_button(id: &'static str) -> gpui_component::button::Button {
+/// A header action: a round button as large as the composer's round controls.
+pub(super) fn header_button(id: &'static str) -> gpui_component::button::Button {
     crate::components::action_button(
         id,
-        crate::components::ActionVariant::Selector,
-        crate::components::ActionSize::Default,
+        crate::components::ActionVariant::Default,
+        crate::components::ActionSize::Icon,
     )
-    .size(px(CONTROL_HEIGHT))
-    .p_0()
-    .rounded_full()
-    .flex_none()
 }
 
 #[derive(Default, Eq, PartialEq)]
@@ -59,17 +55,11 @@ impl SeatView {
         let name = self.header_details.back_to.as_ref()?;
         let label = format!("Back to {name}");
         Some(
-            crate::components::action_button(
-                "seat-handoff-back",
-                crate::components::ActionVariant::Quiet,
-                crate::components::ActionSize::Small,
-            )
-            .flex_shrink_0()
-            .icon(IconName::ArrowLeft)
-            .label(label.clone())
-            .accessibility_label(label)
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(super::SeatViewEvent::Back)))
-            .into_any_element(),
+            crate::components::link_action("seat-handoff-back", label)
+                .flex_shrink_0()
+                .icon(IconName::ArrowLeft)
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(super::SeatViewEvent::Back)))
+                .into_any_element(),
         )
     }
 
@@ -83,7 +73,7 @@ impl SeatView {
                 (project.project(), seat.seat, seat.display_name.clone()),
             )
         });
-        let overflow = header_glass_button("seat-overflow")
+        let overflow = header_button("seat-overflow")
             .accessibility_id("seat-overflow")
             .accessibility_label("Seat actions")
             .icon(IconName::Ellipsis)
@@ -183,9 +173,11 @@ impl SeatView {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let title = self.render_breadcrumb(seat, cx);
-        let usage = crate::format::usage_label(&seat.usage);
         let plan_trigger = self.render_plan_trigger(cx);
         let team_toggle = self.render_team_toggle(cx);
+        // The open panel has its own close button.
+        let files = (!self.file_preview.read(cx).is_open())
+            .then(|| self.render_project_files_button(window, cx));
         let back = self.render_back(cx);
         let pull_request = self.render_pull_request(window, cx);
         let overflow = self.render_seat_overflow(window, cx);
@@ -208,21 +200,42 @@ impl SeatView {
                     .children(back)
                     .child(title)
                     .children(pull_request)
-                    .when_some(usage, |header, usage| {
-                        header.child(
-                            div()
-                                .flex_none()
-                                .text_size(px(META_SIZE))
-                                .text_color(cx.hull_theme().text_muted)
-                                .child(usage),
-                        )
-                    })
-                    // One right-aligned group after the usage text.
+                    .children(files)
                     .child(team_toggle)
                     .child(overflow)
                     // Last, so the plan popover's right edge sits at the header padding like FigCraft.
                     .when_some(plan_trigger, gpui::ParentElement::child),
             )
+    }
+
+    fn render_project_files_button(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let button = header_button("seat-project-files")
+            .icon(gpui_kit::assets::IconName::Folder)
+            .tab_stop(false)
+            .accessibility_id("seat-project-files")
+            .accessibility_label("Browse project files")
+            .tooltip("Browse project files")
+            .on_click(cx.listener(|this, _, window, cx| this.browse_project_files(window, cx)));
+        crate::theme::focus_ring(button, &self.files_focus, window, cx).on_key_down(cx.listener(
+            |this, event: &gpui::KeyDownEvent, window, cx| {
+                if crate::components::is_plain_activation(event) {
+                    this.browse_project_files(window, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            },
+        ))
+    }
+
+    /// Focus moves to the button first, so closing the panel returns it here.
+    fn browse_project_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.files_focus.focus(window, cx);
+        self.file_preview
+            .update(cx, |preview, cx| preview.open_project_files(window, cx));
     }
 
     fn render_team_toggle(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -241,7 +254,7 @@ impl SeatView {
                 crate::keymap::display_state_chord(crate::keymap::ActionId::ToggleTeamChats, keymap)
             })
             .map_or_else(|| label.to_owned(), |chord| format!("{label} ({chord})"));
-        header_glass_button("seat-team-chats")
+        header_button("seat-team-chats")
             .selected(tiled)
             .accessibility_id("seat-team-chats")
             .accessibility_label(label)
@@ -269,7 +282,7 @@ impl SeatView {
                     todo.entity_id() == todo_id && (!opening || todo.read(cx).has_plan_trigger())
                 })
         };
-        let button = header_glass_button("seat-work-plan")
+        let button = header_button("seat-work-plan")
             .accessibility_id("seat-work-plan")
             .accessibility_label(if open {
                 "Hide work plan"
@@ -284,7 +297,7 @@ impl SeatView {
             .child(
                 gpui::svg()
                     .path("seat/list-todo.svg")
-                    .size(px(INLINE_ICON_SIZE))
+                    .size(px(ICON_SIZE))
                     .text_color(cx.hull_theme().text_muted),
             );
         let popover = Popover::new(("seat-work-plan-popover", todo_id))
@@ -424,7 +437,7 @@ impl SeatView {
                     .child(
                         gpui::svg()
                             .path(path)
-                            .size(px(INLINE_ICON_SIZE))
+                            .size(px(ICON_SIZE))
                             .text_color(crate::seat_symbol::seat_tone(&cx.hull_theme(), tone)),
                     )
                     .child(

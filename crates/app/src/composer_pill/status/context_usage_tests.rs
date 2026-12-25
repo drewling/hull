@@ -1,67 +1,40 @@
 use super::context_usage_presentation;
+use crate::transcript::ContextUsage;
 use hull_core::TokenUsage;
-use hull_runtime::{ContextUsageSnapshot, ContextUsageState};
-
-fn reported(input: u64, cached: Option<u64>, window: Option<u32>) -> ContextUsageState {
-    ContextUsageState::Reported(ContextUsageSnapshot {
-        tokens: TokenUsage {
-            input,
-            cache_read: cached,
-            cache_write: cached.map(|_| 0),
-            ..TokenUsage::default()
-        },
-        context_window_tokens: window,
-    })
-}
+use hull_runtime::ContextUsageSnapshot;
 
 #[test]
-fn context_usage_states_what_is_known_and_never_reads_unknown_as_zero() {
-    for (state, catalog, percent, tooltip) in [
-        (
-            ContextUsageState::Unknown,
-            None,
-            None,
-            "Context usage unknown\nShown after the next response that reports it.",
-        ),
-        (
-            ContextUsageState::Unknown,
-            Some(200_000),
-            None,
-            "Context usage unknown\nShown after the next response that reports it.\nWindow: 200,000 tokens",
-        ),
-        (
-            reported(80, None, Some(200)),
-            None,
-            None,
-            "Context usage unknown\n80 uncached input tokens reported; cached input unknown.\nWindow: 200 tokens",
-        ),
-        (
-            reported(10_000, Some(0), None),
-            Some(200_000),
-            None,
-            "10,000 tokens used\nThe model’s context window is unknown.",
-        ),
-        (
-            reported(0, Some(0), Some(200_000)),
-            None,
-            Some(0),
-            "0 of 200,000 tokens used (0%)\nReported by the latest response",
-        ),
-        (
-            reported(6_000, Some(4_000), Some(200_000)),
-            None,
-            Some(5),
-            "10,000 of 200,000 tokens used (5%)\nLatest response · 190,000 remaining\nCache hit rate 40%",
-        ),
-        (
-            reported(300_000, Some(0), Some(200_000)),
-            None,
-            Some(100),
-            "300,000 of 200,000 tokens used (100%)\nCompact soon to keep room for replies",
-        ),
+fn context_usage_rounds_the_reading_and_respects_output_reserves() {
+    let unknown = context_usage_presentation(&ContextUsage::Unknown, Some(272_000), 90);
+    assert_eq!(unknown.percent, None);
+    assert!(unknown.figures.is_none());
+    assert_eq!(unknown.details, [("Context window", "272,000".into())]);
+    for (used, window, percent, remaining) in [
+        (59_477, Some(272_000), Some(22), "212,523 left"),
+        (0, Some(1_050_000), Some(0), "1,050,000 left"),
+        (1_049_999, Some(1_050_000), Some(100), "1 left"),
+        (300_000, Some(200_000), Some(100), "0 left"),
+        (10, None, None, "– left"),
+        (10, Some(0), None, "– left"),
     ] {
-        let presentation = context_usage_presentation(state, catalog);
-        assert_eq!(presentation.percent, percent, "{tooltip}");
-        assert_eq!(presentation.tooltip, tooltip);
+        let reading = ContextUsage::Reported(std::sync::Arc::new(ContextUsageSnapshot {
+            model: "example".into(),
+            route: hull_runtime::RouteId::from("route"),
+            tokens: TokenUsage {
+                cache_read: Some(used / 2),
+                context_total: Some(used),
+                ..TokenUsage::default()
+            },
+            context_window_tokens: window,
+            request_output: Some(128_000),
+        }));
+        let shown = context_usage_presentation(&reading, None, 90);
+        assert_eq!(shown.percent, percent);
+        assert_eq!(shown.figures.as_ref().unwrap().1, remaining);
+        if used == 59_477 {
+            let label = shown.accessibility_label("Example");
+            assert!(label.contains("Example, 22% used, 59,477 used, 212,523 left"));
+            assert!(label.contains("Auto-compact at 144,000, Cache hit rate 50%"));
+        }
     }
 }

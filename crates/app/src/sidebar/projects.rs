@@ -105,13 +105,15 @@ impl Sidebar {
                         project,
                         decision: None,
                     }) => project,
-                    Ok(
-                        hull_runtime::RuntimeChange::Data {
-                            decision: Some(_), ..
+                    Ok(hull_runtime::RuntimeChange::Run(change))
+                        if change.project.is_some() && change.state.is_some() =>
+                    {
+                        if matches!(refresh_list(&data, &this, cx).await, Refresh::Stale) {
+                            break;
                         }
-                        | hull_runtime::RuntimeChange::Todo { .. }
-                        | hull_runtime::RuntimeChange::Run(_),
-                    ) => continue,
+                        continue;
+                    }
+                    Ok(_) => continue,
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => None,
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => {
                         this.update(cx, |sidebar, cx| {
@@ -249,11 +251,7 @@ pub(crate) async fn load_consistent_project_window(
                     project: None,
                     decision: None,
                 }) => break true,
-                Ok(
-                    hull_runtime::RuntimeChange::Data { .. }
-                    | hull_runtime::RuntimeChange::Todo { .. }
-                    | hull_runtime::RuntimeChange::Run(_),
-                ) => {}
+                Ok(_) => {}
                 Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => break true,
                 Err(tokio::sync::broadcast::error::TryRecvError::Empty) => break false,
                 Err(tokio::sync::broadcast::error::TryRecvError::Closed) => {

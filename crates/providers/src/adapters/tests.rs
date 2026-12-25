@@ -1,5 +1,6 @@
 mod request_errors;
 mod streaming;
+mod upload;
 
 use super::{AnthropicAdapter, AuthError, CredentialSource, Secret};
 use crate::{Provider, ProviderError, ProviderEvent, ProviderId, ProviderRequest, Route, RouteId};
@@ -52,6 +53,25 @@ fn request_with_route(
     ProviderRequest::new(route, messages, tools, Some(128))
 }
 
+#[test]
+fn anthropic_request_output_limit_uses_a_listed_model_limit() {
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        "https://api.anthropic.com",
+        Arc::new(FixtureCredentials),
+    );
+
+    assert_eq!(
+        adapter.request_output_limit(None, Some(128_000)),
+        Some(128_000)
+    );
+    assert_eq!(
+        adapter.request_output_limit(Some(8_000), Some(128_000)),
+        Some(8_000)
+    );
+    assert_eq!(adapter.request_output_limit(None, None), None);
+}
+
 fn text_message(role: Role, text: &str) -> Message {
     Message::new(
         MessageId::new(),
@@ -83,7 +103,7 @@ fn fixture(
             .expect("send captured request");
         let retry_header = retry_after
             .as_deref()
-            .map_or(String::new(), |value| format!("Retry-After: {value}\r\n"));
+            .map_or_default(|value| format!("Retry-After: {value}\r\n"));
         write!(
             stream,
             "HTTP/1.1 {status}\r\nContent-Type: text/event-stream\r\n{retry_header}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -310,24 +330,82 @@ fn routes_limit_images_as_their_provider_does() {
         Arc::new(FixtureCredentials),
     );
     let openrouter = super::ChatCompletionsAdapter::new(
-        ProviderId::from("openrouter"),
+        ProviderId::from("openrouter-main"),
+        "https://openrouter.ai/api/v1",
+        None,
+        Duration::from_secs(1),
+        None,
+    );
+    let budgeted = |adapter: &dyn Provider, model: &str, images| {
+        let mut route = route(base.to_owned());
+        route.model = model.to_owned();
+        let limits = adapter.image_limits(&route, images);
+        limits.map(|limits| limits.attachment_budget.is_some())
+    };
+    assert_eq!(budgeted(&anthropic, "claude-opus-5-5", 21), Some(true));
+    assert_eq!(
+        budgeted(&openrouter, "anthropic/claude-opus-5.5", 21),
+        Some(true)
+    );
+    assert_eq!(budgeted(&openrouter, "openai/gpt-5.5", 21), Some(false));
+    // A model from another maker, or a local one with no maker, gets a smaller copy too,
+    // unless the endpoint is not known to read it.
+    assert_eq!(budgeted(&openrouter, "google/gemini", 21), Some(false));
+    assert_eq!(budgeted(&openrouter, "llava:13b", 21), Some(false));
+    let custom = super::ChatCompletionsAdapter::new(
+        ProviderId::from("ollama"),
         base,
         None,
         Duration::from_secs(1),
         None,
     );
-    let longest = |adapter: &dyn Provider, model: &str, images| {
-        let mut route = route(base.to_owned());
-        route.model = model.to_owned();
-        let limits = adapter.image_limits(&route, images);
-        limits.map(|limits| limits.max_side)
+    assert_eq!(budgeted(&custom, "llava:13b", 21), None);
+
+    // One more image leaves earlier ones as they were sent, so the provider's cache still matches.
+    let limits = |images| {
+        anthropic
+            .image_limits(&route(base.to_owned()), images)
+            .unwrap()
     };
-    assert_eq!(longest(&anthropic, "claude-opus-5-5", 20), Some(8_000));
-    assert_eq!(longest(&anthropic, "claude-opus-5-5", 21), Some(3_000));
-    assert_eq!(
-        longest(&openrouter, "anthropic/claude-opus-5.5", 21),
-        Some(3_000)
-    );
-    assert_eq!(longest(&openrouter, "openai/gpt-5.5", 21), Some(5_500));
-    assert_eq!(longest(&openrouter, "google/gemini", 21), None);
+    assert_eq!(limits(33), limits(64));
+    for images in 1..200 {
+        assert!(limits(images).max_bytes * images <= limits(images).attachment_budget.unwrap());
+    }
+}
+
+#[tokio::test]
+async fn a_stuck_upload_is_sent_again_on_a_new_connection() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let url = format!("http://{}", listener.local_addr().expect("address"));
+    let length = 16 * 1024 * 1024;
+    let server = std::thread::spawn(move || {
+        let mut chunk = vec![0; 64 * 1024];
+        // Reads the start of the first request, then nothing more.
+        let (mut stuck, _) = listener.accept().expect("first connection");
+        let _ = stuck.read(&mut chunk).expect("read");
+        let (mut socket, _) = listener.accept().expect("second connection");
+        let (mut request, mut read) = (Vec::new(), 0);
+        while read < length {
+            let count = socket.read(&mut chunk).expect("read");
+            assert!(count > 0, "upload ended early");
+            request.extend_from_slice(&chunk[..count]);
+            if let Some(end) = request.windows(4).position(|bytes| bytes == b"\r\n\r\n") {
+                read = request.len() - end - 4;
+            }
+        }
+        write!(socket, "HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n").expect("reply");
+    });
+    let client = || super::provider_client(Duration::from_secs(5), None, None);
+
+    let response = super::shared::send_upload(
+        client().expect("client").post(url),
+        vec![b'x'; length],
+        client,
+        &CancellationToken::new(),
+    )
+    .await
+    .expect("the second send succeeds");
+
+    assert!(response.status().is_success());
+    server.join().expect("server");
 }

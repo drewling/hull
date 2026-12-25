@@ -15,13 +15,43 @@ use hull_core::{ProjectId, ToolCall, ToolOutcome};
 use ignore::{DirEntry, WalkBuilder};
 use std::{
     fs,
+    io::{self, Read},
     path::{Path, PathBuf},
 };
 use tokio_util::sync::CancellationToken;
 
 const DEFAULT_RESULTS: usize = 250;
 const MAX_LINE_CHARS: usize = 500;
-const MAX_DISCLOSED_OVERSIZED_PATHS: usize = 5;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SearchError {
+    Pattern,
+    Glob(&'static str),
+    Path,
+    Failed,
+}
+
+impl SearchError {
+    fn outcome(self, failure_code: &'static str, failure_message: &'static str) -> ToolOutcome {
+        match self {
+            Self::Pattern => tool_error(
+                "invalid_pattern",
+                "Invalid `pattern`: use a valid regular expression.",
+            ),
+            Self::Glob(field) => tool_error(
+                "invalid_glob",
+                format!(
+                    "Invalid `{field}`. Use a relative glob such as **/*.rs without parent components."
+                ),
+            ),
+            Self::Path => tool_error(
+                "invalid_path",
+                "Invalid `path`: use an existing file or directory.",
+            ),
+            Self::Failed => tool_error(failure_code, failure_message),
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 enum SearchAuthorization {
@@ -176,13 +206,14 @@ async fn run_scan<F>(
     failure_message: &'static str,
 ) -> ToolOutcome
 where
-    F: FnOnce(CancellationToken) -> Result<String, ()> + Send + 'static,
+    F: FnOnce(CancellationToken) -> Result<String, SearchError> + Send + 'static,
 {
     let scan_cancellation = cancellation.clone();
     match tokio::task::spawn_blocking(move || scan(scan_cancellation)).await {
         Ok(Ok(text)) => success(text),
-        Ok(Err(())) if cancellation.is_cancelled() => ToolOutcome::Cancelled,
-        _ => tool_error(failure_code, failure_message),
+        Ok(Err(_)) if cancellation.is_cancelled() => ToolOutcome::Cancelled,
+        Ok(Err(error)) => error.outcome(failure_code, failure_message),
+        Err(_) => tool_error(failure_code, failure_message),
     }
 }
 
@@ -201,16 +232,20 @@ fn grep_sync(
     mode: &str,
     limit: usize,
     cancellation: CancellationToken,
-) -> Result<String, ()> {
-    let (canonical_root, base) = resolve_base(root, path)?;
+) -> Result<String, SearchError> {
+    let (canonical_root, base) = resolve_base(root, path).map_err(|_| SearchError::Path)?;
     let matcher = RegexMatcherBuilder::new()
         .case_insensitive(case_insensitive)
         .build(pattern)
-        .map_err(|_| ())?;
-    let glob_matcher = glob_pattern.map(compile_relative_glob).transpose()?;
+        .map_err(|_| SearchError::Pattern)?;
+    let glob_matcher = glob_pattern
+        .map(compile_relative_glob)
+        .transpose()
+        .map_err(|_| SearchError::Glob("glob"))?;
     let mut searcher_builder = SearcherBuilder::new();
     searcher_builder
         .line_number(true)
+        .heap_limit(Some(crate::MAX_PROJECT_FILE_BYTES))
         .binary_detection(BinaryDetection::quit(b'\0'));
     if mode == "content" {
         searcher_builder
@@ -220,10 +255,10 @@ fn grep_sync(
     let mut searcher = searcher_builder.build();
     let mut output = Vec::new();
     let mut omitted = 0usize;
-    let mut oversized_file_count = 0usize;
-    let mut oversized_paths = Vec::new();
-    let (incomplete, budget_reached) =
-        walk_budgeted(walker(&base), cancellation, |entry, incomplete| {
+    let (incomplete, budget_reached) = walk_budgeted(
+        walker(&base),
+        cancellation.clone(),
+        |entry, budget, incomplete| {
             let metadata = match fs::metadata(entry.path()) {
                 Ok(metadata) => metadata,
                 Err(_) => {
@@ -234,19 +269,20 @@ fn grep_sync(
             if !metadata.is_file() {
                 return;
             }
-            if glob_matcher.as_ref().is_some_and(|matcher| {
-                !matcher.is_match(relative_display(&canonical_root, &base, entry.path()))
-            }) {
+            if glob_matcher
+                .as_ref()
+                .is_some_and(|matcher| !matcher.is_match(relative_display(&base, entry.path())))
+            {
                 return;
             }
-            if metadata.len() > crate::MAX_PROJECT_FILE_BYTES as u64 {
-                oversized_file_count += 1;
-                if oversized_paths.len() < MAX_DISCLOSED_OVERSIZED_PATHS {
-                    oversized_paths.push(relative_display(&canonical_root, &base, entry.path()));
-                }
+            let shown_path = relative_display(&canonical_root, entry.path());
+            let Ok(file) = fs::File::open(entry.path()) else {
+                *incomplete = true;
                 return;
-            }
-            let shown_path = relative_display(&canonical_root, &base, entry.path());
+            };
+            let mut file = BudgetedReader { file, budget };
+            // A read stopped by the budget is reported as budget reached, not as unreadable.
+            let mut read_failed = || *incomplete |= budget.status() == ScanStep::Continue;
             match mode {
                 "content" => {
                     let mut sink = ContentSink {
@@ -257,10 +293,10 @@ fn grep_sync(
                         omitted: &mut omitted,
                     };
                     if searcher
-                        .search_path(&matcher, entry.path(), &mut sink)
+                        .search_reader(&matcher, &mut file, &mut sink)
                         .is_err()
                     {
-                        *incomplete = true;
+                        read_failed();
                     }
                 }
                 _ => {
@@ -270,10 +306,10 @@ fn grep_sync(
                         Ok(mode == "count")
                     });
                     if searcher
-                        .search_path(&matcher, entry.path(), &mut sink)
+                        .search_reader(&matcher, &mut file, &mut sink)
                         .is_err()
                     {
-                        *incomplete = true;
+                        read_failed();
                         return;
                     }
                     if count > 0 {
@@ -286,29 +322,18 @@ fn grep_sync(
                     }
                 }
             }
-        })?;
+        },
+    )
+    .map_err(|_| SearchError::Failed)?;
+    if cancellation.is_cancelled() {
+        return Err(SearchError::Failed);
+    }
     if omitted > 0 {
-        if incomplete || oversized_file_count > 0 || budget_reached {
+        if incomplete || budget_reached {
             output.push(format!("[At least {omitted} scanned results omitted]"));
         } else {
             output.push(format!("[{omitted} results omitted]"));
         }
-    }
-    if oversized_file_count > 0 {
-        let disclosed_paths = oversized_paths
-            .iter()
-            .map(|path| format!("{:?}", truncate_line(path)))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let undisclosed_count = oversized_file_count.saturating_sub(oversized_paths.len());
-        let undisclosed = if undisclosed_count > 0 {
-            format!(" and {undisclosed_count} more")
-        } else {
-            String::new()
-        };
-        output.push(format!(
-            "[Search incomplete: skipped {oversized_file_count} file(s) larger than 1 MiB; matches may be missing. Skipped paths: {disclosed_paths}{undisclosed}]"
-        ));
     }
     if budget_reached {
         output.push(format!(
@@ -327,6 +352,22 @@ fn grep_sync(
     } else {
         output.join("\n")
     })
+}
+
+/// Stops a single large file's read once the scan is cancelled or its deadline passes.
+struct BudgetedReader<'a> {
+    file: fs::File,
+    budget: &'a ScanBudget,
+}
+
+impl Read for BudgetedReader<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        match self.budget.status() {
+            ScanStep::Continue => self.file.read(buffer),
+            ScanStep::LimitReached => Err(io::Error::other("search budget reached")),
+            ScanStep::Cancelled => Err(io::Error::other("search cancelled")),
+        }
+    }
 }
 
 fn walker(base: &Path) -> WalkBuilder {
@@ -348,7 +389,7 @@ pub(crate) fn project_files(root: &Path) -> Result<(PathBuf, Vec<String>, bool),
     walk.filter_entry(|entry| entry.file_name() != ".git");
     let mut files = Vec::new();
     let (incomplete, limit_reached) =
-        walk_budgeted(walk, CancellationToken::new(), |entry, incomplete| {
+        walk_budgeted(walk, CancellationToken::new(), |entry, _, incomplete| {
             if entry.file_type().is_some_and(|kind| kind.is_file()) {
                 if let Some(path) = entry.path().strip_prefix(&root).ok().and_then(Path::to_str) {
                     files.push(path.to_owned());
@@ -363,7 +404,7 @@ pub(crate) fn project_files(root: &Path) -> Result<(PathBuf, Vec<String>, bool),
 fn walk_budgeted(
     walk: WalkBuilder,
     cancellation: CancellationToken,
-    mut visit: impl FnMut(DirEntry, &mut bool),
+    mut visit: impl FnMut(DirEntry, &ScanBudget, &mut bool),
 ) -> Result<(bool, bool), ()> {
     let mut incomplete = false;
     let mut budget_reached = false;
@@ -381,7 +422,10 @@ fn walk_budgeted(
             incomplete = true;
             continue;
         };
-        visit(entry, &mut incomplete);
+        visit(entry, &budget, &mut incomplete);
+    }
+    if budget.status() == ScanStep::LimitReached {
+        budget_reached = true;
     }
     Ok((incomplete, budget_reached))
 }
@@ -432,11 +476,8 @@ fn resolve_base(root: &Path, path: Option<&str>) -> Result<(PathBuf, PathBuf), (
     Ok((canonical_root, resolved))
 }
 
-fn relative_display(root: &Path, base: &Path, path: &Path) -> String {
-    let relative = path
-        .strip_prefix(root)
-        .or_else(|_| path.strip_prefix(base))
-        .unwrap_or(path);
+fn relative_display(root: &Path, path: &Path) -> String {
+    let relative = path.trim_prefix(root);
     let relative = if relative.as_os_str().is_empty() {
         path.file_name().map(Path::new).unwrap_or(path)
     } else {

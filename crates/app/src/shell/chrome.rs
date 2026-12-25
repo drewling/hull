@@ -39,7 +39,7 @@ fn sidebar_toggle(
     let tooltip = sidebar_toggle_tooltip(label, cx.try_global::<KeymapState>());
     let toggle = crate::components::action_button(
         "sidebar-toggle",
-        crate::components::ActionVariant::QuietIcon,
+        crate::components::ActionVariant::Quiet,
         crate::components::ActionSize::Default,
     )
     .debug_selector(|| "sidebar-toggle".to_owned())
@@ -121,64 +121,10 @@ pub(super) fn render_titlebar(
                     .child(switcher),
             )
         })
-        .when_some(
-            shell
-                .active_seat_view(cx)
-                .filter(|view| !view.read(cx).file_preview.read(cx).is_open())
-                .map(gpui::Entity::entity_id),
-            |row, seat| row.child(project_files_button(shell, seat, window, cx)),
-        )
         .into_any_element()
 }
 
-fn project_files_button(
-    shell: &AppShell,
-    seat: gpui::EntityId,
-    window: &Window,
-    cx: &mut Context<AppShell>,
-) -> impl IntoElement {
-    let button = crate::components::action_button(
-        ("browse-project-files", seat),
-        crate::components::ActionVariant::QuietIcon,
-        crate::components::ActionSize::Small,
-    )
-    .icon(gpui_kit::assets::IconName::Folder)
-    .tab_stop(false)
-    .accessibility_label("Browse project files")
-    .tooltip("Browse project files")
-    .on_click(cx.listener(move |shell, _, window, cx| {
-        shell.open_project_files(seat, window, cx);
-    }));
-    crate::theme::focus_ring(button, &shell.project_files_focus, window, cx).on_key_down(
-        cx.listener(move |shell, event: &gpui::KeyDownEvent, window, cx| {
-            if crate::components::is_plain_activation(event)
-                && shell.open_project_files(seat, window, cx)
-            {
-                window.prevent_default();
-                cx.stop_propagation();
-            }
-        }),
-    )
-}
-
 impl AppShell {
-    fn open_project_files(
-        &mut self,
-        seat: gpui::EntityId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(view) = self.active_seat_view(cx).filter(|view| {
-            view.entity_id() == seat && !view.read(cx).file_preview.read(cx).file_browser_visible()
-        }) else {
-            return false;
-        };
-        self.project_files_focus.focus(window, cx);
-        let preview = view.read(cx).file_preview.clone();
-        preview.update(cx, |preview, cx| preview.open_project_files(window, cx));
-        true
-    }
-
     pub(super) fn resize_sidebar(
         &mut self,
         event: &gpui::DragMoveEvent<SidebarResize>,

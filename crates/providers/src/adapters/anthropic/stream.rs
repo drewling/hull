@@ -1,5 +1,5 @@
 use crate::adapters::Secret;
-use crate::adapters::shared::WireToolNames;
+use crate::adapters::shared::{self, WireToolNames};
 use crate::{FailureKind, ProviderError, ProviderEvent, ProviderRateLimitWindow};
 use hull_core::{ProviderCallId, TokenUsage};
 use reqwest::Response;
@@ -23,8 +23,9 @@ pub(super) struct AnthropicStreamState {
     /// A thinking block has started, so the next one needs a paragraph break.
     thinking_started: bool,
     tool_names: WireToolNames,
-    stop_reason: Option<&'static str>,
+    stop_error: Option<ProviderError>,
     stop_seen: bool,
+    activity_seen: bool,
     http_status: u16,
     max_output_tokens: u32,
     /// The request credential, so an error event that echoes it is dropped.
@@ -56,8 +57,9 @@ impl AnthropicStreamState {
             thinking_started: false,
             tool_names,
             max_output_tokens,
-            stop_reason: None,
+            stop_error: None,
             stop_seen: false,
+            activity_seen: false,
             http_status,
             secret,
             usage: TokenUsage::default(),
@@ -78,6 +80,7 @@ impl AnthropicStreamState {
                 return Some((Err(ProviderError::Cancelled), self));
             }
             if let Some(event) = self.pending.pop_front() {
+                self.activity_seen |= shared::is_answer_activity(&event);
                 return Some((event, self));
             }
             if self.done {
@@ -94,7 +97,14 @@ impl AnthropicStreamState {
                 Ok(None) => {
                     self.done = true;
                     if !self.stop_seen || !self.tools.is_empty() {
-                        self.pending.push_back(Err(ProviderError::Protocol));
+                        self.pending.push_back(Err(if self.stop_seen {
+                            ProviderError::UnfinishedToolCall
+                        } else {
+                            shared::unfinished_stream_error(
+                                !self.tools.is_empty(),
+                                self.activity_seen,
+                            )
+                        }));
                     }
                 }
                 Err(error) => {
@@ -121,11 +131,13 @@ impl AnthropicStreamState {
         if let Some(stop_reason) = event.pointer("/delta/stop_reason").and_then(Value::as_str)
             && event_type == "message_delta"
         {
-            self.stop_reason = Some(if stop_reason == "max_tokens" {
-                "max_tokens"
-            } else {
-                "other"
-            });
+            self.stop_error = match stop_reason {
+                "max_tokens" => Some(ProviderError::MaxTokens {
+                    max_output_tokens: self.max_output_tokens,
+                }),
+                "model_context_window_exceeded" => Some(ProviderError::ContextWindowExceeded),
+                _ => None,
+            };
         }
         let result = self.consume_typed_event(event_type, &event);
         if matches!(
@@ -143,7 +155,7 @@ impl AnthropicStreamState {
 
     fn protocol_error(&self, event_type: &str) -> ProviderError {
         self.log_protocol_error(event_type);
-        ProviderError::Protocol
+        ProviderError::MalformedResponse
     }
 
     fn log_protocol_error(&self, event_type: &str) {
@@ -196,12 +208,17 @@ impl AnthropicStreamState {
                 }
             }
             "message_stop" => {
-                self.stop_seen = true;
-                if self.stop_reason == Some("max_tokens") {
-                    self.pending.push_back(Ok(ProviderEvent::Usage(self.usage)));
-                    return Err(ProviderError::MaxTokens {
-                        max_output_tokens: self.max_output_tokens,
+                self.usage.context_total = self
+                    .usage
+                    .cache_read
+                    .zip(self.usage.cache_write)
+                    .and_then(|(read, write)| {
+                        self.usage.input.checked_add(read)?.checked_add(write)
                     });
+                self.stop_seen = true;
+                if let Some(error) = self.stop_error.take() {
+                    self.pending.push_back(Ok(ProviderEvent::Usage(self.usage)));
+                    return Err(error);
                 }
                 let completed_tools = self
                     .tools
@@ -212,7 +229,7 @@ impl AnthropicStreamState {
                         } else {
                             serde_json::from_str(&tool.arguments)
                         }
-                        .map_err(|source| ProviderError::with_source(FailureKind::Other, source))?;
+                        .map_err(|_| ProviderError::MalformedToolCall)?;
                         Ok((
                             *index,
                             tool.id.clone(),
@@ -244,6 +261,9 @@ impl AnthropicStreamState {
                     "authentication_error" | "permission_error" => ProviderError::Authentication,
                     "rate_limit_error" => ProviderError::RateLimited { retry_after: None },
                     "overloaded_error" | "api_error" => ProviderError::Transient,
+                    "invalid_request_error" if shared::is_context_limit(event) => {
+                        ProviderError::ContextWindowExceeded
+                    }
                     "invalid_request_error" => ProviderError::InvalidRequest,
                     _ => ProviderError::Protocol,
                 };
@@ -261,7 +281,7 @@ impl AnthropicStreamState {
     fn start_message(&mut self, event: &Value) -> Result<(), ProviderError> {
         let usage = event
             .pointer("/message/usage")
-            .ok_or(ProviderError::Protocol)?;
+            .ok_or(ProviderError::MalformedResponse)?;
         self.usage.input = number(usage, "input_tokens")?;
         self.usage.cache_read = usage.get("cache_read_input_tokens").and_then(Value::as_u64);
         self.usage.cache_write = usage
@@ -273,29 +293,30 @@ impl AnthropicStreamState {
 
     fn start_content_block(&mut self, event: &Value) -> Result<(), ProviderError> {
         let index = event_index(event)?;
-        let block = event.get("content_block").ok_or(ProviderError::Protocol)?;
+        let block = event
+            .get("content_block")
+            .ok_or(ProviderError::MalformedResponse)?;
         let block_type = block
             .get("type")
             .and_then(Value::as_str)
-            .ok_or(ProviderError::Protocol)?;
+            .ok_or(ProviderError::MalformedResponse)?;
         if block_type == "tool_use" {
             let id = block
                 .get("id")
                 .and_then(Value::as_str)
-                .ok_or(ProviderError::Protocol)?;
+                .ok_or(ProviderError::MalformedResponse)?;
             let wire_name = block
                 .get("name")
                 .and_then(Value::as_str)
-                .ok_or(ProviderError::Protocol)?;
+                .ok_or(ProviderError::MalformedResponse)?;
             if wire_name.trim().is_empty() {
-                return Err(ProviderError::Protocol);
+                return Err(ProviderError::MalformedResponse);
             }
             let requested_name = self.tool_names.get(wire_name);
             let name = requested_name
                 .cloned()
                 .unwrap_or_else(|| wire_name.to_owned());
-            let id = ProviderCallId::new(id)
-                .map_err(|source| ProviderError::with_source(FailureKind::Other, source))?;
+            let id = ProviderCallId::new(id).map_err(|_| ProviderError::MalformedToolCall)?;
             self.tools.insert(
                 index,
                 ActiveTool {
@@ -330,13 +351,13 @@ impl AnthropicStreamState {
         if self.ignored_blocks.contains(&index) {
             return Ok(());
         }
-        let delta = event.get("delta").ok_or(ProviderError::Protocol)?;
+        let delta = event.get("delta").ok_or(ProviderError::MalformedResponse)?;
         match delta.get("type").and_then(Value::as_str) {
             Some("text_delta") => self.pending.push_back(Ok(ProviderEvent::TextDelta(
                 delta
                     .get("text")
                     .and_then(Value::as_str)
-                    .ok_or(ProviderError::Protocol)?
+                    .ok_or(ProviderError::MalformedResponse)?
                     .to_owned(),
             ))),
             // The signature and any encrypted continuation data stay out of the display.
@@ -354,8 +375,11 @@ impl AnthropicStreamState {
                 let fragment = delta
                     .get("partial_json")
                     .and_then(Value::as_str)
-                    .ok_or(ProviderError::Protocol)?;
-                let tool = self.tools.get_mut(&index).ok_or(ProviderError::Protocol)?;
+                    .ok_or(ProviderError::MalformedResponse)?;
+                let tool = self
+                    .tools
+                    .get_mut(&index)
+                    .ok_or(ProviderError::MalformedToolCall)?;
                 tool.arguments.push_str(fragment);
                 self.pending
                     .push_back(Ok(ProviderEvent::ToolCallArgumentsDelta {
@@ -431,12 +455,12 @@ fn event_index(event: &Value) -> Result<u32, ProviderError> {
         .get("index")
         .and_then(Value::as_u64)
         .and_then(|value| u32::try_from(value).ok())
-        .ok_or(ProviderError::Protocol)
+        .ok_or(ProviderError::MalformedResponse)
 }
 
 fn number(value: &Value, key: &str) -> Result<u64, ProviderError> {
     value
         .get(key)
         .and_then(Value::as_u64)
-        .ok_or(ProviderError::Protocol)
+        .ok_or(ProviderError::MalformedResponse)
 }

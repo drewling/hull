@@ -194,7 +194,7 @@ async fn main() -> Result<(), Failure> {
             name: "Scripted".into(),
             adapter: Arc::new(provider),
         }],
-        vec![ToolRegistration::project_file_read(project, &root)],
+        vec![ToolRegistration::project_file_read(project)],
         if hook.is_some() {
             Some(
                 hull_runtime::capture_login_shell_environment(

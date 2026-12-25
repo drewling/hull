@@ -1,13 +1,8 @@
 use super::*;
+use std::mem::DropGuard;
 
 #[test]
 fn dropping_an_executor_read_cancels_the_task_before_shutdown() {
-    struct NotifyDrop(std::sync::mpsc::Sender<()>);
-    impl Drop for NotifyDrop {
-        fn drop(&mut self) {
-            self.0.send(()).unwrap();
-        }
-    }
     let root = std::env::temp_dir().join(format!("hull-read-cancel-{}", Uuid::now_v7()));
     let mut host = crate::runtime_data::test_support::start_test_host(root.clone()).unwrap();
     let data = host.data();
@@ -15,7 +10,7 @@ fn dropping_an_executor_read_cancels_the_task_before_shutdown() {
     let (dropped_tx, dropped_rx) = std::sync::mpsc::channel();
     block_on_without_tokio(async {
         let mut read = Box::pin(data.run_on_executor(async move {
-            let _drop = NotifyDrop(dropped_tx);
+            let _drop = DropGuard::new(dropped_tx, |dropped| dropped.send(()).unwrap());
             started_tx.send(()).unwrap();
             std::future::pending::<Result<(), ProjectLoadError>>().await
         }));

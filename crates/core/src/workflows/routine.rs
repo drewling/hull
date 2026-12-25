@@ -18,12 +18,15 @@ pub struct RoutineDefinition {
     pub missed_policy: MissedRunPolicy,
     pub paused_ranges: Vec<PausedRange>,
     pub next_due: Option<NextDue>,
+    /// Whether the user explicitly asked Hull to deliver each completed occurrence.
+    #[serde(default)]
+    pub report_requested: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct PinnedRoutineWork {
     pub outcome: String,
-    pub done_condition: String,
+    pub done_condition: Option<String>,
     /// The text each due task gives its seat, copied into the task when it is created.
     pub instruction: String,
 }
@@ -208,7 +211,12 @@ impl RoutineDefinition {
         if self.work.outcome.trim().is_empty() {
             return Err(RoutineError::EmptyOutcome);
         }
-        if self.work.done_condition.trim().is_empty() {
+        if self
+            .work
+            .done_condition
+            .as_ref()
+            .is_some_and(|condition| condition.trim().is_empty())
+        {
             return Err(RoutineError::EmptyDoneCondition);
         }
         if self.work.instruction.trim().is_empty() {
@@ -341,7 +349,7 @@ mod tests {
             target: crate::SeatId::new(),
             work: PinnedRoutineWork {
                 outcome: "summary ready".to_owned(),
-                done_condition: "summary exists".to_owned(),
+                done_condition: Some("summary exists".to_owned()),
                 instruction: "Summarize the week".to_owned(),
             },
             recurrence: Recurrence::Weekly {
@@ -356,6 +364,7 @@ mod tests {
             missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
             paused_ranges: Vec::new(),
             next_due: None,
+            report_requested: false,
         };
         assert!(definition.validate().is_ok());
 
@@ -393,7 +402,7 @@ mod tests {
             target: crate::SeatId::new(),
             work: PinnedRoutineWork {
                 outcome: "daily summary ready".to_owned(),
-                done_condition: "summary artifact exists".to_owned(),
+                done_condition: Some("summary artifact exists".to_owned()),
                 instruction: "Summarize the day".to_owned(),
             },
             recurrence: Recurrence::OneOff {
@@ -403,6 +412,7 @@ mod tests {
             missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
             paused_ranges: Vec::new(),
             next_due: None,
+            report_requested: false,
         };
         assert!(definition.validate().is_ok());
         definition.next_due = Some(NextDue {

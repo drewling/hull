@@ -1,9 +1,9 @@
 use crate::{Store, StoreError};
 use hull_core::{
     Actor, AttemptId, ProjectId, ReplaceSeatTodoPlanInput, RunId, SeatId, TODO_PLAN_PAGE_SIZE,
-    TodoPlan, TodoPlanContent, TodoPlanCursor, TodoPlanPage,
+    TodoItem, TodoItemId, TodoPlan, TodoPlanContent, TodoPlanCursor, TodoPlanPage,
 };
-use rusqlite::{Transaction, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
 impl Store {
     /// Reads the plan owned by a seat or reads any authorized project plan as a trusted user.
@@ -95,6 +95,74 @@ impl Store {
         })
     }
 
+    /// Reads an owner's plan only when it was saved for this exact work continuation.
+    ///
+    /// Project work follows the durable task identity; host chat follows the durable run
+    /// identity. Plans saved before provenance existed deliberately do not nudge a new request.
+    pub fn continuing_owner_todo_plan(
+        &self,
+        run: RunId,
+        attempt: AttemptId,
+        owner: SeatId,
+    ) -> Result<Option<TodoPlan>, StoreError> {
+        self.with_connection(move |connection| {
+            let transaction = connection.unchecked_transaction()?;
+            let source = crate::runs::load_run(&transaction, run)?;
+            crate::runs::validate_live_run(&transaction, &source, owner)?;
+            if source.attempt != attempt {
+                return Err(StoreError::Work(crate::WorkErrorKind::WrongOwner));
+            }
+            crate::seat_view::validate_seat_scope(
+                &transaction,
+                source.context.project(),
+                owner,
+            )?;
+            let plan = {
+                let mut statement = transaction.prepare(
+                    "SELECT todo_revision,todo_items_json,project_id,todo_source_task_id,todo_source_run_id
+                     FROM seats WHERE id=?1",
+                )?;
+                let mut rows = statement.query([owner.to_string()])?;
+                let row = rows
+                    .next()?
+                    .ok_or(StoreError::Team(crate::TeamErrorKind::SeatNotFound))?;
+                let saved_project: Option<String> = row.get(2)?;
+                let source_task: Option<String> = row.get(3)?;
+                let source_run: Option<String> = row.get(4)?;
+                let continues = match source.context.task() {
+                    Some(task) => {
+                        let task = task.to_string();
+                        source_task.as_deref() == Some(task.as_str())
+                    }
+                    None => {
+                        let continuation_source: Option<String> = transaction
+                            .query_row(
+                                "SELECT source_run_id FROM wake_intents WHERE delivered_run_id=?1",
+                                [run.to_string()],
+                                |row| row.get(0),
+                            )
+                            .optional()?;
+                        let run = run.to_string();
+                        source_task.is_none()
+                            && (source_run.as_deref() == Some(run.as_str())
+                                || source_run == continuation_source)
+                    }
+                };
+                if !continues {
+                    None
+                } else {
+                    let project = saved_project.as_deref().map(crate::parse_id).transpose()?;
+                    if project != source.context.project() {
+                        return Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound));
+                    }
+                    Some(decode_plan(row, project, owner)?)
+                }
+            };
+            transaction.commit()?;
+            Ok(plan)
+        })
+    }
+
     /// Atomically replaces one seat's todo plan.
     ///
     /// The live run and its current attempt authorize the target, and the expected plan revision
@@ -108,9 +176,74 @@ impl Store {
         &self,
         input: ReplaceSeatTodoPlanInput,
     ) -> Result<TodoPlan, StoreError> {
-        input.content.validate().map_err(|source| {
-            StoreError::caused(StoreError::Todo(crate::TodoErrorKind::InvalidPlan), source)
-        })?;
+        self.save_seat_todo_plan(input, |current, requested, new_item_ids| {
+            let known = current
+                .iter()
+                .map(|item| item.id)
+                .chain(new_item_ids.iter().copied())
+                .collect::<std::collections::HashSet<_>>();
+            if requested.iter().any(|item| !known.contains(&item.id)) {
+                return Err(unknown_item());
+            }
+            Ok(requested)
+        })
+    }
+
+    /// Applies changes by ID and appends the new items in the same revision.
+    pub fn update_seat_todo_plan(
+        &self,
+        additions: ReplaceSeatTodoPlanInput,
+        patches: Vec<hull_core::TodoItemPatch>,
+    ) -> Result<TodoPlan, StoreError> {
+        self.save_seat_todo_plan(additions, |mut items, added, new_ids| {
+            if added.iter().any(|item| !new_ids.contains(&item.id)) {
+                return Err(unknown_item());
+            }
+            let mut seen = std::collections::HashSet::new();
+            for patch in patches {
+                if !seen.insert(patch.id) {
+                    return Err(StoreError::caused(
+                        StoreError::Todo(crate::TodoErrorKind::InvalidPlan),
+                        hull_core::TodoPlanError::DuplicateItemId,
+                    ));
+                }
+                let item = items
+                    .iter_mut()
+                    .find(|item| item.id == patch.id)
+                    .ok_or_else(unknown_item)?;
+                if let Some(title) = patch.title {
+                    item.title = title;
+                }
+                if let Some(status) = patch.status {
+                    item.status = status;
+                    if matches!(
+                        status,
+                        hull_core::TodoStatus::Completed | hull_core::TodoStatus::Cancelled
+                    ) {
+                        item.blocked_reason = None;
+                    }
+                }
+                if let Some(reason) = patch.blocked_reason {
+                    item.blocked_reason = reason;
+                }
+            }
+            items.extend(added);
+            Ok(items)
+        })
+    }
+
+    /// Saves the next revision of a seat's plan: `next_items` receives the saved items, the
+    /// requested items and the IDs allocated for new ones.
+    fn save_seat_todo_plan(
+        &self,
+        input: ReplaceSeatTodoPlanInput,
+        next_items: impl FnOnce(
+            Vec<TodoItem>,
+            Vec<TodoItem>,
+            &[TodoItemId],
+        ) -> Result<Vec<TodoItem>, StoreError>
+        + Send,
+    ) -> Result<TodoPlan, StoreError> {
         self.with_connection(move |connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -125,6 +258,12 @@ impl Store {
                     crate::CommandErrorKind::RevisionConflict,
                 ));
             }
+            let content = TodoPlanContent {
+                items: next_items(current.items, input.content.items, &input.new_item_ids)?,
+            };
+            content.validate().map_err(|source| {
+                StoreError::caused(StoreError::Todo(crate::TodoErrorKind::InvalidPlan), source)
+            })?;
             let revision = current
                 .revision
                 .checked_add(1)
@@ -135,10 +274,11 @@ impl Store {
                 project: current.project,
                 seat: input.seat,
                 revision,
-                items: input.content.items,
+                items: content.items,
             };
+            let (source_task, source_run) = todo_plan_origin(&transaction, input.run)?;
             transaction.execute(
-                "UPDATE seats SET todo_revision=?2,todo_items_json=?3 WHERE id=?1",
+                "UPDATE seats SET todo_revision=?2,todo_items_json=?3,todo_source_task_id=?4,todo_source_run_id=?5 WHERE id=?1",
                 params![
                     input.seat.to_string(),
                     i64::try_from(revision).map_err(|source| StoreError::caused(
@@ -146,12 +286,32 @@ impl Store {
                         source
                     ))?,
                     serde_json::to_string(&plan.items)?,
+                    source_task,
+                    source_run,
                 ],
             )?;
             transaction.commit()?;
             Ok(plan)
         })
     }
+}
+
+fn unknown_item() -> StoreError {
+    StoreError::caused(
+        StoreError::Todo(crate::TodoErrorKind::InvalidPlan),
+        hull_core::TodoPlanError::UnknownItemId,
+    )
+}
+
+fn todo_plan_origin(
+    transaction: &Transaction<'_>,
+    run: RunId,
+) -> Result<(Option<String>, String), StoreError> {
+    let source = crate::runs::load_run(transaction, run)?;
+    Ok((
+        source.context.task().map(|task| task.to_string()),
+        run.to_string(),
+    ))
 }
 
 fn load_run_target_plan(

@@ -1,11 +1,49 @@
 use super::{
-    MAX_SEAT_VIEW_LIMIT, MAX_TRANSCRIPT_PAGE_BYTES, MAX_TRANSCRIPT_PAGE_LIMIT, ProjectId,
-    SeatViewSnapshot, Store, StoreError, TransactionBehavior, TranscriptCursor,
-    TranscriptMessageBlock, TranscriptPage, parse_id, seat_view_snapshot_in_transaction,
+    MAX_TRANSCRIPT_PAGE_BYTES, MAX_TRANSCRIPT_PAGE_LIMIT, ProjectId, SeatId, SeatViewSnapshot,
+    Store, StoreError, TransactionBehavior, TranscriptCursor, TranscriptMessageBlock,
+    TranscriptPage, parse_id, seat_view_page_in_transaction,
 };
 use rusqlite::{OptionalExtension, params};
 
 impl Store {
+    /// Reads one durable project seat view without enumerating the roster.
+    ///
+    /// # Errors
+    /// Returns `SeatNotFound` when the exact project/seat pair does not exist.
+    pub fn seat_view(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+    ) -> Result<hull_core::SeatView, StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let page = seat_view_page_in_transaction(&transaction, project, None, 1, Some(seat))?;
+            transaction.commit()?;
+            page.snapshot
+                .seats
+                .into_iter()
+                .next()
+                .ok_or(StoreError::Team(crate::TeamErrorKind::SeatNotFound))
+        })
+    }
+
+    pub fn seat_view_page(
+        &self,
+        project: ProjectId,
+        after: Option<hull_core::ProjectSeatCursor>,
+        limit: usize,
+    ) -> Result<hull_core::SeatViewPage, StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let page =
+                seat_view_page_in_transaction(&transaction, project, after.as_ref(), limit, None)?;
+            transaction.commit()?;
+            Ok(page)
+        })
+    }
+
     /// Returns the complete durable seat projection from one `SQLite` snapshot.
     ///
     /// The snapshot is whole-or-error. Runtime-only control axes remain `Unknown` in this Store
@@ -19,16 +57,11 @@ impl Store {
         project: ProjectId,
         limit: usize,
     ) -> Result<SeatViewSnapshot, StoreError> {
-        if limit == 0 || limit > MAX_SEAT_VIEW_LIMIT {
+        let page = self.seat_view_page(project, None, limit)?;
+        if page.next_cursor.is_some() {
             return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
         }
-        self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            let snapshot = seat_view_snapshot_in_transaction(&transaction, project, limit)?;
-            transaction.commit()?;
-            Ok(snapshot)
-        })
+        Ok(page.snapshot)
     }
 
     /// Returns one bounded transcript page from a coherent `SQLite` snapshot.

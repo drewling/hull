@@ -16,6 +16,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     fs,
     future::Future,
+    mem::DropGuard,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{Arc, LazyLock, Mutex},
@@ -312,14 +313,6 @@ fn waiting_sign_ins() -> std::sync::MutexGuard<'static, HashMap<String, PastedCo
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-struct WaitingSignIn(String);
-
-impl Drop for WaitingSignIn {
-    fn drop(&mut self) {
-        waiting_sign_ins().remove(&self.0);
-    }
-}
-
 /// Finishes the Anthropic sign-in waiting on this route with text pasted from the browser: the
 /// `code#state` shown by the console or the address of the redirect page. Returns false when no
 /// sign-in is waiting or it already received a code. The outcome arrives through `login`.
@@ -343,7 +336,9 @@ async fn login_anthropic(
         .await
         .map_err(|error| provider_auth_failure("begin", &error))?;
     waiting_sign_ins().insert(route_profile.to_owned(), attempt.code_sender());
-    let _waiting = WaitingSignIn(route_profile.to_owned());
+    let _waiting = DropGuard::new(route_profile, |route| {
+        waiting_sign_ins().remove(route);
+    });
     open_browser(attempt.authorization_url().as_str()).await?;
     sessions
         .complete_sign_in(attempt, Some(commit))
@@ -519,7 +514,7 @@ where
         .await
         .map_err(AuthError::BrowserWorker)
         .and_then(|result| result.map_err(|_| AuthError::Browser))
-        .and_then(|launched| launched.then_some(()).ok_or(AuthError::Browser))
+        .and_then(|launched| launched.ok_or(AuthError::Browser))
         .inspect_err(|_| log_auth_failure("browser", "browser_open_failed"))
 }
 

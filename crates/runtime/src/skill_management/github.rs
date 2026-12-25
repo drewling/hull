@@ -63,7 +63,13 @@ impl Runtime {
             let _: GitHubSkillAgentInstallConfiguration = read_configuration(&path)?;
             write_configuration(&path, &GitHubSkillAgentInstallConfiguration { enabled })
         })
-        .await
+        .await?;
+        drop(
+            self.inner
+                .changes
+                .send(crate::RuntimeChange::Tools { project: None }),
+        );
+        Ok(())
     }
 
     /// Lists user-added public GitHub sources and unpersisted repository suggestions.
@@ -181,7 +187,29 @@ impl Runtime {
                 candidates: Vec::new(),
             });
         }
-        Ok(discovery::github::scan_repository(repository).await)
+        let scan = discovery::github::scan_repository(repository.clone()).await;
+        if let Ok(mut discovered) = self.inner.discovered_github_skills.write() {
+            // A scan replaces what the repository offered before, so the map stays bounded.
+            discovered.retain(|identity, _| identity.repository != repository);
+            discovered.extend(
+                scan.candidates
+                    .iter()
+                    .cloned()
+                    .map(|candidate| (candidate.identity(), candidate)),
+            );
+        }
+        Ok(scan)
+    }
+
+    pub(crate) fn discovered_github_skill_candidate(
+        &self,
+        identity: &GitHubSkillCandidateIdentity,
+    ) -> Option<GitHubSkillCandidate> {
+        self.inner
+            .discovered_github_skills
+            .read()
+            .ok()
+            .and_then(|candidates| candidates.get(identity).cloned())
     }
 }
 

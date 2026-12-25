@@ -133,22 +133,57 @@ pub(super) fn load_evidence(
     transaction: &Transaction<'_>,
     task: TaskId,
 ) -> Result<Vec<WorkEvidenceRecord>, StoreError> {
+    let (_, evidence_json) = load_evidence_json(transaction, task)?;
+    Ok(serde_json::from_str(&evidence_json)?)
+}
+
+pub(super) fn load_evidence_for_project(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    task: TaskId,
+) -> Result<Vec<WorkEvidenceRecord>, StoreError> {
+    let (stored_project, evidence_json) = load_evidence_json(transaction, task)?;
+    if stored_project != project {
+        return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
+    }
+    Ok(serde_json::from_str(&evidence_json)?)
+}
+
+fn load_evidence_json(
+    transaction: &Transaction<'_>,
+    task: TaskId,
+) -> Result<(ProjectId, String), StoreError> {
     let evidence_byte_limit = i64::try_from(MAX_WORK_EVIDENCE_BYTES).map_err(|source| {
         StoreError::caused(
             StoreError::Read(crate::ReadErrorKind::LimitExceeded),
             source,
         )
     })?;
-    let evidence_json: Option<String> = transaction.query_row(
-        "SELECT CASE WHEN octet_length(evidence_json)<=?2 THEN evidence_json END
+    let (project, evidence_json): (String, Option<String>) = transaction.query_row(
+        "SELECT project_id,CASE WHEN octet_length(evidence_json)<=?2 THEN evidence_json END
          FROM tasks WHERE id=?1",
         params![task.to_string(), evidence_byte_limit],
-        |row| row.get(0),
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     let evidence_json =
         evidence_json.ok_or(StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
-    let evidence: Vec<WorkEvidenceRecord> = serde_json::from_str(&evidence_json)?;
-    Ok(evidence)
+    Ok((parse_id(&project)?, evidence_json))
+}
+
+pub(super) fn evidence_artifacts(
+    task: TaskId,
+    records: Vec<WorkEvidenceRecord>,
+) -> Result<Vec<hull_core::ArtifactRef>, StoreError> {
+    let mut evidence = Vec::new();
+    for record in records.into_iter().filter(|record| record.task == task) {
+        let encoded = serde_json::to_string(&record.artifact)?;
+        if encoded.len() > MAX_WORK_EVIDENCE_BYTES {
+            return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
+        }
+        evidence.push((encoded, record.artifact));
+    }
+    evidence.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok(evidence.into_iter().map(|(_, artifact)| artifact).collect())
 }
 
 fn load_completion(

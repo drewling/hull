@@ -164,14 +164,35 @@ fn automatic_answer_accepts_user_delegation_for_the_user() {
 }
 
 #[test]
-fn invalid_request_error_does_not_echo_question_text() {
+fn open_question_accepts_only_a_written_manual_answer() {
     let mut request = request(Vec::new());
-    request.question = "secret-value-should-not-appear".to_owned();
+    let mut answer = answer(&request, Actor::User, AnswerOrigin::Manual);
     request.response_options.clear();
+    assert!(request.validate().is_ok());
+    answer.selected_option = open_text_option_id(request.id);
+    assert!(answer.validate_for(&request).is_ok());
+    answer.origin = AnswerOrigin::Automatic {
+        delegating_authority: Actor::User,
+    };
+    answer.actor = Actor::System;
+    assert!(answer.validate_for(&request).is_ok());
+    answer.origin = AnswerOrigin::Manual;
+    answer.actor = Actor::User;
+    answer.payload = DecisionResponsePayload::Choose {
+        value: DecisionValue::Text(" ".into()),
+    };
+    assert_eq!(
+        answer.validate_for(&request),
+        Err(DecisionError::OptionNotAllowed)
+    );
+}
 
-    let error = request.validate().unwrap_err();
-    assert_eq!(error, DecisionError::NoResponseOptions);
-    assert!(!error.to_string().contains("secret-value-should-not-appear"));
+#[test]
+fn approval_question_requires_an_explicit_choice() {
+    let mut request = request(Vec::new());
+    request.question_kind = DecisionQuestionKind::ApproveAction;
+    request.response_options.clear();
+    assert_eq!(request.validate(), Err(DecisionError::NoResponseOptions));
 }
 
 #[test]

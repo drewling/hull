@@ -31,17 +31,16 @@ On Apple silicon, install a Developer ID Application certificate with its privat
 ```sh
 cargo run --release -p hull-app          # the app
 cargo build --release -p hull-cli        # the hull CLI
-scripts/test-ratio origin/main           # compare tracked Rust test and production lines (requires uv)
 scripts/pre-push                         # formatting, whitespace and changed design assets
-cargo nextest run -p hull-<crate>        # focused tests
+scripts/test -E 'package(hull-<crate>)'  # focused signed tests
 scripts/measure-seats --check            # memory and CPU at 1, 5 and 20 seats against the baseline
 ```
 
 Follow [docs/RUST.md](docs/RUST.md) for code and the shared components and `theme.rs` tokens for UI. For UI changes, add a screenshot from a real build to the PR.
 
-Aim for at most one test line per two production lines across the workspace. The optional local report helps track progress. Share fixtures and combine scenarios that protect the same behavior. Preserve distinct failure paths. The count covers tracked Rust in `crates/`, including test helpers, evals and inline test items. It excludes examples, blank lines and comments. Stage new files before comparing.
+Share fixtures and combine scenarios that protect the same behavior. Preserve distinct failure paths.
 
-Every pull request and every push to `main` runs lint and the full test suite on GitHub's Macs, signed with a certificate made for that job. Release builds also run on GitHub's Macs. Only the Release workflow can read the `release` environment's secrets, and only `main` can deploy to it: `DEVELOPER_ID_P12` (the Developer ID Application certificate as base64 .p12), `DEVELOPER_ID_P12_PASSWORD`, and an App Store Connect API key for notarization as `NOTARY_API_KEY` (the .p8 contents), `NOTARY_API_KEY_ID` and `NOTARY_API_ISSUER`. Dev builds run on a self-hosted Mac, only after changes land on `main`.
+Every pull request and push to `main` runs repository checks. Changes confined to `website/` and `guide/` skip Rust lint and tests, except on releases. GitHub-hosted Macs run app and voice tests in parallel with the remaining workspace tests, each with a temporary signing certificate. Release builds also run on GitHub's Macs. Only the Release workflow can read the `release` environment's secrets, and only `main` can deploy to it: `DEVELOPER_ID_P12` (the Developer ID Application certificate as base64 .p12), `DEVELOPER_ID_P12_PASSWORD`, and an App Store Connect API key for notarization as `NOTARY_API_KEY` (the .p8 contents), `NOTARY_API_KEY_ID` and `NOTARY_API_ISSUER`. Dev builds run on a self-hosted Mac, only after changes land on `main`.
 
 ## Releases
 

@@ -14,11 +14,11 @@ use crate::{dictation::Dictation, voice_controls::VoiceControlState};
 mod chips;
 #[cfg(target_os = "macos")]
 pub(crate) mod control_glass;
-mod effort;
 mod focus;
 mod model_chip;
 pub(crate) mod model_menu;
 mod outline;
+mod route_settings;
 mod status;
 mod surface;
 
@@ -50,6 +50,8 @@ pub(crate) struct ModelPickerChoice {
     pub label: String,
     /// Safe provider-and-ordinal identity for the configured route, never its route ID.
     pub route_label: Option<String>,
+    /// The model ID only distinguishes otherwise identical model rows.
+    pub model_id: Option<String>,
     pub target: Option<ModelChoiceTarget>,
     pub selected: bool,
     pub disabled: bool,
@@ -70,6 +72,7 @@ pub(crate) struct ComposerPillFocusHandles {
     pub open_folder: FocusHandle,
     pub model: FocusHandle,
     pub effort: FocusHandle,
+    pub speed: FocusHandle,
     pub provider_settings: FocusHandle,
     pub model_chip_state: Rc<Cell<ModelChipState>>,
     pub voice: FocusHandle,
@@ -157,6 +160,7 @@ pub(crate) enum ComposerEvent {
     ModelMenuOpen(bool),
     ModelChanged(ModelChoiceTarget),
     EffortChanged(hull_runtime::RouteId, Option<hull_runtime::ProviderEffort>),
+    SpeedChanged(hull_runtime::RouteId, Option<String>),
     RecoveryAction(usize, Rc<()>),
 }
 
@@ -214,6 +218,8 @@ pub(crate) struct ComposerStatus {
     pub model_menu: ModelMenuState,
     pub recovery_notice: Option<ComposerRecoveryNotice>,
     pub error: Option<String>,
+    /// Send failures shown in the transcript keep the compact toast; other errors show in full.
+    pub error_in_transcript: bool,
     pub error_action: Option<&'static str>,
     pub error_action_identity: Option<ComposerErrorAction>,
     pub notice: Option<String>,
@@ -224,13 +230,18 @@ pub(crate) struct ComposerStatus {
     pub host_unavailable: bool,
     pub progress: Option<String>,
     pub sending: bool,
-    pub context_usage: Option<hull_runtime::ContextUsageState>,
+    pub context_usage: Option<crate::transcript::ContextUsage>,
+    pub auto_compact_percent: u8,
     /// The selected model's catalog limit while response usage is unknown.
     pub context_window_tokens: Option<u32>,
     pub effort: Option<(hull_runtime::RouteId, Option<hull_runtime::ProviderEffort>)>,
     pub effort_saving: bool,
     /// Effort levels the selected model advertises; the effort control shows only when there are some.
     pub effort_levels: Vec<hull_runtime::ProviderEffort>,
+    /// The seat's saved speed; the control shows only when the model offers a faster one.
+    pub speed: Option<(hull_runtime::RouteId, Option<String>)>,
+    pub speed_saving: bool,
+    pub speeds: Vec<hull_runtime::ProviderSpeed>,
 }
 
 /// A single-surface, multiline composer. It owns no project, seat, or runtime state.
@@ -294,6 +305,7 @@ impl Composer {
             open_folder: cx.focus_handle(),
             model: cx.focus_handle(),
             effort: cx.focus_handle(),
+            speed: cx.focus_handle(),
             provider_settings: cx.focus_handle(),
             model_chip_state: Rc::new(Cell::new(ModelChipState::Quiet)),
             voice: cx.focus_handle(),
@@ -345,6 +357,7 @@ impl Composer {
             &focus.open_folder,
             &focus.model,
             &focus.effort,
+            &focus.speed,
             &focus.voice,
             &focus.send,
             &focus.attach_file,

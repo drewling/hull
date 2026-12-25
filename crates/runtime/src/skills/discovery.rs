@@ -107,6 +107,25 @@ pub struct GitHubSkillCandidate {
     pub total_bytes: u64,
 }
 
+/// The stable fields a caller receives when a GitHub scan finds an installable skill.
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Deserialize, Serialize)]
+pub struct GitHubSkillCandidateIdentity {
+    pub repository: GitHubSkillRepositoryId,
+    pub commit_sha: String,
+    pub skill_path: String,
+}
+
+impl GitHubSkillCandidate {
+    #[must_use]
+    pub fn identity(&self) -> GitHubSkillCandidateIdentity {
+        GitHubSkillCandidateIdentity {
+            repository: self.repository.clone(),
+            commit_sha: self.commit_sha.clone(),
+            skill_path: self.skill_path.clone(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GitHubSkillDestination {
     pub scope: SkillSourceScope,

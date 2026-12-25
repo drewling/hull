@@ -10,7 +10,7 @@ use gpui::{
 use gpui_component::{Disableable, Icon, button::Button, h_flex};
 use gpui_kit::TestSupportExt;
 
-use crate::theme::{BODY_LINE_HEIGHT, BODY_SIZE, ICON_SIZE, META_SIZE, spacing};
+use crate::theme::{BODY_LINE_HEIGHT, BODY_SIZE, META_SIZE, spacing};
 
 /// A muted one-line note while the first page is on its way.
 pub(crate) fn loading_state(label: &'static str, cx: &gpui::App) -> gpui::Div {
@@ -39,8 +39,8 @@ pub(crate) fn loading_status(
         .aria_label(label)
 }
 
-/// A muted, single-line empty state inside an existing list or section.
-pub(crate) fn empty_state_note(label: impl Into<gpui::SharedString>, cx: &gpui::App) -> gpui::Div {
+/// A muted one-line notice inside a list or section. Not an empty state: use [`empty_state`].
+pub(crate) fn muted_note(label: impl Into<gpui::SharedString>, cx: &gpui::App) -> gpui::Div {
     let theme = cx.hull_theme();
     div()
         .py(px(spacing::SM))
@@ -49,10 +49,10 @@ pub(crate) fn empty_state_note(label: impl Into<gpui::SharedString>, cx: &gpui::
         .child(label.into())
 }
 
-/// An icon, a short title and one sentence on what to do next.
+/// The one empty state: what this is and the next thing to do, left aligned in its column.
 pub(crate) fn empty_state(
     icon: impl Into<Icon>,
-    title: &'static str,
+    title: impl Into<gpui::SharedString>,
     body: &'static str,
     cx: &gpui::App,
 ) -> gpui::Div {
@@ -64,18 +64,14 @@ pub(crate) fn empty_state(
         .gap(px(spacing::XS))
         .pt(px(spacing::XXS))
         .pb(px(spacing::XS))
-        .child(
-            Icon::new(icon)
-                .size(px(ICON_SIZE))
-                .text_color(theme.text_faint),
-        )
+        .child(Icon::new(icon).text_color(theme.text_faint))
         .child(
             div()
                 .mt(px(spacing::XXS))
                 .text_size(px(BODY_SIZE))
                 .line_height(px(BODY_LINE_HEIGHT))
                 .font_weight(gpui::FontWeight::MEDIUM)
-                .child(title),
+                .child(title.into()),
         )
         .child(
             div()

@@ -89,6 +89,7 @@ fn create_host_tool_decision(store: &Store) -> HostDecision {
             actor: hull_core::Actor::Seat(owner),
             owner,
             request,
+            about_seat: None,
         })
         .unwrap();
     HostDecision {
@@ -492,6 +493,7 @@ fn stopped_host_wake_is_terminal_and_revision_fenced() {
             decision.owner,
             1,
             hull_store::WakeStopReason::AttemptsExhausted,
+            hull_store::WakeFailure::Transient,
         )
         .unwrap();
     assert!(matches!(
@@ -501,6 +503,7 @@ fn stopped_host_wake_is_terminal_and_revision_fenced() {
             decision.owner,
             1,
             hull_store::WakeStopReason::AttemptsExhausted,
+            hull_store::WakeFailure::Transient,
         ),
         Err(StoreError::Command(
             hull_store::CommandErrorKind::RevisionConflict

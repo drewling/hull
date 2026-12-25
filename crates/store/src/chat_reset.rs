@@ -67,11 +67,11 @@ pub(crate) fn apply_chat_reset(
              WHERE seat_id=?1 AND first_run IS NULL
                  AND NOT EXISTS(SELECT 1 FROM runs WHERE task_id=?2)
                  AND NOT EXISTS(SELECT 1 FROM tasks WHERE id=?2
-                     AND (reply_message_id IS NOT NULL OR requester_run IS NULL AND requester_seat=?1))
+                     AND (reply_message_id IS NOT NULL OR needs_no_answer=1 OR requester_run IS NULL AND requester_seat=?1))
                  AND NOT EXISTS(SELECT 1 FROM decisions WHERE requester_seat_id=?1 AND state='open')
                  AND NOT EXISTS(SELECT 1 FROM wake_intents
                      WHERE target_seat=?1 AND state='pending' AND stop_reason IS NULL)
-                 AND NOT EXISTS(SELECT 1 FROM tasks WHERE state='pending' AND reply_message_id IS NULL
+                 AND NOT EXISTS(SELECT 1 FROM tasks WHERE state='pending' AND reply_message_id IS NULL AND needs_no_answer=0
                      AND id<>?2 AND requester_seat IS NOT NULL AND requester_seat<>owner
                      AND COALESCE((SELECT state FROM runs WHERE task_id=tasks.id
                          ORDER BY started_at DESC,rowid DESC LIMIT 1),'') NOT IN ('cancelled','interrupted')
@@ -95,7 +95,7 @@ pub(crate) fn apply_chat_reset(
              context_start=(SELECT context_start_id FROM seats WHERE id=seat_id) WHERE id=?1",
         params![reset, run.to_string(), shown_from],
     )?;
-    Ok(())
+    crate::usage::forget_context_readings(connection, seat)
 }
 
 /// A chat the user clears is already fresh, so a request that was still waiting goes with it.

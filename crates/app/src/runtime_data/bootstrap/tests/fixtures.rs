@@ -45,7 +45,6 @@ impl ComposerStartFixture {
         let provider_release = Arc::new(tokio::sync::Notify::new());
         let provider = Arc::new(
             ScriptedProvider::new(vec![text_turn("Started reply")])
-                .with_input_tokens(1)
                 .with_gate(provider_started.clone(), provider_release.clone()),
         );
         let (runtime, executor) = Self::runtime(&root, project, route_id.clone(), provider.clone());
@@ -180,7 +179,7 @@ impl ComposerStartFixture {
                 scope: Scope::new(self.project, None, None).unwrap(),
                 title: "Say only: Started reply".into(),
                 outcome: "A different outcome field that is not the prompt".into(),
-                done_condition: "The requested output is returned".into(),
+                done_condition: Some("The requested output is returned".into()),
                 owner: self.owner,
                 input: vec![Message::from_text(Role::User, authored)],
             },

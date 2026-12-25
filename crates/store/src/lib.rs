@@ -2,6 +2,7 @@ pub use chat_history_search::{
     ChatHistoryCandidate, ChatHistoryPosition, ChatHistorySource, RecentRun, RunScope,
 };
 pub use file_replace::{ProjectFileWriteError, replace_in_directory};
+pub use hull_core::ComposerDraft;
 pub use hull_core::DecisionSnapshot;
 pub use hull_core::RunRecord;
 pub use hull_core::SeatWorkingDirectory;
@@ -23,6 +24,7 @@ mod away;
 mod briefing;
 mod chat_history_search;
 mod chat_reset;
+mod composer_drafts;
 mod cursor_signing;
 mod decision;
 mod file_replace;
@@ -37,7 +39,6 @@ mod project_folders;
 mod project_lead;
 mod project_paths;
 mod project_reads;
-mod project_task_title;
 mod project_tree;
 mod project_work;
 mod restart_interrupt;
@@ -45,39 +46,42 @@ mod routine;
 mod runs;
 mod seat_context;
 mod seat_model;
-mod seat_turn;
 mod seat_view;
 mod seat_working_directory;
 mod team_composition;
 mod team_definition;
 mod todo;
 mod transcript;
+mod unread;
 mod usage;
+pub use usage::ContextReading;
 mod user_profile;
 mod wake_commands;
 mod wake_queries;
 mod work_activity;
 mod work_creation;
+mod work_dismissals;
 mod work_lifecycle;
 mod work_outcome;
 mod work_snapshot;
 mod work_validation;
 pub use decision::{
-    AwayTriageClaim, AwayTriageClaimMode, CreateDecisionForRunInput, DecisionHistoryPage,
-    DecisionReadScope, DecisionRecord, StopRunWithDecisionInput,
+    AwayTriageClaim, CreateDecisionForRunInput, DecisionHistoryPage, DecisionReadScope,
+    DecisionRecord, WithdrawnQuestion,
 };
 pub use generation_admission::GenerateAdmissionOptions;
 pub use hull_core::MAX_DUE_WAKE_PAGE_SIZE;
 pub use hull_core::NewRun;
 pub use hull_core::PROJECT_COMPLETED_WORK_PAGE_SIZE;
 pub use hull_core::ProjectLeadProvision;
+pub use hull_core::WorkDismissalKind;
 pub use hull_core::{AnswerDecisionInput, CreateDecisionInput, ReplaceSeatTodoPlanInput};
 use hull_core::{
     CreateWorkInput, TaskState, WorkCancellationRecord, WorkEvidenceRecord, WorkSnapshot,
 };
-pub use hull_core::{DueWakePage, WakeIntent, WakeState};
+pub use hull_core::{DueWakePage, DueWakeProjectPage, WakeIntent, WakeState};
 /// Complete project-scoped Active-work candidates and their durable read cursor.
-pub use pending_messages::{PendingMessage, RunOutcome};
+pub use pending_messages::{PendingMessage, RunOutcome, RunWorkCompletion, TurnRequest};
 pub use persistence::PersistenceError;
 pub use portable_instruction_update::ReplaceLeadSeatInstruction;
 pub use project_active_work::ProjectToolActiveWorkPage;
@@ -92,7 +96,7 @@ pub(crate) use runs::{
 };
 pub use seat_view::active_work::{ActiveWorkSeat, ActiveWorkSeatSnapshot};
 pub use seat_view::{
-    EnsureNativeSeatInput, SeatTranscriptRunSource, TaskResultCursor, TaskResultPage,
+    EnsureNativeSeatInput, SeatTranscriptRunSource, TaskReplies, TaskResultCursor, TaskResultPage,
     TaskResultPageRequest,
 };
 use seat_view::{timestamp_text, validate_project_seat};
@@ -117,7 +121,7 @@ const MAX_PROJECT_LIST_LIMIT: usize = 500;
 const BASELINE_SCHEMA_VERSION: i64 = 113;
 /// Current SQLite schema version: the baseline plus one per migration. The release workflow
 /// reads this literal, and a test checks it against `persistence::MIGRATIONS`.
-pub const CURRENT_SCHEMA_VERSION: i64 = 117;
+pub const CURRENT_SCHEMA_VERSION: i64 = 136;
 /// SQLite `application_id` stamped on every Hull database ("HULL" in ASCII).
 const HULL_APPLICATION_ID: i64 = 0x4855_4C4C;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -510,7 +514,6 @@ pub enum SeatInputKind {
     Identity,
     FirstBrief,
     ModelRoute,
-    TurnLimit,
 }
 
 impl SeatInputKind {
@@ -523,7 +526,6 @@ impl SeatInputKind {
             Self::Identity => "seat icon or role instructions are invalid",
             Self::FirstBrief => "seat first-task brief must be non-empty and at most 1 MiB",
             Self::ModelRoute => "seat model route identifier is invalid",
-            Self::TurnLimit => "seat turn limit must be greater than zero",
         }
     }
 }
@@ -537,6 +539,20 @@ impl StoreError {
         Self::Caused {
             context: Box::new(context),
             source: Box::new(source),
+        }
+    }
+
+    /// Whether another connection held the database, so every other write would wait it out too.
+    #[must_use]
+    pub fn is_locked(&self) -> bool {
+        use rusqlite::ErrorCode::{DatabaseBusy, DatabaseLocked};
+        match self {
+            Self::Caused { context, .. } => context.is_locked(),
+            Self::Persistence(PersistenceError::Sqlite(error)) => matches!(
+                error.sqlite_error_code(),
+                Some(DatabaseBusy | DatabaseLocked)
+            ),
+            _ => false,
         }
     }
 

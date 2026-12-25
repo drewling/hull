@@ -1,10 +1,23 @@
 # Hull website
 
-The landing hero plays a short muted loop (`img/demo.webm` and `img/demo.mp4`, poster `img/demo-poster.webp`) stitched from the public demo frames in the product FigCraft file; see [Demo loop](#demo-loop) to regenerate it.
+Static HTML, CSS and local scripts. No build step is needed to serve it.
 
-The three feature illustrations (`img/feature-*.webp`) are drawn in the `Illustration ·` frames of the [website FigCraft file](../docs/design/website.figcraft). `scripts/ui-capture/demo-assets.sh` exports each frame at 2.4x, checks its size and opacity and encodes it with `cwebp -q 88`.
+| Page | Styles beyond `base.css` and `site.css` | Scripts |
+| --- | --- | --- |
+| `index.html` | `keys.css`, `away.css` | `inbox.js`, `keys.js`, `away.js` |
+| `features.html` | `overview.css` | |
+| `teams.html` | `inner.css` | `inner.js` |
+| `inbox-away.html` | `briefing.css`, `inner.css` | `briefing.js`, `inner.js` |
+| `models-tools.html` | `inner.css`, `pickers.css`, `editorial.css` | `pickers.js` |
+| `download.html` | | `copy.js` |
+| `compare/*.html` | `pages.css` | |
+| `changelog.html` | `pages.css`, `editorial.css` | `changelog.js` |
 
-One landing page (`index.html`), the user guide, two comparison pages in `compare/` and a generated changelog (`changelog.html`), sharing `styles.css` and `img/`. No build step. The comparison pages use no JavaScript. Each claim about another tool cites its public docs with the date it was checked; recheck them when you edit. The [website FigCraft file](../docs/design/website.figcraft) contains the desktop and mobile designs. See [editing and reviewing designs](../docs/design/README.md) for frame exports.
+The shared header and footer are repeated in each page and in `scripts/changelog.template.html`. Keep them in sync. `navigation.js` adds dismissal to the native Features disclosure.
+
+Keep the `releases">Download` prefix for the Pages release rewrite, and `oauth/client.json` for provider sign-in. Comparison pages cite dated sources; recheck those claims when editing. `img/ui-*.webp` are crops of the app's design frames with sample content.
+
+The older demo loop and illustrations below are retained as reference assets, not loaded on the homepage.
 
 `changelog.html` is not checked in. `scripts/build-changelog` writes it from `CHANGELOG.md`, keeping only versions that have a git tag, and the Pages workflow runs it on every deploy. The Release workflow finishing triggers a deploy, so publishing a release adds its notes to the page. Run the script before previewing (`--all` includes untagged sections).
 

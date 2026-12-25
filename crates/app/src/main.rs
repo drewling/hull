@@ -1,4 +1,5 @@
 mod about;
+mod app_icon;
 mod assets;
 mod away;
 mod command_origin;
@@ -14,7 +15,6 @@ mod focus_trap;
 mod format;
 mod hull_row;
 mod hull_spinner;
-mod hull_spinner_grid;
 mod hull_spinner_motion;
 mod interaction_motion;
 #[cfg(target_os = "macos")]
@@ -46,10 +46,12 @@ mod seat_view;
 mod settings_view;
 mod shell;
 mod sidebar;
+mod skill_install_notice;
 mod startup_trace;
 #[cfg(test)]
 mod test_wait;
 mod theme;
+mod timing;
 mod toast_stack;
 mod transcript;
 mod updater;
@@ -60,8 +62,8 @@ mod voice_preferences;
 
 use about::AboutWindow;
 use gpui::{
-    App, AppContext, Bounds, KeyBinding, PromptButton, PromptLevel, Styled as _, TitlebarOptions,
-    Window, WindowBounds, WindowOptions, actions, point, px, size,
+    App, AppContext, AsyncApp, Bounds, KeyBinding, PromptButton, PromptLevel, Styled as _,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, actions, point, px, size,
 };
 use launch::{AppLaunch, usage};
 use quit_warning::QuitWarningState;
@@ -90,15 +92,19 @@ const TITLEBAR_LIGHT_POSITION: f32 = 14.0;
 const DEFAULT_LOG_FILTER: &str =
     "hull_runtime=info,hull_providers=info,hull_mcp=info,hull_startup=info";
 
-// Diagnostics go to stderr; a valid RUST_LOG wins over the default filter.
+// RUST_LOG filters both stderr and the timing-only macOS log.
 fn init_diagnostics() {
+    use tracing_subscriber::prelude::*;
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(DEFAULT_LOG_FILTER));
     // A host that already installed a subscriber keeps it, so the result is ignored.
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
+    let stderr = tracing_subscriber::fmt::layer()
         .with_writer(std::io::stderr)
-        .with_span_events(tracing_subscriber::fmt::format::FmtSpan::CLOSE)
+        .with_span_events(tracing_subscriber::fmt::format::FmtSpan::CLOSE);
+    tracing_subscriber::registry()
+        .with(filter)
+        .with(stderr)
+        .with(timing::Timings)
         .try_init()
         .ok();
 }
@@ -228,6 +234,8 @@ fn main() {
     gpui_kit::application()
         .with_assets(assets::AppAssets)
         .run(move |cx: &mut App| {
+            #[cfg(target_os = "macos")]
+            timing::watch_frames();
             cx.set_app_identity("com.hull.desktop.app", "Hull");
             gpui_kit::init(cx);
             cx.set_global(gpui_component::dialog::DialogSurfaceOverlay(
@@ -260,6 +268,8 @@ fn main() {
             cx.set_global(voice_preferences::VoicePreferences::load(
                 launch.data_dir.as_deref(),
             ));
+            // A missing icon is logged; the bundled one stays.
+            app_icon::apply(cx.global::<voice_preferences::VoicePreferences>().app_icon);
             #[cfg(target_os = "macos")]
             {
                 keep_awake::start(cx);
@@ -272,11 +282,7 @@ fn main() {
                 cx.set_global(capture.scenario.appearance);
                 cx.set_global(capture.scenario);
             }
-            theme::Theme::set_active(
-                theme::effective_appearance(cx.window_appearance(), cx),
-                shell::current_increase_contrast(cx),
-                cx,
-            );
+            shell::apply_theme(cx.window_appearance(), cx);
             #[cfg_attr(
                 not(feature = "offscreen-capture"),
                 expect(
@@ -314,25 +320,9 @@ fn main() {
         });
 }
 
-fn sidebar_material_enabled() -> bool {
-    // Offscreen captures cannot render the native material; show the solid surface FigCraft draws.
-    #[cfg(feature = "offscreen-capture")]
-    {
-        false
-    }
-    #[cfg(all(target_os = "macos", not(feature = "offscreen-capture")))]
-    {
-        !objc2_app_kit::NSWorkspace::sharedWorkspace()
-            .accessibilityDisplayShouldReduceTransparency()
-    }
-    #[cfg(all(not(target_os = "macos"), not(feature = "offscreen-capture")))]
-    {
-        false
-    }
-}
-
 fn configure_sidebar_material(window: &mut Window, cx: &mut App) {
-    let enabled = sidebar_material_enabled();
+    use theme::ActiveHullTheme as _;
+    let enabled = cx.hull_theme().sidebar_material();
     window.set_background_appearance(if enabled {
         gpui::WindowBackgroundAppearance::Blurred
     } else {
@@ -398,7 +388,7 @@ fn open_main_window(
 
 fn install_quit_guard(window: &mut Window, cx: &mut App) {
     window.on_window_should_close(cx, |window, cx| {
-        if cx.windows().len() == 1 && cx.global::<QuitWarningState>().response_active() {
+        if cx.windows().len() == 1 && has_outstanding_work(cx) {
             show_quit_warning(window, cx);
             false
         } else if cx.windows().len() == 1 {
@@ -458,8 +448,6 @@ fn install_app_commands(cx: &mut App, data_dir: Option<&std::path::Path>) {
     .detach();
 }
 
-const ABOUT_WINDOW_SIZE: (f32, f32) = (440.0, 520.0);
-
 fn active_window_do(cx: &mut App, action: fn(&Window)) {
     if let Some(window) = cx.active_window() {
         window.update(cx, |_, window, _| action(window)).ok(); // the window may be closing
@@ -470,22 +458,59 @@ fn show_about(_: &ShowAbout, cx: &mut App) {
     open_about(cx).detach();
 }
 
-fn open_about(cx: &mut App) -> gpui::Task<Option<gpui::WindowHandle<AboutWindow>>> {
-    let about_size = size(px(ABOUT_WINDOW_SIZE.0), px(ABOUT_WINDOW_SIZE.1));
-    let bounds = Bounds::centered(None, about_size, cx);
-    let opening = cx.open_window(
+/// Brings the open About window forward, or opens one. There is never a second.
+fn open_about(cx: &mut App) -> gpui::Task<Option<gpui::Entity<AboutWindow>>> {
+    // Looked up from a task: the action may come from the About window itself, which cannot be
+    // reached while it is being updated.
+    cx.spawn(async move |cx| {
+        if let Some(about) = cx.update(focus_about) {
+            return Some(about);
+        }
+        cx.update(open_about_window).await
+    })
+}
+
+fn focus_about(cx: &mut App) -> Option<gpui::Entity<AboutWindow>> {
+    cx.windows().into_iter().find_map(|window| {
+        window
+            .update(cx, |root, window, cx| {
+                let root = root.downcast::<gpui_kit::base::Root>().ok()?;
+                let about = root
+                    .read(cx)
+                    .view()
+                    .clone()
+                    .downcast::<AboutWindow>()
+                    .ok()?;
+                window.activate_window();
+                Some(about)
+            })
+            .ok()
+            .flatten()
+    })
+}
+
+fn open_about_window(cx: &mut App) -> gpui::Task<Option<gpui::Entity<AboutWindow>>> {
+    // A starting height only: the window fits its content once it is laid out.
+    let bounds = Bounds::centered(None, size(px(about::ABOUT_WIDTH), px(324.)), cx);
+    let opening = gpui_kit::open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
+                // Not drawn over the artwork, but still the window's accessible title.
                 title: Some("About Hull".into()),
-                ..Default::default()
+                appears_transparent: true,
+                traffic_light_position: Some(point(
+                    px(TITLEBAR_LIGHT_POSITION),
+                    px(TITLEBAR_LIGHT_POSITION),
+                )),
             }),
-            window_min_size: Some(about_size),
+            is_resizable: false,
             ..Default::default()
         },
+        cx,
         |window, cx| {
             install_quit_guard(window, cx);
-            cx.new(AboutWindow::new)
+            cx.new(|cx| AboutWindow::new(window, cx))
         },
     );
     cx.spawn(async move |_| {
@@ -493,6 +518,7 @@ fn open_about(cx: &mut App) -> gpui::Task<Option<gpui::WindowHandle<AboutWindow>
             .await
             .inspect_err(|error| tracing::error!(%error, "failed to open About Hull window"))
             .ok()
+            .map(|(_, about)| about)
     })
 }
 
@@ -500,7 +526,7 @@ fn install_cli(_: &InstallCli, cx: &mut App) {
     let opening = open_about(cx);
     cx.spawn(async move |cx| {
         if let Some(about) = opening.await {
-            cx.update(|cx| about.update(cx, |about, _, cx| about.install_cli(cx)).ok());
+            cx.update(|cx| about.update(cx, |about, cx| about.install_cli(cx)));
         }
     })
     .detach();
@@ -514,32 +540,40 @@ fn check_for_updates(_: &CheckForUpdates, cx: &mut App) {
 
 fn quit(_: &Quit, cx: &mut App) {
     let state = cx.global::<QuitWarningState>().clone();
-    let active_response = state.response_active();
+    let active_response = has_outstanding_work(cx);
     if !active_response && state.is_second_press() {
         begin_graceful_quit(cx);
         return;
     }
 
-    let window = cx
-        .active_window()
-        .or_else(|| cx.windows().into_iter().next());
-    if let Some(window) = window
-        && let Err(error) = window.update(cx, |_, window, cx| {
-            if active_response {
-                show_quit_warning(window, cx);
-            } else {
-                use crate::toast_stack::ToastWindowExt as _;
-                window.push_toast(
-                    toast_stack::Notice::default()
-                        .id::<QuitWarningState>()
-                        .message("Press ⌘Q again to quit Hull"),
-                    cx,
-                );
-            }
-        })
-    {
-        tracing::warn!(%error, "could not show quit confirmation");
-    }
+    // The action may be dispatched from this window while it is already being updated.
+    cx.defer(move |cx| {
+        let window = cx
+            .active_window()
+            .or_else(|| cx.windows().into_iter().next());
+        if let Some(window) = window
+            && let Err(error) = window.update(cx, |_, window, cx| {
+                if active_response {
+                    show_quit_warning(window, cx);
+                } else {
+                    use crate::toast_stack::ToastWindowExt as _;
+                    window.push_toast(
+                        toast_stack::Notice::default()
+                            .id::<QuitWarningState>()
+                            .message("Press ⌘Q again to quit Hull"),
+                        cx,
+                    );
+                }
+            })
+        {
+            tracing::warn!(%error, "could not show quit confirmation");
+        }
+    });
+}
+
+fn has_outstanding_work(cx: &App) -> bool {
+    cx.try_global::<shell::RuntimeHostGlobal>()
+        .is_some_and(|host| host.0.data().runtime.has_outstanding_work())
 }
 
 fn begin_graceful_quit(cx: &mut App) {
@@ -551,13 +585,100 @@ fn begin_graceful_quit(cx: &mut App) {
         .try_global::<shell::RuntimeHostGlobal>()
         .map(|host| host.0.clone());
     cx.spawn(async move |cx| {
-        if let Some(host) = host {
-            host.shutdown_and_drain().await;
+        // Draft saves use Runtime's Store. It must happen before shutdown takes that Store away.
+        if let Some(host) = &host
+            && host.data().save_queued_composer_drafts().await.is_err()
+        {
+            save_drafts_and_quit(cx).await;
+            return;
         }
-        voice_preferences::write_all_queued_seat_drafts();
+        if let Some(host) = host
+            && let Err(error) = host
+                .shutdown(hull_runtime::ShutdownMode::CancelActive)
+                .await
+        {
+            cx.update(|cx| {
+                cx.global::<QuitWarningState>().cancel_shutdown();
+            });
+            let response = cx.update(|cx| {
+                let window = cx
+                    .active_window()
+                    .or_else(|| cx.windows().first().copied())?;
+                window
+                    .update(cx, |_, window, cx| {
+                        window.prompt(
+                            PromptLevel::Warning,
+                            "Finished background command results couldn’t be saved.",
+                            Some(&error.to_string()),
+                            &[
+                                PromptButton::cancel("Cancel quit"),
+                                PromptButton::new("Retry saving results"),
+                                PromptButton::new("Quit and lose results"),
+                            ],
+                            cx,
+                        )
+                    })
+                    .ok()
+            });
+            if let Some(response) = response {
+                match response.await {
+                    Ok(1) => {
+                        cx.update(begin_graceful_quit);
+                    }
+                    Ok(2) => save_drafts_and_quit(cx).await,
+                    _ => {}
+                }
+            }
+            return;
+        }
         cx.update(|cx| cx.quit());
     })
     .detach();
+}
+
+pub(crate) async fn save_drafts_and_quit(cx: &mut AsyncApp) {
+    let host = cx.update(|cx| {
+        cx.try_global::<shell::RuntimeHostGlobal>()
+            .map(|host| host.0.data())
+    });
+    while let Some(host) = host.as_ref() {
+        let Err(error) = host.save_queued_composer_drafts().await else {
+            break;
+        };
+        tracing::warn!(%error, "failed to save seat composer drafts before exit");
+        let response = cx.update(|cx| {
+            let window = cx
+                .active_window()
+                .or_else(|| cx.windows().first().copied())?;
+            window
+                .update(cx, |_, window, cx| {
+                    window.prompt(
+                        PromptLevel::Warning,
+                        "Hull couldn’t save your draft.",
+                        Some(&error),
+                        &[
+                            PromptButton::new("Retry save"),
+                            PromptButton::new("Quit anyway"),
+                        ],
+                        cx,
+                    )
+                })
+                .ok()
+        });
+        let Some(response) = response else {
+            tracing::warn!("could not show draft-save prompt before exit; quitting");
+            break;
+        };
+        match response.await {
+            Ok(0) => continue,
+            Ok(_) => break,
+            Err(error) => {
+                tracing::warn!(%error, "draft-save prompt failed before exit; quitting");
+                break;
+            }
+        }
+    }
+    cx.update(|cx| cx.quit());
 }
 
 fn show_quit_warning(window: &mut Window, cx: &mut App) {
@@ -569,7 +690,7 @@ fn show_quit_warning(window: &mut Window, cx: &mut App) {
     let answers = [PromptButton::cancel("Cancel"), PromptButton::new("Quit")];
     let response = window.prompt(
         PromptLevel::Warning,
-        "Quitting will interrupt the active Hull chat response.",
+        "Quitting will interrupt active work.",
         None,
         &answers,
         cx,
@@ -641,21 +762,62 @@ mod tests {
     }
 
     #[gpui::test]
-    fn active_chat_response_guards_the_last_window_close(cx: &mut TestAppContext) {
+    fn closing_the_last_window_starts_graceful_shutdown(cx: &mut TestAppContext) {
         cx.update(crate::theme::init_test_app);
         let state = QuitWarningState::default();
         cx.update(|cx| cx.set_global(state.clone()));
         let main = open_guarded_window(cx);
-        state.set_response_active(true);
-
         let mut main_context = VisualTestContext::from_window(main.into(), cx);
         assert!(!main_context.simulate_close());
-        assert!(state.response_active());
-        assert!(
-            !state.begin_prompt(),
-            "the last-window close should reserve the warning prompt"
-        );
-        state.end_prompt();
-        assert!(state.begin_prompt(), "a later quit attempt may warn again");
+        assert!(!state.begin_shutdown(), "shutdown has already started");
+    }
+
+    #[gpui::test]
+    fn choosing_about_again_brings_the_open_window_forward(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            let updater = cx.new(|_| crate::updater::Updater::new(None));
+            cx.set_global(crate::updater::UpdaterGlobal(updater));
+            cx.on_action(super::show_about);
+        });
+        let opening = cx.update(super::open_about);
+        let about = cx.foreground_executor().block_test(opening);
+        let about_window = cx.windows()[0];
+        // From the About window itself, then from another window in front of it.
+        for other_in_front in [false, true] {
+            let front = if other_in_front {
+                open_guarded_window(cx).into()
+            } else {
+                about_window
+            };
+            let mut front = VisualTestContext::from_window(front, cx);
+            front.update(|window, cx| {
+                window.activate_window();
+                window.dispatch_action(Box::new(super::ShowAbout), cx);
+            });
+            front.run_until_parked();
+            assert_eq!(cx.windows().len(), 1 + usize::from(other_in_front));
+            assert_eq!(cx.update(|cx| cx.active_window()), Some(about_window));
+        }
+        let opening = cx.update(super::open_about);
+        assert_eq!(cx.foreground_executor().block_test(opening), about);
+    }
+
+    #[gpui::test]
+    fn quit_from_a_window_shows_the_confirmation(cx: &mut TestAppContext) {
+        use crate::toast_stack::ToastWindowExt as _;
+
+        cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            cx.set_global(QuitWarningState::default());
+            cx.on_action(super::quit);
+        });
+        let (_, window) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|_| TestRoot);
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        window.update(|window, cx| window.dispatch_action(Box::new(super::Quit), cx));
+        window.run_until_parked();
+        window.update(|window, cx| assert!(window.has_toast::<QuitWarningState>(cx)));
     }
 }

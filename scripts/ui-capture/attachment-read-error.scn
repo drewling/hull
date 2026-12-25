@@ -1,7 +1,7 @@
 # 760x480, HULL_CAPTURE_ATTACHMENT_READ_ERROR=1 and HULL_CAPTURE_CONFIGURED_MODEL=ready.
 # The hidden picker supplies a nonexistent scratch path; no native dialog or model turn.
 wait-for-visible Attached file: notes.md
-click-button Attach file. Files up to 5 MiB.
+click-button Attach file. PNG and JPEG up to 32 MiB, other files up to 5 MiB.
 wait-for-visible Couldn’t read file. Try again.
 wait-for-visible Attached file: notes.md
 shot attachment-read-error

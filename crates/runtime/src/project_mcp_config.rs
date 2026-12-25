@@ -1,9 +1,9 @@
 use hull_core::ContentHash;
 use hull_mcp::{HttpHeaders, StdioServer};
 use serde::Deserialize;
-use std::{collections::BTreeMap, ffi::OsString, path::Path};
 #[cfg(target_os = "macos")]
-use std::{ffi::c_void, path::PathBuf};
+use std::path::PathBuf;
+use std::{collections::BTreeMap, ffi::OsString, path::Path};
 use thiserror::Error;
 
 use crate::{McpServerFailure, McpServerRegistration};
@@ -42,212 +42,175 @@ struct ProjectMcpServer {
     tools: Vec<String>,
 }
 
-/// Hull ships Cua Driver beside its own executable and runs it in embedded mode, so macOS
-/// attributes its Accessibility and Screen Recording use to Hull and the driver never prompts.
 #[cfg(target_os = "macos")]
-fn cua_driver() -> Option<PathBuf> {
-    let driver = std::env::current_exe().ok()?.with_file_name("cua-driver");
+fn desktop_helper() -> Option<PathBuf> {
+    let driver = std::env::current_exe().ok()?.with_file_name("hull-desktop");
     driver.is_file().then_some(driver)
 }
 #[cfg(not(target_os = "macos"))]
-fn cua_driver() -> Option<std::path::PathBuf> {
+fn desktop_helper() -> Option<std::path::PathBuf> {
     None
 }
-const CUA_BROWSER_TOOLS: [&str; 3] = ["browser_*", "get_browser_state", "page"];
 
+/// Discovery is shared. Only the private worker can execute actions.
+pub(crate) fn desktop_worker_config(
+    key: &hull_mcp::SessionKey,
+    server: &mut StdioServer,
+) -> Option<StdioServer> {
+    if key.project().is_some()
+        || key.server() != "computer-use"
+        || !server.arguments.is_empty()
+        || desktop_helper().as_ref() != Some(&server.program)
+    {
+        return None;
+    }
+    let worker = server.clone();
+    server.arguments.push("--catalog".into());
+    Some(worker)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) struct DesktopWorker {
+    pub(crate) session: std::sync::Arc<hull_mcp::McpSession>,
+    _on_drop: tokio_util::sync::DropGuard,
+}
+
+/// A run's private desktop worker, started on first use.
+#[cfg(target_os = "macos")]
+pub(crate) type DesktopWorkerSlot = tokio::sync::Mutex<Option<DesktopWorker>>;
+
+/// The run's worker, or a new one when a timeout, lost response or crash stopped the last. The
+/// call that stopped it is never sent again, and the new worker holds none of its snapshots.
+#[cfg(target_os = "macos")]
+pub(crate) async fn live_desktop_worker(
+    slot: &DesktopWorkerSlot,
+    key: &hull_mcp::SessionKey,
+    server: &StdioServer,
+    environment: &[(OsString, OsString)],
+    stop: &tokio_util::sync::CancellationToken,
+) -> std::io::Result<std::sync::Arc<hull_mcp::McpSession>> {
+    let mut slot = slot.lock().await;
+    if let Some(worker) = slot.as_ref()
+        && !worker.session.is_lost()
+    {
+        return Ok(worker.session.clone());
+    }
+    let worker =
+        start_desktop_worker(key.clone(), server.clone(), environment, stop.child_token()).await?;
+    let session = worker.session.clone();
+    *slot = Some(worker);
+    Ok(session)
+}
+
+#[cfg(target_os = "macos")]
+async fn start_desktop_worker(
+    key: hull_mcp::SessionKey,
+    server: StdioServer,
+    environment: &[(OsString, OsString)],
+    stop: tokio_util::sync::CancellationToken,
+) -> std::io::Result<DesktopWorker> {
+    let session = hull_mcp::McpSession::connect_stdio(key, server, environment, None, stop.clone())
+        .await
+        .map_err(std::io::Error::other)?;
+    session
+        .discover_tools()
+        .await
+        .map_err(std::io::Error::other)?;
+    let session = std::sync::Arc::new(session);
+    let worker = session.clone();
+    tokio::spawn(async move {
+        worker.stopped().await;
+        if let Err(error) = worker.close().await {
+            tracing::warn!(%error, "Could not stop desktop worker");
+        }
+    });
+    Ok(DesktopWorker {
+        session,
+        _on_drop: stop.drop_guard(),
+    })
+}
+
+/// The bundled driver when `computer_use` is the enabled built-in server rather than a custom one.
+#[cfg(target_os = "macos")]
+fn bundled_desktop_helper(computer_use: &serde_json::Value) -> Option<PathBuf> {
+    desktop_helper().filter(|driver| {
+        computer_use["command"] == driver.to_string_lossy().as_ref()
+            && computer_use["enabled"] != false
+    })
+}
 /// The host MCP servers from `mcp.json`.
 pub(crate) fn host_mcp_servers(
     data_dir: &Path,
 ) -> std::io::Result<(Vec<McpServerRegistration>, Vec<McpServerFailure>)> {
     let servers =
         with_builtin_mcp_servers(crate::host_mcp_registry::read_host_mcp_registry(data_dir)?);
-    #[cfg(target_os = "macos")]
-    start_cua_perception_setup(&servers, data_dir);
     Ok(load_host_mcp_servers(servers))
 }
 
 /// Asks macOS, in Hull's name, for the Accessibility and Screen Recording access the built-in
-/// computer-use server needs. Each call returns at once; macOS shows its own prompt only while
-/// access is undecided, and the user answers it in System Settings.
+/// computer-use server needs, only when the user enables or tests that server. It returns at once;
+/// macOS shows its own prompt only while access is undecided.
 #[cfg(target_os = "macos")]
-fn start_cua_perception_setup(servers: &BTreeMap<String, serde_json::Value>, data_dir: &Path) {
-    let computer_use = &servers.get("computer-use").cloned().unwrap_or_default();
-    if let Some(driver) = cua_driver()
-        && computer_use["command"] == driver.to_string_lossy().as_ref()
-        && computer_use["enabled"] != false
-    {
-        static SETUP: std::sync::Once = std::sync::Once::new();
-        let data_dir = data_dir.to_owned();
-        SETUP.call_once(|| {
-            std::thread::spawn(move || {
-                request_screen_access();
-                if let Err(error) = install_cua_perception(&driver, &data_dir) {
-                    tracing::warn!(%error, "could not install Cua Perception");
-                }
-            });
-        });
+pub(super) fn request_screen_access(computer_use: &serde_json::Value) {
+    if bundled_desktop_helper(computer_use).is_none() {
+        return;
     }
-}
+    use core_foundation::{
+        base::TCFType, boolean::CFBoolean, dictionary::CFDictionary, string::CFString,
+    };
+    use objc2_core_graphics::{CGPreflightScreenCaptureAccess, CGRequestScreenCaptureAccess};
 
-#[cfg(target_os = "macos")]
-fn request_screen_access() {
     #[link(name = "ApplicationServices", kind = "framework")]
     unsafe extern "C" {
-        static kAXTrustedCheckOptionPrompt: *const c_void;
-        fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
-        fn CGPreflightScreenCaptureAccess() -> bool;
-        fn CGRequestScreenCaptureAccess() -> bool;
+        fn AXIsProcessTrustedWithOptions(
+            options: core_foundation::dictionary::CFDictionaryRef,
+        ) -> bool;
     }
-    #[link(name = "CoreFoundation", kind = "framework")]
-    unsafe extern "C" {
-        static kCFBooleanTrue: *const c_void;
-        static kCFTypeDictionaryKeyCallBacks: c_void;
-        static kCFTypeDictionaryValueCallBacks: c_void;
-        fn CFDictionaryCreate(
-            allocator: *const c_void,
-            keys: *const *const c_void,
-            values: *const *const c_void,
-            count: isize,
-            key_callbacks: *const c_void,
-            value_callbacks: *const c_void,
-        ) -> *const c_void;
-        fn CFRelease(object: *const c_void);
-    }
-    // SAFETY: documented CoreFoundation and ApplicationServices calls; the dictionary is
-    // released after the call that borrows it.
+    let prompt = CFString::new("AXTrustedCheckOptionPrompt");
+    let options = CFDictionary::from_CFType_pairs(&[(prompt, CFBoolean::true_value())]);
+    // SAFETY: the documented Accessibility bridge borrows the managed Core Foundation dictionary.
     unsafe {
-        let options = CFDictionaryCreate(
-            std::ptr::null(),
-            &kAXTrustedCheckOptionPrompt,
-            &kCFBooleanTrue,
-            1,
-            &kCFTypeDictionaryKeyCallBacks,
-            &kCFTypeDictionaryValueCallBacks,
-        );
-        AXIsProcessTrustedWithOptions(options);
-        CFRelease(options);
+        AXIsProcessTrustedWithOptions(options.as_concrete_TypeRef());
         if !CGPreflightScreenCaptureAccess() {
             CGRequestScreenCaptureAccess();
         }
     }
 }
 
-/// The pinned signed Cua Perception release. Hull ships for Apple silicon only. The driver checks the catalog's
-/// signature and the archive's hashes before it installs anything.
-#[cfg(target_os = "macos")]
-const CUA_PERCEPTION: &str = "https://github.com/trycua/cua/releases/download/cua-perception-v0.2.1/cua-perception-0.2.1-aarch64-apple-darwin";
-
-#[cfg(target_os = "macos")]
-#[derive(Deserialize)]
-struct CuaExtensionStatus {
-    installed: bool,
+/// An entry that only switches a built-in on or off, or filters its tools. It defines no server.
+pub(crate) fn is_builtin_switch(server: &serde_json::Value) -> bool {
+    server.as_object().is_some_and(|fields| {
+        fields
+            .keys()
+            .all(|key| matches!(key.as_str(), "enabled" | "tools"))
+    })
 }
 
-/// Installs Cua Perception, the local screenshot parser behind computer-use's
-/// `parse_visual_regions`, once per launch when it is missing. ponytail: one attempt per launch
-/// and no progress UI; the tool reports `not_installed` until it lands.
-#[cfg(target_os = "macos")]
-fn install_cua_perception(driver: &Path, data_dir: &Path) -> Result<(), String> {
-    let driver = &*driver.to_string_lossy();
-    let run = |program: &str, args: &[&str]| {
-        std::process::Command::new(program)
-            .args(args)
-            .output()
-            .map_err(|error| format!("{program}: {error}"))
-            .and_then(|output| {
-                if output.status.success() {
-                    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-                } else {
-                    Err(format!("{program} {}: {}", args[0], output.status))
-                }
-            })
-    };
-    let status: CuaExtensionStatus = serde_json::from_str(&run(
-        driver,
-        &["extension", "status", "cua-perception", "--json"],
-    )?)
-    .map_err(|error| format!("could not read Cua Perception status: {error}"))?;
-    if status.installed {
-        return Ok(());
-    }
-    let directory = tempfile::Builder::new()
-        .prefix("cua-perception-")
-        .tempdir_in(data_dir)
-        .map_err(|error| error.to_string())?;
-    let catalog = directory.path().join("catalog.json");
-    for (suffix, file) in [
-        (".catalog.json", catalog.clone()),
-        // The catalog names the archive relative to itself.
-        (
-            ".tar.gz",
-            directory
-                .path()
-                .join("cua-perception-0.2.1-aarch64-apple-darwin.tar.gz"),
-        ),
-    ] {
-        let file = file.to_string_lossy();
-        run(
-            "/usr/bin/curl",
-            &[
-                "-fsSL",
-                "--retry",
-                "2",
-                "-o",
-                &file,
-                &format!("{CUA_PERCEPTION}{suffix}"),
-            ],
-        )?;
-    }
-    let catalog = catalog.to_string_lossy();
-    run(
-        driver,
-        &[
-            "extension",
-            "install",
-            "cua-perception",
-            "--catalog",
-            &catalog,
-        ],
-    )
-    .map(drop)
-}
-
-/// Adds the built-in `computer-use` and `browser-use` servers, both run by the bundled Cua
-/// Driver. An `mcp.json` entry with a command or URL under the same name replaces a built-in;
-/// the Settings switch saves only `{"enabled": …}`, which keeps the built-in and its current
-/// driver path.
+/// A command or URL under the same name replaces the built-in; the Settings switch saves only
+/// `{"enabled": …}`, which keeps the built-in and its current driver path. A switch for a
+/// built-in this Hull does not have is left out.
 pub(crate) fn with_builtin_mcp_servers(
     mut servers: BTreeMap<String, serde_json::Value>,
 ) -> BTreeMap<String, serde_json::Value> {
-    let driver = cua_driver();
-    for (name, tools) in [
-        (
-            "computer-use",
-            CUA_BROWSER_TOOLS.map(|tool| format!("!{tool}")),
-        ),
-        ("browser-use", CUA_BROWSER_TOOLS.map(str::to_owned)),
-    ] {
-        let saved = servers.remove(name);
-        if let Some(server) = &saved
-            && (server.get("command").is_some() || server.get("url").is_some())
-        {
-            servers.insert(name.to_owned(), server.clone());
-        } else if let Some(driver) = &driver
-            && let Some(home) = std::env::home_dir()
-        {
-            let enabled = saved.and_then(|server| server.get("enabled").cloned());
-            servers.insert(
-                name.to_owned(),
-                serde_json::json!({
-                    "command": driver,
-                    "args": ["mcp", "--embedded", "--direct", "--host-bundle-id", "com.hull.desktop.app"],
-                    "cwd": home,
-                    "env": {"CUA_DRIVER_EMBEDDED": "1", "CUA_DRIVER_RS_TELEMETRY_ENABLED": "0"},
-                    "tools": tools,
-                    "enabled": enabled.unwrap_or(true.into()),
-                }),
-            );
-        }
+    let name = "computer-use";
+    let saved = servers.remove(name);
+    servers.retain(|_, server| !is_builtin_switch(server));
+    if let Some(server) = &saved
+        && (server.get("command").is_some() || server.get("url").is_some())
+    {
+        servers.insert(name.to_owned(), server.clone());
+    } else if let Some(driver) = desktop_helper()
+        && let Some(home) = std::env::home_dir()
+    {
+        let enabled = saved.and_then(|server| server.get("enabled").cloned());
+        servers.insert(
+            name.to_owned(),
+            serde_json::json!({
+                "command": driver,
+                "cwd": home,
+                "enabled": enabled.unwrap_or(true.into()),
+            }),
+        );
     }
     servers
 }
@@ -304,7 +267,7 @@ pub(crate) fn load_host_mcp_servers(
             Ok(None) => {}
             Err(_) => failures.push(McpServerFailure {
                 server: name,
-                reason: "MCP server configuration is invalid.".into(),
+                reason: "Its settings in mcp.json are invalid.".into(),
             }),
         }
     }

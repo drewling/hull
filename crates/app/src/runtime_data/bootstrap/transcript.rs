@@ -28,6 +28,23 @@ impl RuntimeHostData {
             .map_err(ProjectLoadError::from)
     }
 
+    /// Restore the seat's last context reading on the Runtime executor.
+    pub(crate) async fn restore_context_usage(
+        &self,
+        target: SeatViewTarget,
+    ) -> Result<Option<(RunId, hull_runtime::ContextUsageState)>, ProjectLoadError> {
+        let runtime = self.runtime.clone();
+        self.tracker
+            .wait_and_drain(&self.executor, async move {
+                runtime
+                    .restore_context_usage(target.project, target.seat)
+                    .await
+            })
+            .await
+            .map_err(ProjectLoadError::from)?
+            .map_err(ProjectLoadError::from)
+    }
+
     /// Search this seat's saved chat, newest first, for one page of matches.
     pub(crate) async fn search_seat_chat(
         &self,
@@ -53,7 +70,7 @@ impl RuntimeHostData {
         target: SeatViewTarget,
         run: RunId,
         after: Option<TranscriptCursor>,
-    ) -> Result<TranscriptPage, ProjectLoadError> {
+    ) -> Result<(TranscriptPage, hull_runtime::ShellActivity), ProjectLoadError> {
         let project = target.project;
         if after.is_some_and(|cursor| cursor.project() != project || cursor.run() != run) {
             return Err(ProjectLoadError::from(RuntimeError::InvalidProjectCommand));
@@ -68,7 +85,7 @@ impl RuntimeHostData {
                         .await
                         .map_err(|_| ProjectLoadError::Busy)?
                         .ok_or(ProjectLoadError::ExecutorStopped)?;
-                runtime
+                let page = runtime
                     .transcript_page(
                         project,
                         run,
@@ -77,7 +94,12 @@ impl RuntimeHostData {
                         TRANSCRIPT_PAGE_MAX_BYTES,
                     )
                     .await
-                    .map_err(ProjectLoadError::from)
+                    .map_err(ProjectLoadError::from)?;
+                let activity = runtime
+                    .shell_activity(project, run)
+                    .await
+                    .map_err(ProjectLoadError::from)?;
+                Ok((page, activity))
             })
             .await
             .map_err(super::map_join_error)?

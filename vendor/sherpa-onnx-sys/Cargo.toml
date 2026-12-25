@@ -1,7 +1,7 @@
 [package]
 edition = "2021"
 name = "sherpa-onnx-sys"
-version = "2.0.0"
+version = "2.0.4"
 build = "build.rs"
 links = "sherpa-onnx"
 description = "Raw FFI bindings to the sherpa-onnx C API, trimmed to macOS static linking"
@@ -24,16 +24,15 @@ name = "sherpa_onnx_sys"
 path = "src/lib.rs"
 
 [build-dependencies.bzip2]
-version = "0.4"
+version = "0.6"
 
 [build-dependencies.sha2]
-version = "=0.11.1"
+version = "0.11.1"
 default-features = false
 
 [build-dependencies.tar]
 version = "0.4"
 
 [build-dependencies.ureq]
-version = "2.12"
-features = ["proxy-from-env"]
+version = "3.6"
 

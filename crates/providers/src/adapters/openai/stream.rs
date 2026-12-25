@@ -1,6 +1,6 @@
 use crate::adapters::Secret;
-use crate::adapters::shared::WireToolNames;
-use crate::{FailureKind, ProviderError, ProviderEvent, ProviderRateLimitWindow};
+use crate::adapters::shared::{self, WireToolNames};
+use crate::{FailureKind, ProviderError, ProviderEvent};
 use hull_core::{ProviderCallId, TokenUsage};
 use reqwest::Response;
 use serde_json::{Value, json};
@@ -65,6 +65,20 @@ pub(super) async fn codex_search_response(
     }
 }
 
+pub(super) enum Events {
+    Http(Box<crate::adapters::shared::SseResponseStream>),
+    Socket(Box<super::socket::SocketEvents>),
+}
+
+impl Events {
+    async fn next_data(&mut self) -> Result<Option<String>, ProviderError> {
+        match self {
+            Self::Http(events) => events.next_data().await,
+            Self::Socket(events) => events.next_data().await,
+        }
+    }
+}
+
 struct ActiveTool {
     call_id: ProviderCallId,
     name: String,
@@ -73,7 +87,7 @@ struct ActiveTool {
 }
 
 pub(super) struct OpenAiStreamState {
-    events: crate::adapters::shared::SseResponseStream,
+    events: Events,
     http_status: u16,
     /// The request credential, so an error event that echoes it is dropped.
     secret: Secret,
@@ -85,35 +99,32 @@ pub(super) struct OpenAiStreamState {
     usage: TokenUsage,
     done: bool,
     completed: bool,
+    activity_seen: bool,
     /// A reasoning summary part has started, so the next one needs a paragraph break.
     summary_started: bool,
 }
 
 impl OpenAiStreamState {
     pub(super) fn new(
-        response: Response,
+        events: Events,
+        http_status: u16,
         cancellation: CancellationToken,
         tool_names: WireToolNames,
-        rate_limits: Vec<ProviderRateLimitWindow>,
         secret: Secret,
     ) -> Self {
-        let http_status = response.status().as_u16();
-        let pending = rate_limits
-            .into_iter()
-            .map(|window| Ok(ProviderEvent::RateLimitWindow(window)))
-            .collect();
         Self {
-            events: crate::adapters::shared::SseResponseStream::new(response, cancellation.clone()),
+            events,
             http_status,
             secret,
             cancellation,
-            pending,
+            pending: VecDeque::new(),
             tools: BTreeMap::new(),
             tool_names,
             seen_call_ids: BTreeSet::new(),
             usage: TokenUsage::default(),
             done: false,
             completed: false,
+            activity_seen: false,
             summary_started: false,
         }
     }
@@ -131,6 +142,7 @@ impl OpenAiStreamState {
                 return Some((Err(ProviderError::Cancelled), self));
             }
             if let Some(event) = self.pending.pop_front() {
+                self.activity_seen |= shared::is_answer_activity(&event);
                 return Some((event, self));
             }
             if self.done {
@@ -147,8 +159,15 @@ impl OpenAiStreamState {
                 Ok(None) => {
                     self.done = true;
                     if !self.completed || !self.tools.is_empty() {
-                        let error = self.protocol_error("stream_end");
-                        self.pending.push_back(Err(error));
+                        self.log_protocol_error("stream_end");
+                        self.pending.push_back(Err(if self.completed {
+                            ProviderError::UnfinishedToolCall
+                        } else {
+                            shared::unfinished_stream_error(
+                                !self.tools.is_empty(),
+                                self.activity_seen,
+                            )
+                        }));
                     }
                 }
                 Err(error) => {
@@ -170,7 +189,10 @@ impl OpenAiStreamState {
     }
 
     fn consume_event(&mut self, data: &str) -> Result<(), ProviderError> {
-        let event: Value = serde_json::from_str(data).map_err(|_| self.protocol_error("other"))?;
+        let event: Value = serde_json::from_str(data).map_err(|_| {
+            self.log_protocol_error("other");
+            ProviderError::MalformedResponse
+        })?;
         let event_type = event.get("type").and_then(Value::as_str);
 
         let result = (|| {
@@ -179,7 +201,7 @@ impl OpenAiStreamState {
                     let delta = event
                         .get("delta")
                         .and_then(Value::as_str)
-                        .ok_or(ProviderError::Protocol)?;
+                        .ok_or(ProviderError::MalformedResponse)?;
                     self.pending
                         .push_back(Ok(ProviderEvent::TextDelta(delta.to_owned())));
                 }
@@ -193,7 +215,7 @@ impl OpenAiStreamState {
                     let delta = event
                         .get("delta")
                         .and_then(Value::as_str)
-                        .ok_or(ProviderError::Protocol)?;
+                        .ok_or(ProviderError::MalformedResponse)?;
                     self.summary_started = true;
                     self.pending
                         .push_back(Ok(ProviderEvent::ReasoningSummaryDelta(delta.to_owned())));
@@ -210,10 +232,15 @@ impl OpenAiStreamState {
                     if event_type == Some("response.incomplete") {
                         self.tools.clear();
                     }
-                    if self.completed || !self.tools.is_empty() {
-                        return Err(ProviderError::Protocol);
+                    if self.completed {
+                        return Err(ProviderError::MalformedResponse);
+                    }
+                    if !self.tools.is_empty() {
+                        return Err(ProviderError::UnfinishedToolCall);
                     }
                     if let Some(usage) = event.pointer("/response/usage") {
+                        self.usage.context_total =
+                            usage.get("input_tokens").and_then(Value::as_u64);
                         self.usage.input = usage
                             .get("input_tokens")
                             .and_then(Value::as_u64)
@@ -276,14 +303,15 @@ impl OpenAiStreamState {
                     ));
                 }
                 Some(_) => {}
-                None => return Err(ProviderError::Protocol),
+                None => return Err(ProviderError::MalformedResponse),
             }
             Ok(())
         })();
 
         if matches!(
             result,
-            Err(ProviderError::Protocol
+            Err(ProviderError::MalformedResponse
+                | ProviderError::MalformedToolCall
                 | ProviderError::Caused {
                     kind: FailureKind::Other,
                     ..
@@ -292,11 +320,6 @@ impl OpenAiStreamState {
             self.log_protocol_error(event_type.unwrap_or("other"));
         }
         result
-    }
-
-    fn protocol_error(&self, event_type: &str) -> ProviderError {
-        self.log_protocol_error(event_type);
-        ProviderError::Protocol
     }
 
     fn log_protocol_error(&self, event_type: &str) {
@@ -312,7 +335,7 @@ impl OpenAiStreamState {
     fn output_item_added(&mut self, event: &Value) -> Result<(), ProviderError> {
         let index = output_index(event)?;
         let Some(item) = event.get("item") else {
-            return Err(ProviderError::Protocol);
+            return Err(ProviderError::MalformedResponse);
         };
         if item.get("type").and_then(Value::as_str) != Some("function_call") {
             return Ok(());
@@ -320,20 +343,19 @@ impl OpenAiStreamState {
         let call_id = item
             .get("call_id")
             .and_then(Value::as_str)
-            .ok_or(ProviderError::Protocol)?;
-        let call_id = ProviderCallId::new(call_id)
-            .map_err(|source| ProviderError::with_source(FailureKind::Other, source))?;
+            .ok_or(ProviderError::MalformedToolCall)?;
+        let call_id = ProviderCallId::new(call_id).map_err(|_| ProviderError::MalformedToolCall)?;
         let wire_name = item
             .get("name")
             .and_then(Value::as_str)
-            .ok_or(ProviderError::Protocol)?;
+            .ok_or(ProviderError::MalformedToolCall)?;
         let name = self
             .tool_names
             .get(wire_name)
-            .ok_or(ProviderError::Protocol)?
+            .ok_or(ProviderError::MalformedToolCall)?
             .clone();
         if self.tools.contains_key(&index) || !self.seen_call_ids.insert(call_id.clone()) {
-            return Err(ProviderError::Protocol);
+            return Err(ProviderError::MalformedToolCall);
         }
         self.pending.push_back(Ok(ProviderEvent::ToolCallStarted {
             index,
@@ -357,8 +379,11 @@ impl OpenAiStreamState {
         let delta = event
             .get("delta")
             .and_then(Value::as_str)
-            .ok_or(ProviderError::Protocol)?;
-        let tool = self.tools.get_mut(&index).ok_or(ProviderError::Protocol)?;
+            .ok_or(ProviderError::MalformedToolCall)?;
+        let tool = self
+            .tools
+            .get_mut(&index)
+            .ok_or(ProviderError::MalformedToolCall)?;
         tool.arguments.push_str(delta);
         self.pending
             .push_back(Ok(ProviderEvent::ToolCallArgumentsDelta {
@@ -373,10 +398,13 @@ impl OpenAiStreamState {
         let arguments = event
             .get("arguments")
             .and_then(Value::as_str)
-            .ok_or(ProviderError::Protocol)?;
-        let tool = self.tools.get_mut(&index).ok_or(ProviderError::Protocol)?;
+            .ok_or(ProviderError::MalformedToolCall)?;
+        let tool = self
+            .tools
+            .get_mut(&index)
+            .ok_or(ProviderError::MalformedToolCall)?;
         if !tool.arguments.is_empty() && tool.arguments != arguments {
-            return Err(ProviderError::Protocol);
+            return Err(ProviderError::MalformedToolCall);
         }
         arguments.clone_into(&mut tool.arguments);
         Ok(())
@@ -385,7 +413,7 @@ impl OpenAiStreamState {
     fn output_item_done(&mut self, event: &Value) -> Result<(), ProviderError> {
         let index = output_index(event)?;
         let Some(item) = event.get("item") else {
-            return Err(ProviderError::Protocol);
+            return Err(ProviderError::MalformedResponse);
         };
         if item.get("type").and_then(Value::as_str) == Some("reasoning") {
             if item.get("encrypted_content").is_some() {
@@ -402,12 +430,12 @@ impl OpenAiStreamState {
             return Ok(());
         }
         let Some(tool) = self.tools.remove(&index) else {
-            return Err(ProviderError::Protocol);
+            return Err(ProviderError::MalformedToolCall);
         };
         if item.get("call_id").and_then(Value::as_str) != Some(tool.call_id.as_str())
             || item.get("name").and_then(Value::as_str) != Some(tool.wire_name.as_str())
         {
-            return Err(ProviderError::Protocol);
+            return Err(ProviderError::MalformedToolCall);
         }
         let arguments = if tool.arguments.is_empty() {
             let final_arguments = item
@@ -418,11 +446,10 @@ impl OpenAiStreamState {
                 json!({})
             } else {
                 serde_json::from_str(final_arguments)
-                    .map_err(|source| ProviderError::with_source(FailureKind::Other, source))?
+                    .map_err(|_| ProviderError::MalformedToolCall)?
             }
         } else {
-            serde_json::from_str(&tool.arguments)
-                .map_err(|source| ProviderError::with_source(FailureKind::Other, source))?
+            serde_json::from_str(&tool.arguments).map_err(|_| ProviderError::MalformedToolCall)?
         };
         self.pending.push_back(Ok(ProviderEvent::ToolCallComplete {
             index,
@@ -458,7 +485,7 @@ fn output_index(event: &Value) -> Result<u32, ProviderError> {
     let value = event
         .get("output_index")
         .and_then(Value::as_u64)
-        .ok_or(ProviderError::Protocol)?;
+        .ok_or(ProviderError::MalformedResponse)?;
     super::response_u32(value)
 }
 
@@ -466,13 +493,17 @@ pub(super) fn map_api_error(event: &Value) -> ProviderError {
     let code = api_error_code(event).unwrap_or_default();
     match code {
         "rate_limit_exceeded" => ProviderError::RateLimited { retry_after: None },
-        "server_error" | "service_unavailable" => ProviderError::Transient,
+        "server_error" | "service_unavailable" | "server_is_overloaded" | "slow_down" => {
+            ProviderError::Transient
+        }
         "invalid_api_key" | "authentication_error" => ProviderError::Authentication,
         "context_length_exceeded" => ProviderError::ContextWindowExceeded,
         "invalid_request_error" => ProviderError::InvalidRequest,
         _ => match api_error_type(event) {
             Some("rate_limit_exceeded") => ProviderError::RateLimited { retry_after: None },
-            Some("server_error" | "service_unavailable") => ProviderError::Transient,
+            Some("server_error" | "service_unavailable" | "overloaded_error") => {
+                ProviderError::Transient
+            }
             Some("invalid_api_key" | "authentication_error") => ProviderError::Authentication,
             Some("invalid_request_error") => ProviderError::InvalidRequest,
             _ => ProviderError::Protocol,

@@ -68,6 +68,7 @@ pub(crate) fn chat_input(
     text: &str,
 ) -> hull_runtime::DeliverSeatMessageInput {
     hull_runtime::DeliverSeatMessageInput {
+        steer_busy: false,
         seat,
         message: hull_core::Message::from_text(hull_core::Role::User, text.to_owned()),
         execution: hull_runtime::SeatMessageExecution {
@@ -88,10 +89,7 @@ pub(crate) async fn tell_seat(
     text: &str,
 ) {
     runtime
-        .send_to_seat_with_cancellation(
-            chat_input(seat, route, run, text),
-            tokio_util::sync::CancellationToken::new(),
-        )
+        .send_to_seat(chat_input(seat, route, run, text))
         .await
         .unwrap()
         .wait_for_completion()

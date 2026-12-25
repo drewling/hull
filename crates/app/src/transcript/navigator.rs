@@ -72,23 +72,25 @@ pub(super) struct Turn {
 pub(super) fn turns(rows: &[TranscriptRow]) -> Vec<Turn> {
     let mut turns: Vec<Turn> = Vec::new();
     for (index, row) in rows.iter().enumerate() {
-        if !matches!(row.message().role(), Role::User | Role::Assistant)
-            || row
-                .message()
+        let Some(message) = row.message() else {
+            continue;
+        };
+        if !matches!(message.role(), Role::User | Role::Assistant)
+            || message
                 .content()
                 .iter()
                 .any(|block| matches!(block, ContentBlock::ToolCall(_)))
         {
             continue;
         }
-        let Some((_, text)) = presentation::transcript_display_message(row.message()) else {
+        let Some((_, text)) = presentation::transcript_display_message(message) else {
             continue;
         };
         let text = crate::format::without_control_and_bidi(&text);
         if text.trim().is_empty() {
             continue;
         }
-        match row.message().role() {
+        match message.role() {
             Role::User => turns.push(Turn {
                 key: row.key(),
                 row: index,
@@ -182,11 +184,12 @@ impl TranscriptView {
     }
 
     fn jump_to_turn(&mut self, key: TranscriptMessageKey, cx: &mut Context<Self>) -> bool {
-        let Some(index) = self
-            .rows
-            .iter()
-            .position(|row| row.key() == key && row.message().role() == Role::User)
-        else {
+        let Some(index) = self.rows.iter().position(|row| {
+            row.key() == key
+                && row
+                    .message()
+                    .is_some_and(|message| message.role() == Role::User)
+        }) else {
             return false;
         };
         let scroll_motion = self.scroll_motion.clone();

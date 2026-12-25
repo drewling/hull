@@ -88,18 +88,16 @@ async fn run_prompt(data_dir: &Path, prompt: &str) -> Result<serde_json::Value, 
         .await
         .map_err(fail)?;
     let project = cli::require_project(project).map_err(fail)?;
-    let artifact_root = data_dir.join("artifacts");
     let result = cli::run_pipe_prompt(
         &runtime,
         project,
         data_dir,
-        &artifact_root,
         prompt,
         &tokio_util::sync::CancellationToken::new(),
     )
     .await
     .map_err(fail);
-    let shutdown = runtime.shutdown(hull_runtime::ShutdownMode::Drain).await;
+    let shutdown = cli::shutdown_command_runtime(&runtime).await;
     let result = result?;
     shutdown.map_err(|error| (error.to_string(), false))?;
     Ok(result)

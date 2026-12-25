@@ -29,7 +29,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::{SettingsEvent, SettingsView};
 use crate::{
-    components::settings_section,
+    components::{
+        settings_group, settings_page, settings_row, settings_row_shell, settings_section,
+    },
     runtime_data::RuntimeHostData,
     theme::{BODY_SIZE, spacing},
 };
@@ -39,6 +41,7 @@ use hull_runtime::{
 };
 
 const SETTINGS_DEFAULT_MODEL_WIDTH: f32 = 320.0;
+const AUTO_COMPACT_PERCENT_CHOICES: [u8; 5] = [70, 80, 85, 90, 95];
 
 struct DefaultModelToast;
 
@@ -54,7 +57,12 @@ pub(super) struct ProviderProfiles {
     default_retry: Option<Rc<hull_runtime::RouteId>>,
     default_saving: bool,
     default_task: Option<Task<()>>,
+    /// The account whose own page is showing, instead of the list.
     model_page: Option<hull_runtime::RouteId>,
+    /// That page's Back button.
+    back_focus: Option<FocusHandle>,
+    /// Saved key and endpoint rows that have been opened, so Back can return to them.
+    route_focus: HashMap<hull_runtime::RouteId, FocusHandle>,
     model_drafts: HashMap<hull_runtime::RouteId, model_page::ModelPage>,
     feedback_toasts: HashSet<String>,
     /// Shared field for the code pasted while a Claude sign-in waits for the browser.
@@ -138,8 +146,16 @@ impl ProviderProfiles {
             .as_ref()
             .zip(data.as_ref())
             .is_some_and(|(current, next)| current.same_host(next));
+        // Re-entering Settings supplies a fresh RuntimeHostData handle for the same host.  Keep
+        // the page's current rows, edits, errors, and route request in that case: replacing them
+        // would both re-read the route file and make an unsaved provider edit disappear.
+        if same_host {
+            completion::schedule_toasts(cx);
+            return;
+        }
         if !same_host {
             self.model_page = None;
+            self.route_focus.clear();
             self.model_drafts.clear();
             self.active_actions.clear();
             self.rows.clear();
@@ -158,13 +174,26 @@ impl ProviderProfiles {
         if let Ok(settings) = data.current_route_settings() {
             self.sync_model_defaults(&settings);
         }
+        self.route_management.set_data(Some(data), cx);
+        self.reload_profiles(cx);
+    }
+
+    /// Rereads provider connection choices after an explicit user retry or a successful add.
+    /// Passive same-host re-entry intentionally does not call this because it would discard an
+    /// in-progress provider setup.
+    pub(super) fn reload_profiles(&mut self, cx: &mut Context<SettingsView>) {
+        let Some(data) = self.data.clone() else {
+            return;
+        };
         let options = data.provider_connection_options();
-        self.route_management.set_data(Some(data.clone()), cx);
         let Ok(options) = options else {
             self.load_error = Some(Rc::new(()));
             cx.notify();
             return;
         };
+
+        self.load_error = None;
+        self.load_error_dismissed = false;
 
         let previous_rows = std::mem::take(&mut self.rows);
         let mut totals = HashMap::<&'static str, usize>::new();
@@ -189,9 +218,7 @@ impl ProviderProfiles {
                 }
             });
             let previous = previous_rows.iter().find(|row| {
-                same_host
-                    && row.option.route_id == option.route_id
-                    && row.option.provider == option.provider
+                row.option.route_id == option.route_id && row.option.provider == option.provider
             });
             let busy = self.active_actions.contains(option.route_id.as_str());
             self.rows.push(ProviderProfileRow {
@@ -240,7 +267,7 @@ impl ProviderProfiles {
                 action_button(
                     "settings-provider-runtime-retry",
                     ActionVariant::Default,
-                    ActionSize::Small,
+                    ActionSize::Default,
                 )
                 .label(if runtime_starting {
                     "Connecting…"
@@ -257,7 +284,6 @@ impl ProviderProfiles {
         window: &mut Window,
         cx: &mut Context<SettingsView>,
     ) -> impl gpui::IntoElement {
-        let theme = cx.hull_theme();
         let settings = self
             .data
             .as_ref()
@@ -287,54 +313,29 @@ impl ProviderProfiles {
                 }
             },
         );
-        let mut groups =
-            std::collections::BTreeMap::<&str, Vec<&hull_runtime::ConfiguredRouteSummary>>::new();
-        if let Some(routes) = routes {
-            for route in routes.iter().filter(|route| {
-                route.enabled && (route.has_credential_metadata || route.allows_keyless)
-            }) {
-                groups.entry(route.provider_name).or_default().push(route);
-            }
-        }
-        let options: Vec<_> = groups
-            .into_iter()
-            .flat_map(|(provider, routes)| {
-                routes.into_iter().map(move |route| {
-                    (
-                        provider.to_owned(),
-                        route.id.clone(),
-                        crate::model_display::name(&route.model),
+        // The chat picker's rows, so a model appears once per account here too.
+        let choices = settings.as_ref().map_or_default(|settings| {
+            crate::model_picker::choices::choices(
+                settings,
+                selected.as_ref().map(hull_runtime::RouteId::as_str),
+                &[],
+            )
+        });
+        let disabled = self.default_saving
+            || !choices.iter().any(|choice| {
+                !choice.disabled
+                    && matches!(
+                        choice.target,
+                        Some(crate::composer_pill::ModelChoiceTarget::Configured(_))
                     )
-                })
-            })
-            .collect();
-        let disabled = options.is_empty() || self.default_saving;
+            });
         let select = crate::components::select_trigger("settings-default-model", disabled, cx)
             .label(label)
-            .w(px(SETTINGS_DEFAULT_MODEL_WIDTH))
+            .max_w(px(SETTINGS_DEFAULT_MODEL_WIDTH))
             .disabled(disabled);
         let select = if disabled {
             select.into_any_element()
         } else {
-            let mut group = String::new();
-            let choices = options
-                .into_iter()
-                .map(|(provider, id, model)| {
-                    let heading = (group != provider).then(|| provider.clone());
-                    group = provider;
-                    crate::composer_pill::ModelPickerChoice {
-                        heading,
-                        label: model,
-                        selected: selected.as_ref() == Some(&id),
-                        target: Some(crate::composer_pill::ModelChoiceTarget::Configured(
-                            hull_core::SeatModelRoute {
-                                route_id: id.as_str().to_owned(),
-                            },
-                        )),
-                        ..Default::default()
-                    }
-                })
-                .collect::<Vec<_>>();
             let menu = window
                 .use_keyed_state("settings-default-model-menu", cx, |_, _| {
                     std::rc::Rc::new(std::cell::RefCell::<
@@ -403,25 +404,19 @@ impl ProviderProfiles {
                 })
                 .into_any_element()
         };
-        let mut content = div().w_full().flex().flex_col().gap(px(spacing::XS)).child(
-            h_flex()
-                .w_full()
-                .justify_between()
-                .items_center()
-                .child(
-                    div()
-                        .text_size(px(BODY_SIZE))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .child("Default model"),
-                )
-                .child(select),
-        );
+        let help = if selected_route.is_some() && !available {
+            "Saved default is unavailable. Choose another model."
+        } else {
+            "New seats start with this model."
+        };
+        let mut content =
+            settings_group(cx).child(settings_row("Default model", Some(help), cx).child(select));
         use crate::toast_stack::ToastWindowExt as _;
         if let Some(route) = self.default_retry.clone()
             && !self.default_saving
             && !window.has_toast::<DefaultModelToast>(cx)
         {
-            content = content.child(crate::components::error_state(
+            content = content.child(settings_row_shell().child(crate::components::error_state(
                 "settings-default-model-content-retry",
                 "Couldn’t change the default model.",
                 false,
@@ -430,20 +425,15 @@ impl ProviderProfiles {
                         .retry_default_save(&route, window, cx);
                 }),
                 cx,
-            ));
+            )));
         }
-        if selected_route.is_some() && !available {
-            content = content.child(
-                div()
-                    .text_size(px(crate::theme::META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("Saved default is unavailable. Choose another model."),
-            );
-        }
-        content.child(self.render_seat_preference(cx))
+        let content = content
+            .child(self.render_seat_preference(cx))
+            .child(self.render_auto_compact_percent(cx));
+        settings_section("New seats", None, content, cx)
     }
 
-    /// "Reasoning for new seats": how much reasoning Hull gives a seat when its creator names none.
+    /// "Reasoning" under New seats: how much reasoning Hull gives a seat when its creator names none.
     fn render_seat_preference(&self, cx: &mut Context<SettingsView>) -> impl gpui::IntoElement {
         use hull_runtime::SeatPreference::{Balanced, DeeperReasoning, Speed};
         const CHOICES: [(hull_runtime::SeatPreference, &str); 3] = [
@@ -451,7 +441,6 @@ impl ProviderProfiles {
             (Balanced, "Balanced"),
             (DeeperReasoning, "Prefer deeper reasoning"),
         ];
-        let theme = cx.hull_theme();
         // Always the saved preference, so a failed save leaves the row showing what is in effect.
         let saved = self
             .data
@@ -464,51 +453,27 @@ impl ProviderProfiles {
         let weak = cx.weak_entity();
         let select = crate::components::select_trigger("settings-seat-preference", false, cx)
             .label(label)
-            .w(px(SETTINGS_DEFAULT_MODEL_WIDTH))
             .accessibility_label(format!("Reasoning for new seats: {label}"))
             .dropdown_menu(move |menu, _, _| {
-                CHOICES.into_iter().fold(
-                    menu.min_w(px(SETTINGS_DEFAULT_MODEL_WIDTH)),
-                    |menu, (choice, label)| {
-                        let weak = weak.clone();
-                        menu.item(PopupMenuItem::new(label).checked(saved == choice).on_click(
-                            move |_, window, cx| {
-                                weak.update(cx, |view, cx| {
-                                    view.provider_profiles
-                                        .save_seat_preference(choice, window, cx);
-                                })
-                                .ok();
-                            },
-                        ))
-                    },
-                )
+                CHOICES.into_iter().fold(menu, |menu, (choice, label)| {
+                    let weak = weak.clone();
+                    menu.item(PopupMenuItem::new(label).checked(saved == choice).on_click(
+                        move |_, window, cx| {
+                            weak.update(cx, |view, cx| {
+                                view.provider_profiles
+                                    .save_seat_preference(choice, window, cx);
+                            })
+                            .ok();
+                        },
+                    ))
+                })
             });
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::XS))
-            .child(
-                h_flex()
-                    .w_full()
-                    .justify_between()
-                    .items_center()
-                    .child(
-                        div()
-                            .text_size(px(BODY_SIZE))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .child("Reasoning for new seats"),
-                    )
-                    .child(select),
-            )
-            .child(
-                div()
-                    .text_size(px(crate::theme::META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child(
-                        "Used when no effort was chosen. A model’s own effort choice always wins.",
-                    ),
-            )
+        settings_row(
+            "Reasoning",
+            Some("Used when you haven’t picked an effort for the model."),
+            cx,
+        )
+        .child(select)
     }
 
     fn save_seat_preference(
@@ -529,6 +494,73 @@ impl ProviderProfiles {
                     window.push_toast(
                         crate::toast_stack::Notice::error()
                             .message("Couldn’t save the new-seat preference."),
+                        cx,
+                    );
+                }
+                this.update(cx, |_, cx| cx.notify()).ok();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn render_auto_compact_percent(
+        &self,
+        cx: &mut Context<SettingsView>,
+    ) -> impl gpui::IntoElement {
+        let saved = self
+            .data
+            .as_ref()
+            .map_or(90, RuntimeHostData::auto_compact_percent);
+        let label = format!("{saved}%");
+        let weak = cx.weak_entity();
+        let select = crate::components::select_trigger("settings-auto-compact-percent", false, cx)
+            .label(label.clone())
+            .accessibility_label(format!("Auto-compact at: {label}"))
+            .dropdown_menu(move |menu, _, _| {
+                AUTO_COMPACT_PERCENT_CHOICES
+                    .into_iter()
+                    .fold(menu, |menu, percent| {
+                        let weak = weak.clone();
+                        menu.item(
+                            PopupMenuItem::new(format!("{percent}%"))
+                                .checked(saved == percent)
+                                .on_click(move |_, window, cx| {
+                                    weak.update(cx, |view, cx| {
+                                        view.provider_profiles
+                                            .save_auto_compact_percent(percent, window, cx);
+                                    })
+                                    .ok();
+                                }),
+                        )
+                    })
+            });
+        settings_row(
+            "Auto-compact at",
+            Some("Shorten a long chat when it is this full."),
+            cx,
+        )
+        .child(select)
+    }
+
+    fn save_auto_compact_percent(
+        &self,
+        percent: u8,
+        window: &mut Window,
+        cx: &mut Context<SettingsView>,
+    ) {
+        let Some(data) = self.data.clone() else {
+            return;
+        };
+        let window_handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            let result = data.set_auto_compact_percent(percent).await;
+            cx.update_window(window_handle, |_, window, cx| {
+                if result.is_err() {
+                    use crate::toast_stack::ToastWindowExt as _;
+                    window.push_toast(
+                        crate::toast_stack::Notice::error()
+                            .message("Couldn’t save the automatic compaction setting."),
                         cx,
                     );
                 }
@@ -637,46 +669,55 @@ impl ProviderProfiles {
         _window: &mut gpui::Window,
         cx: &mut Context<SettingsView>,
     ) -> gpui::AnyElement {
-        let theme = cx.hull_theme();
         let add_provider = route_management::render_add_dialog(&self.route_management, cx);
         let routes = self.route_management.routes().unwrap_or(&[]);
-        let observe = |content: gpui::AnyElement| div().w_full().child(content);
         let has_route = routes.iter().any(|route| {
             route.credential_mode != hull_runtime::ProviderRouteCredentialMode::Subscription
         });
-        let mut content = div().w_full().flex().flex_col().gap(px(spacing::SM));
-
-        if self.data.is_none() {
-            content = content.child(observe(
-                Self::render_runtime_unavailable(runtime_starting, cx).into_any_element(),
-            ));
-        } else {
-            content = content.child(observe(
-                self.render_default_model(_window, cx).into_any_element(),
-            ));
-            if !self.rows.is_empty() || has_route {
-                content = content.child(render_connection_list(self, routes, _window, cx));
-            } else if self.route_management.is_loaded() {
-                content = content.child(observe(
-                    div()
-                        .text_size(px(BODY_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("No provider routes are configured yet. Add a provider or connect a subscription below.")
-                        .into_any_element(),
-                ));
-            }
-            content = content.child(observe(
-                route_management::render_status(self, _window, cx).into_any_element(),
-            ));
+        if self.data.is_some()
+            && let Some(account) = rows::render_account_page(self, routes, cx)
+        {
+            return account;
         }
-        settings_section(
+        let content = if self.data.is_none() {
+            div().child(Self::render_runtime_unavailable(runtime_starting, cx))
+        } else {
+            let mut connected = div().w_full().flex().flex_col();
+            if !self.rows.is_empty() || has_route {
+                connected = connected.child(
+                    settings_group(cx).children(render_connection_list(self, routes, _window, cx)),
+                );
+            } else if self.route_management.is_loaded() {
+                connected = connected.child(settings_group(cx).child(settings_row_shell().child(
+                    crate::components::empty_state(
+                        gpui_kit::assets::IconName::Plug,
+                        "No providers yet",
+                        "Add one to start.",
+                        cx,
+                    ),
+                )));
+            }
+            let connected = connected.child(route_management::render_status(self, _window, cx));
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::LG))
+                .child(settings_section("Connected", None, connected, cx))
+                .child(self.render_default_model(_window, cx))
+        };
+        settings_page(
             "Providers",
             "Connect providers and manage the models you use.",
             Some(add_provider),
-            content,
             cx,
         )
+        .child(content)
         .into_any_element()
+    }
+
+    /// Leaving the Providers page returns it to the list.
+    pub(super) fn close_account_page(&mut self) {
+        self.model_page = None;
     }
 
     fn sync_model_defaults(&mut self, settings: &hull_runtime::HostProviderRouteSettings) {
@@ -938,6 +979,16 @@ impl ProviderProfiles {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auto_compact_choices_keep_the_requested_default() {
+        assert_eq!(AUTO_COMPACT_PERCENT_CHOICES, [70, 80, 85, 90, 95]);
+    }
+}
+
 /// A saved session is connected only once the provider accepted it.
 fn verified_status(
     saved: OAuthCredentialObservationState,
@@ -963,12 +1014,12 @@ async fn complete_profile_action(
         ProfileAction::SignOut => ActionCompletion {
             feedback: Some(match data.logout_provider(route_id.clone()).await {
                 Ok(()) => ProfileFeedback {
-                    message: "Disconnected from this profile. Your model choice was left unchanged.",
+                    message: "Disconnected. Your model choice is unchanged.",
                     is_error: false,
                     retry_sign_in: false,
                 },
                 Err(_) => ProfileFeedback {
-                    message: "Could not confirm sign-out. Check the profile status before retrying.",
+                    message: "Couldn’t confirm sign-out. Check whether it still says Connected before trying again.",
                     is_error: true,
                     retry_sign_in: false,
                 },

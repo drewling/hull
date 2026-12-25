@@ -29,7 +29,7 @@ struct SignalTool {
 impl SignalTool {
     fn new(project: ProjectId, name: &str, takes: Duration) -> Self {
         let folder = std::path::Path::new("/");
-        let mut schema = host_tool_registrations(project, folder, folder)
+        let mut schema = host_tool_registrations(project, folder)
             .into_iter()
             .find(|tool| tool.schema().name == "project.list_seats")
             .unwrap()
@@ -231,7 +231,7 @@ async fn a_script_error_keeps_the_calls_that_finished_and_omits_an_empty_list() 
 }
 
 /// Moves the clock past `by` without waiting for it.
-async fn skip(by: Duration) {
+pub(crate) async fn skip(by: Duration) {
     tokio::time::pause();
     tokio::time::advance(by).await;
     tokio::time::resume();
@@ -298,6 +298,7 @@ async fn seat_with_waiting_messages(
     let send = async |text: &str| {
         let run = RunId::new();
         let input = DeliverSeatMessageInput {
+            steer_busy: false,
             seat,
             message: Message::from_text(Role::User, text),
             execution: SeatMessageExecution {
@@ -307,10 +308,7 @@ async fn seat_with_waiting_messages(
                 max_output_tokens: None,
             },
         };
-        let handle = runtime
-            .send_to_seat_with_cancellation(input, CancellationToken::new())
-            .await
-            .unwrap();
+        let handle = runtime.send_to_seat(input).await.unwrap();
         (run, handle)
     };
     let (_, first) = send("Build the montage").await;
@@ -323,7 +321,7 @@ async fn seat_with_waiting_messages(
         if index == 0 {
             for text in ["update one", "update two"] {
                 let (run, handle) = send(text).await;
-                assert!(runtime.steer_queued_seat_message(run).unwrap());
+                assert!(runtime.steer_queued_seat_message(run).await.unwrap());
                 waiting.push(handle);
             }
         }

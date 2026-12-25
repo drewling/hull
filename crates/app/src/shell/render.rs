@@ -1,7 +1,8 @@
 use super::chrome::{render_titlebar, sidebar_resize_handle};
-use super::project_home_rendering::{ProjectHomeViewInput, project_home_view, project_scope_view};
-use super::widgets::{detail_header, empty_state, main_region, sidebar_overlay};
+use super::project_home_rendering::{ProjectHomeViewInput, project_home_view};
+use super::widgets::{detail_header, main_region, sidebar_overlay};
 use super::*;
+use crate::components::{empty_state, page_column};
 use crate::components::{loading_state, loading_status};
 use crate::settings_view::SettingsView;
 use crate::theme::ActiveHullTheme as _;
@@ -112,7 +113,7 @@ impl Render for AppShell {
             .size_full()
             .flex()
             .flex_col()
-            .when(!crate::sidebar_material_enabled(), |root| root.bg(theme.bg))
+            .when(!theme.sidebar_material(), |root| root.bg(theme.bg))
             .child(titlebar)
             .child(body);
         if let Some(palette) = self
@@ -310,7 +311,7 @@ impl AppShell {
             .w_full()
             .flex()
             .flex_row()
-            .when(!crate::sidebar_material_enabled(), |body| body.bg(theme.bg))
+            .when(!theme.sidebar_material(), |body| body.bg(theme.bg))
             .text_color(theme.text)
             .text_size(px(BODY_SIZE))
             .font_family(if self.destination == AppDestination::Settings {
@@ -422,7 +423,7 @@ impl AppShell {
         ] {
             if let Some(message) = failure {
                 content_panel = content_panel.child(
-                    crate::components::empty_state_note(message.clone(), cx)
+                    crate::components::muted_note(message.clone(), cx)
                         .id(id)
                         .role(gpui::Role::Status)
                         .aria_label(message.clone())
@@ -488,7 +489,7 @@ impl AppShell {
         if !notices.is_empty() {
             let message = notices.join("\n");
             content_panel = content_panel.child(
-                crate::components::empty_state_note(message.clone(), cx)
+                crate::components::muted_note(message.clone(), cx)
                     .id("new-work-notice")
                     .role(gpui::Role::Status)
                     .aria_label(message)
@@ -571,10 +572,14 @@ impl AppShell {
                 .child(routines.clone())
                 .into_any_element();
         }
-        empty_state(
-            "Routines unavailable",
-            "Connect Hull to view project routines.",
-            cx,
+        page_column(
+            None,
+            empty_state(
+                gpui_kit::assets::IconName::CalendarClock,
+                "Routines unavailable",
+                "Connect Hull to view project routines.",
+                cx,
+            ),
         )
         .into_any_element()
     }
@@ -587,6 +592,7 @@ impl AppShell {
         let view = self.project_home_view.read(cx);
         let (scroll, title_focus) = (view.scroll.clone(), view.title_focus.clone());
         let row_focus = view.row_focus().clone();
+        let missions = view.missions.clone();
         project_home_view(
             &ProjectHomeViewInput {
                 model: self.project_home.as_ref(),
@@ -601,6 +607,7 @@ impl AppShell {
                 scroll: &scroll,
                 view: self.project_home_view.downgrade(),
                 row_focus: &row_focus,
+                missions: &missions,
                 stop_team: self.stop_team_state(),
                 project_id: self
                     .runtime_data
@@ -705,17 +712,19 @@ impl AppShell {
                 .child(self.away.clone())
                 .into_any_element();
         }
-        if self.destination == AppDestination::ProjectHome && self.snapshot.project_name.is_some() {
-            return self.render_project_home_content(window, cx);
-        }
-        if let AppDestination::ProjectScope(scope) = self.destination {
-            return project_scope_view(
+        if self.destination == AppDestination::ProjectHome
+            && let Some(results) = self.completed_results.clone()
+            && let Some(page) = super::project_completed_work_rendering::result_page(
+                &results,
                 self.project_home.as_ref(),
-                scope,
-                &cx.entity().downgrade(),
                 window,
                 cx,
-            );
+            )
+        {
+            return page;
+        }
+        if self.destination == AppDestination::ProjectHome && self.snapshot.project_name.is_some() {
+            return self.render_project_home_content(window, cx);
         }
         if self.destination == AppDestination::Routines {
             return self.render_routines_content(cx);
@@ -723,10 +732,14 @@ impl AppShell {
         if self.destination == AppDestination::Settings {
             return self.settings_view.as_ref().map_or_else(
                 || {
-                    empty_state(
-                        "Shortcuts unavailable",
-                        "Settings could not be opened. Reopen Hull to try again.",
-                        cx,
+                    page_column(
+                        None,
+                        empty_state(
+                            gpui_kit::assets::IconName::Keyboard,
+                            "Shortcuts unavailable",
+                            "Settings could not be opened. Reopen Hull to try again.",
+                            cx,
+                        ),
                     )
                     .into_any_element()
                 },
@@ -775,6 +788,7 @@ impl AppShell {
         {
             self.startup_composer_failure = failure.clone();
             self.startup_composer_synced = true;
+            let retry_allowed = self.startup_retry_allowed;
             composer.update(cx, |composer, cx| {
                 composer.set_status(
                     ComposerStatus {
@@ -784,18 +798,22 @@ impl AppShell {
                         editor_disabled: true,
                         host_unavailable: true,
                         send_disabled_reason: Some("Hull is not connected".into()),
-                        recovery_notice: failure.map(|_| ComposerRecoveryNotice {
+                        recovery_notice: failure.map(|failure| ComposerRecoveryNotice {
                             identity: Rc::new(()),
-                            message: "Hull couldn’t start.".to_owned(),
+                            message: failure.to_string(),
                             card: (
                                 "Retry starting Hull".to_owned(),
                                 "Hull couldn’t start. Try again.".to_owned(),
                             ),
-                            action_label: "Retry".to_owned(),
-                            actions: vec!["Retry starting Hull".to_owned()],
+                            action_label: if retry_allowed { "Retry" } else { "" }.to_owned(),
+                            actions: if retry_allowed {
+                                vec!["Retry starting Hull".to_owned()]
+                            } else {
+                                vec![]
+                            },
                             busy: false,
                             inline: true,
-                            welcome: true,
+                            welcome: retry_allowed,
                         }),
                         ..ComposerStatus::default()
                     },
@@ -863,21 +881,24 @@ impl AppShell {
                         div()
                             .flex()
                             .gap(px(spacing::XS))
-                            .when_some(failure.clone(), |row, failure| {
-                                row.child(
-                                    crate::components::action_button(
-                                        "inbox-runtime-retry",
-                                        crate::components::ActionVariant::Primary,
-                                        crate::components::ActionSize::Small,
+                            .when_some(
+                                failure.clone().filter(|_| self.startup_retry_allowed),
+                                |row, failure| {
+                                    row.child(
+                                        crate::components::action_button(
+                                            "inbox-runtime-retry",
+                                            crate::components::ActionVariant::Primary,
+                                            crate::components::ActionSize::Small,
+                                        )
+                                        .label("Retry starting Hull")
+                                        .on_click(
+                                            cx.listener(move |shell, _, window, cx| {
+                                                shell.retry_startup_failure(&failure, window, cx);
+                                            }),
+                                        ),
                                     )
-                                    .label("Retry starting Hull")
-                                    .on_click(cx.listener(
-                                        move |shell, _, window, cx| {
-                                            shell.retry_startup_failure(&failure, window, cx);
-                                        },
-                                    )),
-                                )
-                            })
+                                },
+                            )
                             .child(
                                 crate::components::action_button(
                                     "inbox-runtime-open-settings",
@@ -934,31 +955,41 @@ impl AppShell {
                 window.remove_toast::<RuntimeStartupToast>(cx);
                 return;
             };
+            let retry_allowed = shell.startup_retry_allowed;
             let retry_view = cx.weak_entity();
             let retry_failure = failure.clone();
             let details_view = cx.weak_entity();
             let details_failure = failure.clone();
+            let notice = Notice::error()
+                .id::<RuntimeStartupToast>()
+                .message(if retry_allowed {
+                    "Couldn’t start agents.".to_owned()
+                } else {
+                    failure.to_string()
+                });
+            let notice = if retry_allowed {
+                notice.action(move |_, _| {
+                    let weak = retry_view.clone();
+                    let failure = retry_failure.clone();
+                    crate::components::toast_retry("runtime-bootstrap-retry").on_click(
+                        move |_, window, cx| {
+                            // The failure may have changed since this action was painted.
+                            drop(weak.update(cx, |shell, cx| {
+                                if same_startup_failure(
+                                    shell.runtime_startup_toast_failure.as_ref(),
+                                    Some(&failure),
+                                ) {
+                                    shell.retry_startup_failure(&failure, window, cx);
+                                }
+                            }));
+                        },
+                    )
+                })
+            } else {
+                notice
+            };
             window.push_toast(
-                Notice::error()
-                    .id::<RuntimeStartupToast>()
-                    .message("Couldn’t start agents.")
-                    .action(move |_, _| {
-                        let weak = retry_view.clone();
-                        let failure = retry_failure.clone();
-                        crate::components::toast_retry("runtime-bootstrap-retry").on_click(
-                            move |_, window, cx| {
-                                // The failure may have changed since this action was painted.
-                                drop(weak.update(cx, |shell, cx| {
-                                    if same_startup_failure(
-                                        shell.runtime_startup_toast_failure.as_ref(),
-                                        Some(&failure),
-                                    ) {
-                                        shell.retry_startup_failure(&failure, window, cx);
-                                    }
-                                }));
-                            },
-                        )
-                    })
+                notice
                     .with_dismiss("runtime-bootstrap-dismiss")
                     .on_dismiss(move |window, cx| {
                         drop(details_view.update(cx, |shell, cx| {
@@ -999,7 +1030,8 @@ impl AppShell {
     ) {
         use crate::toast_stack::ToastWindowExt as _;
 
-        if self.destination != AppDestination::Settings
+        if self.startup_retry_allowed
+            && self.destination != AppDestination::Settings
             && self.runtime_bootstrap_task.is_none()
             && self
                 .runtime_startup_error
@@ -1019,28 +1051,22 @@ impl AppShell {
     fn render_selected_seat_content(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         if self.selected_index.is_some() {
             if let Some(view) = self.active_seat_view(cx) {
-                let backdrop = cx.hull_theme().bg;
                 div()
-                    .relative()
                     .flex_1()
                     .h_full()
                     .child(view.clone())
-                    .children(self.outgoing_seat_view.clone().map(|outgoing| {
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .bg(backdrop)
-                            .child(outgoing)
-                            .child(div().absolute().inset_0().occlude())
-                    }))
                     .into_any_element()
             } else {
-                empty_state(
-                    "Seat unavailable",
-                    "This seat isn’t available right now. Select another seat from the sidebar.",
-                    cx,
+                page_column(
+                    None,
+                    empty_state(
+                        gpui_kit::assets::IconName::User,
+                        "Seat unavailable",
+                        "This seat isn’t available right now. Select another seat from the sidebar.",
+                        cx,
+                    )
+                    .debug_selector(|| "seat-unavailable".into()),
                 )
-                .debug_selector(|| "seat-unavailable".into())
                 .into_any_element()
             }
         } else {

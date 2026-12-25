@@ -1,13 +1,11 @@
 use std::fmt;
 
-const MAX_SSE_LINE_BYTES: usize = 1024 * 1024;
 const MAX_SSE_EVENT_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SseError {
     InvalidUtf8Source(std::str::Utf8Error),
     EventTooLarge,
-    LineTooLarge,
     TruncatedEvent,
 }
 
@@ -16,7 +14,6 @@ impl fmt::Display for SseError {
         formatter.write_str(match self {
             Self::InvalidUtf8Source(_) => "SSE field is not valid UTF-8",
             Self::EventTooLarge => "SSE event exceeds the size limit",
-            Self::LineTooLarge => "SSE line exceeds the size limit",
             Self::TruncatedEvent => "SSE stream ended before an event boundary",
         })
     }
@@ -26,7 +23,7 @@ impl std::error::Error for SseError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::InvalidUtf8Source(source) => Some(source),
-            Self::EventTooLarge | Self::LineTooLarge | Self::TruncatedEvent => None,
+            Self::EventTooLarge | Self::TruncatedEvent => None,
         }
     }
 }
@@ -47,7 +44,8 @@ impl SseDecoder {
     ///
     /// # Errors
     ///
-    /// Returns an error for invalid UTF-8 or oversized lines/events. After an
+    /// Returns an error for invalid UTF-8 or oversized events. A line is bounded by the event
+    /// limit, since providers echo large request fields such as `instructions` on one line. After an
     /// error, abandon this decoder and its response stream.
     pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<String>, SseError> {
         let chunk = if self.skip_lf {
@@ -55,7 +53,7 @@ impl SseDecoder {
                 chunk
             } else {
                 self.skip_lf = false;
-                chunk.strip_prefix(b"\n").unwrap_or(chunk)
+                chunk.trim_prefix(b"\n")
             }
         } else {
             chunk
@@ -69,15 +67,15 @@ impl SseDecoder {
                 .iter()
                 .position(|byte| *byte == b'\n' || *byte == b'\r')
             else {
-                if self.pending.len() - consumed > MAX_SSE_LINE_BYTES {
-                    return Err(SseError::LineTooLarge);
+                if self.pending.len() - consumed > MAX_SSE_EVENT_BYTES {
+                    return Err(SseError::EventTooLarge);
                 }
                 break;
             };
 
             let index = consumed + relative_index;
-            if index - consumed > MAX_SSE_LINE_BYTES {
-                return Err(SseError::LineTooLarge);
+            if index - consumed > MAX_SSE_EVENT_BYTES {
+                return Err(SseError::EventTooLarge);
             }
             let delimiter = self.pending[index];
             let first_line = !self.first_line_seen;
@@ -125,7 +123,7 @@ impl SseDecoder {
         events: &mut Vec<String>,
     ) -> Result<(), SseError> {
         let bytes = if first_line {
-            bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)
+            bytes.trim_prefix(b"\xef\xbb\xbf")
         } else {
             bytes
         };
@@ -147,7 +145,7 @@ impl SseDecoder {
             return Ok(());
         }
 
-        let value = value.strip_prefix(' ').unwrap_or(value);
+        let value = value.trim_prefix(' ');
         let added_bytes = value.len() + usize::from(*has_data);
         if data.len().saturating_add(added_bytes) > MAX_SSE_EVENT_BYTES {
             return Err(SseError::EventTooLarge);

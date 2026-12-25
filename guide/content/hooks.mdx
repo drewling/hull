@@ -7,7 +7,9 @@ Place `hooks.json` in the data directory or the project root, or use `hooks` in 
 
 Events: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PreCompact` and `Stop`.
 
-A command's timeout defaults to 60 seconds and can be set from 1 second to 24 hours. Unsupported entries produce a diagnostic.
+A matcher is an exact value or a trailing `*` prefix, and `*` or no matcher matches every event. Tool events match the tool name, such as `project.*`. `SessionStart` matches `startup` or `resume`, `PreCompact` matches `auto`, and `UserPromptSubmit` and `Stop` accept only `*`.
+
+A command's timeout defaults to 60 seconds and can be set from 1 second to 24 hours. Unsupported entries produce a diagnostic. A matcher Hull never sends, such as a regular expression, is listed only in **Settings > Hooks**.
 
 ```json
 { "hooks": { "PreToolUse": [ { "matcher": "project.write_file",

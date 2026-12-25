@@ -36,6 +36,17 @@ impl AppShell {
                     open(data, *id, self.project_name(*id, cx), window, cx);
                 }
             }
+            SidebarEvent::ShowClearedResults(id) => {
+                // The menu only offers this for the open project; a stale menu does nothing.
+                if self.runtime_data.as_ref().map(|data| data.project()) == Some(*id) {
+                    self.show_project_home(cx);
+                    if let Some(results) = &self.completed_results {
+                        results.update(cx, |results, cx| {
+                            results.clear(super::completed_results::ClearResults::Restore, cx);
+                        });
+                    }
+                }
+            }
             SidebarEvent::AddProjectFolder(id) => self.add_project_folder(*id, cx),
             SidebarEvent::RemoveProjectFolder(id, folder) => {
                 self.remove_project_folder(*id, folder.clone(), cx);
@@ -237,7 +248,7 @@ impl AppShell {
         }
         window.remove_toast::<DeleteFailureToast>(cx);
         let Some(data) = self.host_runtime_data() else {
-            self.show_delete_failure(window, cx);
+            self.show_delete_failure(None, window, cx);
             return;
         };
         let window_handle = self.window_handle;
@@ -252,7 +263,7 @@ impl AppShell {
                     shell.project_command_task = None;
                     match result {
                         Ok(()) => shell.finish_delete_project(project, window, cx),
-                        Err(_) => shell.show_delete_failure(window, cx),
+                        Err(error) => shell.show_delete_failure(Some(&error), window, cx),
                     }
                 })
                 .ok();
@@ -282,11 +293,20 @@ impl AppShell {
         cx.notify();
     }
 
-    fn show_delete_failure(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn show_delete_failure(
+        &mut self,
+        error: Option<&crate::runtime_data::ProjectCommandError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let message = match error {
+            Some(crate::runtime_data::ProjectCommandError::Runtime(error)) => error.to_string(),
+            _ => "Could not delete the project.".to_owned(),
+        };
         window.push_toast(
             Notice::error()
                 .id::<DeleteFailureToast>()
-                .message("Could not delete the project.")
+                .message(message)
                 .with_dismiss("dismiss-delete-project-error"),
             cx,
         );
@@ -453,7 +473,7 @@ impl AppShell {
             active: match destination {
                 AppDestination::HullConversation => Active::HullChat,
                 AppDestination::Inbox | AppDestination::ProjectInbox(_) => Active::Inbox,
-                AppDestination::ProjectHome | AppDestination::ProjectScope(_) => Active::Project,
+                AppDestination::ProjectHome => Active::Project,
                 AppDestination::Seats => Active::Seat,
                 AppDestination::Settings => Active::Settings,
                 _ => Active::Other,
@@ -485,10 +505,9 @@ impl AppShell {
             locate_folder: home.is_some_and(ProjectHomeModel::shows_missing_folder_recovery),
             needs_you: home.and_then(ProjectHomeModel::exact_visible_needs_you_count),
             inbox: self.workspace_inbox_count.read(cx).state,
-            chat_unread: self
-                .hull_conversation
-                .as_ref()
-                .is_some_and(|view| view.read(cx).has_unread()),
+            chat_unread: self.unread.hull(),
+            unread_seats: self.unread.seats(),
+            unread_projects: self.unread.projects(),
             away: self.away.read(cx).footer_state(),
             command_busy: self.project_command_task.is_some(),
             stop_team: self.stop_team_state(),

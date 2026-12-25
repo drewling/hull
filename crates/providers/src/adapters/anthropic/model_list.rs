@@ -5,8 +5,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{AnthropicAdapter, AnthropicCredentials, AuthError, OAUTH_BETA_HEADERS};
 use crate::{
-    FailureKind, ModelListCompleteness, ProviderError, ProviderModel, ProviderModelList, Route,
-    adapters::Secret,
+    ModelListCompleteness, ProviderError, ProviderModel, ProviderModelList, Route, adapters::Secret,
 };
 use url::Url;
 
@@ -45,12 +44,7 @@ pub(super) async fn list_models(
             sessions
                 .valid_access_token(credential_ref)
                 .await
-                .map_err(|source| match source {
-                    crate::adapters::OAuthError::Refused { status, code } => {
-                        ProviderError::oauth_refresh_error(status, code.map(str::to_owned))
-                    }
-                    source => ProviderError::with_source(FailureKind::Authentication, source),
-                })?,
+                .map_err(crate::adapters::OAuthError::into_refresh_error)?,
             true,
         ),
     };
@@ -96,7 +90,7 @@ pub(super) async fn request_models_page(
     (after_id, body_budget): (Option<&str>, &mut usize),
     cancellation: &CancellationToken,
 ) -> Result<ModelListPage, ProviderError> {
-    let client = adapter.client.clone()?;
+    let client = adapter.client.get()?;
     let mut url = Url::parse(&AnthropicAdapter::endpoint_url(
         &adapter.base_url,
         "models",

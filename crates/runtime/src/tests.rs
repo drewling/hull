@@ -3,9 +3,7 @@ use crate::testing::{
     RecordedRequest, ScriptedProvider, Turn, text_turn, tool_calls_turn, tool_turn, with_usage,
 };
 use futures_util::stream;
-use hull_core::{
-    ContentHash, MessageId, ProjectRelativePath, ProviderCallId, Role, ToolOutcome, ToolSchema,
-};
+use hull_core::{ContentHash, MessageId, ProviderCallId, Role, ToolOutcome, ToolSchema};
 use hull_providers::{ProviderFuture, ProviderId, RouteId};
 use std::path::Path;
 use std::sync::{
@@ -35,6 +33,7 @@ fn write_hook_config(directory: &std::path::Path, config: &serde_json::Value) {
 }
 
 mod context_compaction_runtime;
+mod dismissals;
 mod file_claims;
 mod generation_routes;
 mod hooks_acceptance;
@@ -48,10 +47,11 @@ mod project_file_tools;
 mod relative_paths;
 mod routine_cancellation;
 mod sender_frame_replay;
+mod side_reply;
 mod skill_mentions;
 mod tool_effects;
 mod transcript_paging;
-mod work_outcome;
+mod work_cancellation;
 
 // Bespoke: builds each edit from the previous tool result and changes the file between turns.
 struct ProjectReadThenEditProvider {
@@ -257,6 +257,29 @@ fn tool_then_done(name: &str, arguments: serde_json::Value) -> Arc<ScriptedProvi
     ]))
 }
 
+/// Checks `condition` every 10 ms until it holds; the deadline names a missing signal instead of
+/// hanging the test.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Settled store state has no in-process signal; this is the single bounded polling helper."
+)]
+pub(crate) async fn eventually<F: std::future::Future<Output = bool>>(
+    what: &str,
+    mut condition: impl FnMut() -> F,
+) {
+    let wait = async {
+        while !condition().await {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    };
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_secs(10), wait)
+            .await
+            .is_ok(),
+        "{what}"
+    );
+}
+
 pub(crate) fn test_runtime(root: &Path) -> Runtime {
     test_runtime_with(
         root,
@@ -270,13 +293,23 @@ fn test_runtime_with(root: &Path, adapter: Arc<dyn Provider>) -> Runtime {
     Runtime::new(store, root.join("artifacts"), vec![route], vec![provider]).unwrap()
 }
 
-fn test_runtime_with_tools(
+pub(crate) fn test_runtime_with_tools(
     root: &Path,
     adapter: Arc<dyn Provider>,
     tools: Vec<ToolRegistration>,
 ) -> Runtime {
+    test_runtime_with_model(root, "test-model", adapter, tools)
+}
+
+pub(crate) fn test_runtime_with_model(
+    root: &Path,
+    model: &str,
+    adapter: Arc<dyn Provider>,
+    tools: Vec<ToolRegistration>,
+) -> Runtime {
     let store = Store::open(root.join("store.sqlite")).unwrap();
-    let (route, provider) = test_route_and_provider(adapter);
+    let (mut route, provider) = test_route_and_provider(adapter);
+    route.model = model.into();
     Runtime::new_with_tools(
         store,
         root.join("artifacts"),
@@ -311,8 +344,22 @@ async fn test_runtime_with_hooks_and_tools(
     adapter: Arc<dyn Provider>,
     tools: Vec<ToolRegistration>,
 ) -> Runtime {
+    let model = "test-model";
+    test_runtime_with_hooks_and_model(root, project_root, user_data_dir, model, adapter, tools)
+        .await
+}
+
+async fn test_runtime_with_hooks_and_model(
+    root: &Path,
+    project_root: &Path,
+    user_data_dir: &Path,
+    model: &str,
+    adapter: Arc<dyn Provider>,
+    tools: Vec<ToolRegistration>,
+) -> Runtime {
     let store = Store::open(root.join("store.sqlite")).unwrap();
-    let (route, provider) = test_route_and_provider(adapter);
+    let (mut route, provider) = test_route_and_provider(adapter);
+    route.model = model.into();
     let environment = crate::capture_login_shell_environment(
         Path::new("/bin/sh"),
         vec![("HOME".into(), root.as_os_str().to_owned())],

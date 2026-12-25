@@ -5,6 +5,9 @@ use serde::{Deserialize, Deserializer, Serialize};
 pub struct TokenUsage {
     pub input: u64,
     pub output: u64,
+    /// Trustworthy total input tokens, including cached tokens.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context_total: Option<u64>,
     /// Provider-reported cached input tokens. `None` means the provider omitted this field.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cache_read: Option<u64>,
@@ -90,23 +93,11 @@ pub struct ResponseUsage {
     pub cost_microusd: Option<u64>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum UsageBy {
-    Seat,
-    Mission,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub enum UsageSubject {
-    Seat(SeatId),
-    Mission(MissionId),
-}
-
-/// Summed usage for one seat or mission. `cost_microusd` sums only priced responses, so it is a
+/// Summed usage for one seat. `cost_microusd` sums only priced responses, so it is a
 /// lower bound unless `priced_responses == responses`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct UsageTotals {
-    pub subject: UsageSubject,
+    pub seat: SeatId,
     /// Uncached input only; cached tokens are counted in the two cache fields.
     pub input_tokens: u64,
     pub output_tokens: u64,
@@ -119,9 +110,9 @@ pub struct UsageTotals {
 
 impl UsageTotals {
     #[must_use]
-    pub const fn empty(subject: UsageSubject) -> Self {
+    pub const fn empty(seat: SeatId) -> Self {
         Self {
-            subject,
+            seat,
             input_tokens: 0,
             output_tokens: 0,
             cache_read_tokens: 0,

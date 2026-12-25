@@ -45,9 +45,9 @@ async fn file_tools_and_shell_share_the_seat_working_folder() {
         provider,
         vec![
             ToolRegistration::project_set_working_directory(project),
-            ToolRegistration::project_file_write(project, &root),
-            ToolRegistration::project_file_read(project, &root),
-            ToolRegistration::project_edit(project, &root),
+            ToolRegistration::project_file_write(project),
+            ToolRegistration::project_file_read(project),
+            ToolRegistration::project_edit(project),
             ToolRegistration::project_shell(project),
         ],
     )
@@ -61,6 +61,7 @@ async fn file_tools_and_shell_share_the_seat_working_folder() {
         .create_task(project, task, "generate".into(), seat)
         .await
         .unwrap();
+    let mut changes = runtime.subscribe_changes();
     run_task(
         &runtime,
         RunId::new(),
@@ -72,6 +73,17 @@ async fn file_tools_and_shell_share_the_seat_working_folder() {
     )
     .await
     .unwrap();
+
+    let mut working_directory_changed = false;
+    while let Ok(change) = changes.try_recv() {
+        if change == (RuntimeChange::SeatWorkingDirectory { project, seat }) {
+            working_directory_changed = true;
+        }
+    }
+    assert!(
+        working_directory_changed,
+        "a successful folder change tells this seat's file-derived views to invalidate"
+    );
 
     assert_eq!(
         fs::read_to_string(root.join("sub/seen.txt")).unwrap(),
@@ -120,7 +132,7 @@ async fn absolute_paths_work_after_the_working_folder_is_deleted() {
         provider,
         vec![
             ToolRegistration::project_set_working_directory(project),
-            ToolRegistration::project_file_write(project, &root),
+            ToolRegistration::project_file_write(project),
             ToolRegistration::project_shell(project),
         ],
     )

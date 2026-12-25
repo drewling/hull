@@ -184,7 +184,9 @@ fn research_search_attempt_details(attempts: &[serde_json::Value]) -> Vec<String
                     format!("{provider} does not support native web search.")
                 }
                 "keyless_refused" => {
-                    format!("{provider} refused a keyless search. Add a key in Settings > Tools.")
+                    format!(
+                        "{provider} refused a keyless search. Add a key in Settings > Web search."
+                    )
                 }
                 "no_key" => format!("{provider} was skipped because no key is saved."),
                 "provider_unavailable" => format!("{provider} is unavailable."),
@@ -360,10 +362,12 @@ pub(super) fn result_details_button(
     let id = format!("transcript-{id_prefix}-toggle-{}", key.suffix());
     crate::components::action_button(
         id.clone(),
-        crate::components::ActionVariant::Quiet,
+        crate::components::ActionVariant::Plain,
         crate::components::ActionSize::Small,
     )
     .debug_selector(move || id.clone())
+    // The name sits on the message text's edge, as a row's label does; its fill reaches past it.
+    .mx(px(-crate::theme::spacing::SM))
     .label(summary.to_owned())
     .accessibility_label(format!(
         "{} {details_label} for {summary}",

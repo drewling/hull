@@ -26,9 +26,9 @@ pub mod host_config;
 mod hull_instructions;
 pub use hull_instructions::HullInstructions;
 mod file_claims;
-mod loop_stop;
 mod manual_compaction;
 mod message_helpers;
+mod network_path;
 mod portable_instruction_update;
 mod presence;
 mod project_active_work;
@@ -84,13 +84,11 @@ mod read_admission;
 mod request_images;
 mod runtime_read;
 pub use project_git::{GitFileChange, GitFileDiff, GitFileStatus};
-pub use pull_request::{
-    PullRequest, PullRequestChecks, PullRequestLookup, PullRequestReview, PullRequestState,
-};
+pub use pull_request::{PullRequest, PullRequestChecks, PullRequestReview, PullRequestState};
 pub use read_admission::{
     MAX_ACTIVE_READS, ReadAdmission, ReadExecutionError, ReadGuard, ReadTracker,
 };
-pub use runtime_read::ProjectFileSuggestions;
+pub use runtime_read::{ProjectFileSuggestions, UserConfirmedFileIdentity, UserConfirmedFilePage};
 mod seat_checkout;
 mod seat_messages;
 pub mod seat_model;
@@ -98,6 +96,8 @@ mod seat_view;
 mod seat_working_directory_tool;
 mod setup_transfer;
 mod shell;
+mod side_reply;
+pub use project_shell::ShellActivity;
 pub use setup_transfer::{
     SetupChange, SetupExportSummary, SetupFolder, SetupFolderUse, SetupHook, SetupHookPreview,
     SetupImportChoices, SetupImportPlan, SetupItem, SetupMcpNeed, SetupMcpPreview, SetupSignIn,
@@ -121,7 +121,7 @@ mod tool_activity;
 mod tool_dispatch;
 mod tool_schema;
 mod transcript_artifacts;
-mod turn_loop;
+pub use transcript_artifacts::{MAX_FILE_BYTES, MAX_IMAGE_BYTES};
 pub mod update;
 mod user_profile;
 mod web_fetch;
@@ -142,10 +142,12 @@ pub use host_config::{
 };
 pub use hull_core::{
     AwayBriefing, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId, DecisionHistoryPage,
-    PodId, PresenceMode, ProjectCompletedWorkItem, SeatModelRoute, SeatModelSelection,
-    SetPresenceInput, WorkEvidenceArtifactSelection, WorkOutcomeCursor, WorkOutcomePage,
+    PodId, PresenceMode, ProjectCompletedWorkItem, ProjectCompletedWorkPage, SeatModelRoute,
+    SeatModelSelection, SetPresenceInput, WorkEvidenceArtifactSelection, WorkOutcomeCursor,
+    WorkOutcomePage,
 };
 pub use hull_providers::ModelListCompleteness;
+pub use side_reply::is_side_reply_follow_up;
 #[cfg(feature = "test-support")]
 pub mod testing;
 pub use hooks::{
@@ -154,9 +156,8 @@ pub use hooks::{
 pub use hull_providers::{
     CredentialRef, FailureKind, Provider, ProviderEffort, ProviderError, ProviderEvent,
     ProviderFuture, ProviderId, ProviderModel, ProviderModelPricing, ProviderRequest,
-    ProviderStream, Route, RouteId,
+    ProviderSpeed, ProviderStream, Route, RouteId,
 };
-pub use project_active_work::ProjectCompletedWorkPage;
 pub use project_active_work::{
     ActiveWorkSeatFreshness, ProjectActiveWorkItem, ProjectActiveWorkSnapshot,
 };
@@ -195,13 +196,15 @@ pub use seat_view::{
     DeliverSeatMessageInput, EnsureNativeSeatForStart, QueuedSeatMessageInfo, RunHandle,
     SeatMessageExecution, SeatTranscriptRun,
 };
-pub use shell_environment::{ShellEnvironment, capture_login_shell_environment};
+pub use shell_environment::{
+    ShellEnvironment, ShellEnvironmentState, capture_login_shell_environment,
+};
 pub use team_composition::seat_route::SeatPreference;
 pub use team_definition_file::ProjectTeamDefinitionIssueKind;
 pub use tool_activity::{
-    SkillInstallPresentation, SkillInstallPresenter, ToolActivityPhase, ToolActivitySnapshot,
-    ToolActivitySubscription,
+    SkillInstallPresentation, ToolActivityPhase, ToolActivitySnapshot, ToolActivitySubscription,
 };
+pub use user_profile::ProfileUpdate;
 mod tools;
 #[doc(hidden)]
 pub mod wake_diagnostics;
@@ -209,12 +212,13 @@ mod wake_runtime;
 mod wake_scan;
 
 pub use hull_core::{
-    AnswerDecisionInput, CreateDecisionInput, DueWakePage, MAX_DUE_WAKE_PAGE_SIZE, NewRun,
-    PROJECT_COMPLETED_WORK_PAGE_SIZE, ReplaceSeatTodoPlanInput, WakeFailure, WakeIntent,
+    AnswerDecisionInput, CreateDecisionInput, DueWakePage, DueWakeProjectPage,
+    MAX_DUE_WAKE_PAGE_SIZE, NewRun, PROJECT_COMPLETED_WORK_PAGE_SIZE, ReplaceSeatTodoPlanInput,
+    WakeFailure, WakeIntent,
 };
 pub use hull_core::{DecisionInboxFilter, DecisionInboxPage};
 use hull_store::{Store, StoreError};
-pub use manual_compaction::CompactContextInput;
+pub use manual_compaction::{CompactContextInput, CompactionKind};
 pub use tools::{
     ChatHistoryMatch, ChatHistoryPage, McpServerFailure, McpServerRegistration, McpTransportConfig,
     NativeSearchContext, ProcessLimits, RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture,
@@ -222,7 +226,7 @@ pub use tools::{
 };
 pub use wake_runtime::{
     WakeDispatchDelivery, WakeDispatchInput, WakeDispatchOutcome, WakeDispatchStart,
-    WakeUnavailableReason,
+    WakeUnavailableReason, is_command_result,
 };
 
 use active_run::{ActiveRun, ActiveRunGuard};
@@ -230,12 +234,12 @@ use active_run::{ActiveRun, ActiveRunGuard};
 use hull_core::Scope;
 use hull_core::{
     Actor, AttemptId, ContentBlock, ContentHash, DecisionId, Message, MessageId, ProjectId, Role,
-    RunContext, RunId, RunState, SeatId, SeatTurnLimit, TaskId, Timestamp, TokenUsage, ToolCall,
-    ToolCallId, ToolOutcome, ToolResult, WakeId,
+    RunContext, RunId, RunState, SeatId, TaskId, Timestamp, TokenUsage, ToolCall, ToolCallId,
+    ToolOutcome, ToolResult, WakeId,
 };
 use hull_core::{
-    CreateMissionInput, CreatePodInput, CreateSliceInput, ProjectListPage, ProjectMissionSnapshot,
-    ProjectRoster, ProjectSeatCursor, RenamePodInput, RenameSeatInput, SeatRecord, SetSeatPodInput,
+    CreateMissionInput, CreatePodInput, ProjectListPage, ProjectMissionSnapshot, ProjectRoster,
+    ProjectSeatCursor, RenamePodInput, RenameSeatInput, SeatRecord, SetSeatPodInput,
 };
 use hull_core::{PendingWorkObligations, ProjectActiveWorkPage, WorkCancellationRecord};
 use hull_mcp::{McpError, McpSession};
@@ -252,7 +256,7 @@ use tokio_util::sync::CancellationToken;
 use tools::ToolBackend;
 
 const PROVISIONAL_CAPACITY: usize = 128;
-const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "Act on the material you were given first, and after a tool returns keep going until the outcome is verified or a specific decision, permission or missing fact blocks it. Before repeating work after an interruption or cancellation, use the transcript and prior tool results to identify what remains; never redo a completed external action just because the instruction was delivered again. For a long quiet shell command, start it with wake_on_exit and end this turn: do not poll unchanged output. Ask a decision that needs the user with project.ask_user and at least two options, one decision per call, never as text in your reply. When you deliver the requested outcome, or an independently useful part of it, declare it with project.complete_work. A result that settles a request needs no acknowledgement: use it or report it, then stop unless new work, evidence, a question or a failure needs a response. Avoid irreversible harm outside the project and think twice before anything that cannot be undone. Handle simple tasks and handoffs directly. For long work or when asked, save a plan with todo replace. Keep exactly one unfinished step in_progress while work remains. Update it as you go and before reporting, marking only verified steps completed and recording blockers with blocked_reason. When asked how Hull works, load the hull-app skill; for how messages, runs, file claims, Away triage or completion work, load hull-internals.";
+const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "After a tool returns keep going until the outcome is verified or a specific decision, permission or missing fact blocks it. Before repeating work after an interruption or cancellation, use the transcript and prior tool results to identify what remains; never redo a completed external action just because the instruction was delivered again. Ask a decision that needs the user with project.ask_user, one decision per call, never as text in your reply. If work remains blocked, ask a decision or state the specific failure instead of ending as complete. Avoid irreversible harm outside the project and think twice before anything that cannot be undone. For long work or when asked, save a plan with todo replace and keep it current, marking only verified steps completed and recording blockers with blocked_reason. Do not claim work is active unless it is. When asked how Hull works, load the hull-app skill; for how messages, runs, file claims, Away triage or completion work, load hull-internals.";
 
 const MAX_PROJECT_FILE_BYTES: usize = 1_048_576;
 
@@ -330,30 +334,29 @@ impl DecisionReadContext {
     }
 }
 
-/// Latest completed provider-response usage shown by the Hull chat context ring.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Latest complete usage for one seat and provider model.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContextUsageSnapshot {
-    /// Uncached prompt tokens reported by the provider.
+    pub route: RouteId,
+    pub model: String,
     pub tokens: TokenUsage,
+    /// The output cap actually sent on the request.
+    pub request_output: Option<u32>,
     /// Exact catalog capacity for the active provider/model, when known.
     pub context_window_tokens: Option<u32>,
 }
 
 /// Current response usage, distinct from an absent update on a provisional text event.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub enum ContextUsageState {
     #[default]
     Unknown,
-    Reported(ContextUsageSnapshot),
+    Reported(Arc<ContextUsageSnapshot>),
 }
 
-/// Replaceable, non-durable stream data;
-/// a context-only update has empty text.
+/// The reply an active run is writing: replaceable, non-durable stream data.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProvisionalOutput {
-    /// First delta from a new model request, even when the attempt stays the same.
-    pub starts_response: bool,
-    pub run: RunId,
     pub attempt: AttemptId,
     pub sequence: u64,
     pub text: String,
@@ -395,8 +398,18 @@ pub enum RuntimeChange {
         project: Option<ProjectId>,
         decision: Option<DecisionId>,
     },
+    /// The tools offered to a run in this scope may have changed.
+    Tools { project: Option<ProjectId> },
     /// A seat todo plan was saved. It leaves projects, decisions and questions untouched.
-    Todo { project: Option<ProjectId> },
+    Todo {
+        project: Option<ProjectId>,
+        seat: SeatId,
+    },
+    /// One seat's relative file root changed. Readers that cache files resolved against that root
+    /// must discard only that seat's derived data.
+    SeatWorkingDirectory { project: ProjectId, seat: SeatId },
+    /// A committed transcript row affects only readers of this conversation.
+    Transcript(RunChange),
     /// A run hint. Only a terminal state is a finalization barrier.
     Run(RunChange),
 }
@@ -415,7 +428,11 @@ pub(crate) struct RouteRegistry {
     pub(crate) routes: HashMap<RouteId, Route>,
     pub(crate) providers: HashMap<ProviderId, ProviderRegistration>,
     pub(crate) host_settings: Option<HostProviderRouteSettings>,
+    pub(crate) seat_preference: SeatPreference,
+    pub(crate) auto_compact_percent: u8,
 }
+
+pub const DEFAULT_AUTO_COMPACT_PERCENT: u8 = 90;
 
 #[derive(Clone)]
 struct ProjectHostContext {
@@ -430,9 +447,12 @@ struct HostMcpContext {
     /// Local host sessions that can be stopped after inactivity. HTTP sessions stay connected.
     idle_sessions: Vec<Arc<McpSession>>,
     retired: Vec<Arc<McpSession>>,
-    refresh_failed: bool,
     /// Local servers left unstarted at open; the first run that lists tools starts them.
     start_pending: bool,
+    /// Servers connecting in the background.
+    connecting: HashMap<hull_mcp::SessionKey, host_mcp_lifecycle::ConnectingHostMcp>,
+    /// Whether each server's last attempt listed its tools.
+    listed: HashMap<hull_mcp::SessionKey, bool>,
     /// When a run or call last needed the host servers; they stop after a few idle minutes.
     last_used: tokio::time::Instant,
     reaper_running: bool,

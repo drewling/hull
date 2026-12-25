@@ -4,8 +4,6 @@ use hull_core::{
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
-mod attempts;
-
 pub(crate) const RUN_COLUMNS: &str =
     "id,project_id,task_id,seat_id,state,attempt,route_id,model,error,source_task_id";
 
@@ -83,27 +81,10 @@ pub(crate) fn load_run(connection: &Connection, run: RunId) -> Result<RunRecord,
         .and_then(parse_run)
 }
 
-pub(crate) fn run_state_text(state: RunState) -> &'static str {
-    match state {
-        RunState::Running => "running",
-        RunState::Interrupted => "interrupted",
-        RunState::Completed => "completed",
-        RunState::Failed => "failed",
-        RunState::Cancelled => "cancelled",
-    }
-}
-
 pub(crate) fn parse_run_state(value: &str) -> Result<RunState, StoreError> {
-    match value {
-        "running" => Ok(RunState::Running),
-        "interrupted" => Ok(RunState::Interrupted),
-        "completed" => Ok(RunState::Completed),
-        "failed" => Ok(RunState::Failed),
-        "cancelled" => Ok(RunState::Cancelled),
-        _ => Err(StoreError::Persistence(
-            crate::PersistenceError::MalformedRecord,
-        )),
-    }
+    RunState::parse(value).ok_or(StoreError::Persistence(
+        crate::PersistenceError::MalformedRecord,
+    ))
 }
 
 /// Links the run to its routine occurrence, if the task came from one.
@@ -169,28 +150,37 @@ pub(crate) fn begin_run_in_transaction(
     Ok(context)
 }
 
-/// Closes a task once nothing can continue it: its last run was stopped, or has ended and its
-/// request is answered or came from the seat itself. A task that only delivered a reply is
-/// answered from the start. One with a question, wake or message still waiting stays open, as does
-/// one that owes its requester an answer. Work with no requester is left to whoever created it,
-/// which completes it with evidence or blocks it.
+/// A stopped run never answers. A failure or a saved final reply can still reach the
+/// requester after a restart. A handoff stays open while its child or returned message is live.
 pub(crate) fn close_ended_task(
     transaction: &Transaction<'_>,
     task: TaskId,
 ) -> Result<(), StoreError> {
     transaction.execute(
         "UPDATE tasks SET revision=revision+1,
-         state=CASE (SELECT state FROM runs WHERE task_id=tasks.id ORDER BY started_at DESC,rowid DESC LIMIT 1)
-             WHEN 'completed' THEN 'completed' ELSE 'cancelled' END
-     WHERE id=?1 AND state='pending' AND blocked_reason IS NULL
-         AND CASE (SELECT state FROM runs WHERE task_id=tasks.id ORDER BY started_at DESC,rowid DESC LIMIT 1)
-             WHEN 'cancelled' THEN 1 WHEN 'running' THEN 0
-             ELSE reply_message_id IS NOT NULL OR requester_seat=owner END
-         AND EXISTS(SELECT 1 FROM runs WHERE task_id=tasks.id)
-         AND NOT EXISTS(SELECT 1 FROM pending_messages WHERE task_id=tasks.id AND claimed_run IS NULL)
-         AND NOT EXISTS(SELECT 1 FROM wake_intents WHERE task_id=tasks.id AND state='pending' AND stop_reason IS NULL)
-         AND NOT EXISTS(SELECT 1 FROM decisions JOIN runs ON runs.id=source_run_id
-             WHERE runs.task_id=tasks.id AND decisions.state='open')",
+             state=CASE WHEN last.state='completed' AND tasks.cancellation_revision IS NULL
+                 THEN 'completed' ELSE 'cancelled' END
+         FROM runs last
+         WHERE tasks.id=?1 AND tasks.state='pending' AND tasks.blocked_reason IS NULL
+             -- A request that only ever joined other turns ended with the last one that read it.
+             AND last.rowid=COALESCE(
+                 (SELECT rowid FROM runs WHERE task_id=tasks.id
+                     ORDER BY started_at DESC,rowid DESC LIMIT 1),
+                 (SELECT MAX(held.rowid) FROM transcripts JOIN runs held ON held.id=run_id
+                     WHERE message_id=json_extract(tasks.input_json,'$[0].id')
+                         AND held.seat_id=tasks.owner))
+             AND last.state<>'running'
+             AND NOT EXISTS(SELECT 1 FROM pending_messages WHERE task_id=tasks.id)
+             AND NOT EXISTS(SELECT 1 FROM wake_intents WHERE task_id=tasks.id AND state='pending' AND stop_reason IS NULL)
+             AND NOT EXISTS(SELECT 1 FROM decisions JOIN runs ON runs.id=source_run_id
+                 WHERE runs.task_id=tasks.id AND decisions.state='open')
+             AND NOT (last.state IN ('completed','failed') AND last.rewound=0
+                 AND tasks.requester_seat IS NOT NULL AND tasks.requester_seat<>tasks.owner
+                 AND tasks.reply_message_id IS NULL AND tasks.needs_no_answer=0 AND tasks.outcome IS NOT NULL
+                 AND (last.state='failed' OR tasks.outcome_result IS NOT NULL
+                     OR EXISTS(SELECT 1 FROM run_final_replies WHERE run_id=last.id)
+                     OR EXISTS(SELECT 1 FROM tasks child WHERE child.origin_task=tasks.id
+                         AND child.state='pending')))",
         [task.to_string()],
     )?;
     Ok(())
@@ -202,31 +192,47 @@ pub(crate) fn end_run(
     context: &RunContext,
     state: RunState,
     error: Option<&str>,
-) -> Result<(), StoreError> {
+) -> Result<Vec<crate::PendingMessage>, StoreError> {
     let now = Timestamp::now();
+    persist_requested_routine_terminal_outcome(transaction, context, state)?;
     transaction.execute(
         "UPDATE runs SET state=?2,ended_at=?3,error=?4 WHERE id=?1 AND state='running'",
         params![
             context.run.to_string(),
-            run_state_text(state),
+            state.as_str(),
             timestamp_text(now),
             error
         ],
     )?;
+    crate::pending_messages::show_unread_notices(transaction, context.owner, context.project())?;
+    let mut released =
+        Store::read_pending(transaction, context.project(), None, Some(context.run))?;
     // A reply remains recoverable until its reader finishes, including across a crash.
     if state == RunState::Completed {
-        // A turn that stopped to ask the user has no answer for requests that joined it, so they
-        // get their own.
-        transaction.execute(
-            "UPDATE pending_messages SET claimed_run=NULL WHERE claimed_run=?1
-             AND task_id IS NOT NULL AND EXISTS(SELECT 1 FROM decisions WHERE source_run_id=?1)",
-            [context.run.to_string()],
-        )?;
-        transaction.execute(
-            "UPDATE tasks SET state='completed', revision=revision+1
-             WHERE state='pending' AND id IN (SELECT task_id FROM pending_messages WHERE claimed_run=?1)",
-            [context.run.to_string()],
-        )?;
+        let own = context.task();
+        let releases = !released.is_empty() && releases_joined(transaction, context)?;
+        for message in std::mem::take(&mut released) {
+            let Some((_, task)) = message.work else {
+                continue;
+            };
+            // A request whose own work is out stays open and waits for that result.
+            if crate::pending_messages::work_is_out(transaction, context.run, task)? {
+                continue;
+            }
+            if releases && Some(task) != own {
+                transaction.execute(
+                    "UPDATE pending_messages SET claimed_run=NULL WHERE id=?1",
+                    [message.id.to_string()],
+                )?;
+                released.push(message);
+            } else {
+                transaction.execute(
+                    "UPDATE tasks SET state='completed', revision=revision+1
+                     WHERE state='pending' AND id=?1",
+                    [task.to_string()],
+                )?;
+            }
+        }
         transaction.execute(
             "DELETE FROM pending_messages WHERE claimed_run=?1",
             [context.run.to_string()],
@@ -237,21 +243,40 @@ pub(crate) fn end_run(
             [context.run.to_string()],
         )?;
     }
-    if matches!(state, RunState::Cancelled | RunState::Interrupted)
-        && let Some(task) = context.task()
-    {
-        // Stopped assignments never send an automatic answer to carry their updates.
+    // A stopped or interrupted turn never resumes, so its shell results are not delivered. A
+    // completed one needs no wake for those it read.
+    if state == RunState::Failed {
+        crate::wake_commands::merge_shell_continuations(transaction, context.run)?;
+    } else {
         transaction.execute(
-            "DELETE FROM pending_messages WHERE seat_id=?1 AND task_id=?2",
-            params![SeatId::HULL_LEAD.to_string(), task.to_string()],
+            concat!(
+                "UPDATE wake_intents SET stop_reason='source_interrupted',revision=revision+1
+                 WHERE source_run_id=?1 AND shell_task_id IS NOT NULL
+                   AND state='pending' AND stop_reason IS NULL AND (?2 OR ",
+                crate::wake_commands::command_read!("wake_intents"),
+                ")"
+            ),
+            params![context.run.to_string(), state != RunState::Completed],
         )?;
     }
     if let Some(task) = context.task() {
+        if state == RunState::Completed {
+            crate::seat_view::capture_final_reply(transaction, context.run)?;
+        }
         close_ended_task(transaction, task)?;
+        // A stopped child sends no reply that could settle its parent.
+        if matches!(state, RunState::Cancelled | RunState::Interrupted) {
+            let origin: Option<String> = transaction.query_row(
+                "SELECT origin_task FROM tasks WHERE id=?1",
+                [task.to_string()],
+                |row| row.get(0),
+            )?;
+            if let Some(origin) = origin {
+                close_ended_task(transaction, parse_id(&origin)?)?;
+            }
+        }
     }
-    if state == RunState::Completed && context.task().is_some() {
-        crate::seat_view::capture_final_reply(transaction, context.run)?;
-    }
+    crate::unread::mark_reply(transaction, context, state)?;
     if let Some(project) = context.project() {
         routine::occurrence_run_transition(transaction, project, context.run, state, now)?;
     }
@@ -272,7 +297,86 @@ pub(crate) fn end_run(
             ],
         )?;
     }
-    Ok(())
+    Ok(released)
+}
+
+/// Whether a finished turn leaves the requests that joined it to a turn of their own: it asked the
+/// user, or its own request waits for work passed on or a command it started.
+fn releases_joined(
+    transaction: &Transaction<'_>,
+    context: &RunContext,
+) -> Result<bool, StoreError> {
+    let asked: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM decisions WHERE source_run_id=?1)",
+        [context.run.to_string()],
+        |row| row.get(0),
+    )?;
+    match context.task() {
+        Some(own) if !asked => crate::pending_messages::work_is_out(transaction, context.run, own),
+        _ => Ok(asked),
+    }
+}
+
+/// A requested routine report must say when its run did not complete, too.  The occurrence keeps
+/// its failed or cancelled disposition; this completion is the user-facing delivery record. A task
+/// that already has a result or was cancelled keeps it.
+fn persist_requested_routine_terminal_outcome(
+    transaction: &Transaction<'_>,
+    context: &RunContext,
+    state: RunState,
+) -> Result<(), StoreError> {
+    let result = match state {
+        RunState::Failed => "The routine failed before it completed.",
+        RunState::Cancelled => "The routine was cancelled before it completed.",
+        RunState::Interrupted => "The routine was interrupted before it completed.",
+        RunState::Running | RunState::Completed => return Ok(()),
+    };
+    let Some(task) = context.task() else {
+        return Ok(());
+    };
+    let is_requested_routine: bool = transaction.query_row(
+        "SELECT EXISTS(
+             SELECT 1 FROM routine_occurrences occurrence
+             JOIN tasks ON tasks.id=?2
+             WHERE occurrence.project_id=?1
+               AND json_extract(occurrence.occurrence_json,'$.run')=?3
+               AND tasks.delivery_requested=1 AND tasks.state='pending'
+               AND tasks.outcome_revision IS NULL AND tasks.cancellation_revision IS NULL
+         )",
+        params![
+            context.project().map(|project| project.to_string()),
+            task.to_string(),
+            context.run.to_string(),
+        ],
+        |row| row.get(0),
+    )?;
+    if !is_requested_routine {
+        return Ok(());
+    }
+    let attempt = transaction.query_row(
+        "SELECT attempt FROM runs WHERE id=?1",
+        [context.run.to_string()],
+        |row| row.get::<_, u32>(0),
+    )?;
+    let attempt = AttemptId::from_number(attempt).ok_or(StoreError::Persistence(
+        crate::PersistenceError::MalformedRecord,
+    ))?;
+    let declaration = crate::work_outcome::WorkOutcomeDeclaration {
+        task,
+        run: context.run,
+        attempt,
+        owner: context.owner,
+        result: result.to_owned(),
+        evidence: Vec::new(),
+    };
+    crate::work_outcome::validate_declaration(
+        transaction,
+        &declaration,
+        context
+            .project()
+            .ok_or(StoreError::Project(crate::ProjectErrorKind::NotFound))?,
+    )?;
+    crate::work_outcome::persist_declaration(transaction, &declaration, None)
 }
 
 impl Store {
@@ -304,7 +408,7 @@ impl Store {
         state: RunState,
         owner: SeatId,
         error: Option<&str>,
-    ) -> Result<(), StoreError> {
+    ) -> Result<Vec<crate::PendingMessage>, StoreError> {
         if state == RunState::Running {
             return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
         }
@@ -312,9 +416,9 @@ impl Store {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let context = validate_run_terminal_owner(&transaction, run, owner)?;
-            end_run(&transaction, &context, state, error)?;
+            let released = end_run(&transaction, &context, state, error)?;
             transaction.commit()?;
-            Ok(())
+            Ok(released)
         })
     }
 
@@ -329,27 +433,76 @@ impl Store {
         &self,
         run: RunId,
         owner: SeatId,
+        attempt: AttemptId,
         task: TaskId,
+        result: String,
         evidence: &[hull_core::ArtifactRef],
-    ) -> Result<(), StoreError> {
+        path_context: Option<hull_core::MessagePathContext>,
+    ) -> Result<Vec<crate::PendingMessage>, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let context = validate_run_terminal_owner(&transaction, run, owner)?;
-            if let Some(project) = context.project()
-                && crate::work_lifecycle::work_needs_completion_in(
+            let own = load_run(&transaction, run)?
+                .source_task_id
+                .filter(|source| *source == task);
+            // What joined gets this result too, unless the turn releases it or its work is out.
+            let mut joined = Vec::new();
+            let messages = Store::read_pending(&transaction, context.project(), None, Some(run))?;
+            if !messages.is_empty() && !releases_joined(&transaction, &context)? {
+                for (_, task) in messages.into_iter().filter_map(|message| message.work) {
+                    if Some(task) != own
+                        && !crate::pending_messages::work_is_out(&transaction, run, task)?
+                    {
+                        joined.push(task);
+                    }
+                }
+            }
+            // The run's own task goes last: completing it ends the run's authority over the rest.
+            for task in joined.into_iter().chain(own) {
+                let Some(project) = context.project() else {
+                    break;
+                };
+                if !crate::work_lifecycle::work_needs_completion_in(
                     &transaction,
                     project,
                     task,
                     owner,
-                )?
-            {
-                crate::work_lifecycle::complete_work_in(&transaction, task, owner, evidence)?;
+                )? {
+                    continue;
+                }
+                if result.trim().is_empty() {
+                    crate::work_lifecycle::complete_work_in(&transaction, task, owner, evidence)?;
+                    continue;
+                }
+                crate::work_outcome::validate_result(&result, evidence)?;
+                let declaration = crate::work_outcome::WorkOutcomeDeclaration {
+                    task,
+                    run,
+                    attempt,
+                    owner,
+                    result: result.clone(),
+                    evidence: evidence.to_vec(),
+                };
+                crate::work_outcome::validate_declaration(&transaction, &declaration, project)?;
+                crate::work_outcome::persist_declaration(
+                    &transaction,
+                    &declaration,
+                    path_context.as_ref(),
+                )?;
             }
-            end_run(&transaction, &context, RunState::Completed, None)?;
+            let released = end_run(&transaction, &context, RunState::Completed, None)?;
             transaction.commit()?;
-            Ok(())
+            Ok(released)
         })
+    }
+
+    /// Reads the scope and owner of a run before storing its transcript.
+    ///
+    /// # Errors
+    /// Returns an error when the run cannot be read.
+    pub fn transcript_run_context(&self, run: RunId) -> Result<RunContext, StoreError> {
+        self.with_connection(|connection| Ok(load_run(connection, run)?.context))
     }
 
     /// Returns the task this run was admitted for, if it has one.

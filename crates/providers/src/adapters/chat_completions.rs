@@ -5,17 +5,17 @@
 use super::{
     CredentialSource,
     shared::{
-        SseResponseStream, WireToolNames, checked_response, send_cancellable, tool_description,
+        self, SseResponseStream, WireToolNames, checked_response, send_upload, tool_description,
         tool_parameters, tool_result_images, tool_result_text,
     },
 };
 use crate::{
-    FailureKind, ImageLimits, Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
+    ImageLimits, Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
     ProviderRequest, ProviderStream,
 };
 use base64::Engine as _;
 use hull_core::{ContentBlock, ProviderCallId, Role, TokenUsage};
-use reqwest::Client;
+
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -70,10 +70,14 @@ pub const PRESETS: &[Preset] = &[
     },
 ];
 
+/// Presets documented to accept the smaller `WebP` copy for model names without a known maker.
+/// Other endpoints get the stored image because some local servers cannot decode `WebP`.
+const WEBP_PRESETS: &[&str] = &["openrouter", "gemini", "lmstudio", "ollama", "together"];
+
 /// Chat Completions adapter. Client initialization failures surface as transient provider
 /// errors when an operation is attempted.
 pub struct ChatCompletionsAdapter {
-    client: Result<Client, ProviderError>,
+    client: super::PooledClient,
     provider_id: ProviderId,
     base_url: String,
     credentials: Option<Arc<dyn CredentialSource>>,
@@ -89,16 +93,8 @@ impl ChatCompletionsAdapter {
         connect_timeout: Duration,
         idle_timeout: Option<Duration>,
     ) -> Self {
-        let mut builder = Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(connect_timeout);
-        if let Some(idle_timeout) = idle_timeout {
-            builder = builder.read_timeout(idle_timeout);
-        }
         Self {
-            client: builder
-                .build()
-                .map_err(|error| ProviderError::with_source(FailureKind::Transient, error)),
+            client: super::PooledClient::new(connect_timeout, idle_timeout, None),
             provider_id,
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             credentials,
@@ -109,10 +105,15 @@ impl ChatCompletionsAdapter {
 impl Provider for ChatCompletionsAdapter {
     fn image_limits(&self, route: &crate::Route, image_count: usize) -> Option<ImageLimits> {
         // OpenRouter names models after their maker and passes their images on unchanged.
-        match route.model.trim_start_matches('~').split_once('/')?.0 {
-            "anthropic" => Some(ImageLimits::claude(image_count)),
-            "openai" => Some(ImageLimits::OPENAI),
-            _ => None,
+        match route.model.trim_start_matches('~').split_once('/') {
+            Some(("anthropic", _)) => Some(ImageLimits::claude(image_count)),
+            Some(("openai", _)) => Some(ImageLimits::OPENAI),
+            _ => PRESETS
+                .iter()
+                .any(|preset| {
+                    WEBP_PRESETS.contains(&preset.name) && preset.base_url == self.base_url
+                })
+                .then_some(ImageLimits::OPENAI),
         }
     }
 
@@ -121,7 +122,7 @@ impl Provider for ChatCompletionsAdapter {
         route: &crate::Route,
         cancellation: CancellationToken,
     ) -> ProviderFuture<'_, Result<crate::ProviderModelList, ProviderError>> {
-        let client = self.client.clone();
+        let client = self.client.get();
         let provider_id = self.provider_id.clone();
         let base_url = self.base_url.clone();
         let credentials = self.credentials.clone();
@@ -160,7 +161,7 @@ impl Provider for ChatCompletionsAdapter {
         request: ProviderRequest,
         cancellation: CancellationToken,
     ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        let client = self.client.clone();
+        let client = self.client.get();
         let url = format!("{}/chat/completions", self.base_url);
         let provider_id = self.provider_id.clone();
         let base_url = self.base_url.clone();
@@ -176,10 +177,9 @@ impl Provider for ChatCompletionsAdapter {
             }
             let client = client?;
             let tool_names = WireToolNames::new(request.tools())?;
-            let mut builder = client
-                .post(url)
-                .header("content-type", "application/json")
-                .json(&request_body(&request)?);
+            let body = serde_json::to_vec(&request_body(&request)?)
+                .map_err(|_| ProviderError::InvalidRequest)?;
+            let mut builder = client.post(url).header("content-type", "application/json");
             builder = with_openrouter_attribution(builder, &base_url);
             let secret = match credentials {
                 Some(credentials) => {
@@ -199,7 +199,8 @@ impl Provider for ChatCompletionsAdapter {
             if let Some(secret) = &secret {
                 builder = builder.bearer_auth(secret.expose());
             }
-            let response = send_cancellable(builder, &cancellation).await?;
+            let response =
+                send_upload(builder, body, || self.client.renew(), &cancellation).await?;
             let response = checked_response(
                 response,
                 &cancellation,
@@ -215,6 +216,7 @@ impl Provider for ChatCompletionsAdapter {
                 usage: TokenUsage::default(),
                 max_output_tokens: request.max_output_tokens(),
                 finish_reason: None,
+                activity_seen: false,
                 done: false,
             };
             Ok(
@@ -388,6 +390,7 @@ struct StreamState {
     usage: TokenUsage,
     max_output_tokens: Option<u32>,
     finish_reason: Option<String>,
+    activity_seen: bool,
     done: bool,
 }
 
@@ -395,6 +398,7 @@ impl StreamState {
     async fn next_event(mut self) -> Option<(Result<ProviderEvent, ProviderError>, Self)> {
         loop {
             if let Some(event) = self.pending.pop_front() {
+                self.activity_seen |= shared::is_answer_activity(&event);
                 return Some((event, self));
             }
             if self.done {
@@ -406,6 +410,10 @@ impl StreamState {
             }
             let outcome = match self.events.next_data().await {
                 // Some servers close the stream without the `[DONE]` sentinel.
+                Ok(None) if self.finish_reason.is_none() => Err(shared::unfinished_stream_error(
+                    !self.tools.is_empty(),
+                    self.activity_seen,
+                )),
                 Ok(None) => self.finish(),
                 Ok(Some(data)) if data.trim() == "[DONE]" => self.finish(),
                 Ok(Some(data)) => self.consume(&data),
@@ -420,12 +428,14 @@ impl StreamState {
     }
 
     fn consume(&mut self, data: &str) -> Result<(), ProviderError> {
-        let chunk: Value = serde_json::from_str(data).map_err(|_| ProviderError::Protocol)?;
+        let chunk: Value =
+            serde_json::from_str(data).map_err(|_| ProviderError::MalformedResponse)?;
         if let Some(error) = chunk.get("error") {
             return Err(map_api_error(error));
         }
         if let Some(usage) = chunk.get("usage").filter(|usage| !usage.is_null()) {
-            self.usage.input = usage["prompt_tokens"].as_u64().unwrap_or(0);
+            self.usage.context_total = usage["prompt_tokens"].as_u64();
+            self.usage.input = self.usage.context_total.unwrap_or(0);
             self.usage.output = usage["completion_tokens"].as_u64().unwrap_or(0);
             self.usage.cache_read = usage
                 .pointer("/prompt_tokens_details/cached_tokens")
@@ -476,7 +486,7 @@ impl StreamState {
     fn tool_call_delta(&mut self, call: &Value) -> Result<(), ProviderError> {
         // Gemini omits `index`; a new id then marks a new call.
         let index = match call.get("index").and_then(Value::as_u64) {
-            Some(index) => u32::try_from(index).map_err(|_| ProviderError::Protocol)?,
+            Some(index) => u32::try_from(index).map_err(|_| ProviderError::MalformedToolCall)?,
             None => {
                 let last = self.tools.keys().next_back().copied();
                 match (last, call.get("id").is_some()) {
@@ -496,19 +506,18 @@ impl StreamState {
             let wire_name = call
                 .pointer("/function/name")
                 .and_then(Value::as_str)
-                .ok_or(ProviderError::Protocol)?;
+                .ok_or(ProviderError::MalformedToolCall)?;
             let name = self
                 .tool_names
                 .get(wire_name)
-                .ok_or(ProviderError::Protocol)?
+                .ok_or(ProviderError::MalformedToolCall)?
                 .clone();
             let id = call
                 .get("id")
                 .and_then(Value::as_str)
                 .filter(|id| !id.is_empty())
                 .map_or_else(|| format!("call_{index}"), str::to_owned);
-            let call_id = ProviderCallId::new(id)
-                .map_err(|source| ProviderError::with_source(FailureKind::Other, source))?;
+            let call_id = ProviderCallId::new(id).map_err(|_| ProviderError::MalformedToolCall)?;
             self.pending.push_back(Ok(ProviderEvent::ToolCallStarted {
                 index,
                 provider_call_id: call_id.clone(),
@@ -540,7 +549,7 @@ impl StreamState {
                 json!({})
             } else {
                 serde_json::from_str(&tool.arguments)
-                    .map_err(|source| ProviderError::with_source(FailureKind::Other, source))?
+                    .map_err(|_| ProviderError::MalformedToolCall)?
             };
             self.pending.push_back(Ok(ProviderEvent::ToolCallComplete {
                 index,

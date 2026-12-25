@@ -1,6 +1,7 @@
 use super::{
-    Disclosures, Role, RunId, ToolCallId, TranscriptCodeScrollControl, TranscriptCopyTarget,
-    TranscriptMessageKey, TranscriptToolPairs, TranscriptView, Window, div, point, px,
+    Disclosures, Role, RunId, SyntaxHighlights, ToolCallId, TranscriptCodeScrollControl,
+    TranscriptCopyTarget, TranscriptMessageKey, TranscriptToolPairs, TranscriptView, Window, div,
+    point, px,
 };
 use crate::theme::ActiveHullTheme as _;
 use gpui::ScrollHandle;
@@ -138,8 +139,11 @@ pub(super) struct TranscriptRenderContext<'a> {
     pub(super) copy_was_focused: &'a std::rc::Rc<std::cell::Cell<bool>>,
     pub(super) code_scroll_controls: &'a HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>,
     pub(super) expanded_message_details: &'a HashSet<TranscriptMessageKey>,
+    pub(super) message_images:
+        &'a HashMap<gpui::SharedString, crate::transcript::images::Thumbnail>,
     pub(super) expanded_relayed_messages: &'a Disclosures<TranscriptMessageKey>,
     pub(super) expanded_tool_calls: &'a Disclosures<(TranscriptMessageKey, ToolCallId)>,
+    pub(super) tool_details: &'a super::super::ToolDetails,
     pub(super) tool_pairs: &'a TranscriptToolPairs,
     pub(super) tool_groups: &'a super::tool_calls::ToolGroups,
     pub(super) expanded_tool_groups: &'a Disclosures<TranscriptMessageKey>,
@@ -149,7 +153,7 @@ pub(super) struct TranscriptRenderContext<'a> {
     pub(super) rows: &'a [super::TranscriptRow],
     pub(super) row_index: usize,
     /// The stretch a live run is adding to, and what it is doing between calls.
-    pub(super) live_step: Option<(usize, &'a str)>,
+    pub(super) live_step: Option<(usize, &'a str, crate::hull_spinner::LoaderMode)>,
     pub(super) assistant_name: &'a str,
     pub(super) window: &'a Window,
     pub(super) find: Option<&'a super::super::find::FindResults>,
@@ -157,6 +161,7 @@ pub(super) struct TranscriptRenderContext<'a> {
 
 pub(super) fn render_message_content(
     key: TranscriptMessageKey,
+    message: &hull_core::Message,
     body: &str,
     markdown: bool,
     display_role: &str,
@@ -170,29 +175,32 @@ pub(super) fn render_message_content(
     let mut code_index = 0;
     let mut text_index = 0;
     let key_suffix = key.suffix();
+    let file_names = crate::transcript::links::attached_file_names(message);
     for (segment_index, segment) in transcript_segments(body).into_iter().enumerate() {
         match segment {
             TranscriptSegment::Text(text) if !text.is_empty() && markdown => {
-                let rendered = if let Some(rich) =
-                    context.find.and_then(|find| find.rich(key, segment_index))
+                let rendered = if let Some(rich) = context
+                    .find
+                    .and_then(|find| find.parsed_rich(key, segment_index, context.cx))
                 {
                     gpui_kit::base::text::TextView::new(rich)
                 } else {
                     gpui_kit::base::text::TextView::markdown(
                         format!("transcript-markdown-{key_suffix}-{text_index}"),
-                        crate::transcript::links::linkify_paths(&text).into_owned(),
+                        crate::transcript::links::linkify_paths(&text, &file_names).into_owned(),
                     )
                 };
                 message_content = message_content.child(div().w_full().child(assistant_text(
                     rendered,
                     context.weak,
+                    Some(message),
                     context.cx,
                 )));
                 text_index += 1;
             }
             TranscriptSegment::Text(text) if !text.is_empty() => {
                 // Plain text stays verbatim; only file mentions become links.
-                let links = crate::transcript::links::path_ranges(&text);
+                let links = crate::transcript::links::path_ranges(&text, &file_names);
                 let paths: Vec<String> = links
                     .iter()
                     .map(|range| text[range.clone()].to_owned())
@@ -201,9 +209,9 @@ pub(super) fn render_message_content(
                     color: Some(context.cx.hull_theme().accent.into()),
                     ..Default::default()
                 };
-                let found = context.find.map_or_else(Vec::new, |find| {
-                    find.ranges((key, segment_index), context.cx)
-                });
+                let found = context
+                    .find
+                    .map_or_default(|find| find.ranges((key, segment_index), context.cx));
                 // A find match wins over link colour where they overlap; the link still clicks.
                 let mut highlights: Vec<_> = links
                     .iter()
@@ -217,21 +225,36 @@ pub(super) fn render_message_content(
                 highlights.extend(found);
                 highlights.sort_by_key(|(range, _)| range.start);
                 let weak = context.weak.clone();
+                let path_context = message.path_context().cloned();
+                let styled = gpui::StyledText::new(text).with_highlights(highlights);
+                let layout = styled.layout().clone();
                 let rendered = gpui::InteractiveText::new(
                     gpui::ElementId::Name(
                         format!("transcript-text-{key_suffix}-{segment_index}").into(),
                     ),
-                    gpui::StyledText::new(text).with_highlights(highlights),
+                    styled,
                 )
                 .on_click(links, move |index, window, cx| {
-                    crate::transcript::links::open_link(&weak, &paths[index], None, window, cx);
+                    crate::transcript::links::open_link(
+                        &weak,
+                        &paths[index],
+                        path_context.as_ref(),
+                        window,
+                        cx,
+                    );
                 });
                 message_content = message_content.child(
                     div()
                         .w_full()
                         .text_size(px(crate::theme::BODY_SIZE))
                         .text_color(context.cx.hull_theme().text)
-                        .child(rendered),
+                        .child(crate::transcript::find::reveal_line(
+                            rendered,
+                            layout,
+                            context
+                                .find
+                                .and_then(|find| find.take_line(key, segment_index)),
+                        )),
                 );
             }
             TranscriptSegment::Text(_) => {}
@@ -361,30 +384,25 @@ fn render_code_viewport(
     let suffix = key.suffix();
     let syntax = control
         .filter(|control| !control.large)
-        .map(|control| {
-            let theme = &context.cx.theme().highlight_theme;
-            let mut cache = control.syntax.borrow_mut();
-            if cache
-                .as_ref()
-                .is_none_or(|(cached, _)| !std::sync::Arc::ptr_eq(cached, theme))
-            {
-                *cache = Some((theme.clone(), highlight_code_block(&control.block, theme)));
-            }
-            cache
-                .as_ref()
-                .map(|(_, styles)| styles.clone())
-                .unwrap_or_default()
-        })
+        .map(|control| syntax_highlights(control, context))
         .unwrap_or_default();
-    let matches = context.find.map_or_else(Vec::new, |find| {
-        find.code_ranges(key, code_index, context.cx)
-    });
+    let matches = context
+        .find
+        .map_or_default(|find| find.code_ranges(key, code_index, context.cx));
     let highlights = if matches.is_empty() {
         syntax
     } else {
         gpui::combine_highlights(syntax, matches).collect()
     };
     let code = gpui::StyledText::new(code).with_highlights(highlights);
+    let layout = code.layout().clone();
+    let code = crate::transcript::find::reveal_line(
+        code,
+        layout,
+        context
+            .find
+            .and_then(|find| find.take_code_line(key, code_index)),
+    );
     let viewport = div()
         .id(format!("transcript-code-scroll-{suffix}-{code_index}"))
         .min_w_0()
@@ -516,17 +534,26 @@ fn code_copy_accessibility_label(role: &str, code_index: usize) -> String {
 fn assistant_text(
     view: gpui_kit::base::text::TextView,
     weak: &gpui::WeakEntity<TranscriptView>,
+    message: Option<&hull_core::Message>,
     cx: &gpui::App,
 ) -> gpui::AnyElement {
     let weak = weak.clone();
-    view.image_source(crate::transcript::links::suppress_image)
-        .on_link_click(move |url, _, window, cx| {
-            crate::transcript::links::open_link(&weak, url, None, window, cx);
-        })
-        .selectable(true)
-        .text_size(px(crate::theme::BODY_SIZE))
-        .text_color(cx.hull_theme().text)
-        .into_any_element()
+    let path_context = message.and_then(|message| message.path_context().cloned());
+    view.image_source(crate::transcript::images::markdown_image(
+        weak.clone(),
+        message.cloned(),
+    ))
+    .image_element(crate::transcript::images::markdown_thumbnail(
+        weak.clone(),
+        message.cloned(),
+    ))
+    .on_link_click(move |url, _, window, cx| {
+        crate::transcript::links::open_link(&weak, url, path_context.as_ref(), window, cx);
+    })
+    .selectable(true)
+    .text_size(px(crate::theme::BODY_SIZE))
+    .text_color(cx.hull_theme().text)
+    .into_any_element()
 }
 
 pub(super) fn render_provisional(
@@ -559,6 +586,7 @@ pub(super) fn render_provisional(
         .child(div().w_full().child(assistant_text(
             gpui_kit::base::text::TextView::new(text),
             weak,
+            None,
             cx,
         )))
         .test_support()
@@ -574,15 +602,55 @@ pub(super) fn role_label(role: Role) -> &'static str {
     }
 }
 
-fn highlight_code_block(
-    block: &gpui_kit::base::text::CodeBlock,
-    theme: &gpui_component::highlighter::HighlightTheme,
+/// Colouring even a short block can take longer than a frame, so code shows plain until a
+/// background pass finishes.
+fn syntax_highlights(
+    control: &TranscriptCodeScrollControl,
+    context: &TranscriptRenderContext<'_>,
 ) -> Vec<(std::ops::Range<usize>, gpui::HighlightStyle)> {
-    let Some(language) = block.lang() else {
+    let theme = &context.cx.theme().highlight_theme;
+    let mut cache = control.syntax.borrow_mut();
+    if let Some(cached) = cache
+        .as_ref()
+        .filter(|cached| std::sync::Arc::ptr_eq(&cached.theme, theme))
+    {
+        return cached.styles.clone();
+    }
+    let Some(language) = control.block.lang() else {
         return Vec::new();
     };
-    let code = block.code();
-    let mut highlighter = gpui_component::highlighter::SyntaxHighlighter::new(&language);
-    highlighter.update(None, &gpui_component::Rope::from_str(&code), None);
+    let code = control.block.code();
+    let background = context.cx.background_executor().spawn({
+        let theme = theme.clone();
+        async move { highlight_code(&language, &code, &theme) }
+    });
+    let slot = std::rc::Rc::downgrade(&control.syntax);
+    let weak = context.weak.clone();
+    let task = context.cx.spawn(async move |cx| {
+        let styles = background.await;
+        let Some(slot) = slot.upgrade() else { return };
+        if let Some(cached) = slot.borrow_mut().as_mut() {
+            cached.styles = styles;
+        }
+        // The view or window may already be closed.
+        weak.update(cx, |_, cx| cx.notify()).ok();
+    });
+    // A theme change keeps the old colours until the new ones are ready.
+    let styles = cache.take().map(|cached| cached.styles).unwrap_or_default();
+    *cache = Some(SyntaxHighlights {
+        theme: theme.clone(),
+        styles: styles.clone(),
+        _task: Some(task),
+    });
+    styles
+}
+
+fn highlight_code(
+    language: &str,
+    code: &str,
+    theme: &gpui_component::highlighter::HighlightTheme,
+) -> Vec<(std::ops::Range<usize>, gpui::HighlightStyle)> {
+    let mut highlighter = gpui_component::highlighter::SyntaxHighlighter::new(language);
+    highlighter.update(None, &gpui_component::Rope::from_str(code), None);
     highlighter.styles(&(0..code.len()), theme)
 }

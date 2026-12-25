@@ -39,7 +39,6 @@ use crate::runtime_data::routines::{RoutinePagingState, RoutinesViewState};
 use crate::runtime_data::{ProjectCommandError, ProjectSelection, RuntimeProjectData};
 use crate::theme::{BODY_SIZE, META_SIZE, spacing};
 
-const ROUTINES_MAX_WIDTH: f32 = 1120.;
 const ROUTINES_EDITOR_MAX_WIDTH: f32 = 520.;
 const INVALID_TIME_MESSAGE: &str = "Enter a valid local time, such as 09:00.";
 
@@ -76,7 +75,6 @@ pub(crate) struct RoutinesView {
     declared_result_focus: FocusHandle,
     declared_result_task: Option<Task<()>>,
     pending_command: Option<PendingCommand>,
-    accepted_runs: HashMap<RoutineId, AcceptedRoutineRun>,
     mutation_busy: bool,
     mutation_error: Option<Rc<str>>,
     save_failure: Option<Rc<()>>,
@@ -97,6 +95,9 @@ pub(crate) struct RoutinesView {
     create_enabled: bool,
     create_enabled_focus: FocusHandle,
     create_enabled_was_focused: Rc<std::cell::Cell<bool>>,
+    report_requested: bool,
+    report_requested_focus: FocusHandle,
+    report_requested_was_focused: Rc<std::cell::Cell<bool>>,
     confirm_delete: Option<RoutineDefinition>,
     delete_dialog: Option<(Option<FocusHandle>, Rc<()>)>,
     editor_error: Option<&'static str>,
@@ -117,30 +118,9 @@ pub(crate) struct RoutinesView {
     routine_load_gate: Option<std::sync::Arc<(tokio::sync::Notify, tokio::sync::Notify)>>,
 }
 
-#[derive(Clone, Copy)]
-struct AcceptedRoutineRun {
-    selection: ProjectSelection,
-    routine: RoutineId,
-    occurrence: OccurrenceId,
-}
-
-fn accepted_run_is_queued(
-    accepted_run: Option<AcceptedRoutineRun>,
-    selection: ProjectSelection,
-    routine: RoutineId,
-    last_run: Option<hull_core::RoutineLastRun>,
-) -> bool {
-    accepted_run.is_some_and(|accepted| {
-        accepted.selection == selection
-            && accepted.routine == routine
-            && !last_run
-                .is_some_and(|run| run.routine == routine && run.occurrence == accepted.occurrence)
-    })
-}
-
 fn run_now_blocked_reason(command_busy: bool, queued: bool) -> Option<&'static str> {
     if queued {
-        Some("A Run now request is already waiting for this routine.")
+        Some("This routine is already queued or running.")
     } else if command_busy {
         Some("Finish or retry the current routine change before running another.")
     } else {
@@ -315,7 +295,7 @@ fn recurrence_date(recurrence: &Recurrence) -> Date {
     };
     Date::Single(
         at.as_utc()
-            .to_zoned(jiff::tz::TimeZone::system())
+            .to_zoned_datetime(jiff::tz::TimeZone::system())
             .date()
             .to_string()
             .parse()
@@ -360,6 +340,11 @@ enum PendingCommand {
 }
 
 impl RoutinesView {
+    pub(crate) fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_paging_visible(active, window, cx);
+        self.set_editor_visible(active, window, cx);
+        self.set_delete_visible(active, window, cx);
+    }
     pub(crate) fn set_roster(
         &mut self,
         project: ProjectId,
@@ -471,7 +456,6 @@ impl RoutinesView {
             declared_result_focus: cx.focus_handle(),
             declared_result_task: None,
             pending_command: None,
-            accepted_runs: HashMap::new(),
             mutation_busy: false,
             mutation_error: None,
             save_failure: None,
@@ -492,6 +476,9 @@ impl RoutinesView {
             create_enabled: true,
             create_enabled_focus: cx.focus_handle(),
             create_enabled_was_focused: Rc::new(std::cell::Cell::new(false)),
+            report_requested: false,
+            report_requested_focus: cx.focus_handle(),
+            report_requested_was_focused: Rc::new(std::cell::Cell::new(false)),
             confirm_delete: None,
             delete_dialog: None,
             editor_error: None,
@@ -544,7 +531,6 @@ impl RoutinesView {
             self.list_scroll = gpui::ScrollHandle::new();
             self.state = RoutinesViewState::default();
             self.pending_command = None;
-            self.accepted_runs.clear();
             self.confirm_delete = None;
             if let Some((Some(owner), _)) = self.delete_dialog.take() {
                 window.close_owned_dialog(&owner, cx);

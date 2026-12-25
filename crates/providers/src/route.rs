@@ -65,6 +65,8 @@ pub struct Route {
     endpoint: String,
     pub model: String,
     pub credential: Option<CredentialRef>,
+    /// The faster service tier the user chose for this run; `None` is the standard one.
+    pub service_tier: Option<String>,
 }
 
 impl fmt::Debug for Route {
@@ -95,6 +97,7 @@ impl Route {
             endpoint: endpoint.into(),
             model: model.into(),
             credential,
+            service_tier: None,
         }
     }
 

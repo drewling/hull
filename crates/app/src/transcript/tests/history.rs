@@ -37,12 +37,45 @@ fn open_seeded_host_history(
 }
 
 #[gpui::test]
-async fn internal_system_messages_in_history_are_not_displayed(test_cx: &mut gpui::TestAppContext) {
+async fn initial_history_restores_usage_without_a_tokio_context_on_the_ui_thread(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let (_executor, host) = open_seeded_host_history(root.path());
+    let target = SeatViewTarget {
+        project: None,
+        seat: host.hull_seat_id(),
+    };
+    let (view, window) = mount_host_history(test_cx, host, target);
+    window
+        .condition(&view, |view, _| {
+            view.history_load_state == super::super::TranscriptHistoryLoadState::Loaded
+        })
+        .await;
+    window.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).context_usage(),
+            crate::transcript::ContextUsage::Unknown
+        )
+    });
+}
+
+#[gpui::test]
+async fn instruction_warnings_display_but_internal_system_messages_stay_hidden(
+    test_cx: &mut gpui::TestAppContext,
+) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
     let run = RunId::new();
     let system = Message::from_text(Role::System, "Internal system prompt");
+    let warning = Message::from_text(
+        Role::System,
+        "Hull instruction warning: instruction source was truncated",
+    )
+    .with_diagnostic(hull_core::MessageDiagnostic::InstructionWarning);
     let answer = Message::from_text(Role::Assistant, "Visible answer");
     let (_executor, host) = open_seeded_host_history(root.path());
     let target = SeatViewTarget {
@@ -58,10 +91,12 @@ async fn internal_system_messages_in_history_are_not_displayed(test_cx: &mut gpu
                 hull_runtime::SeatTranscriptRun {
                     run,
                     state: None,
+                    error: None,
                     task: None,
                     user_messages: vec![],
                     started_at: hull_core::Timestamp::now(),
                     fresh_start: None,
+                    shell_completion_source: None,
                 },
                 0,
             );
@@ -73,7 +108,7 @@ async fn internal_system_messages_in_history_are_not_displayed(test_cx: &mut gpu
                 hull_core::TranscriptPage {
                     project: None,
                     run,
-                    high_water_sequence: Some(2),
+                    high_water_sequence: Some(3),
                     blocks: vec![
                         TranscriptMessageBlock {
                             sequence: 1,
@@ -82,6 +117,11 @@ async fn internal_system_messages_in_history_are_not_displayed(test_cx: &mut gpu
                         },
                         TranscriptMessageBlock {
                             sequence: 2,
+                            message: warning.clone(),
+                            committed_at: None,
+                        },
+                        TranscriptMessageBlock {
+                            sequence: 3,
                             message: answer.clone(),
                             committed_at: None,
                         },
@@ -92,29 +132,28 @@ async fn internal_system_messages_in_history_are_not_displayed(test_cx: &mut gpu
                 cx,
             )
             .unwrap();
-            assert!(
-                view.rows
-                    .iter()
-                    .any(|row| row.message().id() == answer.id())
-            );
+            assert!(view.rows.iter().any(|row| {
+                row.message()
+                    .is_some_and(|message| message.id() == answer.id())
+            }));
         })
     });
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(
-            !snapshots.iter().any(|item| item
-                .label()
-                .is_some_and(|label| label.contains("Internal system prompt")
-                    || label.contains("from System")))
-        );
-        assert!(
-            !view
-                .read(cx)
-                .rows
-                .iter()
-                .any(|row| row.message().id() == system.id())
-        );
+        assert!(!snapshots.iter().any(|item| {
+            item.label()
+                .is_some_and(|label| label.contains("Internal system prompt"))
+        }));
+        // The warning's row renders; its copy control names the System sender.
+        assert!(snapshots.iter().any(|item| {
+            item.label()
+                .is_some_and(|label| label.contains("from System"))
+        }));
+        assert!(!view.read(cx).rows.iter().any(|row| {
+            row.message()
+                .is_some_and(|message| message.id() == system.id())
+        }));
     });
 }
 
@@ -129,6 +168,155 @@ fn paged_history_turns() -> Vec<hull_runtime::testing::Turn> {
     vec![tool_calls_turn(&calls), text_turn("end of reply")]
 }
 
+/// A run that grew since its pages were read still takes its first page back as the page above
+/// the ones in memory, though that page's cursor now carries a later high-water mark.
+#[gpui::test]
+async fn a_grown_run_takes_its_first_page_back_above(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let run = RunId::new();
+    let (_executor, host) = open_seeded_host_history(root.path());
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
+    });
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let mut loaded = super::super::LoadedTranscriptRun::new(
+                hull_runtime::SeatTranscriptRun {
+                    run,
+                    state: None,
+                    error: None,
+                    task: None,
+                    user_messages: vec![],
+                    started_at: hull_core::Timestamp::now(),
+                    fresh_start: None,
+                    shell_completion_source: None,
+                },
+                0,
+            );
+            loaded.pages = vec![None, Some(TranscriptCursor::new(None, run, Some(1), 2))];
+            loaded.resident = 1..2;
+            loaded.page_load_state = TranscriptPageLoadState::LoadingNextPage;
+            view.loaded_runs.push(loaded);
+            view.accept_content_page(
+                run,
+                None,
+                hull_core::TranscriptPage {
+                    project: None,
+                    run,
+                    high_water_sequence: Some(3),
+                    blocks: vec![TranscriptMessageBlock {
+                        sequence: 1,
+                        message: Message::from_text(Role::Assistant, "first"),
+                        committed_at: None,
+                    }],
+                    fragment: None,
+                    next_cursor: Some(TranscriptCursor::new(None, run, Some(1), 3)),
+                },
+                cx,
+            )
+            .unwrap();
+            let loaded = &view.loaded_runs[0];
+            assert_eq!((loaded.pages.len(), loaded.resident.clone()), (2, 0..2));
+        });
+    });
+}
+
+/// A page of only hidden messages adds no rows, yet still leaves memory when the chat is over
+/// its row budget.
+#[gpui::test]
+async fn a_page_of_hidden_messages_still_leaves_memory(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let run = RunId::new();
+    let (_executor, host) = open_seeded_host_history(root.path());
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
+    });
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.insert_loaded_run(
+                hull_runtime::SeatTranscriptRun {
+                    run,
+                    state: Some(hull_core::RunState::Failed),
+                    error: None,
+                    task: None,
+                    user_messages: vec![],
+                    started_at: hull_core::Timestamp::now(),
+                    fresh_start: None,
+                    shell_completion_source: Some(RunId::new()),
+                },
+                0,
+                cx,
+            );
+            let loaded = &mut view.loaded_runs[0];
+            let second = TranscriptCursor::new(None, run, Some(1), 200);
+            loaded.pages = vec![None, Some(second)];
+            loaded.resident = 1..2;
+            loaded.page_load_state = TranscriptPageLoadState::LoadingNextPage;
+            let page = |blocks: Vec<(u64, Message)>, next_cursor| hull_core::TranscriptPage {
+                project: None,
+                run,
+                high_water_sequence: Some(200),
+                blocks: blocks
+                    .into_iter()
+                    .map(|(sequence, message)| TranscriptMessageBlock {
+                        sequence,
+                        message,
+                        committed_at: None,
+                    })
+                    .collect(),
+                fragment: None,
+                next_cursor,
+            };
+            // The chat follows its newest message, far from the hidden page at the start.
+            // The same words pasted by the user later must remain visible.
+            let hidden = Message::from_text(Role::User, "Background command finished.");
+            view.accept_content_page(run, None, page(vec![(1, hidden)], Some(second)), cx)
+                .unwrap();
+            view.loaded_runs[0].page_load_state = TranscriptPageLoadState::LoadingNextPage;
+            let shown = (2..=121)
+                .map(|sequence| {
+                    let role = if sequence % 2 == 0 {
+                        Role::Assistant
+                    } else {
+                        Role::User
+                    };
+                    (
+                        sequence,
+                        Message::from_text(role, "Background command finished."),
+                    )
+                })
+                .collect();
+            view.accept_content_page(run, Some(second), page(shown, None), cx)
+                .unwrap();
+            assert_eq!(
+                (view.rows.len(), view.loaded_runs[0].resident.clone()),
+                (121, 0..2)
+            );
+            view.drop_far_pages(0, cx);
+            assert_eq!(view.loaded_runs[0].resident, 1..2);
+            assert_eq!(
+                view.rows
+                    .iter()
+                    .filter(|row| matches!(row.kind, TranscriptRowKind::TerminalNotice))
+                    .count(),
+                1
+            );
+        });
+    });
+}
+
 /// Finished tool calls fold into one line, so the top visible row of a chat that follows its
 /// latest message can be hundreds of rows above it.
 #[gpui::test]
@@ -137,13 +325,19 @@ async fn a_long_folded_run_settles_at_its_latest_message(test_cx: &mut gpui::Tes
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let mut turns: Vec<_> = (0..6)
-        .flat_map(|_| paged_history_turns().into_iter().take(1))
-        .collect();
-    turns.push(text_turn("end of reply"));
+    // Three long runs, as a busy seat has; each durable event below reloads the latest page.
+    let mut turns = Vec::new();
+    for _ in 0..3 {
+        turns.extend((0..12).flat_map(|_| paged_history_turns().into_iter().take(1)));
+        turns.push(text_turn("end of reply"));
+    }
     let (_executor, host) = send_host_history_with_provider(
         root.path(),
-        &[(RunId::new(), "Read everything")],
+        &[
+            (RunId::new(), "Read everything"),
+            (RunId::new(), "Read it again"),
+            (RunId::new(), "And again"),
+        ],
         ScriptedProvider::new(turns),
     );
     let target = SeatViewTarget {
@@ -154,22 +348,47 @@ async fn a_long_folded_run_settles_at_its_latest_message(test_cx: &mut gpui::Tes
     window
         .condition(&view, |view, _| !view.rows.is_empty())
         .await;
-    view.update(window, |view, cx| view.refresh_from_durable_event(cx));
-    window
-        .condition(&view, |view, _| {
-            view.rows.len() > 100
-                && view.follow_tail_run.is_none()
-                && !view
-                    .loaded_runs
-                    .iter()
-                    .any(|loaded| loaded.page_load_state.is_loading())
-        })
-        .await;
+    for _ in 0..8 {
+        view.update(window, |view, cx| view.refresh_from_durable_event(cx));
+        window
+            .condition(&view, |view, _| {
+                view.rows.len() > 100
+                    && view.follow_tail_run.is_none()
+                    && view.load_tasks.is_empty()
+                    && !view
+                        .loaded_runs
+                        .iter()
+                        .any(|loaded| loaded.page_load_state.is_loading())
+            })
+            .await;
+    }
     view.read_with(window, |view, _| {
-        assert!(view.rows.len() <= super::super::history::MAX_LOADED_ROWS);
+        let keys: std::collections::HashSet<_> = view.rows.iter().map(TranscriptRow::key).collect();
+        assert_eq!(keys.len(), view.rows.len(), "no row is held twice");
+        for loaded in &view.loaded_runs {
+            let starts: std::collections::HashSet<_> = loaded
+                .pages
+                .iter()
+                .map(|page| page.and_then(TranscriptCursor::after_sequence))
+                .collect();
+            assert_eq!(starts.len(), loaded.pages.len(), "no page is listed twice");
+        }
+        assert!(
+            view.rows.len() <= super::super::history::MAX_LOADED_ROWS,
+            "{} rows: {:?}",
+            view.rows.len(),
+            view.loaded_runs
+                .iter()
+                .map(|loaded| (
+                    loaded.descriptor_index,
+                    loaded.resident.clone(),
+                    loaded.pages.len()
+                ))
+                .collect::<Vec<_>>()
+        );
         assert!(
             view.rows.last().is_some_and(|row| matches!(
-                row.message().content(),
+                row.message().unwrap().content(),
                 [hull_core::ContentBlock::Text { text }] if text == "end of reply"
             )),
             "the latest message stays loaded"
@@ -208,19 +427,17 @@ fn send_host_history_with_provider(
         .await;
         for &(run, prompt) in turns {
             let handle = runtime
-                .send_to_seat_with_cancellation(
-                    DeliverSeatMessageInput {
-                        seat: runtime.hull_seat_id(),
-                        message: Message::from_text(Role::User, prompt),
-                        execution: SeatMessageExecution {
-                            run,
-                            work: None,
-                            route: RouteId::from("host-wake-test"),
-                            max_output_tokens: None,
-                        },
+                .send_to_seat(DeliverSeatMessageInput {
+                    steer_busy: false,
+                    seat: runtime.hull_seat_id(),
+                    message: Message::from_text(Role::User, prompt),
+                    execution: SeatMessageExecution {
+                        run,
+                        work: None,
+                        route: RouteId::from("host-wake-test"),
+                        max_output_tokens: None,
                     },
-                    tokio_util::sync::CancellationToken::new(),
-                )
+                })
                 .await
                 .unwrap();
             handle.completion.await.unwrap().unwrap();
@@ -259,12 +476,12 @@ async fn failed_refresh_keeps_sent_host_message_visible(test_cx: &mut gpui::Test
         .condition(&view, |view, _| view.error.is_some())
         .await;
     window.update(|_, cx| {
-        assert!(
-            view.read(cx)
-                .rows
-                .iter()
-                .any(|row| row.run == run && row.message().role() == Role::User)
-        );
+        assert!(view.read(cx).rows.iter().any(|row| {
+            row.run == run
+                && row
+                    .message()
+                    .is_some_and(|message| message.role() == Role::User)
+        }));
     });
     drop(guards);
     let mut focused = false;
@@ -347,202 +564,12 @@ async fn failed_refresh_keeps_sent_host_message_visible(test_cx: &mut gpui::Test
             view.read(cx)
                 .rows
                 .iter()
-                .filter(|row| row.run == run && row.message().role() == Role::User)
+                .filter(|row| row.run == run
+                    && row
+                        .message()
+                        .is_some_and(|message| message.role() == Role::User))
                 .count(),
             1
-        );
-    });
-}
-
-#[gpui::test]
-async fn stale_load_next_cannot_page_replaced_cursor_or_host(test_cx: &mut gpui::TestAppContext) {
-    use gpui::{InputEvent as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent};
-    test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
-    let root = tempfile::tempdir().unwrap();
-    let run = RunId::new();
-    let (_executor, host) = send_host_history_with_provider(
-        root.path(),
-        &[(run, "page prompt")],
-        hull_runtime::testing::ScriptedProvider::new(paged_history_turns()),
-    );
-    let (_root_b, _runtime_b, _executor_b, data_b) =
-        crate::runtime_data::test_support::local_project_fixture();
-    let host_b = data_b.host_data();
-    let target = SeatViewTarget {
-        project: None,
-        seat: SeatId::HULL_LEAD,
-    };
-    let (view, window) = test_cx.add_window_view(|window, cx| {
-        TranscriptView::new(host.clone(), target, "Hull".into(), None, window, cx)
-    });
-    window
-        .condition(&view, |view, _| {
-            view.current_cursor().is_some() && !view.current_page_state().is_loading()
-        })
-        .await;
-    let (original, fragment, next) = window.update(|_, cx| {
-        let view = view.read(cx);
-        let original = view.current_cursor().unwrap();
-        let loaded = view
-            .loaded_runs
-            .iter()
-            .find(|loaded| loaded.metadata.run == original.run())
-            .unwrap();
-        (original, loaded.fragment_cursor, loaded.next_cursor)
-    });
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    let load = window.update(|window, _| {
-        gpui_kit::base::test_support::snapshots(window)
-            .into_iter()
-            .find(|item| {
-                item.visible() && matches!(item.label(), Some("Load next page" | "Load next chunk"))
-            })
-            .expect("continuation action")
-            .bounds()
-    });
-    window.update(|window, cx| {
-        window.dispatch_event(
-            MouseDownEvent {
-                position: load.center(),
-                button: MouseButton::Left,
-                modifiers: Modifiers::default(),
-                click_count: 1,
-                first_mouse: false,
-            }
-            .to_platform_input(),
-            cx,
-        );
-        view.update(cx, |view, _| {
-            let loaded = view
-                .loaded_runs
-                .iter_mut()
-                .find(|loaded| loaded.metadata.run == original.run())
-                .unwrap();
-            loaded.fragment_cursor = None;
-            loaded.next_cursor = Some(hull_core::TranscriptCursor::new(
-                original.project(),
-                original.run(),
-                Some(999),
-                1000,
-            ));
-        });
-        window.dispatch_event(
-            MouseUpEvent {
-                position: load.center(),
-                button: MouseButton::Left,
-                modifiers: Modifiers::default(),
-                click_count: 1,
-            }
-            .to_platform_input(),
-            cx,
-        );
-        assert!(
-            !view.read(cx).current_page_state().is_loading(),
-            "stale continuation must not page a replacement cursor"
-        );
-    });
-    window.update(|window, cx| {
-        view.update(cx, |view, _| {
-            let loaded = view
-                .loaded_runs
-                .iter_mut()
-                .find(|loaded| loaded.metadata.run == original.run())
-                .unwrap();
-            loaded.fragment_cursor = fragment;
-            loaded.next_cursor = next;
-        });
-        window.draw(cx).clear(cx);
-    });
-    window.update(|window, cx| {
-        window.dispatch_event(
-            MouseDownEvent {
-                position: load.center(),
-                button: MouseButton::Left,
-                modifiers: Modifiers::default(),
-                click_count: 1,
-                first_mouse: false,
-            }
-            .to_platform_input(),
-            cx,
-        );
-        view.update(cx, |view, _| view.data = host_b.clone());
-        window.dispatch_event(
-            MouseUpEvent {
-                position: load.center(),
-                button: MouseButton::Left,
-                modifiers: Modifiers::default(),
-                click_count: 1,
-            }
-            .to_platform_input(),
-            cx,
-        );
-        assert!(
-            !view.read(cx).current_page_state().is_loading(),
-            "stale continuation must not page a replacement host"
-        );
-    });
-    window.update(|window, cx| {
-        view.update(cx, |view, _| view.data = host.clone());
-        window.draw(cx).clear(cx);
-    });
-    window.update(|window, cx| {
-        window.dispatch_event(
-            MouseDownEvent {
-                position: load.center(),
-                button: MouseButton::Left,
-                modifiers: Modifiers::default(),
-                click_count: 1,
-                first_mouse: false,
-            }
-            .to_platform_input(),
-            cx,
-        );
-        view.update(cx, |view, _| view.target.seat = SeatId::new());
-        window.dispatch_event(
-            MouseUpEvent {
-                position: load.center(),
-                button: MouseButton::Left,
-                modifiers: Modifiers::default(),
-                click_count: 1,
-            }
-            .to_platform_input(),
-            cx,
-        );
-        assert!(
-            !view.read(cx).current_page_state().is_loading(),
-            "stale continuation must not page a replacement target"
-        );
-    });
-    window.update(|window, cx| {
-        view.update(cx, |view, _| view.target = target);
-        window.draw(cx).clear(cx);
-    });
-    window.update(|window, cx| {
-        window.dispatch_event(
-            MouseDownEvent {
-                position: load.center(),
-                button: MouseButton::Left,
-                modifiers: Modifiers::default(),
-                click_count: 1,
-                first_mouse: false,
-            }
-            .to_platform_input(),
-            cx,
-        );
-        window.dispatch_event(
-            MouseUpEvent {
-                position: load.center(),
-                button: MouseButton::Left,
-                modifiers: Modifiers::default(),
-                click_count: 1,
-            }
-            .to_platform_input(),
-            cx,
-        );
-        assert!(
-            view.read(cx).current_page_state().is_loading(),
-            "fresh continuation starts the displayed page"
         );
     });
 }
@@ -696,7 +723,10 @@ async fn held_descriptor_read_reloads_new_run(
         window
             .condition(&view, |view, _| {
                 view.rows.iter().any(|row| {
-                    row.run == prior_run && message_text(row.message()).contains("earlier result")
+                    row.run == prior_run
+                        && row
+                            .message()
+                            .is_some_and(|message| message_text(message).contains("earlier result"))
                 })
             })
             .await;
@@ -724,7 +754,9 @@ async fn held_descriptor_read_reloads_new_run(
                 view.history_load_state == super::super::TranscriptHistoryLoadState::Loaded
                     && view.rows.iter().any(|row| {
                         row.run == prior_run
-                            && message_text(row.message()).contains("earlier result")
+                            && row.message().is_some_and(|message| {
+                                message_text(message).contains("earlier result")
+                            })
                     })
             })
             .await;
@@ -784,14 +816,22 @@ async fn held_descriptor_read_reloads_new_run(
                     })
                     && view.rows.iter().any(|row| {
                         row.run == prior_run
-                            && message_text(row.message()).contains("earlier result")
+                            && row.message().is_some_and(|message| {
+                                message_text(message).contains("earlier result")
+                            })
                     })
                     && view.rows.iter().any(|row| {
-                        row.run == run && message_text(row.message()).contains("late result")
+                        row.run == run
+                            && row.message().is_some_and(|message| {
+                                message_text(message).contains("late result")
+                            })
                     })
             } else {
                 view.rows.iter().any(|row| {
-                    row.run == run && message_text(row.message()).contains("late result")
+                    row.run == run
+                        && row
+                            .message()
+                            .is_some_and(|message| message_text(message).contains("late result"))
                 })
             }
     });
@@ -857,7 +897,7 @@ async fn rapid_seat_switch_keeps_the_final_transcript(test_cx: &mut gpui::TestAp
     window.run_until_parked();
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.set_target(host, hull, "Hull".into(), None, cx);
+            view.set_target(host.clone(), hull, "Hull".into(), None, cx);
         });
     });
     drop(blocked_reads);
@@ -868,15 +908,36 @@ async fn rapid_seat_switch_keeps_the_final_transcript(test_cx: &mut gpui::TestAp
         let view = view.read(cx);
         assert_eq!(view.target, hull);
         assert!(view.rows.iter().all(|row| row.run == run));
-        assert_eq!(message_text(view.rows[0].message()), "Hull's conversation");
+        assert_eq!(
+            message_text(view.rows[0].message().unwrap()),
+            "Hull's conversation"
+        );
     });
+    // A finished turn hands the same chat back with no current run: it stays where it was read.
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.list.scroll_to(gpui::ListOffset::default());
+            view.expanded_message_details.insert(view.rows[0].key());
+            view.set_target(host.clone(), hull, "Hull".into(), None, cx);
+            assert!(!view.list.is_following_tail());
+            assert!(view.expanded_message_details.contains(&view.rows[0].key()));
+        });
+    });
+    // A clear from outside this view, such as `hull seat send /clear`, still empties it.
+    executor
+        .block_on(host.runtime.clear_transcript_context(None, hull.seat))
+        .unwrap();
+    window.update(|_, cx| view.update(cx, |view, cx| view.refresh_from_durable_event(cx)));
+    window
+        .condition(&view, |view, _| view.rows.is_empty())
+        .await;
 }
 
 #[gpui::test]
 async fn failed_host_turn_is_visible_after_scratch_host_reopens(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    use std::io::{Read, Write};
+    use std::io::Write;
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
@@ -889,11 +950,7 @@ async fn failed_host_turn_is_visible_after_scratch_host_reopens(
     .unwrap();
     let server = std::thread::spawn(move || {
         let (mut socket, _) = listener.accept().unwrap();
-        socket
-            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
-            .unwrap();
-        let mut buffer = [0; 4096];
-        assert_ne!(socket.read(&mut buffer).unwrap(), 0);
+        crate::runtime_data::test_support::read_provider_request(&mut socket);
         let body = "{}";
         write!(socket, "HTTP/1.1 401 Unauthorized\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
     });
@@ -906,7 +963,14 @@ async fn failed_host_turn_is_visible_after_scratch_host_reopens(
     };
     let run = RunId::new();
     let result = data
-        .send_seat_message(target, None, "durable prompt".to_owned(), run, Vec::new())
+        .send_seat_message(
+            target,
+            None,
+            "durable prompt".to_owned(),
+            run,
+            Vec::new(),
+            false,
+        )
         .await
         .unwrap();
     let crate::runtime_data::SeatMessageResult::Started(started) = result else {
@@ -924,16 +988,32 @@ async fn failed_host_turn_is_visible_after_scratch_host_reopens(
         TranscriptView::new(data.clone(), target, "Hull".into(), None, window, cx)
     });
     window
-        .condition(&view, |view, _| view.rows.iter().any(|row| row.run == run))
+        .condition(&view, |view, _| {
+            view.loaded_runs
+                .iter()
+                .any(|loaded| loaded.metadata.run == run && !loaded.pages.is_empty())
+        })
         .await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         assert!(
-            snapshots.iter().any(|item| item
-                .label()
-                .is_some_and(|label| label == "Response failed.")),
-            "persisted failed state remains visible after reopen"
+            snapshots
+                .iter()
+                .any(|item| item.label().is_some_and(|label| label
+                    .starts_with("Response failed.")
+                    && label.contains("sign-in"))),
+            "persisted failed state remains visible after reopen: {:?}",
+            snapshots
+                .iter()
+                .filter_map(|s| s.label())
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            !snapshots
+                .iter()
+                .any(|item| item.label() == Some("Continue")),
+            "continuing cannot get past a rejected sign-in"
         );
     });
     crate::runtime_data::test_support::shutdown_test_host(&mut reopened);
@@ -949,7 +1029,7 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
     let (_executor, host) = open_seeded_host_history(root.path());
-    let ids: [RunId; 3] = std::array::from_fn(|_| RunId::new());
+    let ids: [RunId; 7] = std::array::from_fn(|_| RunId::new());
     let target = SeatViewTarget {
         project: None,
         seat: SeatId::HULL_LEAD,
@@ -960,8 +1040,8 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
             let runs = [
-                (ids[2], "partial reply", RunState::Cancelled),
-                (ids[1], "middle message", RunState::Interrupted),
+                (ids[2], "partial reply", RunState::Interrupted),
+                (ids[1], "middle message", RunState::Cancelled),
                 (ids[0], "older message", RunState::Failed),
             ];
             for (index, (run, text, state)) in runs.into_iter().enumerate() {
@@ -969,10 +1049,14 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
                     hull_runtime::SeatTranscriptRun {
                         run,
                         state: Some(state),
+                        error: (state == RunState::Failed).then_some(
+                            "The provider returned malformed response data. Try again.".into(),
+                        ),
                         task: None,
                         user_messages: Vec::new(),
                         started_at: hull_core::Timestamp::now(),
                         fresh_start: None,
+                        shell_completion_source: None,
                     },
                     index,
                     cx,
@@ -996,16 +1080,88 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
                 )
                 .unwrap();
             }
+            let ended =
+                "The provider connection ended before it sent output. Try again in a moment.";
+            view.insert_loaded_run(
+                hull_runtime::SeatTranscriptRun {
+                    run: ids[3],
+                    state: Some(RunState::Failed),
+                    error: Some(ended.into()),
+                    task: None,
+                    user_messages: Vec::new(),
+                    started_at: hull_core::Timestamp::now(),
+                    fresh_start: None,
+                    shell_completion_source: None,
+                },
+                3,
+                cx,
+            );
+            let ended_runs = [
+                (4, RunState::Cancelled),
+                (5, RunState::Interrupted),
+                (6, RunState::Failed),
+            ];
+            for (index, state) in ended_runs {
+                let run = ids[index];
+                view.insert_loaded_run(
+                    hull_runtime::SeatTranscriptRun {
+                        run,
+                        state: Some(state),
+                        error: None,
+                        task: None,
+                        user_messages: Vec::new(),
+                        started_at: hull_core::Timestamp::now(),
+                        fresh_start: None,
+                        shell_completion_source: None,
+                    },
+                    index,
+                    cx,
+                );
+                if index == 6 {
+                    let hook = TranscriptMessageBlock {
+                        sequence: 1,
+                        message: Message::from_text(Role::HookNote, "hook"),
+                        committed_at: None,
+                    };
+                    view.accept_content_page(
+                        run,
+                        None,
+                        hull_core::TranscriptPage {
+                            project: None,
+                            run,
+                            high_water_sequence: Some(1),
+                            blocks: vec![hook],
+                            fragment: None,
+                            next_cursor: None,
+                        },
+                        cx,
+                    )
+                    .unwrap();
+                }
+            }
+            // Reloading the same run after it leaves memory keeps one run-owned notice.
+            let metadata = view
+                .loaded_runs
+                .iter()
+                .find(|loaded| loaded.metadata.run == ids[3])
+                .unwrap()
+                .metadata
+                .clone();
+            view.remove_run(ids[3]);
+            view.insert_loaded_run(metadata, 3, cx);
         })
     });
     window.update(|window, cx| {
         let actual: Vec<_> = view.read(cx).rows.iter().map(|row| row.run).collect();
-        assert_eq!(actual, ids, "older messages precede newer messages");
+        for run in ids {
+            assert_eq!(view.read(cx).rows.iter().filter(|row| row.run == run && matches!(row.kind, TranscriptRowKind::TerminalNotice)).count(), 1);
+            assert!(actual.contains(&run));
+        }
         let messages: Vec<_> = view
             .read(cx)
             .rows
             .iter()
-            .map(|row| message_text(row.message()))
+            .filter_map(|row| row.message().filter(|message| message.role() == Role::Assistant).map(message_text))
             .collect();
         assert_eq!(
             messages,
@@ -1016,10 +1172,16 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
             .iter()
             .filter(|item| {
                 item.label()
-                    .is_some_and(|label| label == "Response failed.")
+                    .is_some_and(|label| label == "Response failed. The provider returned malformed response data. Try again.")
             })
             .count();
-        assert_eq!(failures, 1, "only the failed run is marked failed");
+        assert_eq!(failures, 1, "the failed run with content is marked failed");
+        assert!(
+            gpui_kit::base::test_support::snapshots(window).iter().any(|item| item
+                .label()
+                .is_some_and(|label| label == "Response failed. The provider connection ended before it sent output. Try again in a moment.")),
+            "a failed run with no visible message keeps its safe reason"
+        );
         assert!(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
@@ -1032,7 +1194,108 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
                 .any(|item| item
                     .label()
                     .is_some_and(|label| label == "Response interrupted.")),
-            "interrupted runs remain visible"
+            "old interruptions keep their status"
+        );
+        assert_eq!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .filter(|item| item.label() == Some("Interrupted. Send a message to continue."))
+                .count(),
+            1,
+            "only the latest interruption invites a manual follow-up"
+        );
+    });
+    // The latest run failing in a way carrying on can get past offers to.
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let mut latest = view
+                .loaded_runs
+                .iter()
+                .find(|loaded| loaded.metadata.run == ids[2])
+                .unwrap()
+                .metadata
+                .clone();
+            latest.state = Some(RunState::Failed);
+            latest.error = Some(hull_runtime::ProviderError::Transient.response_reason());
+            view.remove_run(ids[2]);
+            view.insert_loaded_run(latest, 0, cx);
+        })
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Continue"))
+        );
+    });
+}
+
+#[gpui::test]
+async fn terminal_notice_survives_runtime_restart(test_cx: &mut gpui::TestAppContext) {
+    use hull_runtime::{
+        DeliverSeatMessageInput, RouteId, SeatMessageExecution, testing::ScriptedProvider,
+    };
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let run = RunId::new();
+    executor.block_on(async {
+        let provider =
+            ScriptedProvider::new(vec![vec![Err(hull_runtime::ProviderError::InvalidRequest)]]);
+        let runtime = crate::runtime_data::test_support::scripted_host_runtime(
+            root.path(),
+            std::sync::Arc::new(provider),
+        )
+        .await;
+        let handle = runtime
+            .send_to_seat(DeliverSeatMessageInput {
+                steer_busy: false,
+                seat: runtime.hull_seat_id(),
+                message: Message::from_text(Role::User, "Fail this run"),
+                execution: SeatMessageExecution {
+                    run,
+                    work: None,
+                    route: RouteId::from("host-wake-test"),
+                    max_output_tokens: None,
+                },
+            })
+            .await
+            .unwrap();
+        assert!(handle.completion.await.unwrap().is_err());
+        assert_eq!(
+            runtime.run_record(None, run).await.unwrap().unwrap().state,
+            hull_core::RunState::Failed
+        );
+    });
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
+    let host = crate::runtime_data::test_support::host_without_projects(
+        runtime,
+        executor.handle().clone(),
+    );
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = mount_host_history(test_cx, host, target);
+    window
+        .condition(&view, |view, _| {
+            view.rows
+                .iter()
+                .any(|row| row.run == run && matches!(row.kind, TranscriptRowKind::TerminalNotice))
+        })
+        .await;
+    window.update(|_, cx| {
+        assert_eq!(
+            view.read(cx)
+                .rows
+                .iter()
+                .filter(
+                    |row| row.run == run && matches!(row.kind, TranscriptRowKind::TerminalNotice)
+                )
+                .count(),
+            1
         );
     });
 }
@@ -1101,10 +1364,12 @@ fn mount_fragment_history(
             hull_runtime::SeatTranscriptRun {
                 run,
                 state: None,
+                error: None,
                 task: None,
                 user_messages: vec![],
                 started_at: hull_core::Timestamp::now(),
                 fresh_start: None,
+                shell_completion_source: None,
             },
             0,
             cx,
@@ -1187,10 +1452,10 @@ fn assert_one_transcript_message(
     let rows: Vec<_> = view
         .rows
         .iter()
-        .filter(|row| row.run == run && row.message().id() == message)
+        .filter(|row| row.run == run && row.message().is_some_and(|value| value.id() == message))
         .collect();
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].message(), expected);
+    assert_eq!(rows[0].message(), Some(expected));
 }
 
 fn assert_transcript_order(view: &TranscriptView, run: RunId, ids: [MessageId; 3]) {
@@ -1198,7 +1463,7 @@ fn assert_transcript_order(view: &TranscriptView, run: RunId, ids: [MessageId; 3
         .rows
         .iter()
         .filter(|row| row.run == run)
-        .map(|row| row.message().id())
+        .filter_map(|row| row.message().map(Message::id))
         .collect();
     let before = positions
         .iter()
@@ -1248,13 +1513,13 @@ fn oversized_mixed_message_is_validated_before_one_row_is_inserted(
             view.accept_content_page(run, Some(before_cursor), first, cx)
                 .unwrap();
             assert_eq!(view.loaded_runs[0].next_cursor, Some(before_cursor));
-            assert_eq!(view.current_cursor(), Some(continuation));
+            assert_eq!(view.loaded_runs[0].next_page(), Some(continuation));
             assert!(view.fragment_progress().is_some());
-            assert!(!view.rows.iter().any(|row| row.message().id() == large.id()));
-            assert!(
-                view.page_label()
-                    .is_some_and(|label| label.contains("memory proportional"))
-            );
+            assert!(!view.rows.iter().any(|row| {
+                row.message()
+                    .is_some_and(|message| message.id() == large.id())
+            }));
+            assert_eq!(view.page_label(), Some("Loading message 50%".to_owned()));
             view.accept_content_page(run, Some(continuation), last, cx)
                 .unwrap();
             assert_one_transcript_message(view, run, large.id(), &large);
@@ -1279,9 +1544,9 @@ fn malformed_oversized_message_stays_hidden_and_keeps_its_cursor(
         for page in [last.clone(), last] {
             let error = view.accept_content_page(run, Some(cursor), page, cx).unwrap_err();
             assert_eq!(error, "This transcript message is incomplete or invalid and remains hidden. Retry to reload it.");
-            assert_eq!(view.current_cursor(), Some(cursor));
+            assert_eq!(view.loaded_runs[0].next_page(), Some(cursor));
             assert_eq!(view.fragment_progress().map(|(offset, _)| offset), cursor.fragment().map(|fragment| fragment.offset));
-            assert!(view.rows.iter().all(|row| row.message().id() != large.id()));
+            assert!(view.rows.iter().all(|row| row.message().is_none_or(|message| message.id() != large.id())));
         }
     }));
 }
@@ -1315,7 +1580,7 @@ async fn cancelling_fragment_page_on_seat_switch_never_publishes_partial_message
     };
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.load_next_page(cx);
+            // The next part loads as soon as the first arrives.
             assert_eq!(
                 view.current_page_state(),
                 TranscriptPageLoadState::LoadingNextPage
@@ -1328,7 +1593,158 @@ async fn cancelling_fragment_page_on_seat_switch_never_publishes_partial_message
     window.update(|_, cx| {
         let view = view.read(cx);
         assert_eq!(view.target, alternate);
-        assert!(view.rows.iter().all(|row| row.message().id() != message));
+        assert!(
+            view.rows
+                .iter()
+                .all(|row| row.message().is_none_or(|value| value.id() != message))
+        );
         assert!(view.fragment_progress().is_none());
     });
+}
+
+#[gpui::test]
+async fn images_an_agent_looked_at_stay_in_the_activity_row(test_cx: &mut gpui::TestAppContext) {
+    crate::theme::prepare_test_app_context(test_cx);
+    let root = tempfile::tempdir().unwrap();
+    let (executor, host) = open_seeded_host_history(root.path());
+    let target = SeatViewTarget {
+        project: None,
+        seat: host.hull_seat_id(),
+    };
+    let image = |width| {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::new(width, 90)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let artifact = executor
+            .block_on(
+                host.runtime
+                    .write_image_attachment(png.into_inner(), "image/png".into()),
+            )
+            .unwrap();
+        ContentBlock::Image { artifact }
+    };
+    // Two calls make one stretch; a later run's single call is a row of its own.
+    let (stretch, lone) = (RunId::new(), RunId::new());
+    let mut rows = Vec::new();
+    for (run, content) in [
+        (stretch, vec![image(100)]),
+        (stretch, vec![image(180), image(140)]),
+        (lone, vec![image(120)]),
+    ] {
+        let call = ToolCall::new(ToolCallId::new(), "screenshot", serde_json::json!({})).unwrap();
+        let result = ToolResult::new(call.id(), ToolOutcome::Success { content });
+        for (role, block) in [
+            (Role::Assistant, ContentBlock::ToolCall(call)),
+            (Role::Tool, ContentBlock::ToolResult(result)),
+        ] {
+            rows.push(TranscriptRow {
+                run,
+                kind: TranscriptRowKind::Block(TranscriptMessageBlock {
+                    sequence: rows.len() as u64 + 1,
+                    message: Message::new(MessageId::new(), role, vec![block]),
+                    committed_at: None,
+                }),
+            });
+        }
+    }
+    let group: &'static str = format!("transcript-tool-group-{}", rows[0].key().suffix()).leak();
+    let lone_call: &'static str = {
+        let Some(ContentBlock::ToolCall(call)) = rows[4]
+            .message()
+            .and_then(|message| message.content().first())
+        else {
+            panic!("the lone call")
+        };
+        format!(
+            "transcript-tool-call-{}-{}",
+            rows[4].key().suffix(),
+            call.id()
+        )
+        .leak()
+    };
+    let (view, window) = mount_host_history(test_cx, host, target);
+    window
+        .condition(&view, |view, _| {
+            view.history_load_state == TranscriptHistoryLoadState::Loaded
+        })
+        .await;
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.edit_rows(|loaded| *loaded = rows);
+            view.list.reset(view.rows.len());
+            view.sync_message_images(cx);
+            cx.notify();
+        })
+    });
+    window
+        .condition(&view, |view, _| {
+            view.message_images
+                .values()
+                .filter(|image| matches!(image, super::super::images::Thumbnail::Ready(..)))
+                .count()
+                == 4
+        })
+        .await;
+    let labelled = |window: &mut gpui::VisualTestContext, label: &str| {
+        window.run_until_parked();
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let mut bounds: Vec<_> = gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .filter(|item| item.label() == Some(label))
+                .map(|item| item.bounds())
+                .collect();
+            bounds.sort_by(|a, b| {
+                (a.top(), a.left())
+                    .partial_cmp(&(b.top(), b.left()))
+                    .unwrap()
+            });
+            bounds
+        })
+    };
+    assert!(
+        labelled(window, "Open image").is_empty(),
+        "closed rows show no images"
+    );
+    assert_eq!(labelled(window, "Show 2 steps: Read 3 images").len(), 1);
+    let toggle = window.debug_bounds(group).expect("one activity row");
+    window.simulate_click(toggle.center(), gpui::Modifiers::default());
+    // The steps grow open.
+    window.run_until_parked();
+    window
+        .executor()
+        .timer(std::time::Duration::from_millis(500))
+        .await;
+    let thumbnails = labelled(window, "Open image");
+    let [first, second, third] = thumbnails.as_slice() else {
+        panic!("an open stretch shows its images: {thumbnails:?}")
+    };
+    for bounds in [first, second, third] {
+        assert_eq!(bounds.size, gpui::size(gpui::px(96.), gpui::px(64.)));
+    }
+    assert_eq!(third.left() - second.right(), gpui::px(8.));
+    for (bounds, width) in [(*first, 100.), (*third, 140.)] {
+        let opened = crate::test_wait::open_and_close_image(window, bounds).await;
+        assert_eq!(opened.size.width, gpui::px(width));
+    }
+    let toggle = window.debug_bounds(lone_call).expect("the lone call row");
+    window.simulate_click(toggle.center(), gpui::Modifiers::default());
+    window.run_until_parked();
+    window
+        .executor()
+        .timer(std::time::Duration::from_millis(500))
+        .await;
+    let thumbnails = labelled(window, "Open image");
+    assert_eq!(thumbnails.len(), 4);
+    // They line up with the row's title, past its icon.
+    let title = toggle.left() + gpui::px(crate::theme::ICON_SIZE + crate::theme::spacing::ICON_GAP);
+    assert_eq!(
+        thumbnails
+            .iter()
+            .map(|b| b.left())
+            .filter(|left| *left == title)
+            .count(),
+        1
+    );
 }

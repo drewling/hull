@@ -19,6 +19,14 @@ mod runtime;
 
 const MAX_DIRECTORY_ENTRIES: usize = 4_096;
 
+/// File mentions start a word, keeping ordinary `@` text such as email addresses literal.
+#[must_use]
+pub fn is_file_mention_start(text: &str, at: usize) -> bool {
+    text.get(..at)
+        .and_then(|before| before.chars().next_back())
+        .is_none_or(char::is_whitespace)
+}
+
 const BUILT_INS: &[(&str, &str)] = &[
     (
         "clear",

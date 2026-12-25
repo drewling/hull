@@ -91,13 +91,25 @@ impl ModelPicker {
         let busy = self.loading || self.saving;
         let mut rows = match (&self.settings, &self.selection) {
             (Some(settings), Some(_)) if !self.unavailable() => {
-                choices::choices(settings, self.selection.as_ref(), &self.discovered_models)
+                let saved = self
+                    .selection
+                    .as_ref()
+                    .and_then(|view| view.selection.current.as_ref())
+                    .map(|route| route.route_id.as_str());
+                choices::choices(settings, saved, &self.discovered_models)
             }
             _ => Vec::new(),
         };
         let connect_only =
             rows.len() == 1 && rows[0].target == Some(ModelChoiceTarget::OpenSettings);
+        let speed = self.saved_speed();
         for row in &mut rows {
+            // Picking the ticked row changes nothing, its speed included.
+            if row.selected
+                && let Some(ModelChoiceTarget::Configured(target)) = &mut row.target
+            {
+                target.speed.clone_from(&speed);
+            }
             row.disabled |= busy && row.is_model();
         }
         // One way to try again: after a failed load of the models or of the saved selection.

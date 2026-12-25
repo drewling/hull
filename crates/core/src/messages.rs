@@ -1,7 +1,7 @@
-use crate::{ArtifactRef, ContentHash, MessageId, ProviderCallId, ToolCallId};
+use crate::{ArtifactRef, ContentHash, MessageId, ProjectFolders, ProviderCallId, ToolCallId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -13,6 +13,13 @@ pub enum Role {
     Tool,
 }
 
+/// Identifies a Runtime-generated diagnostic that is retained for display but never model input.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageDiagnostic {
+    InstructionWarning,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
 pub enum ContentBlock {
@@ -21,6 +28,23 @@ pub enum ContentBlock {
     File { artifact: ArtifactRef, name: String },
     ToolCall(ToolCall),
     ToolResult(ToolResult),
+}
+
+impl ContentBlock {
+    /// Visit saved images in display order, including nested tool results.
+    pub fn visit_images<'a>(&'a self, visit: &mut impl FnMut(&'a ArtifactRef)) {
+        match self {
+            Self::Image { artifact } => visit(artifact),
+            Self::ToolResult(result) => {
+                if let ToolOutcome::Success { content } = result.outcome() {
+                    for block in content {
+                        block.visit_images(visit);
+                    }
+                }
+            }
+            Self::Text { .. } | Self::File { .. } | Self::ToolCall(_) => {}
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -95,6 +119,15 @@ impl ToolCall {
             provider_wire_name: None,
             provider_reasoning: Vec::new(),
         })
+    }
+
+    /// Removes an argument sent as `null`, which models send for one they meant to leave out.
+    pub fn omit_null_argument(&mut self, name: &str) {
+        if let Some(arguments) = self.arguments.as_object_mut()
+            && arguments.get(name).is_some_and(JsonValue::is_null)
+        {
+            arguments.remove(name);
+        }
     }
 
     /// Attaches the native identifier needed to continue this provider's tool-call turn.
@@ -181,6 +214,13 @@ impl ToolResult {
     }
 }
 
+/// The folders and working directory in effect when an assistant message was committed.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct MessagePathContext {
+    pub folders: ProjectFolders,
+    pub working_directory: PathBuf,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(from = "MessageRepr", into = "MessageRepr")]
 pub struct Message {
@@ -194,19 +234,19 @@ pub struct Message {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct MessageNotes {
-    reply_group: Option<Arc<[crate::TaskId]>>,
     sender_label: Option<String>,
     display_text: Option<String>,
     /// The readable reasoning summary the model shared before this message; never sent back.
     reasoning_summary: Option<String>,
     covered_up_to: Option<MessageId>,
+    path_context: Option<MessagePathContext>,
+    diagnostic: Option<MessageDiagnostic>,
+    side_reply: bool,
 }
 
 /// The stored shape of a [`Message`].
 #[derive(Serialize, Deserialize)]
 struct MessageRepr {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    reply_group: Option<Arc<[crate::TaskId]>>,
     id: MessageId,
     role: Role,
     content: Arc<[ContentBlock]>,
@@ -218,16 +258,24 @@ struct MessageRepr {
     reasoning_summary: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     covered_up_to: Option<MessageId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    path_context: Option<MessagePathContext>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    diagnostic: Option<MessageDiagnostic>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    side_reply: bool,
 }
 
 impl From<MessageRepr> for Message {
     fn from(repr: MessageRepr) -> Self {
         let notes = MessageNotes {
-            reply_group: repr.reply_group,
             sender_label: repr.sender_label,
             display_text: repr.display_text,
             reasoning_summary: repr.reasoning_summary,
             covered_up_to: repr.covered_up_to,
+            path_context: repr.path_context,
+            diagnostic: repr.diagnostic,
+            side_reply: repr.side_reply,
         };
         Self {
             id: repr.id,
@@ -245,11 +293,13 @@ impl From<Message> for MessageRepr {
             id: message.id,
             role: message.role,
             content: message.content,
-            reply_group: notes.reply_group,
             sender_label: notes.sender_label,
             display_text: notes.display_text,
             reasoning_summary: notes.reasoning_summary,
             covered_up_to: notes.covered_up_to,
+            path_context: notes.path_context,
+            diagnostic: notes.diagnostic,
+            side_reply: notes.side_reply,
         }
     }
 }
@@ -275,18 +325,19 @@ impl Message {
         )
     }
 
-    fn notes_mut(&mut self) -> &mut MessageNotes {
-        self.notes.get_or_insert_default()
-    }
-
-    /// Other assignment replies Hull is waiting for, kept out of provider text.
-    pub fn set_reply_group(&mut self, tasks: &[crate::TaskId]) {
-        self.notes_mut().reply_group = Some(tasks.into());
+    #[must_use]
+    pub fn with_path_context(mut self, context: MessagePathContext) -> Self {
+        self.notes_mut().path_context = Some(context);
+        self
     }
 
     #[must_use]
-    pub fn reply_group(&self) -> Option<&[crate::TaskId]> {
-        self.notes.as_ref()?.reply_group.as_deref()
+    pub fn path_context(&self) -> Option<&MessagePathContext> {
+        self.notes.as_ref()?.path_context.as_ref()
+    }
+
+    fn notes_mut(&mut self) -> &mut MessageNotes {
+        self.notes.get_or_insert_default()
     }
 
     /// Attaches the reasoning summary shown with this message; blank summaries are dropped.
@@ -329,6 +380,29 @@ impl Message {
     }
 
     #[must_use]
+    pub fn with_diagnostic(mut self, diagnostic: MessageDiagnostic) -> Self {
+        self.notes_mut().diagnostic = Some(diagnostic);
+        self
+    }
+
+    #[must_use]
+    pub fn diagnostic(&self) -> Option<MessageDiagnostic> {
+        self.notes.as_ref().and_then(|notes| notes.diagnostic)
+    }
+
+    /// Marks an answer given beside a running turn, which leaves the turn's tool calls running.
+    #[must_use]
+    pub fn as_side_reply(mut self) -> Self {
+        self.notes_mut().side_reply = true;
+        self
+    }
+
+    #[must_use]
+    pub fn is_side_reply(&self) -> bool {
+        self.notes.as_ref().is_some_and(|notes| notes.side_reply)
+    }
+
+    #[must_use]
     pub fn with_covered_up_to(mut self, message: MessageId) -> Self {
         self.notes_mut().covered_up_to = Some(message);
         self
@@ -349,29 +423,94 @@ impl Message {
         self.notes.as_ref()?.covered_up_to
     }
 
-    /// Mark unavailable attachments in a prompt copy without changing the saved message or its notes.
-    pub fn mark_unavailable_attachments(&mut self, unavailable: &[ArtifactRef]) {
-        fn mark(blocks: &mut [ContentBlock], unavailable: &[ArtifactRef]) {
+    /// Replace tool outcomes in a prompt copy without changing the saved message or its notes.
+    /// The shared content is copied only when an outcome changes.
+    pub fn project_tool_results(
+        &mut self,
+        mut replacement: impl FnMut(&ToolResult) -> Option<ToolOutcome>,
+    ) {
+        let replacements: Vec<_> = self
+            .content
+            .iter()
+            .enumerate()
+            .filter_map(|(index, block)| match block {
+                ContentBlock::ToolResult(result) => {
+                    replacement(result).map(|outcome| (index, outcome))
+                }
+                _ => None,
+            })
+            .collect();
+        if replacements.is_empty() {
+            return;
+        }
+        let content = Arc::make_mut(&mut self.content);
+        for (index, outcome) in replacements {
+            if let Some(ContentBlock::ToolResult(result)) = content.get_mut(index) {
+                result.outcome = outcome;
+            }
+        }
+    }
+
+    /// Drops opaque provider reasoning from a prompt copy while keeping each tool call intact.
+    ///
+    /// Provider reasoning is only valid for the in-progress exchange that produced it. Call this
+    /// on replayed history, never on the message kept in the transcript.
+    pub fn clear_provider_reasoning(&mut self) {
+        let replacements: Vec<_> = self
+            .content
+            .iter()
+            .enumerate()
+            .filter_map(|(index, block)| match block {
+                ContentBlock::ToolCall(call) if !call.provider_reasoning.is_empty() => Some(index),
+                _ => None,
+            })
+            .collect();
+        if replacements.is_empty() {
+            return;
+        }
+        let content = Arc::make_mut(&mut self.content);
+        for index in replacements {
+            if let Some(ContentBlock::ToolCall(call)) = content.get_mut(index) {
+                call.provider_reasoning.clear();
+            }
+        }
+    }
+
+    /// Replace attachments in a prompt copy, preserving the saved message and its notes.
+    pub fn project_attachments(
+        &mut self,
+        mut replacement: impl FnMut(&ContentBlock) -> Option<String>,
+    ) {
+        fn project(
+            blocks: &mut [ContentBlock],
+            replacement: &mut impl FnMut(&ContentBlock) -> Option<String>,
+        ) {
             for block in blocks {
                 match block {
-                    ContentBlock::Image { artifact } | ContentBlock::File { artifact, .. }
-                        if unavailable.contains(artifact) =>
-                    {
-                        *block = ContentBlock::Text {
-                            text: "[Earlier attachment unavailable. Ask for it again if needed.]"
-                                .into(),
-                        };
+                    ContentBlock::Image { .. } | ContentBlock::File { .. } => {
+                        if let Some(text) = replacement(block) {
+                            *block = ContentBlock::Text { text };
+                        }
                     }
                     ContentBlock::ToolResult(result) => {
                         if let ToolOutcome::Success { content } = &mut result.outcome {
-                            mark(content, unavailable);
+                            project(content, replacement);
                         }
                     }
                     _ => {}
                 }
             }
         }
-        mark(Arc::make_mut(&mut self.content), unavailable);
+        if self.content.iter().any(|block| {
+            matches!(
+                block,
+                ContentBlock::Image { .. }
+                    | ContentBlock::File { .. }
+                    | ContentBlock::ToolResult(_)
+            )
+        }) {
+            project(Arc::make_mut(&mut self.content), &mut replacement);
+        }
     }
 
     #[must_use]
@@ -386,4 +525,39 @@ pub struct ToolSchema {
     pub version: u32,
     pub schema: JsonValue,
     pub schema_hash: ContentHash,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn clearing_provider_reasoning_keeps_the_tool_call_and_saved_copy() {
+        let call = ToolCall::new(ToolCallId::new(), "shell", json!({"command": "pwd"}))
+            .unwrap()
+            .with_provider_reasoning(vec![json!({"encrypted_content": "opaque"})]);
+        let saved = Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::ToolCall(call)],
+        );
+        let mut projected = saved.clone();
+
+        projected.clear_provider_reasoning();
+
+        let ContentBlock::ToolCall(projected_call) = &projected.content()[0] else {
+            panic!("tool call");
+        };
+        assert!(projected_call.provider_reasoning().is_empty());
+        let ContentBlock::ToolCall(saved_call) = &saved.content()[0] else {
+            panic!("tool call");
+        };
+        assert_eq!(
+            saved_call.provider_reasoning(),
+            &[json!({"encrypted_content": "opaque"})]
+        );
+        assert_eq!(saved_call.id(), projected_call.id());
+        assert_eq!(saved_call.arguments(), projected_call.arguments());
+    }
 }

@@ -1,6 +1,7 @@
 use std::{collections::BTreeMap, path::PathBuf};
 
 use hull_core::ContentHash;
+use hull_mcp::SessionKey;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -19,6 +20,12 @@ impl Runtime {
     /// # Errors
     /// Returns a redacted error when the registry or recorded status is unavailable.
     pub async fn host_mcp_servers(&self) -> Result<Vec<HostMcpSummary>, RuntimeError> {
+        self.host_mcp_connected().await;
+        self.host_mcp_summaries().await
+    }
+
+    /// The same list without waiting: a server still connecting reads as not observed.
+    pub(crate) async fn host_mcp_summaries(&self) -> Result<Vec<HostMcpSummary>, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let _permit = self
             .inner
@@ -48,13 +55,13 @@ impl Runtime {
                     .sessions
                     .iter()
                     .find(|session| session.key().server() == name && server_enabled(&server));
-                let status = if session.is_some() {
-                    HostMcpRecordedStatus::ToolsListed
-                } else if let Some(failure) = failures
+                let failure = failures
                     .get(&None)
                     .and_then(|entries| entries.iter().find(|entry| entry.server == name))
-                    .filter(|_| server_enabled(&server))
-                {
+                    .filter(|_| session.is_none() && server_enabled(&server));
+                let status = if session.is_some() {
+                    HostMcpRecordedStatus::ToolsListed
+                } else if let Some(failure) = failure {
                     if failure.reason == crate::tools::SIGN_IN_NEEDED {
                         HostMcpRecordedStatus::NeedsSignIn
                     } else {
@@ -67,6 +74,9 @@ impl Runtime {
                     name.clone(),
                     &server,
                     status,
+                    failure
+                        .filter(|_| status == HostMcpRecordedStatus::Skipped)
+                        .map(|failure| failure.reason.clone()),
                     session.map_or(HostMcpCallOutcome::Unknown, |session| {
                         session.last_call_outcome()
                     }),
@@ -77,8 +87,7 @@ impl Runtime {
     }
 
     /// Connects to a saved or built-in host server once, even if disabled, and lists the tools
-    /// seats would get. The test session is closed. An enabled server that was not live is then connected, so the
-    /// recorded status matches.
+    /// seats would get. Enabled servers use the same live session and catalogue as seats.
     ///
     /// # Errors
     /// Returns an error when the registry is unavailable or has no such server; a server that
@@ -97,18 +106,36 @@ impl Runtime {
             .remove(&name)
             .ok_or(RuntimeError::McpRegistryChanged)?;
         let saved_enabled = server_enabled(&server);
-        let key = name.clone();
-        if let Some(fields) = server.as_object_mut() {
-            fields.insert("enabled".into(), Value::Bool(true));
+        if !saved_enabled {
+            server
+                .as_object_mut()
+                .ok_or(RuntimeError::McpRegistryChanged)?
+                .insert("enabled".into(), Value::Bool(true));
+        }
+        #[cfg(target_os = "macos")]
+        if name == "computer-use" {
+            crate::project_mcp_config::request_screen_access(&server);
         }
         let (mut registrations, failures) =
             crate::project_mcp_config::load_host_mcp_servers(BTreeMap::from([(name, server)]));
         let (Some(registration), true) = (registrations.pop(), failures.is_empty()) else {
             return Ok(HostMcpTestResult::Failed(HostMcpTestFailure::InvalidConfig));
         };
+        if saved_enabled {
+            if let Some(tools) = self.live_host_mcp_tools(&registration.key)? {
+                return Ok(HostMcpTestResult::Connected(tools));
+            }
+            self.connect_if_not_live(&registration.key).await?;
+            return Ok(self.live_host_mcp_tools(&registration.key)?.map_or(
+                HostMcpTestResult::Failed(HostMcpTestFailure::CouldNotConnect),
+                HostMcpTestResult::Connected,
+            ));
+        }
+        // Disabled servers are deliberately tested in an isolated session.
+        let environment = self.inner.shell_environment.current();
         let connected = crate::tools::connect_with_timeout(
             registration,
-            self.inner.shell_environment.as_ref(),
+            environment.as_ref(),
             Some(&crate::host_mcp_lifecycle::auth_directory(&directory)),
             tokio_util::sync::CancellationToken::new(),
         )
@@ -123,43 +150,57 @@ impl Runtime {
                     .map(|tool| tool.name)
                     .collect();
                 tools.sort();
-                // An enabled server that now answers but was not live, such as one that failed
-                // at startup, is connected through the same path a save uses.
-                self.connect_if_not_live(&key, saved_enabled).await?;
                 HostMcpTestResult::Connected(tools)
             }
             Err(failure) => HostMcpTestResult::Failed(failure),
         })
     }
 
-    async fn connect_if_not_live(&self, name: &str, enabled: bool) -> Result<(), RuntimeError> {
-        let live = || -> Result<bool, RuntimeError> {
-            Ok(self
-                .inner
-                .host_mcp
-                .read()
-                .map_err(|_| RuntimeError::StoreWorkerFailed)?
-                .sessions
-                .iter()
-                .any(|session| session.key().server() == name))
+    /// Returns the catalogue that agents would use when this configured server is already live.
+    fn live_host_mcp_tools(&self, key: &SessionKey) -> Result<Option<Vec<String>>, RuntimeError> {
+        let context = self
+            .inner
+            .host_mcp
+            .read()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        let Some(session) = context
+            .sessions
+            .iter()
+            .find(|session| session.key() == key && !session.is_lost())
+        else {
+            return Ok(None);
         };
-        if !enabled || live()? {
+        let mut tools: Vec<_> = context
+            .tools
+            .iter()
+            .filter(|(_, tool)| {
+                matches!(&tool.backend, crate::ToolBackend::Mcp { project: None, session: owner, .. } if std::sync::Arc::ptr_eq(owner, session))
+            }).map(|(name, _)| name.clone())
+            .collect();
+        tools.sort();
+        Ok(Some(tools))
+    }
+
+    async fn connect_if_not_live(&self, key: &SessionKey) -> Result<(), RuntimeError> {
+        if self.live_host_mcp_tools(key)?.is_some() {
             return Ok(());
         }
-        let _permit = self
+        let permit = self
             .inner
             .host_mcp_mutation_gate
             .acquire()
             .await
             .map_err(|_| RuntimeError::ShuttingDown)?;
-        self.ensure_host_mcp_refresh_available()?;
         // Another change may have connected it while this waited for the gate.
-        if live()? {
+        if self.live_host_mcp_tools(key)?.is_some() {
             return Ok(());
         }
         self.refresh_host_mcp()
             .await
-            .map_err(|_| RuntimeError::McpSavedRefreshFailed)
+            .map_err(|_| RuntimeError::McpSavedRefreshFailed)?;
+        drop(permit);
+        self.host_mcp_connected().await;
+        Ok(())
     }
 
     /// Adds, edits or renames a host server using the displayed revision for an edit.
@@ -191,6 +232,13 @@ impl Runtime {
                 (None, None) => (None, None),
                 _ => return Err(RuntimeError::InvalidToolRegistration),
             };
+            // A switch without a server is not listed, so it must not hold its name either.
+            let target_expected = target_expected.or_else(|| {
+                registry
+                    .get(&name)
+                    .filter(|server| crate::project_mcp_config::is_builtin_switch(server))
+                    .cloned()
+            });
             let replacement = edited_server(&name, previous.as_ref(), edit)?;
             changes.insert(name, (target_expected, Some(replacement)));
             Ok(changes)
@@ -224,17 +272,21 @@ impl Runtime {
             )
             .await
             .map_err(|_| RuntimeError::McpSignInFailed)?;
-            let _permit = runtime
+            let permit = runtime
                 .inner
                 .host_mcp_mutation_gate
                 .acquire()
                 .await
                 .map_err(|_| RuntimeError::ShuttingDown)?;
-            runtime.ensure_host_mcp_refresh_available()?;
+            // An attempt started before sign-in would report it as still needed.
+            runtime.abandon_connecting_host_mcp(|key| key.server() != name);
             runtime
                 .refresh_host_mcp()
                 .await
-                .map_err(|_| RuntimeError::McpSavedRefreshFailed)
+                .map_err(|_| RuntimeError::McpSavedRefreshFailed)?;
+            drop(permit);
+            runtime.host_mcp_connected().await;
+            Ok(())
         })
         .await
         .map_err(|_| RuntimeError::StoreWorkerFailed)?
@@ -250,6 +302,8 @@ impl Runtime {
         enabled: bool,
         expected_revision: String,
     ) -> Result<(), RuntimeError> {
+        #[cfg(target_os = "macos")]
+        let enable_computer_use = enabled && name == "computer-use";
         self.update_host_mcp(move |registry| {
             // A built-in server has no `mcp.json` entry until its switch writes one.
             let listed = crate::project_mcp_config::with_builtin_mcp_servers(registry.clone());
@@ -273,7 +327,21 @@ impl Runtime {
             }
             Ok(HostMcpChanges::from([(name, (saved, Some(replacement)))]))
         })
-        .await
+        .await?;
+        // Saving the switch reloads the servers, which starts the Perception install.
+        #[cfg(target_os = "macos")]
+        if enable_computer_use {
+            let directory = self.host_mcp_directory()?;
+            if let Some(server) = self
+                .blocking_call(move || read_registry(&directory))
+                .await
+                .map(crate::project_mcp_config::with_builtin_mcp_servers)?
+                .get("computer-use")
+            {
+                crate::project_mcp_config::request_screen_access(server);
+            }
+        }
+        Ok(())
     }
 
     /// Removes only the displayed revision of a host server.
@@ -310,13 +378,12 @@ impl Runtime {
         // A dropped UI observer cannot interrupt reconciliation after the file commits.
         tokio::spawn(async move {
             let _operation = operation;
-            let _permit = runtime
+            let permit = runtime
                 .inner
                 .host_mcp_mutation_gate
                 .acquire()
                 .await
                 .map_err(|_| RuntimeError::ShuttingDown)?;
-            runtime.ensure_host_mcp_refresh_available()?;
             runtime
                 .blocking_call(move || {
                     let registry = read_registry(&directory)?;
@@ -332,7 +399,10 @@ impl Runtime {
             runtime
                 .refresh_host_mcp()
                 .await
-                .map_err(|_| RuntimeError::McpSavedRefreshFailed)
+                .map_err(|_| RuntimeError::McpSavedRefreshFailed)?;
+            drop(permit);
+            runtime.host_mcp_connected().await;
+            Ok(())
         })
         .await
         .map_err(|_| RuntimeError::StoreWorkerFailed)?
@@ -371,6 +441,7 @@ fn summarize(
     name: String,
     server: &Value,
     status: HostMcpRecordedStatus,
+    failure: Option<String>,
     last_call: HostMcpCallOutcome,
     built_in: bool,
 ) -> Result<HostMcpSummary, RuntimeError> {
@@ -387,6 +458,7 @@ fn summarize(
         enabled: server_enabled(server),
         built_in,
         status,
+        failure,
         last_call,
         revision: revision(server)?,
         fields: HostMcpFieldPresence {
@@ -401,7 +473,7 @@ fn summarize(
 }
 
 fn is_builtin(name: &str, saved: &Registry) -> bool {
-    matches!(name, "computer-use" | "browser-use")
+    name == "computer-use"
         && saved
             .get(name)
             .is_none_or(|server| server.get("command").is_none() && server.get("url").is_none())

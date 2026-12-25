@@ -162,6 +162,7 @@ impl RoutinesView {
         self.editor_return = window.focused(cx).map(EditorReturnTarget::Focus);
         self.editing.clone_from(&routine.cloned());
         self.create_enabled = true;
+        self.report_requested = routine.is_some_and(|item| item.report_requested);
         self.editor_error = None;
         self.save_failure = None;
         self.stale_save_failure = None;
@@ -178,10 +179,10 @@ impl RoutinesView {
         self.selected_target = target;
         let title = routine
             .as_ref()
-            .map_or_else(String::new, |item| item.work.outcome.clone());
+            .map_or_default(|item| item.work.outcome.clone());
         let time = routine
             .as_ref()
-            .map_or_else(String::new, |item| recurrence_time(&item.recurrence));
+            .map_or_default(|item| recurrence_time(&item.recurrence));
         self.outcome_input
             .update(cx, |input, cx| input.set_value(title, window, cx));
         self.time_input
@@ -190,7 +191,7 @@ impl RoutinesView {
         self.date_picker.update(cx, |picker, cx| {
             picker.set_date(date, window, cx);
         });
-        let instruction = routine.map_or_else(String::new, |item| item.work.instruction.clone());
+        let instruction = routine.map_or_default(|item| item.work.instruction.clone());
         self.instruction_input
             .update(cx, |input, cx| input.set_value(instruction, window, cx));
         self.editor_open = true;
@@ -212,7 +213,7 @@ impl RoutinesView {
         self.mount_editor_dialog(Rc::new(()), window, cx);
     }
 
-    pub(crate) fn set_editor_visible(
+    pub(super) fn set_editor_visible(
         &mut self,
         visible: bool,
         window: &mut Window,

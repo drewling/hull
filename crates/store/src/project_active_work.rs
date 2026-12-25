@@ -8,7 +8,7 @@ use rusqlite::{OptionalExtension, TransactionBehavior, params};
 /// One bounded tool page; work metadata remains in the same Store snapshot.
 pub struct ProjectToolActiveWorkPage {
     pub work: ProjectActiveWorkPage,
-    /// Sort key and title-truncation flag, in the same order as `work.items`.
+    /// Sort key, title-truncation flag and recipient of the caller’s own assignment, in the same order as `work.items`.
     pub item_metadata: Vec<(bool, bool)>,
     pub next_after: Option<(bool, TaskId)>,
 }

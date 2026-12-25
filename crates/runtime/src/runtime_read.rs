@@ -5,12 +5,168 @@ use super::{
     ProjectId, ProjectListPage, ProjectMissionSnapshot, ProjectRoster, RunId, Runtime,
     RuntimeError, SeatId, StoreError, TaskId,
 };
+use hull_core::WorkDismissalKind;
 /// Files found in a bounded project scan for the composer.
 #[derive(Default)]
 pub struct ProjectFileSuggestions {
     absolute_root: Option<std::path::PathBuf>,
     pub paths: Vec<String>,
     pub incomplete: bool,
+}
+
+/// A bounded text-file read for the file viewer. `next_offset` is `None` at EOF.
+pub struct UserConfirmedFilePage {
+    pub bytes: Vec<u8>,
+    pub offset: u64,
+    pub next_offset: Option<u64>,
+    pub identity: UserConfirmedFileIdentity,
+}
+
+/// Metadata sufficient to avoid redrawing an unchanged visible file page.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UserConfirmedFileIdentity {
+    length: u64,
+    device: u64,
+    inode: u64,
+    modified: Option<std::time::SystemTime>,
+    changed: (i64, i64),
+}
+
+impl UserConfirmedFileIdentity {
+    pub fn is_reliable(&self) -> bool {
+        self.modified.is_some()
+    }
+}
+
+const FILE_VIEWER_PAGE_BYTES: usize = 64 * 1024;
+
+fn open_user_file(path: std::path::PathBuf) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    options.open(path)
+}
+
+fn file_offset_for_line(file: &mut std::fs::File, first_line: usize) -> std::io::Result<u64> {
+    use std::io::BufRead as _;
+    if first_line == 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "line numbers start at one",
+        ));
+    }
+    let mut reader = std::io::BufReader::new(file);
+    let mut offset = 0_u64;
+    let mut line = 1;
+    while line < first_line {
+        let bytes = reader.fill_buf()?;
+        let Some(newline) = bytes.iter().position(|byte| *byte == b'\n') else {
+            if bytes.is_empty() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "the file ends before the cited line",
+                ));
+            }
+            offset += bytes.len() as u64;
+            let consumed = bytes.len();
+            reader.consume(consumed);
+            continue;
+        };
+        let consumed = newline + 1;
+        offset += consumed as u64;
+        reader.consume(consumed);
+        line += 1;
+    }
+    Ok(offset)
+}
+
+fn read_file_page(path: std::path::PathBuf, offset: u64) -> std::io::Result<UserConfirmedFilePage> {
+    read_file_page_from_file(open_user_file(path)?, offset)
+}
+
+/// Reads up to one page from `offset`, ending before a UTF-8 character it would split. Other
+/// bytes come back as read, so the viewer can tell a binary file from text.
+fn read_file_page_from_file(
+    mut file: std::fs::File,
+    offset: u64,
+) -> std::io::Result<UserConfirmedFilePage> {
+    use std::io::{Read as _, Seek as _};
+    let metadata = file.metadata()?;
+    let length = metadata.len();
+    if !metadata.is_file() || offset > length {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a readable file page",
+        ));
+    }
+    file.seek(std::io::SeekFrom::Start(offset))?;
+    let mut bytes = vec![0; FILE_VIEWER_PAGE_BYTES + 4];
+    let read = file.read(&mut bytes)?;
+    bytes.truncate(read);
+    while std::str::from_utf8(&bytes).is_err_and(|error| error.error_len().is_none()) {
+        bytes.pop();
+    }
+    let end = offset + bytes.len() as u64;
+    Ok(UserConfirmedFilePage {
+        bytes,
+        offset,
+        next_offset: (end < length).then_some(end),
+        identity: file_identity(&metadata),
+    })
+}
+
+/// Reads up to one page that ends at `end`, which must be a line start. A page that does not
+/// start the file begins after its first newline, unless that would leave it empty.
+fn read_file_page_before(file: std::fs::File, end: u64) -> std::io::Result<UserConfirmedFilePage> {
+    let start = end.saturating_sub(FILE_VIEWER_PAGE_BYTES as u64);
+    let mut page = read_file_page_from_file(file, start)?;
+    page.bytes
+        .truncate(usize::try_from(end - start).unwrap_or(usize::MAX));
+    let mut skip = 0;
+    if start > 0 {
+        // A UTF-8 continuation byte cannot begin a character.
+        skip = page
+            .bytes
+            .iter()
+            .take_while(|byte| (**byte & 0xC0) == 0x80)
+            .count();
+        if let Some(newline) = page.bytes[skip..].iter().position(|byte| *byte == b'\n')
+            && skip + newline + 1 < page.bytes.len()
+        {
+            skip += newline + 1;
+        }
+    }
+    page.bytes.drain(..skip);
+    page.offset = start + skip as u64;
+    page.next_offset = Some(end);
+    Ok(page)
+}
+
+#[cfg(unix)]
+fn file_identity(metadata: &std::fs::Metadata) -> UserConfirmedFileIdentity {
+    use std::os::unix::fs::MetadataExt as _;
+    UserConfirmedFileIdentity {
+        length: metadata.len(),
+        device: metadata.dev(),
+        inode: metadata.ino(),
+        modified: metadata.modified().ok(),
+        changed: (metadata.ctime(), metadata.ctime_nsec()),
+    }
+}
+
+#[cfg(not(unix))]
+fn file_identity(metadata: &std::fs::Metadata) -> UserConfirmedFileIdentity {
+    UserConfirmedFileIdentity {
+        length: metadata.len(),
+        device: 0,
+        inode: 0,
+        modified: None,
+        changed: (0, 0),
+    }
 }
 
 impl ProjectFileSuggestions {
@@ -24,11 +180,129 @@ impl ProjectFileSuggestions {
 }
 
 impl Runtime {
+    /// Reads one UTF-8-aligned page of a user-confirmed regular file.
+    pub async fn read_user_confirmed_file_page(
+        &self,
+        project: Option<ProjectId>,
+        path: std::path::PathBuf,
+        offset: u64,
+    ) -> Result<UserConfirmedFilePage, RuntimeError> {
+        let path = self.resolve_user_file_path(project, path).await?;
+        self.blocking_call(move || read_file_page(path, offset).map_err(RuntimeError::UserFileRead))
+            .await
+    }
+
+    /// Reads the page that ends where the page at `end` begins, for paging back from a cited
+    /// line.
+    pub async fn read_user_confirmed_file_page_before(
+        &self,
+        project: Option<ProjectId>,
+        path: std::path::PathBuf,
+        end: u64,
+    ) -> Result<UserConfirmedFilePage, RuntimeError> {
+        let path = self.resolve_user_file_path(project, path).await?;
+        self.blocking_call(move || {
+            open_user_file(path)
+                .and_then(|file| read_file_page_before(file, end))
+                .map_err(RuntimeError::UserFileRead)
+        })
+        .await
+    }
+
+    /// Reads a bounded text page beginning at a requested one-based source line.
+    ///
+    /// The seek scans the file in buffered slices, so a citation into a large file is not kept
+    /// in memory merely to locate its line.
+    pub async fn read_user_confirmed_file_page_at_line(
+        &self,
+        project: Option<ProjectId>,
+        path: std::path::PathBuf,
+        first_line: usize,
+    ) -> Result<UserConfirmedFilePage, RuntimeError> {
+        let path = self.resolve_user_file_path(project, path).await?;
+        self.blocking_call(move || {
+            open_user_file(path)
+                .and_then(|mut file| {
+                    let offset = file_offset_for_line(&mut file, first_line)?;
+                    read_file_page_from_file(file, offset)
+                })
+                .map_err(RuntimeError::UserFileRead)
+        })
+        .await
+    }
+
+    /// Returns a regular file's lightweight refresh identity without reading its contents.
+    pub async fn user_confirmed_file_identity(
+        &self,
+        project: Option<ProjectId>,
+        path: std::path::PathBuf,
+    ) -> Result<UserConfirmedFileIdentity, RuntimeError> {
+        let path = self.resolve_user_file_path(project, path).await?;
+        self.blocking_call(move || {
+            let identity = open_user_file(path).and_then(|file| {
+                let metadata = file.metadata()?;
+                if !metadata.is_file() {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "not a regular file",
+                    ));
+                }
+                Ok(file_identity(&metadata))
+            });
+            identity.map_err(RuntimeError::UserFileRead)
+        })
+        .await
+    }
+    pub async fn work_dismissals(
+        &self,
+        project: Option<ProjectId>,
+        kind: WorkDismissalKind,
+    ) -> Result<std::collections::HashSet<hull_core::WorkDismissalIdentity>, RuntimeError> {
+        self.store_call(move |store| store.work_dismissals(project, kind))
+            .await
+    }
+
+    pub async fn dismiss_delivered_through(
+        &self,
+        project: ProjectId,
+        through: hull_core::Timestamp,
+    ) -> Result<std::collections::HashSet<hull_core::WorkDismissalIdentity>, RuntimeError> {
+        self.store_change(Some(project), None, move |store| {
+            store.dismiss_delivered_through(project, through)
+        })
+        .await
+    }
+
+    /// Dismisses, or with `dismissed` false restores, exact Inbox or Delivered work revisions.
+    pub async fn set_work_dismissals(
+        &self,
+        project: Option<ProjectId>,
+        dismissals: std::collections::HashSet<hull_core::WorkDismissalIdentity>,
+        kind: WorkDismissalKind,
+        dismissed: bool,
+    ) -> Result<(), RuntimeError> {
+        self.store_change(project, None, move |store| {
+            store.set_work_dismissals(project, &dismissals, kind, dismissed)
+        })
+        .await
+    }
+
+    pub async fn import_legacy_work_dismissals(
+        &self,
+        set_aside: std::collections::HashSet<hull_core::DecisionId>,
+        cleared_results: std::collections::HashMap<hull_core::ProjectId, hull_core::ClearedResults>,
+    ) -> Result<(), RuntimeError> {
+        self.store_change(None, None, move |store| {
+            store.import_legacy_work_dismissals(&set_aside, &cleared_results)
+        })
+        .await
+    }
+
     /// Resolves a link for user confirmation without opening or inspecting the target file.
     /// Relative paths use the originating project's stored root, or the project folder their
     /// first component names; without a project they may start with a project's displayed name,
-    /// which restricts lookup to that project. Unqualified links search all project folders
-    /// and seat checkouts. Absolute paths are unchanged.
+    /// which restricts lookup to that project. An unqualified link must identify one project
+    /// folder. Absolute paths are unchanged.
     ///
     /// # Errors
     /// Returns the project error, or `UserFileRead` when a path without a project exists nowhere.
@@ -70,16 +344,23 @@ impl Runtime {
                     candidates.retain(|(id, _, _)| *id == project);
                     relative = parts.as_path();
                 }
-                candidates
+                let mut matches = candidates
                     .iter()
                     .map(|(_, _, folders)| folders.resolve(folders.root(), relative))
-                    .find(|candidate| candidate.exists())
-                    .ok_or_else(|| {
-                        RuntimeError::UserFileRead(std::io::Error::new(
-                            std::io::ErrorKind::NotFound,
-                            "no project folder contains this file",
-                        ))
-                    })
+                    .filter(|candidate| candidate.exists());
+                let Some(path) = matches.next() else {
+                    return Err(RuntimeError::UserFileRead(std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "no project folder contains this file",
+                    )));
+                };
+                if matches.any(|candidate| candidate != path) {
+                    return Err(RuntimeError::UserFileRead(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "Several project folders contain this file. Use the full file path.",
+                    )));
+                }
+                Ok(path)
             })
             .await
         }
@@ -95,6 +376,14 @@ impl Runtime {
     ) -> Result<hull_core::ProjectFolders, RuntimeError> {
         self.store_call(move |store| store.project_folders(project))
             .await
+    }
+
+    /// The owning project, or None for Hull chat or a removed seat.
+    ///
+    /// # Errors
+    /// Returns an error if the seat lookup fails.
+    pub async fn seat_project(&self, seat: SeatId) -> Result<Option<ProjectId>, RuntimeError> {
+        self.store_call(move |store| store.seat_project(seat)).await
     }
 
     /// The folder a project seat works in: its saved working directory, else the project root.
@@ -213,31 +502,6 @@ impl Runtime {
             read().map_err(RuntimeError::UserFileRead)
         })
         .await
-    }
-
-    /// Sums the project's recorded usage per seat or per mission.
-    ///
-    /// # Errors
-    /// Returns an error if the Store cannot read usage.
-    pub async fn usage_totals(
-        &self,
-        project: ProjectId,
-        by: hull_core::UsageBy,
-    ) -> Result<Vec<hull_core::UsageTotals>, RuntimeError> {
-        self.store_call(move |store| store.usage_totals(project, by))
-            .await
-    }
-    /// Reads recorded usage for just the selected project and mission.
-    ///
-    /// # Errors
-    /// Returns an error if the Store cannot read usage.
-    pub async fn mission_usage_totals(
-        &self,
-        project: ProjectId,
-        mission: hull_core::MissionId,
-    ) -> Result<hull_core::UsageTotals, RuntimeError> {
-        self.store_call(move |store| store.mission_usage_totals(project, mission))
-            .await
     }
 
     /// Reads one run by its exact ID without loading project history.
@@ -575,5 +839,82 @@ impl Runtime {
     ) -> Result<ProjectMissionSnapshot, RuntimeError> {
         self.store_call(move |store| store.project_mission_snapshot(project))
             .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn page_identity_detects_replacement_and_missing_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("large.txt");
+        std::fs::write(&path, "first").unwrap();
+        set_fixed_mtime(&path);
+        let first = read_file_page(path.clone(), 0).unwrap();
+        let replacement_path = directory.path().join("replacement.txt");
+        std::fs::write(&replacement_path, "other").unwrap();
+        set_fixed_mtime(&replacement_path);
+        std::fs::rename(&replacement_path, &path).unwrap();
+        let replacement = read_file_page(path.clone(), 0).unwrap();
+        assert_eq!(first.bytes.len(), replacement.bytes.len());
+        assert_eq!(first.identity.modified, replacement.identity.modified);
+        assert_ne!(first.identity, replacement.identity);
+        std::fs::remove_file(&path).unwrap();
+        assert!(read_file_page(path, 0).is_err());
+    }
+
+    #[test]
+    fn cited_page_scans_without_retaining_the_prefix() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("large.txt");
+        std::fs::write(&path, "one\ntwo\nthree\n").unwrap();
+        let mut file = open_user_file(path.clone()).unwrap();
+        assert_eq!(file_offset_for_line(&mut file, 3).unwrap(), 8);
+        let page = read_file_page_from_file(file, 8).unwrap();
+        assert_eq!(page.bytes, b"three\n");
+        assert!(read_file_page_at_missing_line(path).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn page_identity_detects_same_inode_edit_with_restored_mtime() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("large.txt");
+        std::fs::write(&path, "first").unwrap();
+        set_fixed_mtime(&path);
+        let first = read_file_page(path.clone(), 0).unwrap();
+        std::fs::write(&path, "other").unwrap();
+        set_fixed_mtime(&path);
+        let changed = read_file_page(path, 0).unwrap();
+        assert_eq!(first.identity.length, changed.identity.length);
+        assert_eq!(first.identity.device, changed.identity.device);
+        assert_eq!(first.identity.inode, changed.identity.inode);
+        assert_eq!(first.identity.modified, changed.identity.modified);
+        assert_ne!(first.identity.changed, changed.identity.changed);
+        assert_ne!(first.identity, changed.identity);
+    }
+
+    fn read_file_page_at_missing_line(path: std::path::PathBuf) -> std::io::Result<()> {
+        let mut file = open_user_file(path)?;
+        let _ = file_offset_for_line(&mut file, 5)?;
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    fn set_fixed_mtime(path: &std::path::Path) {
+        use std::os::unix::ffi::OsStrExt as _;
+        let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        let time = libc::timeval {
+            tv_sec: 1_700_000_000,
+            tv_usec: 123_456,
+        };
+        // This test controls both temporary files and sets both access and modification times.
+        assert_eq!(
+            unsafe { libc::utimes(path.as_ptr(), [time, time].as_ptr()) },
+            0
+        );
     }
 }

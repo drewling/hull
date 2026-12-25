@@ -36,15 +36,6 @@ fn saved_refresh_failed(result: &Result<(), crate::runtime_data::ProjectCommandE
     )
 }
 
-fn refresh_unavailable(result: &Result<(), crate::runtime_data::ProjectCommandError>) -> bool {
-    matches!(
-        result,
-        Err(crate::runtime_data::ProjectCommandError::Runtime(
-            hull_runtime::RuntimeError::McpRefreshUnavailable
-        ))
-    )
-}
-
 fn registry_changed(result: &Result<(), crate::runtime_data::ProjectCommandError>) -> bool {
     matches!(
         result,
@@ -118,7 +109,7 @@ pub(super) enum PendingAction {
 }
 
 impl McpSettingsView {
-    pub(super) fn edit_json(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn edit_json(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self
             .data
             .as_ref()
@@ -133,21 +124,8 @@ impl McpSettingsView {
         if !path.is_absolute() || crate::format::without_control_and_bidi(label) != label {
             return;
         }
-        let response = window.prompt(
-            gpui::PromptLevel::Info,
-            "Open MCP configuration in its default app?",
-            Some(label),
-            &[
-                gpui::PromptButton::cancel("Cancel"),
-                gpui::PromptButton::new("Open"),
-            ],
-            cx,
-        );
         let context = self.context.clone();
         cx.spawn(async move |this, cx| {
-            if response.await != Ok(1) || context.is_cancelled() {
-                return;
-            }
             let file_path = path.clone();
             let result = cx
                 .background_spawn(async move { prepare_mcp_json(&file_path) })
@@ -213,7 +191,7 @@ impl McpSettingsView {
     }
 
     pub(super) fn save_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy || self.restart_required {
+        if self.busy {
             return;
         }
         let Some(data) = self.data.clone() else {
@@ -260,15 +238,11 @@ impl McpSettingsView {
                             view.set_error("The earlier draft was saved. Review your new draft before adding another server.");
                         }
                         if refresh_failed {
-                            view.restart_required = true;
-                            view.notice = Some("MCP server was saved, but refresh failed. Restart Hull before changing MCP settings.".into());
+                            view.notice = Some("Saved, but Hull couldn’t load the server. Restart Hull before changing MCP servers again.".into());
                         }
                         view.refresh(cx);
-                    } else if refresh_unavailable(&result) {
-                        view.restart_required = true;
-                        view.set_error("MCP server was not saved. Restart Hull before changing MCP settings; your draft is retained here.");
                     } else if registry_changed(&result) {
-                        view.set_error("MCP settings changed. Review the server name and try again.");
+                        view.set_error("Your MCP servers changed while you were typing. Check the name and try again.");
                     } else {
                         view.set_error("Couldn’t save MCP server.");
                     }
@@ -280,7 +254,7 @@ impl McpSettingsView {
     }
 
     pub(super) fn set_enabled(&mut self, item: HostMcpSummary, cx: &mut Context<Self>) {
-        if self.busy || self.restart_required || self.testing.is_some() || !self.current(&item) {
+        if self.busy || self.testing.is_some() || !self.current(&item) {
             return;
         }
         self.run_action(PendingAction::Enable(item), cx);
@@ -292,7 +266,7 @@ impl McpSettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.busy || self.restart_required || self.testing.is_some() || !self.current(&item) {
+        if self.busy || self.testing.is_some() || !self.current(&item) {
             return;
         }
         let context = self.context.clone();
@@ -315,7 +289,7 @@ impl McpSettingsView {
                         .line_height(px(BODY_LINE_HEIGHT))
                         .text_color(app.hull_theme().text_muted)
                         .child(format!(
-                            "Remove {label}? After removal and refresh succeed, new requests will no longer use its tools."
+                            "Remove {label}? Seats will no longer be able to use its tools."
                         )),
                 )
                 .footer(
@@ -334,7 +308,6 @@ impl McpSettingsView {
                                         if consent.is_cancelled()
                                             || context.is_cancelled()
                                             || view.busy
-                                            || view.restart_required
                                             || view.testing.is_some()
                                             || !view.current(&item)
                                         {
@@ -359,7 +332,7 @@ impl McpSettingsView {
         let Some(data) = self.data.clone() else {
             return;
         };
-        if self.busy || self.restart_required || self.testing.is_some() || !self.current(&item) {
+        if self.busy || self.testing.is_some() || !self.current(&item) {
             return;
         }
         self.busy = true;
@@ -378,9 +351,8 @@ impl McpSettingsView {
                 view.task = None;
                 view.busy = false;
                 if saved_refresh_failed(&result) {
-                    view.restart_required = true;
                     view.notice = Some(
-                        "Signed in, but refresh failed. Restart Hull before changing MCP settings."
+                        "Signed in, but Hull couldn’t load the server. Restart Hull before changing MCP servers again."
                             .into(),
                     );
                 } else if result.is_err() {
@@ -397,7 +369,7 @@ impl McpSettingsView {
         let Some(data) = self.data.clone() else {
             return;
         };
-        if self.busy || self.restart_required || self.testing.is_some() || !self.current(&item) {
+        if self.busy || self.testing.is_some() || !self.current(&item) {
             return;
         }
         self.test_results.remove(&item.name);
@@ -430,7 +402,7 @@ impl McpSettingsView {
         let item = match &action {
             PendingAction::Enable(item) | PendingAction::Remove(item) => item.clone(),
         };
-        if self.busy || self.restart_required || self.testing.is_some() || !self.current(&item) {
+        if self.busy || self.testing.is_some() || !self.current(&item) {
             return;
         }
         self.busy = true;
@@ -463,17 +435,12 @@ impl McpSettingsView {
                 view.busy = false;
                 if result.is_ok() || saved_refresh_failed(&result) {
                     if saved_refresh_failed(&result) {
-                        view.restart_required = true;
-                        view.notice = Some("MCP settings were saved, but refresh failed. Restart Hull before changing MCP settings.".into());
+                        view.notice = Some("Saved, but Hull couldn’t load the server. Restart Hull before changing MCP servers again.".into());
                     }
-                    view.refresh(cx);
-                } else if refresh_unavailable(&result) {
-                    view.restart_required = true;
-                    view.notice = Some("MCP settings were not changed. Restart Hull before changing MCP settings.".into());
                     view.refresh(cx);
                 } else if registry_changed(&result) {
                     view.notice = Some(
-                        "MCP settings changed. Review the current server before trying again."
+                        "This server changed since you opened it. Check it and try again."
                             .into(),
                     );
                     view.refresh(cx);

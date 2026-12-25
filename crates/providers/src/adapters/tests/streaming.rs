@@ -73,7 +73,8 @@ async fn messages_stream_maps_text_tool_call_native_id_usage_and_headers() {
     )));
     assert!(events.iter().any(|item| matches!(item,
         ProviderEvent::Usage(usage)
-            if usage.input == 7
+            if usage.context_total == Some(13)
+                && usage.input == 7
                 && usage.output == 3
                 && usage.cache_read == Some(4)
                 && usage.cache_write == Some(2)
@@ -132,6 +133,9 @@ async fn thinking_blocks_stream_their_summary_without_the_signature() {
         })
         .collect();
     assert_eq!(summary, "Check the parser.\n\nThen the tests.");
+    assert!(events.iter().any(
+        |event| matches!(event, ProviderEvent::Usage(usage) if usage.context_total.is_none())
+    ));
 }
 
 #[test]
@@ -187,6 +191,12 @@ async fn stream_error_events_keep_the_provider_message_and_category() {
         ),
         (
             "invalid_request_error",
+            "prompt is too long: 200005 tokens > 200000 maximum",
+            crate::FailureKind::ContextWindowExceeded,
+            Some("prompt is too long"),
+        ),
+        (
+            "invalid_request_error",
             "bad credential test-key",
             crate::FailureKind::InvalidRequest,
             None,
@@ -218,5 +228,60 @@ async fn stream_error_events_keep_the_provider_message_and_category() {
             Some(message) => assert!(rendered.contains(message), "{rendered}"),
             None => assert!(!rendered.contains("test-key"), "{rendered}"),
         }
+    }
+}
+
+#[tokio::test]
+async fn anthropic_eof_distinguishes_output_and_unfinished_tools() {
+    for (events, expected) in [
+        (vec![], 0),
+        (
+            vec![
+                json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hello"}}),
+            ],
+            1,
+        ),
+        (
+            vec![
+                json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"call_1","name":"lookup","input":{}}}),
+            ],
+            2,
+        ),
+    ] {
+        let body = events.iter().map(event).collect::<String>();
+        let (endpoint, _captured, server) = fixture("200 OK", body, None);
+        let adapter = AnthropicAdapter::new(
+            ProviderId::from("anthropic"),
+            endpoint.clone(),
+            Arc::new(FixtureCredentials),
+        );
+        let events = adapter
+            .stream(
+                request(endpoint, vec![text_message(Role::User, "hi")], vec![]),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap()
+            .collect::<Vec<_>>()
+            .await;
+        server.join().unwrap();
+        assert!(match expected {
+            0 => matches!(
+                events.last(),
+                Some(Err(ProviderError::StreamEnded {
+                    after_activity: false
+                }))
+            ),
+            1 => matches!(
+                events.last(),
+                Some(Err(ProviderError::StreamEnded {
+                    after_activity: true
+                }))
+            ),
+            _ => matches!(
+                events.last(),
+                Some(Err(ProviderError::StreamEndedDuringToolCall))
+            ),
+        });
     }
 }

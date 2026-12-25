@@ -30,7 +30,7 @@ fn edit_receipt_survives_intervening_rounds_but_is_scoped_to_run() {
     let hash = ContentHash::sha256(b"content");
     let mut ledger = ReadLedger::default();
     ledger.record(
-        (project, seat, run, 1, "src/lib.rs".to_owned()),
+        (project, seat, run, 1, None, "src/lib.rs".to_owned()),
         ReadReceipt {
             hash: hash.clone(),
             page_range: None,
@@ -40,7 +40,7 @@ fn edit_receipt_survives_intervening_rounds_but_is_scoped_to_run() {
     );
 
     ledger.record(
-        (project, seat, run, 5, "src/lib.rs".to_owned()),
+        (project, seat, run, 5, None, "src/lib.rs".to_owned()),
         ReadReceipt {
             hash: ContentHash::sha256(b"later"),
             page_range: None,
@@ -50,11 +50,11 @@ fn edit_receipt_survives_intervening_rounds_but_is_scoped_to_run() {
     );
     assert!(
         ledger
-            .receipt_for_edit(project, seat, other_run, 2, "src/lib.rs")
+            .receipt_for_edit(project, seat, other_run, 2, None, "src/lib.rs")
             .is_err()
     );
     assert_eq!(
-        ledger.receipt_for_edit(project, seat, run, 4, "src/lib.rs"),
+        ledger.receipt_for_edit(project, seat, run, 4, None, "src/lib.rs"),
         Ok(ReadReceipt {
             hash,
             page_range: None,
@@ -65,7 +65,7 @@ fn edit_receipt_survives_intervening_rounds_but_is_scoped_to_run() {
     // A receipt stays until a success, a changed file or a new read replaces it.
     assert!(
         ledger
-            .receipt_for_edit(project, seat, run, 2, "src/lib.rs")
+            .receipt_for_edit(project, seat, run, 2, None, "src/lib.rs")
             .is_ok()
     );
 }
@@ -76,7 +76,7 @@ fn installed_receipt_can_feed_a_later_sibling_but_a_read_cannot() {
     let seat = SeatId::new();
     let run = RunId::new();
     let mut ledger = ReadLedger::default();
-    let key = (project, seat, run, 2, "notes.txt".to_owned());
+    let key = (project, seat, run, 2, None, "notes.txt".to_owned());
     ledger.record(
         key.clone(),
         ReadReceipt {
@@ -88,7 +88,7 @@ fn installed_receipt_can_feed_a_later_sibling_but_a_read_cannot() {
     );
     assert!(
         ledger
-            .receipt_for_edit(project, seat, run, 2, "notes.txt")
+            .receipt_for_edit(project, seat, run, 2, None, "notes.txt")
             .is_err()
     );
     ledger.record(
@@ -102,7 +102,7 @@ fn installed_receipt_can_feed_a_later_sibling_but_a_read_cannot() {
     );
     assert!(
         ledger
-            .receipt_for_edit(project, seat, run, 2, "notes.txt")
+            .receipt_for_edit(project, seat, run, 2, None, "notes.txt")
             .is_ok()
     );
 }

@@ -1,16 +1,16 @@
 {
   "pages": [
     "index",
-    "---Everyday work---",
+    "providers",
+    "---Work with your team---",
     "seats",
     "inbox-and-away",
     "routines",
-    "---Reference---",
-    "skills-and-commands",
-    "hooks",
-    "mcp",
-    "providers",
+    "---Projects and tools---",
     "projects-and-data",
+    "skills-and-commands",
+    "mcp",
+    "hooks",
     "cli"
   ]
 }

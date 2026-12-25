@@ -2,7 +2,7 @@ use crate::{Runtime, RuntimeError};
 use hull_core::{
     ContentBlock, ProjectId, Role, RunId, RunState, SeatId, TaskId, ToolCall, ToolOutcome,
 };
-use hull_store::{ChatHistoryPosition, ChatHistorySource, Store};
+use hull_store::{ChatHistoryCandidate, ChatHistoryPosition, ChatHistorySource, Store};
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -13,6 +13,7 @@ const PAGE_MATCHES: usize = 50;
 const PAGE_RUNS: u32 = 20;
 const FAILED_TOOLS_SHOWN: usize = 5;
 const SCAN_RECORDS: u16 = 64;
+const SCAN_BATCHES: u8 = 8;
 const EXCERPT_CHARS: usize = 1_200;
 
 #[derive(Deserialize)]
@@ -21,6 +22,8 @@ struct Search {
     query: Option<String>,
     seat_id: Option<SeatId>,
     run_id: Option<RunId>,
+    sequence: Option<u64>,
+    offset: Option<usize>,
     cursor: Option<String>,
 }
 
@@ -33,32 +36,47 @@ struct Cursor {
 
 pub(super) async fn search(
     runtime: &Runtime,
-    project: Option<ProjectId>,
+    caller: &hull_core::RunContext,
     call: &ToolCall,
 ) -> ToolOutcome {
     let Ok(request) = serde_json::from_value::<Search>(call.arguments().clone()) else {
         return super::invalid_tool_arguments();
     };
-    let result = match (request.query, request.seat_id, request.run_id) {
-        (None, None, Some(run)) => runtime
+    let project = caller.project();
+    let result = match (
+        request.query,
+        request.seat_id,
+        request.run_id,
+        request.sequence,
+    ) {
+        (None, None, Some(run), Some(sequence)) => {
+            read_result(runtime, caller, run, sequence, request.offset.unwrap_or(0)).await
+        }
+        (None, None, Some(run), None) if request.offset.is_none() => runtime
             .run_activity(project, run, request.cursor)
             .await
             .map(|page| json!(page)),
-        (_, _, Some(_)) => {
+        (_, _, Some(_), _) | (_, _, None, Some(_)) => {
             return super::tool_error(
                 "invalid_tool_arguments",
-                "Pass `run_id` alone (with its cursor) to read one run's actions.",
+                "Pass `run_id` alone (with its cursor) to read one run's actions, or `run_id` and `sequence` (with `offset`) to read one of your tool results.",
             );
         }
-        (Some(query), seat, None) => runtime
+        _ if request.offset.is_some() => {
+            return super::tool_error(
+                "invalid_tool_arguments",
+                "Pass `offset` with `run_id` and `sequence`.",
+            );
+        }
+        (Some(query), seat, None, None) => runtime
             .search_chat_history(project, seat, query, request.cursor)
             .await
             .map(|page| json!(page)),
-        (None, Some(seat), None) => runtime
+        (None, Some(seat), None, None) => runtime
             .recent_seat_activity(project, seat, request.cursor)
             .await
             .map(|page| json!(page)),
-        (None, None, None) => {
+        (None, None, None, None) => {
             return super::tool_error(
                 "invalid_tool_arguments",
                 "Pass `query` to search text, `seat_id` alone for that seat's recent runs, or `run_id` alone for one run's actions.",
@@ -82,8 +100,10 @@ pub(super) fn schema() -> hull_core::ToolSchema {
         "search_chat_history",
         json!({
             "type": "object",
-            "description": "Search past user and assistant chat text, including history cleared from context. Tool calls and tool results are excluded. A project run searches that project's seats; the Hull lead searches all seats. Case-insensitive plain-text match, newest first, at most 50 matches per page. Each call scans up to 64 history records. Pass next_cursor as cursor to continue, even after an empty page. Long text is trimmed around the match. Pass seat_id without query for that seat's 20 most recent runs instead: each with its task, run, model, who asked, how its tool calls ended, and retry_of after a failure or interruption, or resumed_from and decision for an Inbox continuation. Pass run_id alone (from those listings) to read that run in order, 20 messages per page: visible text, each tool call's name and argument summary (typed values kept, long text trimmed, credential-named fields redacted) and each result's status, error and scalar fields such as offset, size, truncation or exit code. Result bodies are not returned. Pass next_cursor as cursor until it is null; the run must belong to the caller's scope.",
+                "description": "Search past user and assistant chat text, including history cleared from context. Tool calls, tool results and removed seats' chats are excluded. A project run searches that project's seats; the Hull lead searches all seats. Case-insensitive plain-text match, newest first, at most 50 matches per page. Each call searches up to 512 history records to find matches. Pass next_cursor as cursor to continue when present. Long text is trimmed around the match. Pass seat_id without query for that seat's 20 most recent runs instead: each with its task, run, model, who asked, how its tool calls ended, and retry_of after a failure or interruption, or resumed_from and decision for an Inbox continuation. Pass run_id alone (from those listings) to read that run in order, 20 messages per page: visible text, each tool call's name and argument summary (typed values kept, long text trimmed, credential-named fields redacted) and each result's status, error and scalar fields such as offset, size, truncation or exit code. To read a tool result from your own run, pass run_id and its message sequence, and optionally offset (characters); repeat with next_offset. Pass next_cursor as cursor until it is null; the run must belong to the caller's scope.",
             "properties": {
+                "sequence": {"type": "integer", "minimum": 0, "maximum": 2147483647},
+                "offset": {"type": "integer", "minimum": 0, "maximum": 2147483647},
                 "query": {"type": "string", "minLength": 1},
                 "seat_id": {"type": "string"},
                 "run_id": {"type": "string"},
@@ -283,82 +303,98 @@ fn search_page(
     matcher: &Regex,
     cursor: Option<Cursor>,
 ) -> Result<ChatHistoryPage, RuntimeError> {
-    let rows = store
-        .chat_history_candidates(
-            project,
-            seat,
-            cursor.as_ref().map(|c| &c.position),
-            u32::from(SCAN_RECORDS) + 1,
-        )
-        .map_err(RuntimeError::from_store)?;
     let mut matches = Vec::new();
-    let mut next = None;
-    'rows: for (index, row) in rows.into_iter().enumerate() {
-        if index == usize::from(SCAN_RECORDS) {
-            next = Some(Cursor {
-                position: row.position,
-                skip_blocks: 0,
-            });
+    // Where the next page starts; `None` once history is exhausted.
+    let mut next = cursor;
+    'scan: for _ in 0..SCAN_BATCHES {
+        let start = next.take();
+        let rows = store
+            .chat_history_candidates(
+                project,
+                seat,
+                start.as_ref().map(|cursor| &cursor.position),
+                u32::from(SCAN_RECORDS) + 1,
+            )
+            .map_err(RuntimeError::from_store)?;
+        next = rows.get(usize::from(SCAN_RECORDS)).map(|row| Cursor {
+            position: row.position.clone(),
+            skip_blocks: 0,
+        });
+        for row in rows.iter().take(usize::from(SCAN_RECORDS)) {
+            let skip = start
+                .as_ref()
+                .filter(|cursor| cursor.position == row.position)
+                .map_or(0, |cursor| cursor.skip_blocks);
+            let blocks = row_text_blocks(store, row)?;
+            for (block, (role, text)) in blocks.into_iter().enumerate().skip(skip) {
+                let Some(hit) = matcher.find(text) else {
+                    continue;
+                };
+                if matches.len() == PAGE_MATCHES {
+                    next = Some(Cursor {
+                        position: row.position.clone(),
+                        skip_blocks: block,
+                    });
+                    break 'scan;
+                }
+                let excerpt = excerpt(text, hit.start());
+                matches.push(ChatHistoryMatch {
+                    seat_id: row.seat,
+                    seat_name: row.seat_name.clone(),
+                    project_id: row.project,
+                    run_id: row.run,
+                    role,
+                    created_at: row.position.at.clone(),
+                    text: excerpt.to_owned(),
+                    text_trimmed: excerpt.len() != text.len(),
+                });
+            }
+        }
+        if !matches.is_empty() || next.is_none() {
             break;
         }
-        let skip = cursor
-            .as_ref()
-            .filter(|c| c.position == row.position)
-            .map_or(0, |c| c.skip_blocks);
-        let messages = match row.source {
-            ChatHistorySource::Transcript(message) => vec![message],
-            ChatHistorySource::TaskInput(input) => {
-                let mut authored = Vec::new();
-                for message in input {
-                    if message.role() == Role::User
-                        && !store
-                            .task_transcript_contains(row.run, message.id())
-                            .map_err(RuntimeError::from_store)?
-                    {
-                        authored.push(message);
-                    }
-                }
-                authored
-            }
-        };
-        let blocks = messages
-            .iter()
-            .filter(|m| matches!(m.role(), Role::User | Role::Assistant))
-            .flat_map(|m| {
-                m.content().iter().filter_map(move |b| match b {
-                    ContentBlock::Text { text } => Some((m.role(), text)),
-                    _ => None,
-                })
-            });
-        for (block, (role, text)) in blocks.enumerate().skip(skip) {
-            let Some(hit) = matcher.find(text) else {
-                continue;
-            };
-            if matches.len() == PAGE_MATCHES {
-                next = Some(Cursor {
-                    position: row.position,
-                    skip_blocks: block,
-                });
-                break 'rows;
-            }
-            let excerpt = excerpt(text, hit.start());
-            matches.push(ChatHistoryMatch {
-                seat_id: row.seat,
-                seat_name: row.seat_name.clone(),
-                project_id: row.project,
-                run_id: row.run,
-                role,
-                created_at: row.position.at.clone(),
-                text: excerpt.to_owned(),
-                text_trimmed: excerpt.len() != text.len(),
-            });
-        }
     }
-    let next = next.map(|cursor| json!(cursor).to_string());
     Ok(ChatHistoryPage {
         matches,
-        next_cursor: next,
+        next_cursor: next.map(|cursor| json!(cursor).to_string()),
     })
+}
+
+/// The user and assistant text blocks a history row adds, in order. A task input adds only the
+/// user messages its transcript does not already hold.
+fn row_text_blocks<'row>(
+    store: &Store,
+    row: &'row ChatHistoryCandidate,
+) -> Result<Vec<(Role, &'row str)>, RuntimeError> {
+    let messages = match &row.source {
+        ChatHistorySource::Transcript(message) => vec![message],
+        ChatHistorySource::TaskInput(input) => {
+            let mut authored = Vec::new();
+            for message in input {
+                if message.role() == Role::User
+                    && !store
+                        .task_transcript_contains(row.run, message.id())
+                        .map_err(RuntimeError::from_store)?
+                {
+                    authored.push(message);
+                }
+            }
+            authored
+        }
+    };
+    Ok(messages
+        .into_iter()
+        .filter(|message| matches!(message.role(), Role::User | Role::Assistant))
+        .flat_map(|message| {
+            message
+                .content()
+                .iter()
+                .filter_map(move |block| match block {
+                    ContentBlock::Text { text } => Some((message.role(), text.as_str())),
+                    _ => None,
+                })
+        })
+        .collect())
 }
 
 fn excerpt(text: &str, hit: usize) -> &str {
@@ -378,3 +414,80 @@ fn excerpt(text: &str, hit: usize) -> &str {
 
 #[cfg(test)]
 mod tests;
+
+/// Reads one of the caller's own tool results from `run` in 4,000-character pages, masking the
+/// project's secret values as shell output does.
+async fn read_result(
+    runtime: &Runtime,
+    caller: &hull_core::RunContext,
+    run: RunId,
+    sequence: u64,
+    offset: usize,
+) -> Result<serde_json::Value, RuntimeError> {
+    let owner = caller.owner;
+    let project = caller.project();
+    let mut secrets: Vec<String> = match project {
+        Some(project) => runtime
+            .blocking_call(move || crate::project_secrets::load(project))
+            .await?
+            .into_values()
+            .collect(),
+        None => Vec::new(),
+    };
+    // Longest first, as shell output does, so a secret containing another is masked whole.
+    secrets.sort_by_key(|value| std::cmp::Reverse(value.len()));
+    crate::store_workers::call(
+        &runtime.inner.store_workers,
+        runtime.inner.store.clone(),
+        move |store| {
+            let scope = store.run_scope(run).map_err(RuntimeError::from_store)?;
+            if !scope.is_some_and(|scope| scope.seat == owner && scope.project == project) {
+                return Err(RuntimeError::InvalidChatHistoryQuery(
+                    "the run was not found in your conversation".into(),
+                ));
+            }
+            let record = store
+                .run_transcript_after(run, sequence.checked_sub(1), 1)
+                .map_err(RuntimeError::from_store)?
+                .into_iter()
+                .next()
+                .filter(|record| record.sequence == sequence)
+                .ok_or_else(|| {
+                    RuntimeError::InvalidChatHistoryQuery("the message was not found".into())
+                })?;
+            let mut results: Vec<_> = record
+                .message
+                .content()
+                .iter()
+                .filter_map(|block| match block {
+                    ContentBlock::ToolResult(result) => serde_json::to_value(result).ok(),
+                    _ => None,
+                })
+                .collect();
+            if results.is_empty() {
+                return Err(RuntimeError::InvalidChatHistoryQuery(
+                    "the message has no tool result".into(),
+                ));
+            }
+            results
+                .iter_mut()
+                .for_each(|result| redact(result, &secrets));
+            let text = serde_json::Value::Array(results).to_string();
+            let chunk: String = text.chars().skip(offset).take(4000).collect();
+            let next = offset.saturating_add(chunk.chars().count());
+            Ok(json!({"text": chunk, "next_offset": (next < text.chars().count()).then_some(next)}))
+        },
+    )
+    .await
+}
+
+fn redact(value: &mut serde_json::Value, secrets: &[String]) {
+    match value {
+        serde_json::Value::String(text) => *text = crate::shell::redact_text(text, secrets),
+        serde_json::Value::Array(items) => items.iter_mut().for_each(|item| redact(item, secrets)),
+        serde_json::Value::Object(fields) => {
+            fields.values_mut().for_each(|item| redact(item, secrets));
+        }
+        _ => {}
+    }
+}

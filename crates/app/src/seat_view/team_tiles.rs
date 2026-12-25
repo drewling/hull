@@ -20,7 +20,7 @@ use hull_core::{ProjectId, SeatId, SeatView as RuntimeSeatView};
 use super::SeatViewTarget;
 use crate::runtime_data::RuntimeHostData;
 use crate::theme::ActiveHullTheme as _;
-use crate::theme::{BODY_SIZE, INLINE_ICON_SIZE, META_SIZE, spacing};
+use crate::theme::{BODY_SIZE, ICON_SIZE, META_SIZE, spacing};
 use crate::transcript::TranscriptView;
 use crate::view_model::{AppSeatStatus, app_seat_status_for_view};
 
@@ -35,6 +35,15 @@ const GRIP_THICKNESS: f32 = 3.0;
 /// Scroll distance that moves the shared column width by one column.
 const WHEEL_STEP: f32 = 48.0;
 const WIDTH_EPSILON: f32 = 0.01;
+
+fn tile_handles_working_directory_change(
+    tile_project: ProjectId,
+    shared: Option<SeatId>,
+    project: ProjectId,
+    seat: SeatId,
+) -> bool {
+    tile_project == project && shared != Some(seat)
+}
 
 gpui::actions!(
     team_tiles,
@@ -229,7 +238,18 @@ impl TeamTiles {
             use tokio::sync::broadcast::error::RecvError;
             loop {
                 let change = match changes.recv().await {
-                    Ok(RuntimeChange::Run(change)) => Some(change),
+                    Ok(RuntimeChange::SeatWorkingDirectory { project, seat }) => {
+                        let updated = this.update(cx, |tiles, cx| {
+                            tiles.invalidate_live_image_context(project, seat, cx);
+                        });
+                        if updated.is_err() {
+                            break;
+                        }
+                        continue;
+                    }
+                    Ok(RuntimeChange::Run(change) | RuntimeChange::Transcript(change)) => {
+                        Some(change)
+                    }
                     Ok(_) => continue,
                     Err(RecvError::Lagged(_)) => None,
                     Err(RecvError::Closed) => break,
@@ -538,6 +558,25 @@ impl TeamTiles {
         self.follow_run(seat, cx);
     }
 
+    /// Only the mounted, non-shared tile for the changed seat resolves its live Markdown paths
+    /// against that seat's working directory. The selected seat's shared transcript is handled by
+    /// its owning `SeatView`.
+    fn invalidate_live_image_context(
+        &mut self,
+        project: ProjectId,
+        seat: SeatId,
+        cx: &mut Context<Self>,
+    ) {
+        if !tile_handles_working_directory_change(self.project, self.shared, project, seat) {
+            return;
+        }
+        if let Some(tile) = self.tiles.get(&seat) {
+            tile.transcript.update(cx, |transcript, cx| {
+                transcript.invalidate_live_image_context(cx)
+            });
+        }
+    }
+
     /// What Runtime holds for `seat`; a failed read is the chat's to report.
     fn queued(&self, seat: SeatId) -> Vec<crate::runtime_data::QueuedMessage> {
         let target = SeatViewTarget {
@@ -739,7 +778,7 @@ impl TeamTiles {
         let (path, tone) = crate::seat_symbol::seat_icon(seat.seat, seat.icon.as_deref());
         let status = app_seat_status_for_view(seat);
         let (label, color) = match status {
-            AppSeatStatus::Running => ("Working", theme.status_running),
+            AppSeatStatus::Running => (status.label(), theme.status_running),
             AppSeatStatus::Waiting | AppSeatStatus::Stale => (status.label(), theme.status_waiting),
             AppSeatStatus::Failed | AppSeatStatus::ModelUnavailable => {
                 (status.label(), theme.status_error)
@@ -775,7 +814,7 @@ impl TeamTiles {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .capture_any_mouse_down(cx.listener(move |tiles, _, _, cx| tiles.select(id, cx)))
+            .on_any_mouse_down(cx.listener(move |tiles, _, _, cx| tiles.select(id, cx)))
             .on_action(cx.listener(move |tiles, _: &SelectTile, _, cx| tiles.select(id, cx)))
             .on_action(
                 cx.listener(move |tiles, _: &WidenTile, _, cx| tiles.step_span(id, 1, 0, cx)),
@@ -807,7 +846,7 @@ impl TeamTiles {
                         gpui::svg()
                             .path(path)
                             .flex_none()
-                            .size(px(INLINE_ICON_SIZE))
+                            .size(px(ICON_SIZE))
                             .text_color(crate::seat_symbol::seat_tone(&theme, tone)),
                     )
                     .child(
@@ -871,6 +910,9 @@ impl TeamTiles {
                 .flex()
                 .items_center()
                 .justify_center()
+                // A resize starts on a hover-only child. Let it claim the press before the tile
+                // selects itself, so dragging another tile keeps the current recipient.
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_drag(
                     SpanResize {
                         seat,

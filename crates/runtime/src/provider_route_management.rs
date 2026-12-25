@@ -143,9 +143,10 @@ impl Runtime {
     /// How much reasoning new seats start with.
     #[must_use]
     pub fn seat_preference(&self, data_dir: &Path) -> crate::SeatPreference {
-        crate::SeatPreference::from_name(
-            crate::host_config::seat_preference_name(data_dir).as_deref(),
-        )
+        let _ = data_dir;
+        self.route_registry_snapshot()
+            .map(|registry| registry.seat_preference)
+            .unwrap_or_default()
     }
 
     /// Saves how much reasoning new seats start with. Seats that already exist keep theirs.
@@ -167,19 +168,105 @@ impl Runtime {
             .map_err(|_| HostProviderConfigError::Runtime(RuntimeError::StoreWorkerFailed))?;
         let mut editor = RouteEditor::open(data_dir)?;
         editor.document["seat_preference"] = preference.as_str().into();
-        editor.save()
+        editor.save()?;
+        self.refresh_host_provider_routes_admitted(data_dir)?;
+        Ok(())
+    }
+
+    /// The percentage of a model's context window Hull may fill before automatic compaction.
+    #[must_use]
+    pub fn auto_compact_percent(&self) -> u8 {
+        self.route_registry_snapshot()
+            .map(|registry| registry.auto_compact_percent)
+            .unwrap_or(crate::DEFAULT_AUTO_COMPACT_PERCENT)
+    }
+
+    /// Saves the shared automatic-compaction threshold for future requests.
+    ///
+    /// # Errors
+    /// Returns an error when `percent` is outside 1 through 100, or the configuration cannot be
+    /// read or saved.
+    pub fn set_auto_compact_percent(
+        &self,
+        data_dir: &Path,
+        percent: u8,
+    ) -> Result<(), HostProviderConfigError> {
+        if !(1..=100).contains(&percent) {
+            return Err(HostProviderConfigError::Invalid);
+        }
+        let _operation = self
+            .begin_public_operation()
+            .map_err(HostProviderConfigError::Runtime)?;
+        let _writes = self
+            .inner
+            .provider_config_writes
+            .lock()
+            .map_err(|_| HostProviderConfigError::Runtime(RuntimeError::StoreWorkerFailed))?;
+        let mut editor = RouteEditor::open(data_dir)?;
+        editor.document["auto_compact_percent"] = percent.into();
+        editor.save()?;
+        self.refresh_host_provider_routes_admitted(data_dir)?;
+        Ok(())
+    }
+
+    /// Changes the reasoning effort of a seat running on `route`. When a saved route already is
+    /// that model on the same account at `effort`, the seat moves to it; editing `route` instead
+    /// would leave two copies of one route.
+    ///
+    /// # Errors
+    /// Returns an error if the route cannot be edited, or the change cannot be saved or refreshed.
+    pub async fn set_seat_effort(
+        &self,
+        data_dir: &Path,
+        project: impl Into<Option<hull_core::ProjectId>>,
+        seat: hull_core::SeatId,
+        route: &crate::RouteId,
+        effort: Option<crate::ProviderEffort>,
+    ) -> Result<(), HostProviderConfigError> {
+        let registry = self
+            .route_registry_snapshot()
+            .map_err(HostProviderConfigError::Runtime)?;
+        let saved = registry
+            .host_settings
+            .as_ref()
+            .and_then(|settings| saved_route_at(settings, route, effort.as_deref()));
+        if let Some(saved) = saved {
+            let project = project.into();
+            // The same model on the same account, so the seat keeps its speed.
+            let current = self
+                .load_seat_model(project, seat)
+                .await
+                .map_err(HostProviderConfigError::Runtime)?
+                .current;
+            let target = hull_core::SeatModelRoute {
+                route_id: saved.as_str().to_owned(),
+                speed: current.and_then(|current| current.speed),
+            };
+            self.request_seat_model_change(project, seat, target)
+                .await
+                .map_err(HostProviderConfigError::Runtime)?;
+            return Ok(());
+        }
+        let runtime = self.clone();
+        let data_dir = data_dir.to_path_buf();
+        let route = route.clone();
+        tokio::task::spawn_blocking(move || {
+            runtime.set_provider_route_effort(&data_dir, &route, effort)
+        })
+        .await
+        .map_err(|_| HostProviderConfigError::Runtime(RuntimeError::StoreWorkerFailed))?
     }
 
     /// Saves a single route's effort default and refreshes the active settings.
     ///
     /// # Errors
     /// Returns an error if the route cannot be edited or the settings cannot be saved or refreshed.
-    pub fn set_provider_route_effort(
+    fn set_provider_route_effort(
         &self,
         data_dir: &Path,
         route: &crate::RouteId,
         effort: Option<crate::ProviderEffort>,
-    ) -> Result<crate::HostProviderRouteSettings, HostProviderConfigError> {
+    ) -> Result<(), HostProviderConfigError> {
         let _operation = self
             .begin_public_operation()
             .map_err(HostProviderConfigError::Runtime)?;
@@ -211,7 +298,8 @@ impl Runtime {
             entry.remove("effort");
         }
         editor.save()?;
-        self.refresh_host_provider_routes_admitted(data_dir)
+        self.refresh_host_provider_routes_admitted(data_dir)?;
+        Ok(())
     }
 
     /// Saves enabled models for a provider without removing routes used by seats.
@@ -279,6 +367,11 @@ impl Runtime {
                 continue;
             }
             let mut route = source.clone();
+            // Enabling another model does not choose its reasoning level.
+            route
+                .as_object_mut()
+                .ok_or(HostProviderConfigError::Invalid)?
+                .remove("effort");
             let id = format!("catalog-{}", uuid::Uuid::now_v7());
             route["id"] = id.clone().into();
             route["provider_id"] = id.into();
@@ -450,6 +543,39 @@ impl Runtime {
     }
 }
 
+/// Another enabled route for `route`'s model and account that already runs at `effort`.
+fn saved_route_at(
+    settings: &crate::HostProviderRouteSettings,
+    route: &crate::RouteId,
+    effort: Option<&str>,
+) -> Option<crate::RouteId> {
+    let summaries = &settings.route_summaries;
+    let current = summaries.iter().find(|summary| &summary.id == route)?;
+    let account = |summary: &crate::ConfiguredRouteSummary| {
+        summary
+            .credential_route
+            .clone()
+            .unwrap_or_else(|| summary.id.clone())
+    };
+    let runs_at = |id: &crate::RouteId| {
+        settings
+            .request_defaults
+            .iter()
+            .find(|(candidate, _)| candidate == id)
+            .and_then(|(_, defaults)| defaults.effort.as_deref())
+    };
+    summaries
+        .iter()
+        .find(|other| {
+            other.id != current.id
+                && other.enabled
+                && other.model == current.model
+                && account(other) == account(current)
+                && runs_at(&other.id) == effort
+        })
+        .map(|other| other.id.clone())
+}
+
 /// Adds the previewed route unless an earlier attempt already saved it; returns whether it was.
 fn insert_draft_route(
     editor: &mut RouteEditor,
@@ -563,6 +689,7 @@ fn snapshot_from_file(file: RouteFile) -> Result<ProviderRouteSnapshot, HostProv
     let RouteFile {
         default_route,
         routes: entries,
+        ..
     } = file;
     let mut ordinals = BTreeMap::new();
     let routes = entries

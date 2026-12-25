@@ -1,4 +1,42 @@
 use super::*;
+use crate::FailureKind;
+
+#[tokio::test]
+async fn claude_prompt_limit_is_recognized_at_request_and_response_time() {
+    let rejection = json!({"type":"error", "error":{"type":"invalid_request_error",
+        "message":"prompt is too long: 200005 tokens > 200000 maximum"}});
+    let truncated = event(
+        &json!({"type":"message_delta","delta":{"stop_reason":"model_context_window_exceeded"}}),
+    ) + &event(&json!({"type":"message_stop"}));
+    for (status, body) in [
+        ("400 Bad Request", rejection.to_string()),
+        ("200 OK", truncated),
+    ] {
+        let (endpoint, _captured, server) = fixture(status, body, None);
+        let adapter = AnthropicAdapter::new(
+            ProviderId::from("anthropic"),
+            endpoint.clone(),
+            Arc::new(FixtureCredentials),
+        );
+        let error = match adapter
+            .stream(
+                request(endpoint, vec![text_message(Role::User, "hi")], vec![]),
+                CancellationToken::new(),
+            )
+            .await
+        {
+            Err(error) => error,
+            Ok(stream) => {
+                let Some(Err(error)) = stream.collect::<Vec<_>>().await.pop() else {
+                    panic!("expected truncated response");
+                };
+                error
+            }
+        };
+        assert_eq!(error.failure_kind(), FailureKind::ContextWindowExceeded);
+        server.join().unwrap();
+    }
+}
 
 #[tokio::test]
 async fn authenticated_http_errors_preserve_status_without_provider_text() {
@@ -37,6 +75,15 @@ async fn authenticated_http_errors_preserve_status_without_provider_text() {
             "503 Service Unavailable",
             503,
             "api_error",
+            Some("60"),
+            ProviderError::ServiceUnavailable {
+                retry_after: Duration::from_secs(60),
+            },
+        ),
+        (
+            "503 Service Unavailable",
+            503,
+            "api_error",
             None,
             ProviderError::Transient,
         ),
@@ -52,7 +99,7 @@ async fn authenticated_http_errors_preserve_status_without_provider_text() {
             504,
             "timeout_error",
             None,
-            ProviderError::Transient,
+            ProviderError::TimedOut { source: None },
         ),
     ] {
         let body = serde_json::json!({
@@ -103,12 +150,20 @@ async fn authenticated_http_errors_preserve_status_without_provider_text() {
                     if actual_retry_after == retry_after
             ));
         }
+        if let ProviderError::ServiceUnavailable { retry_after } = &expected {
+            assert!(
+                matches!(actual_source, ProviderError::ServiceUnavailable { retry_after: actual } if actual == retry_after)
+            );
+        }
         assert_eq!(error.failure_kind(), expected.failure_kind());
         let rendered = format!("{error:?} {error}");
         assert!(!rendered.contains("messages.0.content.0.type"));
         assert!(!rendered.contains("dGVzdC1rZXk="));
         if status_code == 402 {
             assert!(rendered.contains("Payment or credits may be required."));
+        }
+        if status_code == 504 {
+            assert!(rendered.contains("timed out"));
         }
         assert!(!rendered.contains("test-key"));
         assert!(!rendered.contains("sk-ant-secret"));
@@ -128,6 +183,41 @@ async fn authenticated_http_errors_preserve_status_without_provider_text() {
             source = std::error::Error::source(cause);
         }
     }
+}
+
+#[tokio::test]
+async fn timeout_http_errors_keep_the_status_and_explain_the_timeout() {
+    let body = "{\"error\":{\"message\":\"Try again after maintenance.\"}}".to_owned();
+    let (endpoint, _requests, server) = fixture("504 Gateway Timeout", body, None);
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+    let result = adapter
+        .stream(
+            request(endpoint, vec![text_message(Role::User, "hi")], Vec::new()),
+            CancellationToken::new(),
+        )
+        .await;
+    let Err(error) = result else {
+        panic!("expected timeout response");
+    };
+    server.join().expect("fixture server joined");
+
+    assert!(matches!(
+        &error,
+        ProviderError::HttpResponse {
+            status: 504,
+            source,
+            ..
+        } if matches!(source.response_cause(), ProviderError::TimedOut { .. })
+    ));
+    assert_eq!(error.failure_kind(), FailureKind::Transient);
+    assert_eq!(
+        error.to_string(),
+        "The provider returned HTTP 504: Request timed out. Try again after maintenance."
+    );
 }
 
 #[tokio::test]
@@ -289,5 +379,88 @@ async fn authenticated_errors_show_the_provider_text_and_when_to_retry() {
         };
         server.join().unwrap();
         assert!(error.to_string().ends_with(expected), "{error}");
+    }
+}
+
+#[tokio::test]
+async fn retryable_statuses_preserve_retry_after_headers() {
+    let date = httpdate::fmt_http_date(std::time::SystemTime::now() + Duration::from_secs(60));
+    for (status, rate_limited) in [
+        ("429 Too Many Requests", true),
+        ("503 Service Unavailable", false),
+    ] {
+        for header in [Some("60"), Some(date.as_str()), None, Some("invalid")] {
+            let (endpoint, _captured, server) = fixture(status, "{}".into(), header);
+            let adapter = AnthropicAdapter::new(
+                ProviderId::from("anthropic"),
+                endpoint.clone(),
+                Arc::new(FixtureCredentials),
+            );
+            let error = adapter
+                .stream(
+                    request(endpoint, vec![text_message(Role::User, "hi")], vec![]),
+                    CancellationToken::new(),
+                )
+                .await
+                .err()
+                .unwrap();
+            server.join().unwrap();
+            let delay = match error.response_cause() {
+                ProviderError::RateLimited { retry_after } => *retry_after,
+                ProviderError::ServiceUnavailable { retry_after } => Some(*retry_after),
+                ProviderError::Transient => None,
+                other => panic!("unexpected error: {other:?}"),
+            };
+            assert_eq!(
+                error.failure_kind(),
+                if rate_limited {
+                    FailureKind::RateLimited
+                } else {
+                    FailureKind::Transient
+                }
+            );
+            if header.is_some_and(|h| h != "invalid") {
+                assert!(delay.unwrap() >= Duration::from_secs(58));
+            } else {
+                assert!(delay.is_none());
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_connection_dropped_before_the_reply_is_temporary() {
+    use std::io::Read as _;
+    // Closing with the request unread resets the connection; reading it first closes it.
+    for (read_all, expected) in [(true, "connection_closed"), (false, "connection_reset")] {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = vec![0; if read_all { 64 * 1024 } else { 1 }];
+            assert_ne!(socket.read(&mut request).unwrap(), 0);
+        });
+        let adapter = AnthropicAdapter::new(
+            ProviderId::from("anthropic"),
+            endpoint.clone(),
+            Arc::new(FixtureCredentials),
+        );
+        let result = adapter
+            .stream(
+                request(endpoint, vec![text_message(Role::User, "hi")], Vec::new()),
+                CancellationToken::new(),
+            )
+            .await;
+        server.join().unwrap();
+        let Err(error) = result else {
+            panic!("expected a dropped connection");
+        };
+        assert_eq!(error.failure_kind(), FailureKind::Transient);
+        assert_eq!(error.connection_failure(), Some(expected));
+        assert!(
+            error
+                .to_string()
+                .contains("connection to the provider dropped")
+        );
     }
 }

@@ -1,11 +1,17 @@
 use super::*;
-use crate::components::{ActionSize, ActionVariant, action_button, inset_focus_control};
+use crate::components::{
+    ActionSize, ActionVariant, MenuStyle as _, action_button, inset_focus_control,
+};
 use crate::hull_spinner::HULL_SPINNER_INLINE_SIZE;
-use crate::hull_spinner::hull_spinner_inked;
+use crate::hull_spinner::{LoaderMode, hull_spinner_inked};
 use crate::theme::{CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, META_SIZE, spacing};
 use crate::voice_controls::{VoiceControlHandlers, render_voice_controls};
 use gpui::{AnyElement, ClickEvent};
-use gpui_component::{Disableable, Icon, IconName, Sizable, progress::ProgressCircle};
+use gpui_component::button::ButtonVariants as _;
+use gpui_component::{
+    Disableable, Icon, IconName, Sizable,
+    progress::{Progress, ProgressCircle},
+};
 
 impl Composer {
     pub(super) fn emit(cx: &Context<Self>, event: ComposerEvent) -> Listener {
@@ -55,27 +61,26 @@ impl Composer {
             let label = if available { "Schedule" } else { "Run now" };
             let handler = Self::emit(cx, ComposerEvent::RoutineIntent(available && !selected));
             let click_handler = handler.clone();
-            let button =
-                action_button(id("schedule"), ActionVariant::Selector, ActionSize::Default)
-                    .accessibility_label(label)
-                    .child(div().text_size(px(META_SIZE)).child(label))
-                    .toggled(available && selected)
-                    .icon(if available && selected {
-                        Icon::new(IconName::Check)
-                    } else {
-                        Icon::new(gpui_kit::assets::IconName::CalendarClock)
-                    })
-                    .when(available && selected, |button| {
-                        button.border_color(theme.accent).bg(theme.selected)
-                    })
-                    .tooltip(if available {
-                        "Schedule this message"
-                    } else {
-                        "Run now"
-                    })
-                    .tab_stop(false)
-                    .on_click(move |event, window, cx| click_handler(event, window, cx))
-                    .w(px(96.));
+            let button = action_button(id("schedule"), ActionVariant::Default, ActionSize::Default)
+                .accessibility_label(label)
+                .child(div().text_size(px(META_SIZE)).child(label))
+                .toggled(available && selected)
+                .icon(if available && selected {
+                    Icon::new(IconName::Check)
+                } else {
+                    Icon::new(gpui_kit::assets::IconName::CalendarClock)
+                })
+                .when(available && selected, |button| {
+                    button.border_color(theme.accent).bg(theme.selected)
+                })
+                .tooltip(if available {
+                    "Schedule this message"
+                } else {
+                    "Run now"
+                })
+                .tab_stop(false)
+                .on_click(move |event, window, cx| click_handler(event, window, cx))
+                .w(px(96.));
             let control = Self::focusable_control(
                 inset_focus_control(
                     button,
@@ -103,9 +108,11 @@ impl Composer {
     }
 
     fn context_usage_control(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let state = self.status.context_usage?;
-        let presentation =
-            super::status::context_usage_presentation(state, self.status.context_window_tokens);
+        let presentation = super::status::context_usage_presentation(
+            self.status.context_usage.as_ref()?,
+            self.status.context_window_tokens,
+            self.status.auto_compact_percent,
+        );
         let theme = cx.hull_theme();
         let narrow = window.bounds().size.width < px(crate::theme::NARROW_WINDOW_BREAKPOINT);
         let color = match presentation.percent {
@@ -117,13 +124,18 @@ impl Composer {
         let percent = presentation
             .percent
             .map_or_else(|| "–".to_owned(), |value| format!("{value}%"));
-        let accessibility_label = presentation.tooltip.replace('\n', " · ");
+        let model = if self.status.model.is_empty() {
+            "Context usage".to_owned()
+        } else {
+            self.status.model.clone()
+        };
+        let accessibility_label = presentation.accessibility_label(&model);
         let listener: Listener = Rc::new(|_, _, _| {});
         let click_handler = listener.clone();
-        let button = crate::components::variant_button(id.clone(), ActionVariant::Quiet)
+        let button = gpui_component::button::Button::new(id.clone())
+            .ghost()
             .accessibility_id(id.clone())
-            .accessibility_label(accessibility_label)
-            .tooltip(presentation.tooltip)
+            .accessibility_label(accessibility_label.clone())
             .small()
             .rounded(px(CONTROL_RADIUS))
             .tab_stop(false)
@@ -155,13 +167,71 @@ impl Composer {
                     .when(!narrow, |row| row.child(percent)),
             )
             .into_any_element();
-        Some(
-            Self::focusable_control(
+        let trigger = div()
+            .debug_selector(|| "context-usage-trigger".to_owned())
+            .child(Self::focusable_control(
                 crate::theme::focus_ring(button, &self.focus.context_usage, window, cx),
                 &listener,
-            )
-            .into_any_element(),
-        )
+            ));
+        let max_width = window.bounds().size.width - px(spacing::MD);
+        let heading = presentation
+            .percent
+            .map_or_else(|| "–".to_owned(), |percent| format!("{percent}% used"));
+        let usage_bar = presentation.percent.map(|percent| {
+            Progress::new(format!("{id}.usage"))
+                .value(f32::from(percent))
+                .color(color)
+                .small()
+                .accessibility_label(accessibility_label.clone())
+                .w_full()
+        });
+        let card = gpui_kit::base::HoverCard::new(format!("{id}.popup"))
+            .anchor(gpui::Anchor::BottomRight)
+            .open_delay(std::time::Duration::ZERO)
+            .close_delay(std::time::Duration::from_millis(150))
+            .open_on_focus(&self.focus.context_usage)
+            .trigger(trigger)
+            .content(move |_, _, cx| {
+                let theme = cx.hull_theme();
+                let row = |left: String, right: String| {
+                    div()
+                        .flex()
+                        .w_full()
+                        .items_baseline()
+                        .gap(px(spacing::XS))
+                        .child(div().min_w_0().flex_1().truncate().child(left))
+                        .child(div().flex_none().child(right))
+                };
+                let primary = |left, right| {
+                    row(left, right)
+                        .text_size(px(crate::theme::BODY_SIZE))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.text)
+                };
+                div()
+                    .debug_selector(|| "context-usage-details".to_owned())
+                    .id(format!("{id}.details"))
+                    .menu_surface_style(cx)
+                    .p(px(spacing::MD))
+                    .w(px(crate::theme::CONTEXT_USAGE_POPUP_WIDTH))
+                    .max_w(max_width)
+                    .gap(px(spacing::XS))
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(primary(model, heading))
+                    .when_some(usage_bar, gpui::ParentElement::child)
+                    .child(match presentation.figures {
+                        Some((used, left)) => primary(used, left).into_any_element(),
+                        None => div().child("No reading yet").into_any_element(),
+                    })
+                    .children(
+                        presentation
+                            .details
+                            .into_iter()
+                            .map(|(name, value)| row(name.into(), value)),
+                    )
+            });
+        Some(card.into_any_element())
     }
 
     pub(super) fn toolbar(
@@ -184,6 +254,9 @@ impl Composer {
         }
         if let Some((route, effort)) = &self.status.effort {
             selectors = selectors.child(self.effort_chip(route, effort.clone(), cx));
+        }
+        if let Some((route, speed)) = &self.status.speed {
+            selectors = selectors.child(self.speed_chip(route, speed.clone(), cx));
         }
         let actions = self.action_controls(presentation, dictate_shortcut, window, cx);
 
@@ -209,14 +282,11 @@ impl Composer {
         let button = crate::components::action_button(
             id.clone(),
             crate::components::ActionVariant::Selector,
-            crate::components::ActionSize::Small,
+            crate::components::ActionSize::SmallIcon,
         )
-        .size(px(CONTROL_HEIGHT_SM))
-        .p_0()
-        .rounded_full()
         .accessibility_id(id)
-        .accessibility_label("Attach file. Files up to 5 MiB.")
-        .tooltip("Files up to 5 MiB.")
+        .accessibility_label("Attach file. Up to 32 MiB per file.")
+        .tooltip("Up to 32 MiB per file.")
         .icon(icon)
         .disabled(disabled)
         .tab_stop(false)
@@ -274,22 +344,25 @@ impl Composer {
         let send_button = crate::components::action_button(
             id.clone(),
             if stop_action {
-                crate::components::ActionVariant::Icon
+                crate::components::ActionVariant::Default
             } else {
                 crate::components::ActionVariant::Primary
             },
-            crate::components::ActionSize::Default,
+            crate::components::ActionSize::Icon,
         )
-        .size(px(CONTROL_HEIGHT))
-        .p_0()
-        .rounded_full()
         .accessibility_id(id)
         .accessibility_label(presentation.send_accessibility_label.clone())
         .tooltip(tooltip)
         .child(if status.stop_active {
             Icon::new(IconName::Square).into_any_element()
         } else if status.sending {
-            hull_spinner_inked(HULL_SPINNER_INLINE_SIZE, spinner_ink, spinner_ink, cx)
+            hull_spinner_inked(
+                LoaderMode::Working,
+                HULL_SPINNER_INLINE_SIZE,
+                spinner_ink,
+                spinner_ink,
+                cx,
+            )
         } else {
             Icon::new(IconName::ArrowUp).into_any_element()
         })

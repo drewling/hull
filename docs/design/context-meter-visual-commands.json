@@ -1,0 +1,49 @@
+[
+  {"command":"page.select","params":{"id":68719480651}},
+
+  {"command":"node.set","params":{"id":9972914189572,"name":"Context usage popup","width":248,"padding":12,"gap":8,"cornerRadius":8}},
+  {"command":"text.set","params":{"id":9972914189573,"text":"Context usage"}},
+  {"command":"node.create","params":{"type":"text","parent":9972914189572,"name":"Context status","text":"Waiting for a reported response","props":{"fontSize":12,"fill":"#71717A"}}},
+  {"command":"node.create","params":{"type":"text","parent":9972914189572,"name":"Context window","text":"200,000 token window","props":{"fontSize":12,"fill":"#71717A"}}},
+
+  {"command":"node.set","params":{"id":9972914189590,"name":"Context usage popup","width":248,"padding":12,"gap":8,"cornerRadius":8}},
+  {"command":"text.set","params":{"id":9972914189591,"text":"Context usage · 5%"}},
+  {"command":"node.create","params":{"type":"frame","parent":9972914189590,"name":"Context proportion","width":224,"height":6,"props":{"fill":"#E4E4E7","cornerRadius":3,"clip":true},"children":[{"type":"rectangle","name":"Used","x":0,"y":0,"width":11,"height":6,"props":{"fill":"#71717A","cornerRadius":3,"absolute":true}}]}},
+  {"command":"node.create","params":{"type":"text","parent":9972914189590,"name":"Context figures","text":"10,000 used · 190,000 remaining","props":{"fontSize":12,"fontWeight":600}}},
+  {"command":"node.create","params":{"type":"text","parent":9972914189590,"name":"Context status","width":224,"text":"200,000 token window · Latest response · 40% cache hit","props":{"fontSize":12,"textAutoResize":"height","fill":"#71717A"}}},
+
+  {"command":"node.set","params":{"id":9972914189607,"name":"Context usage popup","width":248,"padding":12,"gap":8,"cornerRadius":8}},
+  {"command":"text.set","params":{"id":9972914189608,"text":"Context usage · 0%"}},
+  {"command":"node.create","params":{"type":"frame","parent":9972914189607,"name":"Context proportion","width":224,"height":6,"props":{"fill":"#E4E4E7","cornerRadius":3,"clip":true}}},
+  {"command":"node.create","params":{"type":"text","parent":9972914189607,"name":"Context figures","text":"0 used · 200,000 remaining","props":{"fontSize":12,"fontWeight":600}}},
+  {"command":"node.create","params":{"type":"text","parent":9972914189607,"name":"Context status","text":"200,000 token window · Latest response","props":{"fontSize":12,"fill":"#71717A"}}},
+
+  {"command":"node.set","params":{"id":9972914189625,"name":"Context usage popup","width":248,"padding":12,"gap":8,"cornerRadius":8}},
+  {"command":"text.set","params":{"id":9972914189626,"text":"Context usage · 85%"}},
+  {"command":"node.create","params":{"type":"frame","parent":9972914189625,"name":"Context proportion","width":224,"height":6,"props":{"fill":"#F4E4BF","cornerRadius":3,"clip":true},"children":[{"type":"rectangle","name":"Used","x":0,"y":0,"width":190,"height":6,"props":{"fill":"#A16207","cornerRadius":3,"absolute":true}}]}},
+  {"command":"node.create","params":{"type":"text","parent":9972914189625,"name":"Context figures","text":"170,000 used · 30,000 remaining","props":{"fontSize":12,"fontWeight":600}}},
+  {"command":"node.create","params":{"type":"text","parent":9972914189625,"name":"Context status","text":"200,000 token window · Compact soon","props":{"fontSize":12,"fill":"#A16207"}}},
+
+  {"command":"node.set","params":{"id":9972914189658,"name":"Context usage popup","width":248,"padding":12,"gap":8,"cornerRadius":8}},
+  {"command":"text.set","params":{"id":9972914189659,"text":"Context usage"}},
+  {"command":"node.create","params":{"type":"text","parent":9972914189658,"name":"Context status","text":"Waiting for a reported response","props":{"fontSize":12,"fill":"#A1A1AA"}}},
+  {"command":"node.create","params":{"type":"text","parent":9972914189658,"name":"Context window","text":"200,000 token window","props":{"fontSize":12,"fill":"#A1A1AA"}}},
+
+  {"command":"node.set","params":{"id":9972914189676,"name":"Context usage popup","width":248,"padding":12,"gap":8,"cornerRadius":8}},
+  {"command":"text.set","params":{"id":9972914189677,"text":"Context usage · 5%"}},
+  {"command":"node.create","params":{"type":"frame","parent":9972914189676,"name":"Context proportion","width":224,"height":6,"props":{"fill":"#3F3F46","cornerRadius":3,"clip":true},"children":[{"type":"rectangle","name":"Used","x":0,"y":0,"width":11,"height":6,"props":{"fill":"#A1A1AA","cornerRadius":3,"absolute":true}}]}},
+  {"command":"node.create","params":{"type":"text","parent":9972914189676,"name":"Context figures","text":"10,000 used · 190,000 remaining","props":{"fontSize":12,"fontWeight":600,"fill":"#F4F4F5"}}},
+  {"command":"node.create","params":{"type":"text","parent":9972914189676,"name":"Context status","width":224,"text":"200,000 token window · Latest response · 40% cache hit","props":{"fontSize":12,"textAutoResize":"height","fill":"#A1A1AA"}}},
+
+  {"command":"node.set","params":{"id":9972914189693,"name":"Context usage popup","width":248,"padding":12,"gap":8,"cornerRadius":8}},
+  {"command":"text.set","params":{"id":9972914189694,"text":"Context usage · 0%"}},
+  {"command":"node.create","params":{"type":"frame","parent":9972914189693,"name":"Context proportion","width":224,"height":6,"props":{"fill":"#3F3F46","cornerRadius":3,"clip":true}}},
+  {"command":"node.create","params":{"type":"text","parent":9972914189693,"name":"Context figures","text":"0 used · 200,000 remaining","props":{"fontSize":12,"fontWeight":600,"fill":"#F4F4F5"}}},
+  {"command":"node.create","params":{"type":"text","parent":9972914189693,"name":"Context status","text":"200,000 token window · Latest response","props":{"fontSize":12,"fill":"#A1A1AA"}}},
+
+  {"command":"node.set","params":{"id":9972914189711,"name":"Context usage popup","width":248,"padding":12,"gap":8,"cornerRadius":8}},
+  {"command":"text.set","params":{"id":9972914189712,"text":"Context usage · 85%"}},
+  {"command":"node.create","params":{"type":"frame","parent":9972914189711,"name":"Context proportion","width":224,"height":6,"props":{"fill":"#4A3518","cornerRadius":3,"clip":true},"children":[{"type":"rectangle","name":"Used","x":0,"y":0,"width":190,"height":6,"props":{"fill":"#F59E0B","cornerRadius":3,"absolute":true}}]}},
+  {"command":"node.create","params":{"type":"text","parent":9972914189711,"name":"Context figures","text":"170,000 used · 30,000 remaining","props":{"fontSize":12,"fontWeight":600,"fill":"#F4F4F5"}}},
+  {"command":"node.create","params":{"type":"text","parent":9972914189711,"name":"Context status","text":"200,000 token window · Compact soon","props":{"fontSize":12,"fill":"#F59E0B"}}}
+]

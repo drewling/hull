@@ -4,6 +4,8 @@ use crate::tools::tool_error;
 use crate::{ProjectId, Runtime, RuntimeError, SeatId, ToolOutcome};
 use hull_core::SeatModelRoute;
 use hull_providers::RouteId;
+use std::collections::HashMap;
+use tokio_util::sync::CancellationToken;
 
 /// How much reasoning Hull gives a new seat when its creator names no effort. Saved as
 /// `seat_preference` in the provider routes file; an explicit choice always wins.
@@ -53,7 +55,11 @@ pub(crate) struct ModelChoice {
     pub(crate) efforts: Vec<String>,
     /// A signed-in route already runs this model; otherwise it is only listed by the catalog.
     pub(crate) configured: bool,
+    /// The configured route's saved effort takes precedence over the new-seat preference.
+    saved_effort: Option<String>,
     pub(crate) context_window_tokens: Option<u32>,
+    pub(crate) max_output_tokens: Option<u32>,
+    pub(crate) accepts_images: Option<bool>,
 }
 
 impl ModelChoice {
@@ -63,7 +69,9 @@ impl ModelChoice {
 
     /// The effort a seat gets on this model when its creator names none.
     pub(crate) fn default_effort(&self, preference: SeatPreference) -> Option<String> {
-        preference.effort(&self.efforts)
+        self.saved_effort
+            .clone()
+            .or_else(|| preference.effort(&self.efforts))
     }
 }
 
@@ -95,12 +103,19 @@ impl Runtime {
             return Ok(Vec::new());
         };
         let mut choices: Vec<ModelChoice> = Vec::new();
+        let mut catalogs = HashMap::new();
         for route in &settings.route_summaries {
             if !signed_in_and_resolvable(registry, route) {
                 continue;
             }
             let source_route = route.credential_route.clone().unwrap_or(route.id.clone());
-            let recorded = self.recorded_models(&source_route).await?;
+            if !catalogs.contains_key(&source_route) {
+                catalogs.insert(
+                    source_route.clone(),
+                    self.recorded_models(&source_route).await?,
+                );
+            }
+            let recorded = &catalogs[&source_route];
             let mut models: Vec<(&hull_providers::ProviderModel, bool)> =
                 if route.credential_route.is_none() {
                     recorded
@@ -118,6 +133,7 @@ impl Runtime {
             let unlisted;
             if !own_listed {
                 unlisted = hull_providers::ProviderModel {
+                    speeds: Vec::new(),
                     accepts_images: None,
                     id: route.model.clone(),
                     display_name: None,
@@ -134,6 +150,19 @@ impl Runtime {
                     .find(|choice| choice.model == model.id && choice.source_route == source_route)
                 {
                     existing.configured |= configured;
+                    if existing.context_window_tokens.is_none() {
+                        existing.context_window_tokens = model.context_window_tokens;
+                    }
+                    if existing.max_output_tokens.is_none() {
+                        existing.max_output_tokens = model.max_output_tokens;
+                    }
+                    if existing.accepts_images.is_none() {
+                        existing.accepts_images = model.accepts_images;
+                    }
+                    if configured {
+                        existing.saved_effort =
+                            saved_effort_for(settings, registry, &source_route, &model.id);
+                    }
                 } else {
                     choices.push(ModelChoice {
                         model: model.id.clone(),
@@ -144,7 +173,12 @@ impl Runtime {
                             Vec::new()
                         },
                         configured,
+                        saved_effort: configured
+                            .then(|| saved_effort_for(settings, registry, &source_route, &model.id))
+                            .flatten(),
                         context_window_tokens: model.context_window_tokens,
+                        max_output_tokens: model.max_output_tokens,
+                        accepts_images: model.accepts_images,
                     });
                 }
             }
@@ -160,8 +194,40 @@ impl Runtime {
         self.seat_model_choices(&registry).await
     }
 
-    /// The route a new seat starts on. An omitted model follows the creating seat; an omitted
-    /// effort follows the saved new-seat preference.
+    /// Refreshes one eligible base route's provider catalog for an explicit staffing request.
+    pub(crate) async fn refresh_seat_model_source(
+        &self,
+        source: RouteId,
+        cancellation: CancellationToken,
+    ) -> Result<crate::RouteModels, RuntimeError> {
+        let registry = self.route_registry_snapshot()?;
+        let eligible = registry.host_settings.as_ref().is_some_and(|settings| {
+            settings.route_summaries.iter().any(|route| {
+                route.id == source
+                    && route.credential_route.is_none()
+                    && signed_in_and_resolvable(&registry, route)
+            })
+        });
+        if !eligible {
+            return Err(RuntimeError::SeatModelRouteUnavailable);
+        }
+        let mut result = self
+            .discover_route_models(source.clone(), cancellation)
+            .await?;
+        // Discovery can succeed even when the list used to create seats could not be saved.
+        if let crate::RouteModelDiscovery::Complete { models } = &result.outcome
+            && self.recorded_models(&source).await?.as_slice() != models
+        {
+            result.outcome = crate::RouteModelDiscovery::Failed {
+                reason: "Hull couldn't save the refreshed model list. The choices below may be outdated.".into(),
+                retryable: true,
+            };
+        }
+        Ok(result)
+    }
+
+    /// The route a new seat starts on. The creator must name a model when there is a choice, so a
+    /// seat never silently copies its creator's; an omitted effort follows the saved preference.
     pub(super) async fn new_seat_route(
         &self,
         creator: (Option<ProjectId>, SeatId),
@@ -191,9 +257,6 @@ impl Runtime {
                 .iter()
                 .find(|route| route.id.as_str() == current.route_id)
         });
-        if model.is_none() && source.is_none() && effort.is_none() && creator_summary.is_none() {
-            return Ok(creator_route);
-        }
         let choices = self
             .seat_model_choices(&registry)
             .await
@@ -205,6 +268,22 @@ impl Runtime {
                 .collect::<Vec<_>>()
                 .join(", ")
         };
+        if model.is_none()
+            && choices
+                .iter()
+                .any(|choice| choice.model != choices[0].model)
+        {
+            return Err(tool_error(
+                "seat_model_required",
+                format!(
+                    "Choose a model that suits this seat's role. project.list_seats with include_models: true compares them. Available: {}",
+                    names()
+                ),
+            ));
+        }
+        if model.is_none() && source.is_none() && effort.is_none() && creator_summary.is_none() {
+            return Ok(creator_route);
+        }
         let source = match (source.as_deref(), model.as_ref()) {
             (None, None) => creator_summary.map(|route| {
                 route
@@ -270,7 +349,7 @@ impl Runtime {
             let preference = (self.inner.data_dir.as_deref())
                 .map(|dir| self.seat_preference(dir))
                 .unwrap_or_default();
-            preference.effort(&choice.efforts)
+            choice.default_effort(preference)
         });
         let usable = |route: &&crate::ConfiguredRouteSummary| {
             signed_in_and_resolvable(&registry, route)
@@ -304,8 +383,55 @@ impl Runtime {
         };
         Ok(Some(SeatModelRoute {
             route_id: route.as_str().to_owned(),
+            speed: None,
         }))
     }
+}
+
+/// Prefer the user's default route; otherwise inherit only an effort every configured alias
+/// agrees on.
+fn saved_effort_for(
+    settings: &crate::HostProviderRouteSettings,
+    registry: &crate::RouteRegistry,
+    source: &RouteId,
+    model: &str,
+) -> Option<String> {
+    let matching = || {
+        settings.route_summaries.iter().filter(|route| {
+            signed_in_and_resolvable(registry, route)
+                && route.model == model
+                && route.credential_route.as_ref().unwrap_or(&route.id) == source
+        })
+    };
+    let effort = |route: &crate::ConfiguredRouteSummary| {
+        settings
+            .request_defaults
+            .iter()
+            .find(|(id, _)| id == &route.id)
+            .and_then(|(_, defaults)| defaults.effort.clone())
+    };
+    saved_effort_from(
+        settings.default_route.as_ref(),
+        matching().map(|route| (route.id.clone(), effort(route))),
+    )
+}
+
+fn saved_effort_from(
+    default: Option<&RouteId>,
+    aliases: impl IntoIterator<Item = (RouteId, Option<String>)>,
+) -> Option<String> {
+    let aliases = aliases.into_iter().collect::<Vec<_>>();
+    if let Some(default) = default
+        && let Some((_, effort)) = aliases.iter().find(|(route, _)| route == default)
+    {
+        return effort.clone();
+    }
+    let mut efforts = aliases.into_iter().map(|(_, effort)| effort);
+    let first = efforts.next()?;
+    efforts
+        .all(|candidate| candidate == first)
+        .then_some(first)
+        .flatten()
 }
 
 fn signed_in_and_resolvable(
@@ -314,7 +440,74 @@ fn signed_in_and_resolvable(
 ) -> bool {
     let target = SeatModelRoute {
         route_id: route.id.as_str().to_owned(),
+        speed: None,
     };
     (route.oauth_provider.is_none() || route.has_credential_metadata)
         && crate::seat_model::resolve_target_route(registry, Some(&target)).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn configured_model_keeps_its_saved_effort() {
+        let choice = ModelChoice {
+            model: "model".into(),
+            source_route: RouteId::from("route"),
+            efforts: vec!["low".into(), "medium".into(), "high".into()],
+            configured: true,
+            saved_effort: Some("high".into()),
+            context_window_tokens: None,
+            max_output_tokens: None,
+            accepts_images: None,
+        };
+        assert_eq!(
+            choice.default_effort(SeatPreference::Balanced).as_deref(),
+            Some("high")
+        );
+    }
+
+    #[test]
+    fn explicit_effort_can_override_the_configured_default() {
+        let choice = ModelChoice {
+            model: "model".into(),
+            source_route: RouteId::from("route"),
+            efforts: vec!["low".into(), "high".into()],
+            configured: true,
+            saved_effort: Some("high".into()),
+            context_window_tokens: None,
+            max_output_tokens: None,
+            accepts_images: None,
+        };
+        assert_eq!(
+            choice.default_effort(SeatPreference::Speed).as_deref(),
+            Some("high")
+        );
+        assert!(choice.efforts.iter().any(|effort| effort == "low"));
+    }
+
+    #[test]
+    fn default_route_effort_wins_over_conflicting_aliases() {
+        let effort = saved_effort_from(
+            Some(&RouteId::from("default")),
+            [
+                (RouteId::from("earlier"), Some("low".into())),
+                (RouteId::from("default"), Some("high".into())),
+            ],
+        );
+        assert_eq!(effort.as_deref(), Some("high"));
+    }
+
+    #[test]
+    fn conflicting_alias_efforts_fall_back_to_the_preference() {
+        let effort = saved_effort_from(
+            None,
+            [
+                (RouteId::from("one"), Some("low".into())),
+                (RouteId::from("two"), Some("high".into())),
+            ],
+        );
+        assert_eq!(effort, None);
+    }
 }

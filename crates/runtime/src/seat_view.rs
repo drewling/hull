@@ -1,6 +1,6 @@
 use crate::runtime_error::RuntimeStoreFailure;
 use hull_core::{
-    Message, ProjectId, Role, RunId, RunState, SeatId, SeatTurnLimit, SeatViewSnapshot, TaskId,
+    ComposerDraft, Message, ProjectId, Role, RunId, RunState, SeatId, SeatViewSnapshot, TaskId,
     TranscriptCursor, TranscriptPage,
 };
 use hull_store::EnsureNativeSeatInput as StoreEnsureNativeSeatInput;
@@ -28,6 +28,8 @@ pub struct EnsureNativeSeatForStart {
 pub struct SeatTranscriptRun {
     pub run: RunId,
     pub state: Option<RunState>,
+    /// Safe terminal error text for a failed run.
+    pub error: Option<String>,
     /// Host runs have no task; their user input is already in the transcript.
     pub task: Option<TaskId>,
     pub user_messages: Vec<Message>,
@@ -35,38 +37,93 @@ pub struct SeatTranscriptRun {
     pub started_at: hull_core::Timestamp,
     /// Who asked for the fresh start this run began with, and why.
     pub fresh_start: Option<String>,
+    /// The source run whose shell completion this continuation carries.
+    pub shell_completion_source: Option<RunId>,
 }
 
 impl Runtime {
-    /// Sets the tool-round limit used for unattended work dispatched to this seat.
-    ///
-    /// A missing configuration leaves unattended work unlimited. Interactive user-to-seat messages
-    /// remain unlimited regardless of this setting. `SeatTurnLimit::Limited` opts this seat into a
-    /// tool-round cap, while `SeatTurnLimit::Unlimited` explicitly clears that cap.
-    ///
-    /// # Errors
-    /// Returns [`RuntimeError::InvalidSeatTurnLimit`] for a zero-round limit, or
-    /// [`RuntimeError::StoreWorkerFailed`] if Runtime configuration is poisoned.
-    pub async fn set_seat_turn_limit(
+    /// Reads one project seat view without paging through its teammates.
+    pub async fn seat_view(
         &self,
+        project: ProjectId,
         seat: SeatId,
-        limit: SeatTurnLimit,
-    ) -> Result<(), RuntimeError> {
-        if matches!(limit, SeatTurnLimit::Limited(0)) {
-            return Err(RuntimeError::InvalidSeatTurnLimit);
-        }
-        self.store_change(None, None, move |store| {
-            store.set_seat_turn_limit(seat, limit)
-        })
-        .await
+    ) -> Result<hull_core::SeatView, RuntimeError> {
+        let registry = self.route_registry_snapshot()?;
+        let mut seat = self
+            .store_call(move |store| {
+                let mut seat = store.seat_view(project, seat)?;
+                flag_unavailable_models(
+                    &store,
+                    &registry,
+                    project,
+                    std::slice::from_mut(&mut seat),
+                )?;
+                Ok(seat)
+            })
+            .await?;
+        self.fill_background_runs(project, std::slice::from_mut(&mut seat));
+        Ok(seat)
     }
 
-    /// Clears a seat's explicit unattended turn limit so unattended work is unlimited again.
+    /// Reads the unsent composer state saved for a seat without starting work.
+    pub async fn composer_draft(
+        &self,
+        seat: SeatId,
+    ) -> Result<Option<ComposerDraft>, RuntimeError> {
+        self.store_call(move |store| store.composer_draft(seat))
+            .await
+    }
+
+    /// Chats with a reply the user has not seen. A request held only by this process, such as a
+    /// running command, keeps its chat from being done.
     ///
     /// # Errors
-    /// Returns [`RuntimeError::Store`] if the seat is missing or persistence fails.
-    pub async fn clear_seat_turn_limit(&self, seat: SeatId) -> Result<(), RuntimeError> {
-        self.store_change(None, None, move |store| store.clear_seat_turn_limit(seat))
+    /// Returns an error if the read fails.
+    pub async fn unread_chats(&self) -> Result<Vec<hull_core::UnreadChat>, RuntimeError> {
+        let mut chats = self.store_call(|store| store.unread_chats()).await?;
+        for chat in &mut chats {
+            chat.done = chat.done
+                && !self.seat_is_busy((chat.project, chat.seat))?
+                && !self.inner.shell_tasks.seat_waiting(chat.seat);
+        }
+        Ok(chats)
+    }
+
+    /// The user has seen this seat's chat.
+    ///
+    /// # Errors
+    /// Returns an error if the write fails.
+    pub async fn mark_chat_seen(&self, seat: SeatId) -> Result<(), RuntimeError> {
+        self.store_call(move |store| store.mark_chat_seen(seat))
+            .await
+    }
+
+    /// Saves the unsent composer state for a seat without changing its transcript or work.
+    pub async fn save_composer_draft(
+        &self,
+        seat: SeatId,
+        draft: ComposerDraft,
+    ) -> Result<(), RuntimeError> {
+        self.store_call(move |store| store.save_composer_draft(seat, &draft))
+            .await
+    }
+
+    /// Clears an old submitted draft only when no newer composer state replaced it.
+    pub async fn clear_composer_draft_if_matches(
+        &self,
+        seat: SeatId,
+        expected: ComposerDraft,
+    ) -> Result<bool, RuntimeError> {
+        self.store_call(move |store| store.clear_composer_draft_if_matches(seat, &expected))
+            .await
+    }
+
+    /// Imports drafts that earlier versions saved in preferences, keeping any newer saved draft.
+    pub async fn import_legacy_composer_drafts(
+        &self,
+        drafts: Vec<(SeatId, ComposerDraft)>,
+    ) -> Result<(), RuntimeError> {
+        self.store_call(move |store| store.import_legacy_composer_drafts(&drafts))
             .await
     }
 
@@ -101,18 +158,6 @@ impl Runtime {
             .await
     }
 
-    /// Reads a seat's explicit unattended turn limit. `None` means unattended work is unlimited.
-    ///
-    /// # Errors
-    /// Returns [`RuntimeError::Store`] if reading the setting fails.
-    pub async fn seat_turn_limit(
-        &self,
-        seat: SeatId,
-    ) -> Result<Option<SeatTurnLimit>, RuntimeError> {
-        self.store_call(move |store| store.seat_turn_limit(seat))
-            .await
-    }
-
     /// Persists a seat's current transcript position as the beginning of fresh provider context.
     /// `None` selects the project-free Hull lead.
     ///
@@ -133,7 +178,10 @@ impl Runtime {
                 hull_store::RunErrorKind::InvalidTransition,
             ))) => RuntimeError::ContextClearWhileRunActive,
             error => error,
-        })
+        })?;
+        self.invalidate_context_usage(seat);
+        self.discard_side_replies(|key| key == (project, seat));
+        Ok(())
     }
 
     /// Ends a seat's chat at `message`. The next turn reads the chat as it stood there, also
@@ -152,16 +200,20 @@ impl Runtime {
         message: hull_core::MessageId,
     ) -> Result<Option<Message>, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_change(project, None, move |store| {
-            store.rewind_chat(project, seat, message)
-        })
-        .await
-        .map_err(|error| match error {
-            RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::Run(
-                hull_store::RunErrorKind::InvalidTransition,
-            ))) => RuntimeError::RewindWhileRunActive,
-            error => error,
-        })
+        let rewound = self
+            .store_change(project, None, move |store| {
+                store.rewind_chat(project, seat, message)
+            })
+            .await
+            .map_err(|error| match error {
+                RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::Run(
+                    hull_store::RunErrorKind::InvalidTransition,
+                ))) => RuntimeError::RewindWhileRunActive,
+                error => error,
+            })?;
+        self.invalidate_context_usage(seat);
+        self.discard_side_replies(|key| key == (project, seat));
+        Ok(rewound)
     }
 
     /// Lists a seat's runs newest first. `None` selects the project-free Hull lead.
@@ -184,7 +236,7 @@ impl Runtime {
         let mut runs = Vec::with_capacity(sources.len());
         for source in sources {
             let user_messages = if source.task.is_some_and(|task| seen_tasks.insert(task)) {
-                source.input.map_or_else(Vec::new, |input| {
+                source.input.map_or_default(|input| {
                     input
                         .into_iter()
                         .filter(|message| message.role() == Role::User)
@@ -196,10 +248,12 @@ impl Runtime {
             runs.push(SeatTranscriptRun {
                 run: source.run,
                 state: Some(source.state),
+                error: source.error,
                 task: source.task,
                 user_messages,
                 started_at: source.started_at,
                 fresh_start: source.fresh_start,
+                shell_completion_source: source.shell_completion_source,
             });
         }
         runs.reverse();
@@ -255,10 +309,6 @@ impl Runtime {
             .await
     }
 
-    /// Reads the last non-empty assistant text from a run using bounded transcript pages.
-    ///
-    /// # Errors
-    /// Returns a Runtime or Store error if any transcript page cannot be loaded.
     /// Reads the complete durable project seat view without waking seats.
     ///
     /// The snapshot and its event cursor come from the same `SQLite` read transaction.
@@ -271,34 +321,74 @@ impl Runtime {
         project: ProjectId,
         limit: usize,
     ) -> Result<SeatViewSnapshot, RuntimeError> {
-        let registry = self.route_registry_snapshot()?;
-        self.store_call(move |store| {
-            let mut snapshot = store.seat_view_snapshot(project, limit)?;
-            let waiting: std::collections::HashSet<_> = store
-                .pending_messages(Some(project))?
-                .iter()
-                .map(|message| message.seat)
-                .collect();
-            for seat in &mut snapshot.seats {
-                if registry.host_settings.is_some()
-                    && seat.execution == hull_core::ExecutionState::Idle
-                    && waiting.contains(&seat.seat)
-                    && crate::seat_model::resolve_target_route(
-                        &registry,
-                        store
-                            .seat_model_selection(Some(project), seat.seat)?
-                            .current
-                            .as_ref(),
-                    )
-                    .is_err()
-                {
-                    seat.attention = hull_core::SeatAttention::NeedsAttention {
-                        reason: hull_core::AttentionReason::ModelUnavailable,
-                    };
-                }
-            }
-            Ok(snapshot)
-        })
-        .await
+        let page = self.seat_view_page(project, None, limit).await?;
+        if page.next_cursor.is_some() {
+            return Err(RuntimeError::from_store(hull_store::StoreError::Read(
+                hull_store::ReadErrorKind::LimitExceeded,
+            )));
+        }
+        Ok(page.snapshot)
     }
+
+    pub async fn seat_view_page(
+        &self,
+        project: ProjectId,
+        after: Option<hull_core::ProjectSeatCursor>,
+        limit: usize,
+    ) -> Result<hull_core::SeatViewPage, RuntimeError> {
+        let registry = self.route_registry_snapshot()?;
+        let mut page = self
+            .store_call(move |store| {
+                let mut page = store.seat_view_page(project, after, limit)?;
+                flag_unavailable_models(&store, &registry, project, &mut page.snapshot.seats)?;
+                Ok(page)
+            })
+            .await?;
+        self.fill_background_runs(project, &mut page.snapshot.seats);
+        Ok(page)
+    }
+
+    fn fill_background_runs(&self, project: ProjectId, seats: &mut [hull_core::SeatView]) {
+        for seat in seats {
+            seat.background_run = self
+                .inner
+                .shell_tasks
+                .outstanding_run(|scope, owner| scope == Some(project) && owner == seat.seat);
+        }
+    }
+}
+
+/// Marks an idle seat with waiting messages whose model cannot be reached.
+fn flag_unavailable_models(
+    store: &hull_store::Store,
+    registry: &crate::RouteRegistry,
+    project: ProjectId,
+    seats: &mut [hull_core::SeatView],
+) -> Result<(), hull_store::StoreError> {
+    if registry.host_settings.is_none() {
+        return Ok(());
+    }
+    let waiting: std::collections::HashSet<_> = store
+        .pending_messages(Some(project))?
+        .iter()
+        .map(|message| message.seat)
+        .collect();
+    for seat in seats {
+        if seat.execution == hull_core::ExecutionState::Idle
+            && waiting.contains(&seat.seat)
+            && crate::seat_model::resolve_target_route(
+                registry,
+                store
+                    .seat_model_selection(Some(project), seat.seat)?
+                    .current
+                    .as_ref(),
+            )
+            .is_err()
+        {
+            seat.attention = hull_core::SeatAttention::NeedsAttention {
+                reason: hull_core::AttentionReason::ModelUnavailable,
+            };
+        }
+    }
+    Ok(())
 }

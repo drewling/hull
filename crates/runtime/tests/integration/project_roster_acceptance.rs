@@ -2,7 +2,7 @@ use hull_core::{ContentBlock, Message, ProjectId, Role, RunId, Scope, SeatId, Ta
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
     ProviderRegistration, Runtime, SeatMessageExecution, ShutdownMode, ToolRegistration,
-    testing::{ScriptedProvider, text_turn, tool_calls_turn, tool_turn},
+    testing::{ScriptedProvider, text_turn, tool_calls_turn, tool_turn, with_usage},
 };
 use hull_store::Store;
 use std::sync::Arc;
@@ -77,7 +77,11 @@ async fn admitted_message_to_named_teammate_is_saved_during_drain() {
     assert_eq!(pending[0].seat, recipient);
     assert_eq!(pending[0].from_seat, seat);
     assert!(pending[0].work.is_some_and(|(scope, _)| scope == project));
-    assert_eq!(pending[0].text, "Continue the work");
+    assert_eq!(
+        pending[0].display_text.as_deref(),
+        Some("Continue the work")
+    );
+    assert!(pending[0].text.starts_with("Continue the work\n\n"));
 }
 
 /// Holds one model response that calls `calls`, starts Drain, then releases it: every tool call in
@@ -147,7 +151,6 @@ async fn configured_tools_cannot_shadow_common_cross_project_tools() {
         "project.create_pod",
         "project.create_seat",
         "project.create_mission",
-        "project.create_slice",
     ] {
         let registration = ToolRegistration::bounded_process(
             ProjectId::new(),

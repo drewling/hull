@@ -3,6 +3,7 @@ mod activity;
 mod disclosures;
 mod find;
 mod history;
+pub(crate) mod images;
 pub(crate) mod links;
 mod navigator;
 mod presentation;
@@ -22,6 +23,7 @@ use hull_core::{
     AttemptId, ContentBlock, Message, Role, RunId, SeatView as RuntimeSeatView, TaskId, ToolCallId,
     ToolResult, TranscriptCursor, TranscriptMessageBlock, TranscriptPage, ViewError,
 };
+pub(crate) use hull_runtime::ContextUsageState as ContextUsage;
 use hull_runtime::{RuntimeError, SeatTranscriptRun};
 use std::{
     borrow::Cow,
@@ -33,13 +35,9 @@ use std::{
 use self::disclosures::Disclosures;
 pub(crate) use self::navigator::navigator_bindings;
 pub(crate) use self::presentation::code_scroll_bindings;
-use self::presentation::transcript_truncation_notice;
 use crate::components::CHAT_COLUMN_MAX_WIDTH;
 use crate::{
-    runtime_data::{
-        ProjectLoadError, RunProvisionalEvent, RunProvisionalReceiver, RuntimeHostData, StartedRun,
-        TranscriptFragmentAssembly,
-    },
+    runtime_data::{ProjectLoadError, RuntimeHostData, StartedRun, TranscriptFragmentAssembly},
     seat_view::SeatViewTarget,
 };
 
@@ -53,6 +51,14 @@ const DISCLOSURE_SETTLE: Duration = Duration::from_millis(300);
 pub(crate) fn chat_column() -> gpui::Div {
     div().w(px(CHAT_COLUMN_MAX_WIDTH)).max_w_full().min_w_0()
 }
+
+type ToolDetails = HashMap<
+    (TranscriptMessageKey, ToolCallId),
+    Rc<std::cell::OnceCell<(bool, gpui::SharedString)>>,
+>;
+
+/// The shortest gap between two redraws of a live reply.
+const LIVE_REPLY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(33);
 
 pub(crate) struct TranscriptView {
     window: gpui::AnyWindowHandle,
@@ -91,7 +97,9 @@ pub(crate) struct TranscriptView {
     follow_latest_focus: FocusHandle,
     scroll_motion: scroll_motion::ScrollMotion,
     navigator: navigator::NavigatorState,
-    load_task: Option<Task<()>>,
+    /// One task per load, the run list under `None` and each run's page under its id, so starting
+    /// one load never drops another and leaves it marked as loading.
+    load_tasks: HashMap<Option<RunId>, Task<()>>,
     /// When the chat last loaded rows or was scrolled, and the wait that releases idle rows.
     last_used: std::time::Instant,
     idle_release: Option<Task<()>>,
@@ -103,12 +111,27 @@ pub(crate) struct TranscriptView {
     copied: crate::copy_feedback::CopyFeedback<TranscriptCopyTarget>,
     code_scroll_controls: Rc<HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>>,
     expanded_message_details: HashSet<TranscriptMessageKey>,
+    message_images: images::MessageImages,
+    /// Parsed Markdown image keys in loaded rows, rebuilt only when those rows change.
+    shown_message_images: HashSet<gpui::SharedString>,
+    /// Image keys observed by the streaming Markdown renderer.
+    live_image_keys: HashSet<gpui::SharedString>,
+    /// Rows and live images the thumbnails were last matched against.
+    images_synced: Option<(u64, HashSet<gpui::SharedString>)>,
+    /// Owns parsed live-image work for this reply and working-directory context.
+    live_image_owner: std::sync::Arc<()>,
+    /// Counts row edits, so work keyed to the rows can tell they changed.
+    rows_version: u64,
     /// Relayed seat messages use a separate disclosure from tool-result details.
     expanded_relayed_messages: Disclosures<TranscriptMessageKey>,
     expanded_tool_calls: Disclosures<(TranscriptMessageKey, ToolCallId)>,
+    /// What each opened tool card shows, filled on first draw: cleaning a large result is too
+    /// slow to repeat every frame.
+    tool_details: ToolDetails,
     /// Tool-call groups, by the row that starts the group.
     expanded_tool_groups: Disclosures<TranscriptMessageKey>,
-    /// What the active run's running shell calls have printed so far.
+    /// Live output belongs to the commands, which can outlast their turn.
+    live_shell_task: Option<Task<()>>,
     live_shell: Rc<HashMap<ToolCallId, hull_runtime::LiveShellOutput>>,
     provisional_text: String,
     /// The reasoning summary of the response still streaming, shown as a Thinking row.
@@ -116,15 +139,13 @@ pub(crate) struct TranscriptView {
     /// The live Thinking row; saved rows open by message.
     live_thinking: Disclosures<()>,
     expanded_thinking: Disclosures<TranscriptMessageKey>,
-    context_usage: hull_runtime::ContextUsageState,
+    context_usage: ContextUsage,
     provisional_attempt: Option<AttemptId>,
     provisional_sequence: u64,
     stream_task: Option<Task<()>>,
     active_run_waiting: bool,
     tool_activity: Option<hull_runtime::ToolActivitySnapshot>,
     tool_activity_task: Option<Task<()>>,
-    skill_install_presenter: Option<hull_runtime::SkillInstallPresenter>,
-    skill_install_presentation_task: Option<Task<()>>,
     find: Option<find::FindState>,
     /// The handoff prompt to scroll to once its page loads.
     pending_reveal: Option<TaskId>,
@@ -159,10 +180,11 @@ pub(crate) enum TranscriptEvent {
         target: SeatViewTarget,
         path: std::path::PathBuf,
         lines: Option<links::CitedLines>,
+        fragment: Option<String>,
     },
     ContextUsageChanged {
         target: SeatViewTarget,
-        usage: hull_runtime::ContextUsageState,
+        usage: ContextUsage,
     },
     /// A handoff row's recipient, opened at the prompt that handoff created.
     OpenSeatRequested {
@@ -170,6 +192,8 @@ pub(crate) enum TranscriptEvent {
         seat: hull_core::SeatId,
         task: Option<TaskId>,
     },
+    /// Continue on the latest run's failure notice.
+    ContinueRequested { target: SeatViewTarget },
     /// The chat was rewound; a rewound user message goes back to the composer.
     Rewound {
         target: SeatViewTarget,
@@ -220,8 +244,9 @@ enum OlderRunLoadState {
 #[derive(Clone)]
 struct LoadedTranscriptRun {
     metadata: SeatTranscriptRun,
+    shell_activity: hull_runtime::ShellActivity,
     descriptor_index: usize,
-    /// Cursor past the last page ever loaded; the page after it needs the Load next page button.
+    /// Cursor past the last page ever loaded; it loads when the chat is read at its end.
     next_cursor: Option<TranscriptCursor>,
     fragment_cursor: Option<TranscriptCursor>,
     fragment_assembly: Option<TranscriptFragmentAssembly>,
@@ -237,6 +262,7 @@ impl LoadedTranscriptRun {
         Self {
             metadata,
             descriptor_index,
+            shell_activity: hull_runtime::ShellActivity::default(),
             next_cursor: None,
             fragment_cursor: None,
             fragment_assembly: None,
@@ -246,21 +272,15 @@ impl LoadedTranscriptRun {
         }
     }
 
-    /// Where the page loading next begins: past the last page in memory.
-    fn next_page_start(&self) -> Option<TranscriptCursor> {
-        self.pages
-            .get(self.resident.end)
-            .copied()
-            .unwrap_or(self.next_cursor)
-    }
-
-    /// The cursor that loads the page after the ones in memory, or after the one being assembled.
+    /// The cursor that continues the message being assembled, else loads the page after the ones
+    /// in memory.
     fn next_page(&self) -> Option<TranscriptCursor> {
-        if self.resident.end < self.pages.len() {
-            self.next_page_start()
-        } else {
-            self.fragment_cursor.or(self.next_cursor)
-        }
+        self.fragment_cursor.or_else(|| {
+            self.pages
+                .get(self.resident.end)
+                .copied()
+                .unwrap_or(self.next_cursor)
+        })
     }
 
     /// The cursor the last page in memory started after; None for a run with nothing in memory.
@@ -274,17 +294,22 @@ impl LoadedTranscriptRun {
             .is_some_and(|start| start.and_then(TranscriptCursor::after_sequence) == after)
     }
 
-    /// The page that ends where the pages in memory begin.
-    fn is_earlier_page(&self, ends_at: Option<TranscriptCursor>) -> bool {
-        ends_at.is_some()
-            && self
-                .pages
-                .get(self.resident.start)
-                .is_some_and(|start| self.resident.start > 0 && *start == ends_at)
+    /// Whether a page starting after `after` is the page just before the ones in memory. Pages
+    /// match by where they start, since a cursor's high-water mark moves as the run grows.
+    fn is_earlier_page(&self, after: Option<u64>) -> bool {
+        self.resident
+            .start
+            .checked_sub(1)
+            .and_then(|page| self.pages.get(page))
+            .is_some_and(|start| start.and_then(TranscriptCursor::after_sequence) == after)
     }
 
-    /// A page before the ones in memory; its cursor is None for the run's first page.
+    /// A page before the ones in memory; its cursor is None for the run's first page. None while
+    /// a message is being assembled, which must finish first.
     fn earlier_page(&self) -> Option<Option<TranscriptCursor>> {
+        if self.fragment_cursor.is_some() {
+            return None;
+        }
         let page = self.resident.start.checked_sub(1)?;
         self.pages.get(page).copied()
     }
@@ -313,6 +338,7 @@ enum TranscriptRowKind {
         fresh_start: Option<String>,
     },
     Block(TranscriptMessageBlock),
+    TerminalNotice,
 }
 
 impl TranscriptRow {
@@ -327,13 +353,17 @@ impl TranscriptRow {
                 run: self.run,
                 sequence: block.sequence,
             },
+            TranscriptRowKind::TerminalNotice => {
+                TranscriptMessageKey::TerminalNotice { run: self.run }
+            }
         }
     }
 
-    fn message(&self) -> &Message {
+    fn message(&self) -> Option<&Message> {
         match &self.kind {
-            TranscriptRowKind::Prompt { message, .. } => message,
-            TranscriptRowKind::Block(block) => &block.message,
+            TranscriptRowKind::Prompt { message, .. } => Some(message),
+            TranscriptRowKind::Block(block) => Some(&block.message),
+            TranscriptRowKind::TerminalNotice => None,
         }
     }
 }
@@ -393,10 +423,12 @@ struct TranscriptToolPairs {
 }
 
 enum Pairing {
+    /// The tool returned to handle a message, but its command is still running.
+    Running,
     /// The result block at this row and block index.
     Result { row: usize, block: usize },
-    /// A call that was cut short, given a cancelled result.
-    Cancelled(ToolResult),
+    /// A saved completion from a later run or a cancellation inferred from history.
+    Activity(ToolResult),
 }
 
 impl TranscriptToolPairs {
@@ -408,25 +440,39 @@ impl TranscriptToolPairs {
     ) -> Option<&'a ToolResult> {
         match self.results.get(&(run, call))? {
             Pairing::Result { row, block } => {
-                match rows.get(*row)?.message().content().get(*block)? {
+                match rows.get(*row)?.message()?.content().get(*block)? {
                     ContentBlock::ToolResult(result) => Some(result),
                     _ => None,
                 }
             }
-            Pairing::Cancelled(result) => Some(result),
+            Pairing::Running => None,
+            Pairing::Activity(result) => Some(result),
+        }
+    }
+
+    /// The saved message holding the call's result.
+    fn result_message<'a>(
+        &self,
+        rows: &'a [TranscriptRow],
+        run: RunId,
+        call: ToolCallId,
+    ) -> Option<&'a Message> {
+        match self.results.get(&(run, call))? {
+            Pairing::Result { row, .. } => rows.get(*row)?.message(),
+            Pairing::Running | Pairing::Activity(_) => None,
         }
     }
 
     /// Whether the call has a result row that the call card replaces.
     fn is_paired(&self, run: RunId, call: ToolCallId) -> bool {
-        matches!(self.results.get(&(run, call)), Some(Pairing::Result { .. }))
+        self.results.contains_key(&(run, call))
     }
 }
 
 fn give_up(pairs: &mut TranscriptToolPairs, key: (RunId, ToolCallId)) {
     pairs.results.insert(
         key,
-        Pairing::Cancelled(ToolResult::new(key.1, hull_core::ToolOutcome::Cancelled)),
+        Pairing::Activity(ToolResult::new(key.1, hull_core::ToolOutcome::Cancelled)),
     );
 }
 
@@ -434,13 +480,18 @@ fn give_up(pairs: &mut TranscriptToolPairs, key: (RunId, ToolCallId)) {
 /// gets a cancelled one: the saved call list comes before dispatch, so a run cut short leaves
 /// calls that never ran. Dispatch is in order and the next response follows the last result, so a
 /// call is over once its run ended, a later call has a result, or a later response was saved.
-fn transcript_tool_pairs(rows: &[TranscriptRow], ended: &HashSet<RunId>) -> TranscriptToolPairs {
-    let mut calls = HashSet::new();
+fn transcript_tool_pairs(
+    rows: &[TranscriptRow],
+    loaded: &[LoadedTranscriptRun],
+) -> TranscriptToolPairs {
+    let mut calls = HashMap::new();
     let mut waiting: Vec<(RunId, ToolCallId)> = Vec::new();
     let mut pairs = TranscriptToolPairs::default();
     for (row_index, row) in rows.iter().enumerate() {
-        let message = row.message();
-        if message.role() == Role::Assistant {
+        let Some(message) = row.message() else {
+            continue;
+        };
+        if message.role() == Role::Assistant && !message.is_side_reply() {
             for key in std::mem::take(&mut waiting) {
                 if key.0 == row.run {
                     give_up(&mut pairs, key);
@@ -452,20 +503,31 @@ fn transcript_tool_pairs(rows: &[TranscriptRow], ended: &HashSet<RunId>) -> Tran
         for (block_index, block) in message.content().iter().enumerate() {
             match block {
                 ContentBlock::ToolCall(call) => {
-                    calls.insert((row.run, call.id()));
+                    calls.insert((row.run, call.id()), call);
                     waiting.push((row.run, call.id()));
                 }
                 ContentBlock::ToolResult(result)
-                    if calls.contains(&(row.run, result.call_id())) =>
+                    if let Some(call) = calls.get(&(row.run, result.call_id())) =>
                 {
                     let key = (row.run, result.call_id());
-                    pairs.results.insert(
-                        key,
-                        Pairing::Result {
-                            row: row_index,
-                            block: block_index,
-                        },
-                    );
+                    if let Some(task) = presentation::background_shell_task(call, result) {
+                        if loaded.iter().any(|item| {
+                            item.metadata.run == row.run
+                                && item.shell_activity.running.contains(&task)
+                        }) {
+                            pairs.results.insert(key, Pairing::Running);
+                        } else {
+                            give_up(&mut pairs, key);
+                        }
+                    } else {
+                        pairs.results.insert(
+                            key,
+                            Pairing::Result {
+                                row: row_index,
+                                block: block_index,
+                            },
+                        );
+                    }
                     if let Some(position) = waiting.iter().position(|waiting| *waiting == key) {
                         // Calls before this one in the batch were passed over.
                         waiting.remove(position);
@@ -487,8 +549,23 @@ fn transcript_tool_pairs(rows: &[TranscriptRow], ended: &HashSet<RunId>) -> Tran
             }
         }
     }
-    for key in waiting.into_iter().filter(|key| ended.contains(&key.0)) {
-        give_up(&mut pairs, key);
+    for item in loaded {
+        let run = item.metadata.run;
+        if item
+            .metadata
+            .state
+            .is_some_and(|state| state != hull_core::RunState::Running)
+            && item.next_page().is_none()
+        {
+            for key in waiting.iter().filter(|key| key.0 == run) {
+                give_up(&mut pairs, *key);
+            }
+        }
+        for result in &item.shell_activity.results {
+            pairs
+                .results
+                .insert((run, result.call_id()), Pairing::Activity(result.clone()));
+        }
     }
     pairs
 }
@@ -499,27 +576,20 @@ fn transcript_message_without_paired_results<'a>(
     pairs: &TranscriptToolPairs,
 ) -> Option<Cow<'a, Message>> {
     let paired = |block: &ContentBlock| matches!(block, ContentBlock::ToolResult(result) if pairs.is_paired(run, result.call_id()));
-    if message.content().iter().any(paired) && presentation::failed_hook_summary(message).is_some()
+    if !message.content().iter().any(paired) || presentation::failed_hook_summary(message).is_some()
     {
         return Some(Cow::Borrowed(message));
     }
-    let remaining = message
-        .content()
-        .iter()
-        .filter(|block| !paired(block))
-        .count();
-    if remaining == message.content().len() {
-        return Some(Cow::Borrowed(message));
-    }
-    if remaining == 0 {
-        return None;
-    }
-    let content = message
+    // The call's row shows its result, including any images the agent looked at.
+    let content: Vec<_> = message
         .content()
         .iter()
         .filter(|block| !paired(block))
         .cloned()
-        .collect::<Vec<_>>();
+        .collect();
+    if content.is_empty() {
+        return None;
+    }
     let mut visible = Message::new(message.id(), message.role(), content);
     if let Some(summary) = message.reasoning_summary() {
         visible = visible.with_reasoning_summary(summary);
@@ -540,7 +610,9 @@ fn transcript_message_for_display(message: &Message) -> Option<Cow<'_, Message>>
     if message.covered_up_to().is_some() {
         return Some(Cow::Borrowed(message));
     }
-    if hull_runtime::is_default_seat_system_message(message) {
+    if hull_runtime::is_default_seat_system_message(message)
+        || hull_runtime::is_side_reply_follow_up(message)
+    {
         return None;
     }
     if message.role() == Role::HookNote
@@ -560,8 +632,7 @@ fn transcript_message_for_display(message: &Message) -> Option<Cow<'_, Message>>
             || (event == "UserPromptSubmit" && detail == "accepted")
             || (event == "SessionStart"
                 && detail
-                    .strip_prefix("completed (")
-                    .and_then(|count| count.strip_suffix(" handler(s))"))
+                    .strip_circumfix("completed (", " handler(s))")
                     .is_some_and(|count| count.parse::<usize>().is_ok())))
     {
         return None;
@@ -592,6 +663,9 @@ enum TranscriptMessageKey {
         run: RunId,
         sequence: u64,
     },
+    TerminalNotice {
+        run: RunId,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -606,7 +680,9 @@ enum TranscriptCopyTarget {
 impl TranscriptMessageKey {
     fn run(self) -> RunId {
         match self {
-            Self::Prompt { run, .. } | Self::Block { run, .. } => run,
+            Self::Prompt { run, .. } | Self::Block { run, .. } | Self::TerminalNotice { run } => {
+                run
+            }
         }
     }
 
@@ -626,10 +702,12 @@ impl TranscriptCopyTarget {
     }
 }
 
-type SyntaxHighlights = (
-    std::sync::Arc<gpui_component::highlighter::HighlightTheme>,
-    Vec<(std::ops::Range<usize>, gpui::HighlightStyle)>,
-);
+struct SyntaxHighlights {
+    theme: std::sync::Arc<gpui_component::highlighter::HighlightTheme>,
+    styles: Vec<(std::ops::Range<usize>, gpui::HighlightStyle)>,
+    /// Colours a large block off the main thread; dropped with the block it was for.
+    _task: Option<Task<()>>,
+}
 
 #[derive(Clone)]
 struct TranscriptCodeScrollControl {
@@ -641,7 +719,7 @@ struct TranscriptCodeScrollControl {
     line_numbers: gpui::SharedString,
     large: bool,
     /// Syntax highlights of `block` for the highlight theme they were computed with.
-    syntax: std::cell::RefCell<Option<SyntaxHighlights>>,
+    syntax: std::rc::Rc<std::cell::RefCell<Option<SyntaxHighlights>>>,
 }
 
 impl TranscriptPageLoadState {
@@ -691,9 +769,7 @@ impl TranscriptView {
     }
 
     pub(crate) fn is_initial_hull_history_pending(&self) -> bool {
-        self.target.project.is_none()
-            && self.history_lookup_allowed
-            && self.initial_history == InitialHistory::Pending
+        self.target.project.is_none() && !self.is_history_settled()
     }
 
     pub(crate) fn is_hull_history_unresolved(&self) -> bool {
@@ -720,6 +796,11 @@ impl TranscriptView {
     ) -> Self {
         let selection_matches = selection_matches(target, seat, data.hull_seat_id());
         let run = seat.filter(|_| selection_matches).and_then(current_run);
+        let context_usage = data
+            .runtime
+            .context_usage(target.seat)
+            .map(|(_, usage)| usage)
+            .unwrap_or_default();
         let mut view = Self {
             window: window.window_handle(),
             question_answers: HashMap::new(),
@@ -750,7 +831,7 @@ impl TranscriptView {
             follow_latest_focus: cx.focus_handle(),
             scroll_motion: scroll_motion::ScrollMotion::default(),
             navigator: navigator::NavigatorState::new(cx),
-            load_task: None,
+            load_tasks: HashMap::new(),
             last_used: cx.background_executor().now(),
             idle_release: None,
             error: (!selection_matches)
@@ -762,36 +843,34 @@ impl TranscriptView {
             copied: Default::default(),
             code_scroll_controls: Rc::default(),
             expanded_message_details: HashSet::new(),
+            message_images: images::MessageImages::default(),
+            shown_message_images: HashSet::new(),
+            live_image_keys: HashSet::new(),
+            images_synced: None,
+            live_image_owner: std::sync::Arc::new(()),
+            rows_version: 0,
             expanded_relayed_messages: Disclosures::default(),
             expanded_tool_calls: Disclosures::default(),
+            tool_details: ToolDetails::default(),
             expanded_tool_groups: Disclosures::default(),
+            live_shell_task: None,
             live_shell: Rc::default(),
             provisional_text: String::new(),
             provisional_reasoning: String::new(),
             live_thinking: Disclosures::default(),
             expanded_thinking: Disclosures::default(),
-            context_usage: hull_runtime::ContextUsageState::Unknown,
+            context_usage,
             provisional_attempt: None,
             provisional_sequence: 0,
             stream_task: None,
             active_run_waiting: false,
             tool_activity: None,
             tool_activity_task: None,
-            skill_install_presenter: None,
-            skill_install_presentation_task: None,
             find: None,
             pending_reveal: None,
             rewind: None,
             rewind_focus: cx.focus_handle(),
         };
-        cx.observe_window_activation(window, |view, window, _| {
-            view.sync_skill_install_presenter(window);
-        })
-        .detach();
-        cx.observe_window_visibility(window, |view, _, window, _| {
-            view.sync_skill_install_presenter(window);
-        })
-        .detach();
         view.list.set_follow_mode(FollowMode::Tail);
         let weak = cx.entity().downgrade();
         let scroll_motion = view.scroll_motion.clone();
@@ -806,6 +885,7 @@ impl TranscriptView {
                     if view.list.logical_scroll_top().item_ix == 0 {
                         view.request_older_run(cx);
                     }
+                    view.load_more_at_end(cx);
                     if view.error.is_none() {
                         view.settle_working_set(None, cx);
                     }
@@ -831,16 +911,18 @@ impl TranscriptView {
         cx: &mut Context<Self>,
     ) {
         let selection_matches = selection_matches(target, seat, data.hull_seat_id());
-        let run = seat.filter(|_| selection_matches).and_then(current_run);
-        if selection_matches && self.target == target && self.run == run {
+        let target_changed = self.target != target;
+        // A turn starting or ending leaves the chat as it is read; run changes refresh it.
+        if selection_matches && self.history_lookup_allowed && !target_changed {
             self.data = data;
             self.seat_name = seat_name;
+            cx.notify();
             return;
         }
 
-        if self.target != target {
+        let run = seat.filter(|_| selection_matches).and_then(current_run);
+        if target_changed {
             self.initial_history = InitialHistory::Pending;
-            self.set_context_usage(hull_runtime::ContextUsageState::Unknown, cx);
         }
         self.data = data;
         self.target = target;
@@ -849,13 +931,24 @@ impl TranscriptView {
         self.history_lookup_allowed = selection_matches;
         self.error =
             (!selection_matches).then_some("Selected seat data does not match this transcript.");
+        if target_changed {
+            self.refresh_context_usage(cx);
+            // A reload of the same chat keeps it: the composer is still showing that failure.
+            self.live_failure = None;
+        }
         self.reset_history(cx);
+    }
+
+    /// A new owner makes late thumbnail reads from the old folder ineligible for the live row.
+    pub(crate) fn invalidate_live_image_context(&mut self, cx: &mut Context<Self>) {
+        self.reset_live_image_tracking();
+        cx.notify();
     }
 
     /// Drops what is shown and reloads, so a cleared chat starts empty.
     pub(crate) fn clear_history(&mut self, cx: &mut Context<Self>) {
         self.run = None;
-        self.set_context_usage(hull_runtime::ContextUsageState::Unknown, cx);
+        self.clear_context_usage(cx);
         self.reset_history(cx);
     }
 
@@ -863,16 +956,16 @@ impl TranscriptView {
         self.scroll_motion.cancel();
         self.pending_reveal = None;
         self.rewind = None;
-        self.load_task = None;
+        self.load_tasks.clear();
         self.copied.clear();
         self.code_scroll_controls = Rc::default();
         self.expanded_message_details.clear();
         self.expanded_relayed_messages.clear();
         self.expanded_tool_calls.clear();
+        self.tool_details.clear();
         self.expanded_tool_groups.clear();
         self.question_answers.clear();
         self.run_descriptors.clear();
-        self.live_failure = None;
         self.loaded_runs.clear();
         self.edit_rows(Vec::clear);
         self.navigator.selection = None;
@@ -892,16 +985,17 @@ impl TranscriptView {
         self.error_owner = std::sync::Arc::new(());
         self.failed_page = None;
         self.provisional_text.clear();
+        self.reset_live_image_tracking();
         self.provisional_reasoning.clear();
         self.expanded_thinking.clear();
         self.provisional_attempt = None;
         self.provisional_sequence = 0;
         self.stream_task = None;
+        self.live_shell_task = None;
+        self.live_shell = Rc::default();
         self.active_run_waiting = false;
         self.tool_activity = None;
         self.tool_activity_task = None;
-        self.skill_install_presenter = None;
-        self.skill_install_presentation_task = None;
         self.load_history(cx);
         self.sync_error_toast(cx);
         cx.notify();
@@ -922,22 +1016,11 @@ impl TranscriptView {
         self.reset_for_started_run(&started, initial_activity, initial_attempt, cx);
         let target = self.target;
         let run = started.run;
-        let mut activity = started.tool_activity;
-        let provisional_activity = activity
-            .as_mut()
-            .filter(|activity| activity.snapshot().run == run)
-            .map(|activity| activity.receiver_mut().clone());
+        let activity = started.tool_activity;
         if let Some(activity) = activity {
             self.watch_tool_activity(activity, target, run, cx);
         }
-        self.watch_run_stream(
-            started.provisional,
-            started.completion,
-            provisional_activity,
-            target,
-            run,
-            cx,
-        );
+        self.watch_run_stream(started.live_changes, started.completion, target, run, cx);
         cx.notify();
     }
 
@@ -949,7 +1032,7 @@ impl TranscriptView {
         cx: &mut Context<Self>,
     ) {
         self.scroll_motion.cancel();
-        self.load_task = None;
+        self.load_tasks.clear();
         let canceled_first_pages: Vec<_> = self
             .loaded_runs
             .iter()
@@ -966,7 +1049,7 @@ impl TranscriptView {
             }
         }
         self.run = Some(started.run);
-        self.set_context_usage(hull_runtime::ContextUsageState::Unknown, cx);
+        self.refresh_context_usage(cx);
         self.older_run_load_state = OlderRunLoadState::Idle;
         self.pending_run_refreshes.retain(|run| *run != started.run);
         self.follow_tail_run = None;
@@ -977,10 +1060,12 @@ impl TranscriptView {
         let metadata = SeatTranscriptRun {
             run: started.run,
             state: Some(hull_core::RunState::Running),
+            error: None,
             task: started.task,
             user_messages: Vec::new(),
             started_at: hull_core::Timestamp::now(),
             fresh_start: None,
+            shell_completion_source: None,
         };
         self.run_descriptors
             .retain(|descriptor| descriptor.run != started.run);
@@ -999,14 +1084,12 @@ impl TranscriptView {
         self.sync_error_toast(cx);
         self.copied.clear();
         self.provisional_text.clear();
+        self.reset_live_image_tracking();
         self.provisional_reasoning.clear();
         self.remeasure_provisional_row();
         self.provisional_attempt = Some(initial_attempt);
         self.provisional_sequence = 0;
         self.tool_activity_task = None;
-        self.skill_install_presenter = None;
-        self.skill_install_presentation_task = None;
-        self.live_shell = Rc::default();
         self.tool_activity = initial_activity;
         self.active_run_waiting = self
             .tool_activity
@@ -1016,215 +1099,71 @@ impl TranscriptView {
         self.load_history(cx);
     }
 
+    /// Follows a run's live reply until it completes, redrawing at most once a frame however
+    /// fast the provider sends.
     fn watch_run_stream(
         &mut self,
-        mut provisional: RunProvisionalReceiver,
+        mut changes: Option<tokio::sync::watch::Receiver<u64>>,
         mut completion: tokio::sync::oneshot::Receiver<Result<hull_core::RunState, RuntimeError>>,
-        provisional_activity: Option<
-            tokio::sync::watch::Receiver<hull_runtime::ToolActivitySnapshot>,
-        >,
         target: SeatViewTarget,
         run: RunId,
         cx: &mut Context<Self>,
     ) {
+        if let Some(changes) = &mut changes {
+            // Show what arrived before this view started watching.
+            changes.mark_changed();
+        }
         self.stream_task = Some(cx.spawn(async move |this, cx| {
-            let per_run_stream = provisional.is_per_run();
-            if !per_run_stream {
-                this.update(cx, |this, cx| {
-                    this.recover_after_stream_lag(target, run, cx)
-                })
-                .ok();
-            }
-            let mut provisional_closed = false;
-            // One tick per second however often the reply streams, so elapsed time keeps moving.
-            let mut shell_tick = cx.background_executor().timer(LIVE_SHELL_TICK);
-            loop {
-                // Completion is terminal; settle published provisional state before refreshing rows.
-                tokio::select! {
-                    biased;
-                    _ = &mut completion => {
-                        Self::settle_provisional_stream(
-                            &this,
-                            cx,
-                            &mut provisional,
-                            provisional_activity.as_ref(),
-                            target,
-                            run,
-                        );
-                        this.update(cx, |this, cx| {
-                            this.finish_run_stream(target, run, cx);
-                        }).ok();
-                        break;
-                    }
-                    event = provisional.recv(), if !provisional_closed => match event {
-                        Some(RunProvisionalEvent::Delta(event)) => Self::apply_stream_event(
-                            &this,
-                            cx,
-                            provisional_activity.as_ref(),
-                            target,
-                            run,
-                            &event,
-                        ),
-                        Some(RunProvisionalEvent::Snapshot) => {
-                            this.update(cx, |this, cx| {
-                                this.refresh_live_response(target, run, cx);
-                            }).ok();
+            let mut saved = 0;
+            if let Some(mut changes) = changes {
+                loop {
+                    tokio::select! {
+                        biased;
+                        _ = &mut completion => break,
+                        // The run is over once its sender drops; completion follows.
+                        changed = changes.changed() => if changed.is_err() {
+                            // A dropped completion still ends the stream.
+                            completion.await.ok();
+                            break;
                         }
-                        None => {
-                            // ActiveRun teardown closes this stream before completion is delivered.
-                            provisional_closed = true;
-                        },
-                    },
-                    () = &mut shell_tick => {
-                        shell_tick = cx.background_executor().timer(LIVE_SHELL_TICK);
-                        Self::refresh_live_shell(&this, cx, target, run).await;
+                    }
+                    let now = *changes.borrow_and_update();
+                    let newly_saved = std::mem::replace(&mut saved, now) != now;
+                    let updated = this.update(cx, |this, cx| {
+                        this.refresh_live_response(target, run, newly_saved, cx)
+                    });
+                    if updated.is_err() {
+                        return;
+                    }
+                    tokio::select! {
+                        biased;
+                        _ = &mut completion => break,
+                        () = cx.background_executor().timer(LIVE_REPLY_INTERVAL) => {}
                     }
                 }
+            } else {
+                // A dropped completion still ends the stream.
+                completion.await.ok();
             }
+            // The view or window may already be closed.
+            this.update(cx, |this, cx| this.finish_run_stream(target, run, cx))
+                .ok();
         }));
-    }
-
-    fn settle_provisional_stream(
-        this: &gpui::WeakEntity<Self>,
-        cx: &mut gpui::AsyncApp,
-        provisional: &mut RunProvisionalReceiver,
-        provisional_activity: Option<
-            &tokio::sync::watch::Receiver<hull_runtime::ToolActivitySnapshot>,
-        >,
-        target: SeatViewTarget,
-        run: RunId,
-    ) {
-        loop {
-            match provisional.try_recv() {
-                Ok(RunProvisionalEvent::Delta(event)) => {
-                    Self::apply_stream_event(this, cx, provisional_activity, target, run, &event)
-                }
-                Ok(RunProvisionalEvent::Snapshot) => {
-                    this.update(cx, |this, cx| {
-                        this.refresh_live_response(target, run, cx);
-                    })
-                    .ok();
-                }
-                Err(
-                    tokio::sync::mpsc::error::TryRecvError::Empty
-                    | tokio::sync::mpsc::error::TryRecvError::Disconnected,
-                ) => break,
-            }
-        }
-    }
-
-    fn apply_stream_event(
-        this: &gpui::WeakEntity<Self>,
-        cx: &mut gpui::AsyncApp,
-        provisional_activity: Option<
-            &tokio::sync::watch::Receiver<hull_runtime::ToolActivitySnapshot>,
-        >,
-        target: SeatViewTarget,
-        run: RunId,
-        event: &hull_runtime::ProvisionalOutput,
-    ) {
-        let activity_attempt = provisional_activity.and_then(|activity| {
-            if activity.is_closed() {
-                return None;
-            }
-            let snapshot = activity.borrow();
-            (snapshot.run == run).then_some(snapshot.attempt)
-        });
-        let event_run_matches = event.run == run;
-        // The view or window may already be closed.
-        this.update(cx, |this, cx| {
-            this.apply_provisional_event(
-                target,
-                run,
-                event_run_matches,
-                activity_attempt,
-                event,
-                cx,
-            );
-        })
-        .ok();
-    }
-
-    fn apply_provisional_event(
-        &mut self,
-        target: SeatViewTarget,
-        run: RunId,
-        event_run_matches: bool,
-        active_attempt: Option<AttemptId>,
-        event: &hull_runtime::ProvisionalOutput,
-        cx: &mut Context<Self>,
-    ) {
-        if self.target != target || self.run != Some(run) {
-            return;
-        }
-        let previous_attempt = self.provisional_attempt;
-        if !append_provisional_output(
-            &mut self.provisional_text,
-            &mut self.provisional_attempt,
-            &mut self.provisional_sequence,
-            ProvisionalOutputEvent {
-                starts_response: event.starts_response,
-                run_matches: event_run_matches,
-                active_attempt,
-                attempt: event.attempt,
-                sequence: event.sequence,
-                delta: &event.text,
-            },
-        ) {
-            return;
-        }
-        if event.starts_response || previous_attempt != Some(event.attempt) {
-            self.provisional_reasoning.clear();
-        }
-        self.provisional_reasoning
-            .push_str(&presentation::without_control_and_bidi_keeping_lines(
-                &event.reasoning,
-            ));
-        if let Some(usage) = event.context_usage {
-            self.set_context_usage(usage, cx);
-        }
-        if !event.text.is_empty() {
-            self.active_run_waiting = false;
-        }
-        self.remeasure_provisional_row();
-        cx.notify();
-    }
-
-    fn recover_after_stream_lag(
-        &mut self,
-        target: SeatViewTarget,
-        run: RunId,
-        cx: &mut Context<Self>,
-    ) {
-        if self.target != target || self.run != Some(run) {
-            return;
-        }
-        if self.update_live_response(target, run, cx) {
-            self.refresh_run_content(run, cx);
-            return;
-        }
-        self.set_context_usage(hull_runtime::ContextUsageState::Unknown, cx);
-        self.provisional_text.clear();
-        self.provisional_reasoning.clear();
-        self.remeasure_provisional_row();
-        self.provisional_attempt = None;
-        self.provisional_sequence = 0;
-        self.refresh_run_content(run, cx);
     }
 
     fn refresh_live_response(
         &mut self,
         target: SeatViewTarget,
         run: RunId,
+        newly_saved: bool,
         cx: &mut Context<Self>,
     ) {
         if self.target != target || self.run != Some(run) {
             return;
         }
-        let committed = self.data.runtime.take_response_commit(run);
-        if !self.update_live_response(target, run, cx) {
+        if !self.update_live_response(run, cx) {
             self.refresh_committed_response(target, run, cx);
-        } else if committed {
+        } else if newly_saved {
             self.refresh_run_content(run, cx);
         }
     }
@@ -1245,25 +1184,25 @@ impl TranscriptView {
         cx.notify();
     }
 
-    fn update_live_response(
-        &mut self,
-        target: SeatViewTarget,
-        run: RunId,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.target != target || self.run != Some(run) {
-            return false;
-        }
+    fn update_live_response(&mut self, run: RunId, cx: &mut Context<Self>) -> bool {
         let Some(snapshot) = self.data.runtime.live_response(run) else {
             return false;
         };
+        // A reply only grows, so anything else is a new one.
+        if self.provisional_attempt != Some(snapshot.attempt)
+            || !snapshot.text.starts_with(&self.provisional_text)
+        {
+            self.reset_live_image_tracking();
+        }
         self.provisional_attempt = Some(snapshot.attempt);
         self.provisional_sequence = snapshot.sequence;
         self.active_run_waiting = snapshot.text.is_empty();
         self.provisional_text = snapshot.text;
         self.provisional_reasoning =
             presentation::without_control_and_bidi_keeping_lines(&snapshot.reasoning);
-        self.set_context_usage(snapshot.context_usage.unwrap_or_default(), cx);
+        if snapshot.context_usage.is_some() {
+            self.refresh_context_usage(cx);
+        }
         self.remeasure_provisional_row();
         cx.notify();
         true
@@ -1276,33 +1215,33 @@ impl TranscriptView {
         self.active_run_waiting = false;
         self.tool_activity = None;
         self.tool_activity_task = None;
-        self.skill_install_presenter = None;
-        self.skill_install_presentation_task = None;
-        self.live_shell = Rc::default();
         self.provisional_drop_requested = Some(self.provisional_sequence);
-        self.settle_context_usage(run, cx);
+        self.refresh_context_usage(cx);
         self.refresh_run_content(run, cx);
     }
 
-    pub(crate) fn context_usage(&self) -> hull_runtime::ContextUsageState {
-        self.context_usage
+    pub(crate) fn context_usage(&self) -> ContextUsage {
+        self.context_usage.clone()
     }
 
-    /// Shows a finished run's last reading. A short run can end before this view follows its stream.
-    pub(crate) fn settle_context_usage(&mut self, run: RunId, cx: &mut Context<Self>) {
-        let usage = self.data.runtime.context_usage(self.target.seat, run);
-        if usage != hull_runtime::ContextUsageState::Unknown {
-            self.set_context_usage(usage, cx);
-        }
+    /// Buffered stream events may predate a model change or compaction.
+    pub(crate) fn refresh_context_usage(&mut self, cx: &mut Context<Self>) {
+        let usage = self
+            .data
+            .runtime
+            .context_usage(self.target.seat)
+            .map(|(_, usage)| usage)
+            .unwrap_or_default();
+        self.publish_context_usage(usage, cx);
     }
 
-    fn set_context_usage(
-        &mut self,
-        usage: hull_runtime::ContextUsageState,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn clear_context_usage(&mut self, cx: &mut Context<Self>) {
+        self.publish_context_usage(ContextUsage::Unknown, cx);
+    }
+
+    fn publish_context_usage(&mut self, usage: ContextUsage, cx: &mut Context<Self>) {
         if self.context_usage != usage {
-            self.context_usage = usage;
+            self.context_usage = usage.clone();
             cx.emit(TranscriptEvent::ContextUsageChanged {
                 target: self.target,
                 usage,
@@ -1310,23 +1249,12 @@ impl TranscriptView {
         }
     }
 
-    /// Copies the rows only if a frame still holds them, then re-pairs tool calls with results.
     fn edit_rows<R>(&mut self, edit: impl FnOnce(&mut Vec<TranscriptRow>) -> R) -> R {
         let edited = edit(Rc::make_mut(&mut self.rows));
+        self.rows_version += 1;
         self.navigation_turns = navigator::turns(&self.rows);
-        let ended = self
-            .loaded_runs
-            .iter()
-            .filter(|loaded| {
-                loaded
-                    .metadata
-                    .state
-                    .is_some_and(|state| state != hull_core::RunState::Running)
-                    && loaded.next_page().is_none()
-            })
-            .map(|loaded| loaded.metadata.run)
-            .collect();
-        self.tool_pairs = Rc::new(transcript_tool_pairs(&self.rows, &ended));
+        let pairs = transcript_tool_pairs(&self.rows, &self.loaded_runs);
+        self.tool_pairs = Rc::new(pairs);
         self.tool_groups = Rc::new(presentation::ToolGroups::new(&self.rows, &self.tool_pairs));
         edited
     }
@@ -1379,39 +1307,6 @@ fn selection_matches(
         Some(seat) => target.project == Some(seat.project) && target.seat == seat.seat,
         None => target.project.is_none() && target.seat == hull_seat,
     }
-}
-
-#[derive(Clone, Copy)]
-struct ProvisionalOutputEvent<'a> {
-    starts_response: bool,
-    run_matches: bool,
-    active_attempt: Option<AttemptId>,
-    attempt: AttemptId,
-    sequence: u64,
-    delta: &'a str,
-}
-
-fn append_provisional_output(
-    text: &mut String,
-    displayed_attempt: &mut Option<AttemptId>,
-    last_sequence: &mut u64,
-    event: ProvisionalOutputEvent<'_>,
-) -> bool {
-    if !event.run_matches
-        || event
-            .active_attempt
-            .is_some_and(|active| active != event.attempt)
-        || event.sequence <= *last_sequence
-    {
-        return false;
-    }
-    if event.starts_response || *displayed_attempt != Some(event.attempt) {
-        text.clear();
-    }
-    *displayed_attempt = Some(event.attempt);
-    *last_sequence = event.sequence;
-    text.push_str(event.delta);
-    true
 }
 
 fn apply_activity_attempt_change(

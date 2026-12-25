@@ -42,6 +42,10 @@ pub enum OAuthError {
     /// The pasted text is not a sign-in code.
     #[error("sign-in code was not recognized")]
     InvalidPastedCode,
+    /// The token endpoint answered a renewal with something other than a token, such as a captive
+    /// portal page, so it judged nothing.
+    #[error("sign-in failed")]
+    NotAToken(#[source] Arc<serde_json::Error>),
     /// An operation failure with its original diagnostic retained as a source.
     #[error("sign-in failed")]
     OtherCause(#[source] Arc<dyn StdError + Send + Sync>),
@@ -84,12 +88,65 @@ impl OAuthError {
         matches!(self, Self::CallbackPortInUse)
     }
 
+    /// The retryable error for a refresh that failed without the sign-in being judged: the
+    /// token endpoint was unreachable, busy or broken. `None` means sign in again.
+    pub(super) fn temporary_provider_error(&self) -> Option<crate::ProviderError> {
+        use crate::ProviderError;
+        match self {
+            Self::Refused { status: 429, .. } => {
+                Some(ProviderError::RateLimited { retry_after: None })
+            }
+            Self::Refused { status, .. } if *status == 408 || *status >= 500 => {
+                Some(ProviderError::Transient)
+            }
+            Self::NotAToken(_) => Some(ProviderError::with_source(
+                crate::FailureKind::Transient,
+                self.clone(),
+            )),
+            Self::OtherCause(cause) => cause
+                .downcast_ref::<reqwest::Error>()
+                .filter(|error| {
+                    error.is_request() || error.is_body() || error.is_decode() || error.is_timeout()
+                })
+                .map(|_| ProviderError::with_source(crate::FailureKind::Transient, self.clone())),
+            _ => None,
+        }
+    }
+
+    /// The provider error for a token refresh that did not give a token.
+    pub(super) fn into_refresh_error(self) -> crate::ProviderError {
+        use crate::ProviderError;
+        self.temporary_provider_error()
+            .unwrap_or_else(|| match self {
+                Self::Refused { status, code } => {
+                    ProviderError::oauth_refresh_error(status, code.map(str::to_owned))
+                }
+                source => ProviderError::with_source(crate::FailureKind::Authentication, source),
+            })
+    }
+
     pub(super) fn with_source<E>(error: E) -> Self
     where
         E: StdError + Send + Sync + 'static,
     {
         Self::OtherCause(Arc::new(error))
     }
+}
+
+/// Records how renewing a saved sign-in ended, so a failed run can be explained afterwards.
+/// `failure` is `None` for a renewal that worked. No token or account reaches the log.
+pub(super) fn log_renewal(started_at: std::time::Instant, failure: Option<&OAuthError>) {
+    let outcome = match failure {
+        None => "renewed".to_owned(),
+        Some(error) if error.temporary_provider_error().is_some() => "unreachable".to_owned(),
+        Some(OAuthError::Refused { status, .. }) => format!("refused_{status}"),
+        Some(_) => "unreadable".to_owned(),
+    };
+    tracing::info!(name: "hull.timing.sign_in_renewal",
+        reason = outcome.as_str(),
+        elapsed_ms = started_at.elapsed().as_millis(),
+        "saved sign-in renewal ended"
+    );
 }
 
 pub(super) async fn oauth_http_error(mut response: reqwest::Response) -> OAuthError {

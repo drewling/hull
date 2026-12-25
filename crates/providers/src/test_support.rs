@@ -68,6 +68,7 @@ pub fn with_usage(mut turn: Turn, input: u64, output: u64) -> Turn {
         cache_read: Some(0),
         cache_write: Some(0),
         cache_write_details: None,
+        context_total: Some(input),
     };
     turn.insert(
         turn.len().saturating_sub(1),
@@ -82,6 +83,7 @@ pub struct RecordedRequest {
     pub messages: Vec<Message>,
     pub tools: Vec<ToolSchema>,
     pub effort: Option<ProviderEffort>,
+    pub service_tier: Option<String>,
     pub max_output_tokens: Option<u32>,
     pub images: Vec<(hull_core::ArtifactRef, Arc<[u8]>)>,
 }
@@ -108,7 +110,6 @@ impl Drop for StreamDropSignal {
 pub struct ScriptedProvider {
     turns: Vec<Turn>,
     responder: Option<Box<TurnResponder>>,
-    input_tokens: Option<u32>,
     claude_image_limits: bool,
     gates: Vec<Gate>,
     requests: Mutex<Vec<RecordedRequest>>,
@@ -123,13 +124,13 @@ impl ScriptedProvider {
         Self {
             turns,
             responder: None,
-            input_tokens: None,
             claude_image_limits: false,
             gates: Vec::new(),
             requests: Mutex::new(Vec::new()),
             native_results: None,
             model_list: Ok(ProviderModelList {
                 models: vec![crate::ProviderModel {
+                    speeds: Vec::new(),
                     accepts_images: None,
                     supported_efforts: Vec::new(),
                     id: "scripted-model".to_owned(),
@@ -144,13 +145,6 @@ impl ScriptedProvider {
             }),
             native_requests: Mutex::new(Vec::new()),
         }
-    }
-
-    /// Answers `count_input_tokens` with a fixed count instead of failing closed.
-    #[must_use]
-    pub const fn with_input_tokens(mut self, tokens: u32) -> Self {
-        self.input_tokens = Some(tokens);
-        self
     }
 
     /// Accepts only images within Claude's limits, as the Anthropic adapter does.
@@ -235,6 +229,7 @@ impl ScriptedProvider {
             models: model_ids
                 .into_iter()
                 .map(|id| crate::ProviderModel {
+                    speeds: Vec::new(),
                     accepts_images: None,
                     supported_efforts: Vec::new(),
                     id,
@@ -312,20 +307,19 @@ impl Provider for ScriptedProvider {
         Box::pin(async move { result })
     }
 
-    fn count_input_tokens(
-        &self,
-        _request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<u32, ProviderError>> {
-        let tokens = self.input_tokens;
-        Box::pin(async move { tokens.ok_or(ProviderError::UnsupportedCapability) })
-    }
-
     fn stream(
         &self,
         request: ProviderRequest,
         _cancellation: CancellationToken,
     ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        // Runtime's quick replies run beside a turn. Refused, they leave the script's turns in
+        // order and the message is read as usual.
+        if request
+            .cache_key()
+            .is_some_and(|key| key.ends_with("-reply"))
+        {
+            return Box::pin(async { Err(ProviderError::UnsupportedCapability) });
+        }
         let mut requests = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
         let call_number = requests.len();
         let turn_index = call_number.min(self.turns.len().saturating_sub(1));
@@ -334,6 +328,7 @@ impl Provider for ScriptedProvider {
             messages: request.messages().to_vec(),
             tools: request.tools().to_vec(),
             effort: request.effort(),
+            service_tier: request.route().service_tier.clone(),
             max_output_tokens: request.max_output_tokens(),
             images: request.images().to_vec(),
         });

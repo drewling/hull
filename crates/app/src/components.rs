@@ -91,19 +91,20 @@ impl DefaultAction {
     }
 }
 
-pub(crate) fn dialog_close_action(
-    label: &'static str,
-    disabled: bool,
-) -> gpui_component::dialog::DialogClose {
-    gpui_component::dialog::DialogClose::new().trigger(move |button| {
-        style_action_button(
-            button.label(label),
-            ActionVariant::Default,
-            ActionSize::Default,
-        )
-        .w(px(DIALOG_SECONDARY_ACTION_WIDTH))
-        .disabled(disabled)
-    })
+pub(crate) fn dialog_close_action(label: &'static str, disabled: bool) -> gpui::Div {
+    // `DialogClose` fills its parent, so this box keeps a lone Done or Cancel its own size and at
+    // the footer's end edge.
+    div().flex_none().child(
+        gpui_component::dialog::DialogClose::new().trigger(move |button| {
+            style_action_button(
+                button.label(label),
+                ActionVariant::Default,
+                ActionSize::Default,
+            )
+            .w(px(DIALOG_SECONDARY_ACTION_WIDTH))
+            .disabled(disabled)
+        }),
+    )
 }
 
 pub(crate) fn welcome_card<T: gpui::Styled + gpui::StatefulInteractiveElement>(
@@ -423,21 +424,28 @@ mod instructions_editor;
 mod list_state;
 mod menu_style;
 mod resize_divider;
+mod row_list;
+mod settings;
 mod toggle;
 pub(crate) use disclosure::{DisclosureChevron, DisclosureReveal, DisclosureState, enter_progress};
 pub(crate) use instructions_editor::{instructions_error, instructions_textarea};
 pub(crate) use toggle::{checkbox, toggle};
 
 pub(crate) use button_style::native_glass;
-use button_style::{SolidTone, solid};
+use button_style::{SolidTone, glass, solid};
 pub(crate) use copy_button::copy_button;
 pub(crate) use list_state::{
-    empty_state, empty_state_note, error_message, error_row, error_row_bindings, error_state,
-    error_state_with_button, loading_state, loading_status,
+    empty_state, error_message, error_row, error_row_bindings, error_state,
+    error_state_with_button, loading_state, loading_status, muted_note,
 };
 pub(crate) use menu_style::MenuStyle;
 pub(crate) use resize_divider::{
     ResizeLeft, ResizeRight, horizontal_divider_bindings, resize_divider,
+};
+pub(crate) use row_list::{ListRow, flat_row, question_row, row_list};
+pub(crate) use settings::{
+    settings_group, settings_page, settings_row, settings_row_box, settings_row_shell,
+    settings_row_text, settings_section, settings_tile,
 };
 
 pub(crate) fn text_input_state(
@@ -460,7 +468,6 @@ pub(crate) fn text_input_state(
 pub(crate) fn search_input(input: Input, cx: &gpui::App) -> Input {
     input.prefix(
         gpui_component::Icon::new(gpui_component::IconName::Search)
-            .size(px(crate::theme::INLINE_ICON_SIZE))
             .text_color(cx.hull_theme().text_muted),
     )
 }
@@ -475,61 +482,42 @@ pub(crate) fn select_trigger(
     cx: &gpui::App,
 ) -> Button {
     let theme = cx.hull_theme();
-    style_action_button(
-        Button::new(id).dropdown_caret(true),
-        ActionVariant::Quiet,
-        ActionSize::Default,
-    )
-    .focus_ring(false)
-    .rounded(px(crate::theme::SURFACE_RADIUS))
-    .border_1()
-    .border_color(theme.border)
-    .when(!disabled, |button| {
-        button.focus_visible(move |style| {
-            style.shadow(vec![crate::theme::outer_focus_shadow(theme.focus)])
+    action_button(id, ActionVariant::Default, ActionSize::Default)
+        .dropdown_caret(true)
+        .focus_ring(false)
+        .when(!disabled, |button| {
+            button.focus_visible(move |style| {
+                style.shadow(vec![crate::theme::outer_focus_shadow(theme.focus)])
+            })
         })
-    })
 }
 
+/// The button treatments of FigCraft `Atoms > Button`, plus the composer's glass selector. Links
+/// come from [`link_action`].
 #[derive(Clone, Copy)]
 pub(crate) enum ActionVariant {
-    /// FigCraft `Control / Button` tone Primary: solid pill.
+    /// The one main action on a screen: accent pill.
     Primary,
-    /// FigCraft tone Default: solid pill.
+    /// Every other standalone action, labelled or icon: raised fill and a border, in glass at
+    /// regular size. Compact ones repeat on rows, where a glass view each would cost scrolling.
     Default,
-    /// FigCraft tone Destructive: solid pill.
+    /// Danger pill.
     Destructive,
-    /// FigCraft composer selector and attach controls: native glass.
-    Selector,
-    /// FigCraft tone Quiet: solid, never glass.
+    /// Icon-only, round and unfilled, for controls repeated on rows and compact bars.
     Quiet,
-    /// Quiet, round icon-only.
-    Icon,
-    /// Quiet, square icon-only.
-    QuietIcon,
+    /// The composer's few compact chips: Default in glass.
+    Selector,
+    /// Not a button treatment: a borderless tab, chip or breadcrumb.
+    Plain,
 }
 
+/// The height of an action, and whether it is a round icon button. Quiet is always round.
 #[derive(Clone, Copy)]
 pub(crate) enum ActionSize {
     Small,
     Default,
-}
-
-/// A button of this tone whose size and shape the caller sets itself.
-pub(crate) fn variant_button(id: impl Into<gpui::ElementId>, variant: ActionVariant) -> Button {
-    apply_action_variant(Button::new(id), variant)
-}
-
-fn apply_action_variant(button: Button, variant: ActionVariant) -> Button {
-    match variant {
-        ActionVariant::Primary => solid(button.primary(), SolidTone::Primary),
-        ActionVariant::Default => solid(button.outline(), SolidTone::Outline),
-        ActionVariant::Destructive => solid(button.danger(), SolidTone::Danger),
-        ActionVariant::Selector => {
-            native_glass(button.ghost(), "button-glass", gpui::transparent_black())
-        }
-        ActionVariant::Quiet | ActionVariant::QuietIcon | ActionVariant::Icon => button.ghost(),
-    }
+    SmallIcon,
+    Icon,
 }
 
 /// The Retry button of an error toast.
@@ -668,48 +656,77 @@ pub(crate) fn quiet_icon_action(
     (tooltip, accessibility_label): (&str, impl Into<gpui::SharedString>),
     cx: &gpui::App,
 ) -> Button {
-    action_button(id, ActionVariant::QuietIcon, ActionSize::Small)
-        .small()
-        .size(px(20.0))
-        .px(px(0.0))
-        .child(
-            gpui_component::Icon::new(icon)
-                .with_size(px(14.0))
-                .text_color(cx.hull_theme().text_muted),
-        )
+    action_button(id, ActionVariant::Quiet, ActionSize::Small)
+        .child(gpui_component::Icon::new(icon).text_color(cx.hull_theme().text_muted))
         .tooltip(tooltip.to_owned())
         .accessibility_label(accessibility_label)
 }
 
-pub(crate) fn style_action_button(
-    button: Button,
-    variant: ActionVariant,
-    size: ActionSize,
+/// Navigation inside content, such as Open Reviewer: an accent label with no fill, underlined on
+/// hover and focus. The caller may add a leading icon.
+pub(crate) fn link_action(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<gpui::SharedString>,
 ) -> Button {
-    let height = match size {
-        ActionSize::Small => crate::theme::CONTROL_HEIGHT_SM,
-        ActionSize::Default => crate::theme::CONTROL_HEIGHT,
-    };
+    const GROUP: &str = "link-action";
+    let label = label.into();
+    let height = px(crate::theme::CONTROL_HEIGHT_SM);
+    Button::new(id)
+        .link()
+        .small()
+        .h(height)
+        .rounded(height / 2.)
+        // No underline at rest: the kit's link variant draws one.
+        .text_decoration_0()
+        .group(GROUP)
+        .focus_visible(|style| style.text_decoration_1())
+        .accessibility_label(label.clone())
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .group_hover(GROUP, |style| style.text_decoration_1())
+                .child(label),
+        )
+}
+
+fn style_action_button(button: Button, variant: ActionVariant, size: ActionSize) -> Button {
+    let height = px(match size {
+        ActionSize::Small | ActionSize::SmallIcon => crate::theme::CONTROL_HEIGHT_SM,
+        ActionSize::Default | ActionSize::Icon => crate::theme::CONTROL_HEIGHT,
+    });
     let button = match size {
-        ActionSize::Small => button.small(),
-        ActionSize::Default => button.with_size(gpui_component::Size::Medium),
+        ActionSize::Small | ActionSize::SmallIcon => button.small(),
+        ActionSize::Default | ActionSize::Icon => button.with_size(gpui_component::Size::Medium),
     };
-    let button = apply_action_variant(button, variant);
-    if matches!(variant, ActionVariant::Icon) {
-        button.size(px(height)).rounded_full()
-    } else if matches!(variant, ActionVariant::QuietIcon) {
-        button
-            .xsmall()
-            .w(px(height))
-            .h(px(height))
-            .rounded(px(crate::theme::CONTROL_RADIUS))
-    } else {
-        let button = button.h(px(height)).rounded(px(height / 2.));
-        if matches!((variant, size), (ActionVariant::Default, ActionSize::Small)) {
-            button.min_w(px(72.)).px(px(crate::theme::spacing::XS))
-        } else {
-            button.px(px(crate::theme::spacing::SM))
+    let button = match variant {
+        ActionVariant::Primary => solid(button.primary(), SolidTone::Primary),
+        // The kit's default button, in the colours `Theme::apply_to_kit` gives it.
+        ActionVariant::Default if matches!(size, ActionSize::Default | ActionSize::Icon) => {
+            glass(button)
         }
+        ActionVariant::Default => button,
+        ActionVariant::Destructive => solid(button.danger(), SolidTone::Danger),
+        ActionVariant::Selector => glass(button),
+        ActionVariant::Quiet | ActionVariant::Plain => button.ghost(),
+    };
+    let pill = |button: Button| {
+        button
+            .h(height)
+            .rounded(height / 2.)
+            .px(px(crate::theme::spacing::SM))
+    };
+    match (variant, size) {
+        (ActionVariant::Quiet, _) | (_, ActionSize::SmallIcon | ActionSize::Icon) => button
+            .w(height)
+            .min_w(height)
+            .h(height)
+            .p_0()
+            .rounded_full(),
+        (ActionVariant::Default, ActionSize::Small) => pill(button)
+            .min_w(px(72.))
+            .px(px(crate::theme::spacing::XS)),
+        _ => pill(button),
     }
 }
 
@@ -794,7 +811,7 @@ pub(crate) fn composer_menu_shell(
         format!("{id}-glass"),
         crate::theme::MENU_RADIUS,
         cx.theme().popover,
-        1.,
+        false,
     );
     div()
         .id(id)
@@ -817,52 +834,44 @@ pub(crate) fn page_title(text: impl IntoElement) -> gpui::Div {
         .child(text)
 }
 
-pub(crate) fn settings_section(
-    title: impl IntoElement,
-    subtitle: impl IntoElement,
-    trailing: Option<gpui::AnyElement>,
-    children: impl IntoElement,
-    cx: &gpui::App,
-) -> gpui::Div {
-    let theme = cx.hull_theme();
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(crate::theme::spacing::LG))
-        .child(
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(crate::theme::spacing::XS))
-                .child(
-                    h_flex()
-                        .w_full()
-                        .min_w_0()
-                        .items_center()
-                        .gap(px(crate::theme::spacing::XS))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(px(crate::theme::PAGE_TITLE_SIZE))
-                                .line_height(px(crate::theme::PAGE_TITLE_LINE))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.text)
-                                .child(title),
-                        )
-                        .when_some(trailing, gpui::ParentElement::child),
-                )
-                .child(
-                    div()
-                        .text_size(px(crate::theme::BODY_SIZE))
-                        .line_height(px(crate::theme::BODY_LINE_HEIGHT))
-                        .text_color(theme.text_muted)
-                        .child(subtitle),
-                ),
-        )
-        .child(children)
+/// Widest a page's column gets; Chat and Inbox keep their own layouts.
+const PAGE_COLUMN_WIDTH: f32 = 700.0;
+/// Every page title starts 84 pt down the window, at every width.
+pub(crate) const PAGE_TITLE_TOP: f32 = 84.0 - crate::shell::TITLEBAR_HEIGHT;
+/// The back button sits above the title, 46 pt down the window, so it never moves the title.
+const PAGE_BACK_TOP: f32 = 46.0 - crate::shell::TITLEBAR_HEIGHT;
+
+/// The one page frame: a centred column under the titlebar. The caller owns the scroll region.
+pub(crate) fn page_column(back: Option<Button>, content: impl IntoElement) -> gpui::Div {
+    div().w_full().flex().justify_center().child(
+        div()
+            .w_full()
+            .min_w_0()
+            .max_w(px(PAGE_COLUMN_WIDTH + 2.0 * crate::theme::spacing::LG))
+            .px(px(crate::theme::spacing::LG))
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .pt(px(PAGE_TITLE_TOP))
+                    .pb(px(crate::theme::spacing::XL))
+                    .children(back.map(|back| {
+                        h_flex()
+                            .absolute()
+                            .top(px(PAGE_BACK_TOP))
+                            .left_0()
+                            .child(back)
+                    }))
+                    .child(content),
+            ),
+    )
+}
+
+/// "Back to {name}", for the page frame.
+pub(crate) fn back_button(id: impl Into<gpui::ElementId>, name: &str) -> Button {
+    action_button(id, ActionVariant::Default, ActionSize::Default)
+        .icon(gpui_component::IconName::ArrowLeft)
+        .label(format!("Back to {name}"))
 }
 
 pub(crate) fn section_heading(
@@ -915,5 +924,46 @@ mod activation_tests {
             assert!(!press(chord, false), "{chord}");
         }
         assert!(!press("a", false));
+    }
+}
+
+#[cfg(test)]
+mod plain_text_tests {
+    use super::plain_text;
+
+    #[test]
+    fn questions_lose_markdown_marks_but_keep_literal_characters() {
+        assert_eq!(
+            plain_text("## **Yes**, `*.rs`\n#12 is 2 * 3"),
+            "Yes, *.rs\n#12 is 2 * 3"
+        );
+        // What the user approves is what the seat asked, character for character.
+        for (asked, shown) in [
+            (
+                "Delete build/**/*.json and **/tmp/**?",
+                "Delete build/**/*.json and **/tmp/**?",
+            ),
+            (
+                "Run ```rm a``` or ``echo `b` `` (**now**)?",
+                "Run rm a or echo `b`  (now)?",
+            ),
+            ("```\n# **all**\n```", "# **all**"),
+            (
+                "**Run `rm -rf build/** dist/**`?**",
+                "Run rm -rf build/** dist/**?",
+            ),
+            (
+                "**Check ``a`b``** then run `rm build/** dist/**`",
+                "Check a`b then run rm build/** dist/**",
+            ),
+            (
+                "Use \\` to quote `**bold** text`.",
+                "Use ` to quote **bold** text.",
+            ),
+            ("**Delete build/** now?**", "Delete build/** now?"),
+            ("**Keep `a/**/b` only.** 2**3", "Keep a/**/b only. 2**3"),
+        ] {
+            assert_eq!(plain_text(asked), shown);
+        }
     }
 }

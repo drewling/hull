@@ -1,80 +1,168 @@
-use crate::components::{ActionSize, ActionVariant, action_button, scroll_region_y};
+use crate::components::{
+    ActionSize, ActionVariant, action_button, outlined_surface, scroll_region_y,
+};
 use crate::format::without_control_and_bidi;
-use crate::theme::ActiveHullTheme as _;
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, Theme, spacing};
 use crate::updater::{Phase, Updater, UpdaterGlobal, display_version};
-use hull_runtime::update::DownloadProgress;
-use std::sync::Arc;
+use hull_runtime::update::{AvailableUpdate, DownloadProgress};
+use objc2_app_kit::{NSView, NSWindowButton};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use std::{path::PathBuf, sync::Arc};
 
-use crate::theme::{META_SIZE, TITLE_SIZE, spacing};
 use gpui::{
-    Context, Entity, FontWeight, Image, ImageFormat, IntoElement, Render, ScrollHandle,
-    SharedString, Window, div, img, prelude::*, px, relative,
+    Context, Div, Entity, FocusHandle, FontWeight, Image, ImageFormat, IntoElement, Render,
+    ScrollHandle, SharedString, Window, canvas, div, img, prelude::*, px, relative, rgba, size,
 };
 use gpui_component::Disableable as _;
 
+pub(crate) const ABOUT_WIDTH: f32 = 380.0;
+const HERO_HEIGHT: f32 = 176.0;
+const LOGO_SIZE: (f32, f32) = (146.0, 57.6);
+const LOGO_TOP: f32 = 61.0;
+const PILL_HEIGHT: f32 = 24.0;
+/// Space between the pill's ends and the outer window buttons.
+const PILL_PADDING: f64 = 6.0;
 const NOTES_MAX_HEIGHT: f32 = 112.0;
-const UPDATE_COLUMN_WIDTH: f32 = 340.0;
-const PROGRESS_BAR_WIDTH: f32 = 260.0;
+
+/// What the command line row knows about `~/.local/bin/hull`.
+enum CommandLine {
+    Checking,
+    Missing,
+    Installing,
+    Installed { on_path: bool },
+    Failed(SharedString),
+}
 
 pub(crate) struct AboutWindow {
-    icon: Arc<Image>,
+    hero: Arc<Image>,
+    logo: Arc<Image>,
     updater: Entity<Updater>,
+    focus_handle: FocusHandle,
     notes_scroll: ScrollHandle,
     window_scroll: ScrollHandle,
-    /// The last Install hull command result: where it went, or why it failed.
-    cli_install: Option<Result<SharedString, SharedString>>,
+    command_line: CommandLine,
     cli_task: Option<gpui::Task<()>>,
 }
 
+/// The pill behind the window buttons, sized from where this macOS version puts them.
+fn controls_pill(window: &Window) -> Option<Div> {
+    let RawWindowHandle::AppKit(handle) = HasWindowHandle::window_handle(window).ok()?.as_raw()
+    else {
+        return None;
+    };
+    // SAFETY: The window handle's NSView is live on the UI thread while GPUI renders it.
+    let native = unsafe { handle.ns_view.cast::<NSView>().as_ref() }.window()?;
+    let close = native.standardWindowButton(NSWindowButton::CloseButton)?;
+    let zoom = native.standardWindowButton(NSWindowButton::ZoomButton)?;
+    // SAFETY: The titlebar view holding the buttons is live as long as its window.
+    let titlebar = unsafe { close.superview() }?.frame().size.height;
+    let (first, last) = (close.frame(), zoom.frame());
+    // AppKit measures in unzoomed points, up from the bottom of the titlebar.
+    let points = |value: f64| px(value as f32 / window.zoom());
+    let width = last.origin.x + last.size.width - first.origin.x + 2. * PILL_PADDING;
+    let middle = titlebar - first.origin.y - first.size.height / 2.;
+    Some(
+        div()
+            .absolute()
+            .left(points(first.origin.x - PILL_PADDING))
+            .top(points(middle - f64::from(PILL_HEIGHT) / 2.))
+            .w(points(width))
+            .h(points(f64::from(PILL_HEIGHT)))
+            .rounded_full()
+            .bg(rgba(crate::theme::WINDOW_CONTROLS_PILL)),
+    )
+}
+
+/// The `hull` command bundled next to this app.
+fn bundled_cli() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|app| Some(app.parent()?.join("hull")))
+        .unwrap_or_default()
+}
+
 impl AboutWindow {
-    pub(crate) fn new(cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let updater = cx.global::<UpdaterGlobal>().0.clone();
         cx.observe(&updater, |_, _, cx| cx.notify()).detach();
-        Self {
-            icon: Arc::new(Image::from_bytes(
-                ImageFormat::Png,
-                include_bytes!("../../../assets/icon/about.png").to_vec(),
+        // Tab reaches the buttons only once something in the window holds focus.
+        let focus_handle = cx.focus_handle();
+        focus_handle.focus(window, cx);
+        let mut this = Self {
+            hero: Arc::new(Image::from_bytes(
+                ImageFormat::Webp,
+                include_bytes!("../../../assets/icon/about-hero.webp").to_vec(),
+            )),
+            logo: Arc::new(Image::from_bytes(
+                ImageFormat::Svg,
+                include_bytes!("../../../assets/icon/about-logo.svg").to_vec(),
             )),
             updater,
+            focus_handle,
             notes_scroll: ScrollHandle::new(),
             window_scroll: ScrollHandle::new(),
-            cli_install: None,
+            command_line: CommandLine::Missing,
             cli_task: None,
-        }
+        };
+        this.find_cli(cx);
+        this
+    }
+
+    /// Shows an existing install rather than offering it again.
+    fn find_cli(&mut self, cx: &mut Context<Self>) {
+        let Some(host) = cx.try_global::<crate::shell::RuntimeHostGlobal>() else {
+            return;
+        };
+        let bundled = bundled_cli();
+        let find = host
+            .0
+            .data()
+            .executor()
+            .spawn(async move { hull_cli::installed_cli(&bundled).await });
+        self.command_line = CommandLine::Checking;
+        self.cli_task = Some(cx.spawn(async move |this, cx| {
+            let found = find
+                .await
+                .inspect_err(|error| tracing::warn!(%error, "hull command check failed"))
+                .ok()
+                .flatten();
+            // The window may already be closed.
+            this.update(cx, |this, cx| {
+                this.command_line =
+                    found.map_or(CommandLine::Missing, |installed| CommandLine::Installed {
+                        on_path: installed.on_path,
+                    });
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     /// Links the `hull` command bundled next to this app into `~/.local/bin`.
     pub(crate) fn install_cli(&mut self, cx: &mut Context<Self>) {
         let Some(host) = cx.try_global::<crate::shell::RuntimeHostGlobal>() else {
-            self.cli_install = Some(Err("Hull is still starting.".into()));
+            self.command_line = CommandLine::Failed("Hull is still starting.".into());
             cx.notify();
             return;
         };
-        let bundled = std::env::current_exe()
-            .ok()
-            .and_then(|app| Some(app.parent()?.join("hull")))
-            .unwrap_or_default();
+        let bundled = bundled_cli();
         let install = host
             .0
             .data()
             .executor()
             .spawn(async move { hull_cli::install_cli(&bundled).await });
-        self.cli_install = None;
+        self.command_line = CommandLine::Installing;
         self.cli_task = Some(cx.spawn(async move |this, cx| {
             let result = match install.await {
-                Ok(Ok(installed)) if installed.on_path => {
-                    Ok("Installed at ~/.local/bin/hull".into())
-                }
-                Ok(Ok(_)) => {
-                    Ok("Installed at ~/.local/bin/hull. Add ~/.local/bin to your PATH.".into())
-                }
-                Ok(Err(error)) => Err(format!("Couldn’t install: {error}").into()),
-                Err(error) => Err(format!("Couldn’t install: {error}").into()),
+                Ok(Ok(installed)) => CommandLine::Installed {
+                    on_path: installed.on_path,
+                },
+                Ok(Err(error)) => CommandLine::Failed(format!("Couldn’t install: {error}").into()),
+                Err(error) => CommandLine::Failed(format!("Couldn’t install: {error}").into()),
             };
             // The window may already be closed.
             this.update(cx, |this, cx| {
-                this.cli_task = None;
-                this.cli_install = Some(result);
+                this.command_line = result;
                 cx.notify();
             })
             .ok();
@@ -82,190 +170,251 @@ impl AboutWindow {
         cx.notify();
     }
 
-    fn render_cli(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.hull_theme();
-        let result = self.cli_install.clone().map(|result| match result {
-            Ok(text) => (text, theme.text_muted),
-            Err(text) => (text, theme.status_error),
-        });
-        div()
-            .debug_selector(|| "about-cli".into())
-            .w(px(UPDATE_COLUMN_WIDTH))
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(spacing::XS))
-            .mt(px(spacing::SM))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(spacing::SM))
-                    .child(
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child("Command line"),
-                    )
-                    .child(
-                        action_button("install-cli", ActionVariant::Default, ActionSize::Default)
-                            .label(if self.cli_task.is_some() {
-                                "Installing…"
-                            } else {
-                                "Install hull command"
-                            })
-                            .disabled(self.cli_task.is_some())
-                            .on_click(cx.listener(|this, _, _, cx| this.install_cli(cx))),
-                    ),
+    fn render_cli(&self, theme: Theme, cx: &mut Context<Self>) -> Div {
+        let (detail, color) = match &self.command_line {
+            CommandLine::Installed { on_path: true } => {
+                ("Installed at ~/.local/bin/hull".into(), theme.text_muted)
+            }
+            CommandLine::Installed { on_path: false } => (
+                "Installed at ~/.local/bin/hull. Add ~/.local/bin to your PATH.".into(),
+                theme.text_muted,
+            ),
+            CommandLine::Failed(error) => (error.clone(), theme.status_error),
+            _ => (
+                SharedString::from("Use Hull from Terminal"),
+                theme.text_muted,
+            ),
+        };
+        let installing = matches!(self.command_line, CommandLine::Installing);
+        let offer = !matches!(
+            self.command_line,
+            CommandLine::Checking | CommandLine::Installed { .. }
+        );
+        let button = offer.then(|| {
+            div().debug_selector(|| "about-install".into()).child(
+                action_button("install-cli", ActionVariant::Default, ActionSize::Small)
+                    .label(if installing {
+                        "Installing…"
+                    } else {
+                        "Install"
+                    })
+                    .disabled(installing)
+                    .on_click(cx.listener(|this, _, _, cx| this.install_cli(cx))),
             )
-            .children(result.map(|(text, color)| {
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(color)
-                    .text_center()
-                    .child(text)
-            }))
+        });
+        row(theme, "Command line".into(), Some((detail, color))).children(button)
     }
 
-    fn render_updates(&self, current: &str, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.hull_theme();
+    /// The update row, then the release notes and data warning of a found release.
+    fn render_updates(&self, theme: Theme, cx: &mut Context<Self>) -> Vec<Div> {
         let updater = self.updater.read(cx);
+        let Some(current) = updater.current() else {
+            let version = format!("Version {}", env!("CARGO_PKG_VERSION"));
+            let detail = Some(("Development build".into(), theme.text_muted));
+            return vec![
+                row(theme, version.into(), detail).debug_selector(|| "about-updates".into()),
+            ];
+        };
+        let current = display_version(current);
         let phase = updater.phase();
         let found = updater.update();
         let progress = updater.progress();
-        let error = updater.error().filter(|_| phase == Phase::Failed);
-        let status: Option<(String, gpui::Rgba)> = match (phase, found) {
-            (Phase::Checking, _) => Some(("Checking for updates…".into(), theme.text)),
-            (Phase::UpToDate, _) => Some(("Hull is up to date.".into(), theme.text)),
-            (Phase::Failed, None) => {
-                Some(("Couldn’t check for updates.".into(), theme.status_error))
-            }
-            (Phase::Failed, Some(_)) => Some((
-                format!(
-                    "Couldn’t update. Hull {} is still installed.",
-                    display_version(current)
-                ),
-                theme.status_error,
-            )),
-            (Phase::Downloading, Some(found)) => Some((
-                format!("Downloading Hull {}", display_version(&found.version)),
-                theme.text,
-            )),
-            (_, Some(found)) => Some((
-                format!("Hull {} is available", display_version(&found.version)),
-                theme.text,
-            )),
-            _ => None,
-        };
-        let (label, enabled) = match phase {
-            Phase::Idle | Phase::UpToDate => ("Check for updates", true),
-            Phase::Checking => ("Check for updates", false),
-            Phase::Available => ("Update and restart", true),
-            Phase::Downloading => ("Downloading…", false),
-            Phase::WaitingForAgents => ("Waiting for agents to finish…", false),
-            Phase::Installing => ("Restarting…", false),
-            Phase::Failed => ("Try again", true),
-        };
-        let updater = self.updater.clone();
-        let downloading = phase == Phase::Downloading;
-        let (variant, size) = if downloading {
-            (ActionVariant::Primary, ActionSize::Small)
-        } else if phase == Phase::Available {
-            (ActionVariant::Primary, ActionSize::Default)
-        } else {
-            (ActionVariant::Default, ActionSize::Default)
-        };
-        let button = action_button("update-action", variant, size)
-            .label(label)
-            .disabled(!enabled)
-            .on_click(move |_, _, cx| {
-                updater.update(cx, |updater, cx| {
-                    if updater.update().is_some() {
-                        updater.install(cx);
-                    } else {
-                        updater.check_now(cx);
-                    }
-                });
+        let (title, detail, button) = update_row_words(current, phase, found, progress, theme);
+        let entity = self.updater.clone();
+        let button = button.map(|(label, enabled)| {
+            let variant = if phase == Phase::Available {
+                ActionVariant::Primary
+            } else {
+                ActionVariant::Default
+            };
+            div().debug_selector(|| "about-update-action".into()).child(
+                action_button("update-action", variant, ActionSize::Small)
+                    .label(label)
+                    .disabled(!enabled)
+                    .on_click(move |_, _, cx| {
+                        entity.update(cx, |updater, cx| {
+                            if updater.phase() == Phase::Available {
+                                updater.install(cx);
+                            } else {
+                                updater.check_now(cx);
+                            }
+                        });
+                    }),
+            )
+        });
+        let detail = detail.map(|(text, color)| (text.into(), color));
+        let summary = row(theme, title.into(), detail).children(button);
+
+        // The bar and the failure reason sit under the row's text, across the group.
+        let bar = download_caption(progress)
+            .0
+            .filter(|_| phase == Phase::Downloading && progress.received > 0)
+            .map(|fraction| {
+                div()
+                    .h(px(spacing::XXS))
+                    .rounded_full()
+                    .overflow_hidden()
+                    .bg(theme.border)
+                    .child(div().h_full().w(relative(fraction)).bg(theme.accent))
             });
-        div()
-            .debug_selector(|| "about-updates".into())
-            .w(px(UPDATE_COLUMN_WIDTH))
+        let reason = updater
+            .error()
+            .filter(|_| phase == Phase::Failed)
+            .map(|reason| {
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(reason.to_owned())
+            });
+        let below = bar.is_some() || reason.is_some();
+        let mut sections = vec![
+            div()
+                .debug_selector(|| "about-updates".into())
+                .child(summary)
+                .when(below, |section| {
+                    section.child(
+                        div()
+                            .px(px(spacing::SM))
+                            .pb(px(spacing::SM))
+                            .children(bar)
+                            .children(reason),
+                    )
+                }),
+        ];
+        if let Some(found) = found.filter(|_| phase != Phase::Failed) {
+            sections.extend(self.render_notes(found, theme));
+        }
+        sections
+    }
+
+    /// The release notes in their own scroll area, then the data warning when it applies.
+    fn render_notes(&self, found: &AvailableUpdate, theme: Theme) -> Vec<Div> {
+        // One block per version, newest first; a single version shows just its bullets.
+        let multiple = found.notes.len() > 1;
+        let notes = div()
+            .w_full()
+            .max_h(px(NOTES_MAX_HEIGHT))
+            .px(px(spacing::SM))
+            .py(px(spacing::COMPACT))
             .flex()
             .flex_col()
-            .items_center()
-            .gap(px(spacing::SM))
-            .mt(px(spacing::SM))
-            .children(status.map(|(text, color)| {
-                div()
-                    .text_size(px(crate::theme::BODY_SIZE))
-                    .text_color(color)
-                    .child(text)
-            }))
-            .children(error.map(|reason| {
-                div()
-                    .w_full()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .text_center()
-                    .child(reason.to_owned())
-            }))
-            .children(found.filter(|_| phase != Phase::Failed).map(|found| {
-                // One block per version, newest first; a single version shows just its bullets.
-                let multiple = found.notes.len() > 1;
-                let sections: Vec<_> = found
-                    .notes
-                    .iter()
-                    .map(|entry| {
-                        let heading = multiple.then(|| entry.version.trim_start_matches('v').to_owned());
-                        (heading, plain_notes(&entry.notes))
-                    })
-                    .collect();
-                let notes = div()
-                    .w_full()
-                    .max_h(px(NOTES_MAX_HEIGHT))
-                    .p(px(spacing::XS))
-                    .flex()
-                    .flex_col()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .children(sections.into_iter().flat_map(|(heading, lines)| {
-                        heading
-                            .map(|heading| {
-                                div()
-                                    .mt(px(spacing::XS))
-                                    .text_color(theme.text)
-                                    .child(without_control_and_bidi(&heading))
-                            })
-                            .into_iter()
-                            .chain(lines.into_iter().map(|line| div().child(line)))
-                    }));
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(spacing::SM))
-                    .child(
-                        crate::components::outlined_surface(div(), theme)
-                            .w_full()
-                            .rounded(px(crate::theme::CONTROL_RADIUS))
-                            .child(scroll_region_y("update-notes", &self.notes_scroll, notes)),
-                    )
-                    .children(found.resets_data.then(|| {
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .text_center()
-                            .child(
-                                "This update starts with fresh data. Hull keeps your current data as a backup.",
-                            )
-                    }))
-            }))
-            .child(button)
-            .children(
-                (downloading && progress.received > 0).then(|| download_progress(progress, &theme)),
-            )
+            .text_size(px(META_SIZE))
+            .text_color(theme.text_muted)
+            .children(found.notes.iter().flat_map(|entry| {
+                let heading = multiple.then(|| {
+                    let version = entry.version.trim_start_matches('v');
+                    div()
+                        .mt(px(spacing::XS))
+                        .text_color(theme.text)
+                        .child(without_control_and_bidi(version))
+                });
+                heading.into_iter().chain(
+                    plain_notes(&entry.notes)
+                        .into_iter()
+                        .map(|line| div().child(line)),
+                )
+            }));
+        let notes = div().bg(theme.surface).child(scroll_region_y(
+            "update-notes",
+            &self.notes_scroll,
+            notes,
+        ));
+        let warning = found.resets_data.then(|| {
+            div()
+                .px(px(spacing::SM))
+                .py(px(spacing::COMPACT))
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child(
+                    "This update starts with fresh data. Hull keeps your current data as a backup.",
+                )
+        });
+        std::iter::once(notes).chain(warning).collect()
     }
+}
+
+/// The update row's title, the line under it, and its button's label and whether it is enabled.
+type UpdateRowWords = (
+    String,
+    Option<(String, gpui::Rgba)>,
+    Option<(&'static str, bool)>,
+);
+
+fn update_row_words(
+    current: &str,
+    phase: Phase,
+    found: Option<&AvailableUpdate>,
+    progress: DownloadProgress,
+    theme: Theme,
+) -> UpdateRowWords {
+    let version = || format!("Version {current}");
+    let kept = || Some((format!("{current} is still installed"), theme.status_error));
+    let muted = |text: &str| Some((text.to_owned(), theme.text_muted));
+    let new = found.map(|found| display_version(&found.version));
+    let available = |new: &str| format!("{new} is available");
+    let check = "Check for updates";
+    let update = "Update and restart";
+    match (phase, new) {
+        (Phase::Idle, _) => (version(), None, Some((check, true))),
+        (Phase::Checking, _) => (
+            version(),
+            muted("Checking for updates…"),
+            Some((check, false)),
+        ),
+        (Phase::UpToDate, _) => (version(), muted("Up to date"), Some((check, true))),
+        (Phase::Failed, None) => (
+            "Couldn’t check for updates".into(),
+            kept(),
+            Some(("Try again", true)),
+        ),
+        (Phase::Failed, Some(_)) => ("Couldn’t update".into(), kept(), Some(("Try again", true))),
+        (Phase::Available, Some(new)) => (
+            available(new),
+            muted(&format!("You have {current}")),
+            Some((update, true)),
+        ),
+        (Phase::Downloading, Some(new)) => (
+            format!("Downloading {new}"),
+            (progress.received > 0).then(|| (download_caption(progress).1, theme.text_muted)),
+            None,
+        ),
+        (Phase::WaitingForAgents, Some(new)) => (
+            available(new),
+            muted("Waiting for agents to finish…"),
+            Some((update, false)),
+        ),
+        (Phase::Installing, Some(new)) => {
+            (available(new), muted("Restarting…"), Some((update, false)))
+        }
+        (_, None) => (version(), None, None),
+    }
+}
+
+/// One row of the group: text on the left, and whatever the caller adds on the right.
+fn row(theme: Theme, title: SharedString, detail: Option<(SharedString, gpui::Rgba)>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(spacing::SM))
+        .p(px(spacing::SM))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::XXXS))
+                .child(
+                    div()
+                        .text_size(px(BODY_SIZE))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.text)
+                        .child(title),
+                )
+                .children(detail.map(|(text, color)| {
+                    div().text_size(px(META_SIZE)).text_color(color).child(text)
+                })),
+        )
 }
 
 /// The bar's fill and the caption for the archive download. Without a known size there is no
@@ -290,30 +439,6 @@ fn download_caption(progress: DownloadProgress) -> (Option<f32>, String) {
     }
 }
 
-fn download_progress(progress: DownloadProgress, theme: &crate::theme::Theme) -> impl IntoElement {
-    let (fraction, caption) = download_caption(progress);
-    div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(px(spacing::XS))
-        .children(fraction.map(|fraction| {
-            div()
-                .w(px(PROGRESS_BAR_WIDTH))
-                .h(px(4.))
-                .rounded_full()
-                .overflow_hidden()
-                .bg(theme.border)
-                .child(div().h_full().w(relative(fraction)).bg(theme.accent))
-        }))
-        .child(
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child(caption),
-        )
-}
-
 /// The release's change list as plain bullets. The install preamble, headings, links line and
 /// data-reset note are dropped; the reset has its own line below the notes.
 fn plain_notes(notes: &str) -> Vec<SharedString> {
@@ -332,47 +457,68 @@ fn plain_notes(notes: &str) -> Vec<SharedString> {
 }
 
 impl Render for AboutWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let release = self.updater.read(cx).current();
-        // Centered while everything fits; scrolls when release notes, the backup notice and
-        // download progress outgrow the window.
-        let column = div()
-            .size_full()
-            .py(px(spacing::LG))
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap_2()
-            .child(img(self.icon.clone()).w(px(88.)).h(px(88.)))
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.hull_theme();
+        let mut sections = self.render_updates(theme, cx);
+        sections.push(
+            div()
+                .debug_selector(|| "about-cli".into())
+                .child(self.render_cli(theme, cx)),
+        );
+        let group = outlined_surface(div(), theme).flex().flex_col().children(
+            sections.into_iter().enumerate().map(|(index, section)| {
+                section.when(index > 0, |section| {
+                    section.border_t_1().border_color(theme.border)
+                })
+            }),
+        );
+        let hero = div()
+            .relative()
+            .h(px(HERO_HEIGHT))
+            .child(img(self.hero.clone()).size_full())
             .child(
-                div()
-                    .text_size(px(TITLE_SIZE + 7.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(cx.hull_theme().text)
-                    .child("Hull"),
-            )
+                img(self.logo.clone())
+                    .absolute()
+                    .top(px(LOGO_TOP))
+                    .left(px((ABOUT_WIDTH - LOGO_SIZE.0) / 2.))
+                    .w(px(LOGO_SIZE.0))
+                    .h(px(LOGO_SIZE.1)),
+            );
+        let content = div()
+            .relative()
+            .flex_none()
+            .child(hero)
+            .child(div().p(px(spacing::MD)).child(group))
+            // The window fits its content, up to the screen's height; past that it scrolls.
             .child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(cx.hull_theme().text_muted)
-                    .child("Coordinate AI agent teams in one native workspace."),
-            )
-            .child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(cx.hull_theme().text_faint)
-                    .child(format!(
-                        "Version {}",
-                        release.map_or(env!("CARGO_PKG_VERSION"), display_version)
-                    )),
-            )
-            .children(release.map(|current| self.render_updates(current, cx)))
-            .child(self.render_cli(cx));
+                canvas(
+                    |bounds, window, cx| {
+                        let screen = window
+                            .display(cx)
+                            .map(|display| display.visible_bounds().size.height);
+                        let height = screen
+                            .map_or(bounds.size.height, |screen| bounds.size.height.min(screen));
+                        if (window.viewport_size().height - height).abs() > px(0.5) {
+                            window.resize(size(px(ABOUT_WIDTH), height));
+                        }
+                    },
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            );
         div()
+            .track_focus(&self.focus_handle)
+            .relative()
             .size_full()
-            .bg(cx.hull_theme().bg)
-            .child(scroll_region_y("about", &self.window_scroll, column))
+            .bg(theme.bg)
+            .child(scroll_region_y(
+                "about",
+                &self.window_scroll,
+                div().size_full().flex().flex_col().child(content),
+            ))
+            // Keeps the window controls easy to see over the artwork; takes no clicks.
+            .children(controls_pill(window))
     }
 }
 
@@ -404,51 +550,69 @@ mod tests {
         );
     }
 
-    fn open_about(release: Option<&'static str>, cx: &mut TestAppContext) -> VisualTestContext {
+    fn open_about(
+        release: Option<&'static str>,
+        cx: &mut TestAppContext,
+    ) -> (Entity<AboutWindow>, VisualTestContext) {
         cx.update(|cx| {
             crate::theme::init_test_app(cx);
             let updater = cx.new(|_| Updater::new(release));
             cx.set_global(UpdaterGlobal(updater));
         });
-        let opening =
-            cx.update(|cx| cx.open_window(Default::default(), |_, cx| cx.new(AboutWindow::new)));
-        let window = cx
+        let opening = cx.update(|cx| {
+            gpui_kit::open_window(Default::default(), cx, |window, cx| {
+                cx.new(|cx| AboutWindow::new(window, cx))
+            })
+        });
+        let (window, about) = cx
             .foreground_executor()
             .block_test(opening)
             .expect("About window opens");
-        let window = VisualTestContext::from_window(window.into(), cx);
+        let window = VisualTestContext::from_window(window, cx);
         window.run_until_parked();
-        window
+        (about, window)
     }
 
     #[gpui::test]
-    fn release_builds_offer_update_checks_and_development_builds_do_not(cx: &mut TestAppContext) {
-        let mut release = open_about(Some("v0.1.0-alpha.5"), cx);
-        assert!(release.debug_bounds("about-updates").is_some());
-        let mut development = open_about(None, cx);
-        assert!(development.debug_bounds("about-updates").is_none());
+    fn the_window_fits_its_rows_and_only_release_builds_offer_update_checks(
+        cx: &mut TestAppContext,
+    ) {
+        for release in [Some("v0.1.0-alpha.5"), None] {
+            let (_, mut window) = open_about(release, cx);
+            assert_eq!(
+                window.debug_bounds("about-update-action").is_some(),
+                release.is_some()
+            );
+            let last = window.debug_bounds("about-cli").expect("command line row");
+            let height = window.update(|window, _| window.bounds().size.height);
+            // The group's padding and border are all that is left beneath the last row.
+            assert_eq!(height, last.bottom() + px(spacing::MD + 1.));
+        }
     }
 
     #[gpui::test]
-    fn a_short_window_scrolls_to_the_command_line_with_padding_beneath(cx: &mut TestAppContext) {
-        use gpui::{Modifiers, ScrollDelta, ScrollEvent, point, size};
-        let mut window = open_about(Some("v0.1.0-alpha.5"), cx);
-        let height = px(260.);
-        window.simulate_resize(size(px(440.), height));
-        window.run_until_parked();
-        let before = window.debug_bounds("about-cli").expect("command line row");
-        assert!(
-            before.bottom() > height,
-            "the column overflows a short window"
-        );
-        window.simulate_event(ScrollEvent {
-            position: point(px(220.), px(130.)),
-            delta: ScrollDelta::Pixels(point(px(0.), px(-10000.))),
-            modifiers: Modifiers::default(),
-            ..Default::default()
+    fn tab_reaches_both_buttons(cx: &mut TestAppContext) {
+        let (about, mut window) = open_about(Some("v0.1.0-alpha.5"), cx);
+        // Buttons activate when the key comes back up.
+        let tab_then_enter = |window: &mut VisualTestContext| {
+            window.simulate_keystrokes("tab");
+            let keystroke = gpui::Keystroke::parse("enter").expect("a key");
+            window.simulate_event(gpui::KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+            window.simulate_event(gpui::KeyUpEvent { keystroke });
+        };
+        tab_then_enter(&mut window);
+        window.update(|_, cx| {
+            let updater = &cx.global::<UpdaterGlobal>().0;
+            // Without a runtime host, a check that starts reports the startup error.
+            assert_eq!(updater.read(cx).phase(), Phase::Failed);
         });
-        window.run_until_parked();
-        let after = window.debug_bounds("about-cli").expect("command line row");
-        assert_eq!(after.bottom(), height - px(spacing::LG));
+        tab_then_enter(&mut window);
+        about.read_with(&window, |about, _| {
+            assert!(matches!(about.command_line, CommandLine::Failed(_)));
+        });
     }
 }

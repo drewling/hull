@@ -1,9 +1,9 @@
-use super::widgets::{PROJECT_HOME_MAX_WIDTH, PROJECT_HOME_SECTION_GAP};
+use super::widgets::PROJECT_HOME_SECTION_GAP;
 use super::*;
 use crate::components::{
-    ActionSize, ActionVariant, action_button, error_state_with_button, page_title, section_heading,
+    ActionSize, ActionVariant, action_button, error_state_with_button, page_column, page_title,
+    section_heading,
 };
-use crate::hull_row::HullRow;
 use crate::theme::ActiveHullTheme as _;
 use gpui_kit::TestSupportExt as _;
 
@@ -14,6 +14,7 @@ pub(super) struct ProjectHomeViewInput<'a> {
     pub(super) scroll: &'a gpui::ScrollHandle,
     pub(super) view: gpui::WeakEntity<super::project_home_view::ProjectHomeView>,
     pub(super) row_focus: &'a std::collections::HashMap<ProjectHomeRow, gpui::FocusHandle>,
+    pub(super) missions: &'a super::project_missions_rendering::MissionRows,
     pub(super) completed_results:
         Option<&'a gpui::Entity<super::completed_results::CompletedResults>>,
     pub(super) lead_read_failure: Option<&'a std::rc::Rc<super::project_events::LeadReadFailure>>,
@@ -68,7 +69,10 @@ pub(super) fn project_home_view(
             .when(!model.mcp_failures.is_empty(), |content| {
                 content.child(div().flex().flex_col().gap(px(spacing::XXS)).children(
                     model.mcp_failures.iter().enumerate().map(|(index, failure)| {
-                        let message = format!("MCP server {}: {}", failure.server, failure.reason);
+                        let message = format!(
+                            "Couldn’t connect MCP server {}. {}",
+                            failure.server, failure.reason
+                        );
                         div()
                             .id(("project-home-mcp-warning", index))
                             .role(gpui::Role::Status)
@@ -78,9 +82,6 @@ pub(super) fn project_home_view(
                             .child(message)
                     }),
                 ))
-            })
-            .when(matches!(model.mission_tree, ProjectHomeSection::Failed(_)), |content| {
-                content.child(mission_tree_error(model, AppDestination::ProjectHome, shell, cx))
             })
             .child(project_home_sections(
                 model,
@@ -92,362 +93,25 @@ pub(super) fn project_home_view(
     } else {
         content = content.child(super::widgets::loading_active_work(cx));
     }
+    page_frame("project-home-scroll", input.scroll, None, content, cx).into_any_element()
+}
+
+/// The scrolling page frame of a project or result page.
+pub(super) fn page_frame(
+    id: &'static str,
+    scroll: &gpui::ScrollHandle,
+    back: Option<gpui_component::button::Button>,
+    content: impl IntoElement,
+    cx: &gpui::App,
+) -> impl IntoElement {
     div()
-        .id("project-home-scroll")
+        .id(id)
         .flex_1()
         .h_full()
         .overflow_y_scroll()
-        .track_scroll(input.scroll)
-        .bg(theme.bg)
-        .child(
-            div().w_full().flex().justify_center().child(
-                div()
-                    .w_full()
-                    .max_w(px(PROJECT_HOME_MAX_WIDTH))
-                    .px(px(spacing::LG))
-                    .py(px(spacing::XL))
-                    .child(content),
-            ),
-        )
-        .into_any_element()
-}
-
-pub(super) fn project_scope_view(
-    model: Option<&ProjectHomeModel>,
-    scope: hull_core::Scope,
-    shell: &gpui::WeakEntity<AppShell>,
-    window: &mut gpui::Window,
-    cx: &mut gpui::App,
-) -> gpui::AnyElement {
-    let theme = cx.hull_theme();
-    let resolved = model
-        .filter(|model| model.project == scope.project())
-        .and_then(|model| match &model.mission_tree {
-            ProjectHomeSection::Ready(snapshot) if snapshot.project == scope.project() => {
-                let mission_id = scope.mission()?;
-                let mission = snapshot
-                    .missions
-                    .iter()
-                    .find(|item| item.id == mission_id)?;
-                if let Some(slice_id) = scope.slice() {
-                    let slice = mission.slices.iter().find(|item| item.id == slice_id)?;
-                    Some((slice.name.as_str(), slice.needs_you_count))
-                } else {
-                    Some((mission.name.as_str(), mission.needs_you_count))
-                }
-            }
-            _ => None,
-        });
-    let (unresolved_message, loading) = match model {
-        None => ("Loading mission details…", true),
-        Some(model) => match &model.mission_tree {
-            ProjectHomeSection::Loading => ("Loading mission details…", true),
-            ProjectHomeSection::Failed(_) => ("Mission details unavailable", false),
-            ProjectHomeSection::Ready(_) => {
-                ("This mission or slice is no longer available.", false)
-            }
-        },
-    };
-    let project_name = model
-        .filter(|model| model.project == scope.project())
-        .map_or("project", ProjectHomeModel::project_name);
-    let back_label = format!("Back to {project_name}");
-    let weak = shell.clone();
-    // The back arrow shares the title's left edge; the quiet button's own padding sits outside it.
-    let back = h_flex().child(
-        action_button(
-            format!("project-scope-back-{scope:?}"),
-            ActionVariant::Quiet,
-            ActionSize::Small,
-        )
-        .ml(px(-spacing::SM))
-        .icon(IconName::ArrowLeft)
-        .label(back_label.clone())
-        .accessibility_label(back_label)
-        .on_click(move |_, window, cx| {
-            // The view or window may already be closed.
-            weak.update(cx, |shell, cx| {
-                if shell.destination == AppDestination::ProjectScope(scope) {
-                    shell.show_project_home(cx);
-                    shell.main_content_focus.focus(window, cx);
-                }
-            })
-            .ok();
-        }),
-    );
-    let mut content = div()
-        .flex()
-        .flex_col()
-        .w_full()
-        .gap(px(PROJECT_HOME_SECTION_GAP));
-    content = if let Some((name, needs_you_count)) = resolved {
-        let scoped_items = model.and_then(|model| match &model.active_work {
-            ProjectHomeSection::Ready(snapshot) => Some(
-                snapshot
-                    .items
-                    .iter()
-                    .filter(|item| {
-                        item.scope.as_ref().is_some_and(|item_scope| {
-                            item_scope.project() == scope.project()
-                                && item_scope.mission() == scope.mission()
-                                && (scope.slice().is_none() || item_scope.slice() == scope.slice())
-                        })
-                    })
-                    .collect::<Vec<_>>(),
-            ),
-            ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => None,
-        });
-        let idle = needs_you_count == 0 && scoped_items.as_ref().is_some_and(Vec::is_empty);
-        let weak = shell.clone();
-        let heading = div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .gap(px(spacing::XS))
-            .child(page_title(name.to_owned()))
-            .when(needs_you_count > 0, |heading| {
-                let label = format!("{needs_you_count} waiting on you");
-                heading.child(
-                    HullRow::new(format!("project-scope-inbox-{scope:?}"))
-                        .focusable()
-                        .accessibility_label(format!("{label}, open in Inbox"))
-                        .hover_background(theme.hover)
-                        .w_full()
-                        .h(px(crate::theme::CONTROL_HEIGHT))
-                        .items_center()
-                        .justify_between()
-                        .px(px(spacing::MD))
-                        .text_size(px(BODY_SIZE))
-                        .child(div().text_color(theme.accent).child(label))
-                        .child(
-                            h_flex()
-                                .gap(px(spacing::XXS))
-                                .text_size(px(META_SIZE))
-                                .text_color(theme.text_muted)
-                                .child("Open in Inbox")
-                                .child(
-                                    Icon::new(IconName::ChevronRight)
-                                        .size(px(crate::theme::INLINE_ICON_SIZE)),
-                                ),
-                        )
-                        .on_click(move |_, window, cx| {
-                            weak.update(cx, |shell, cx| {
-                                if shell.destination == AppDestination::ProjectScope(scope) {
-                                    shell.enter_project_inbox(scope.project(), window, cx);
-                                }
-                            })
-                            .ok();
-                        }),
-                )
-            });
-        let mut content = content.child(
-            div()
-                .flex()
-                .flex_col()
-                .w_full()
-                .gap(px(spacing::LG))
-                .child(back)
-                .child(heading),
-        );
-        let slices = if scope.slice().is_none() {
-            super::project_scope_slices::project_scope_slices(model, scope, shell, window, cx)
-        } else {
-            None
-        };
-        let has_slices = slices.is_some();
-        content = content.children(slices);
-        if let Some(model) = model {
-            match &model.active_work {
-                ProjectHomeSection::Ready(_) => {
-                    let items = scoped_items.unwrap_or_default();
-                    if !items.is_empty() {
-                        let rows =
-                            div()
-                                .w_full()
-                                .flex()
-                                .flex_col()
-                                .children(items.iter().enumerate().map(|(index, item)| {
-                                super::project_active_work_rendering::project_home_active_work_row(
-                                    index, item, model, shell, cx,
-                                )
-                            }));
-                        content = content.child(project_home_section(
-                            "Active work",
-                            project_home_raised_group(rows, cx),
-                            cx,
-                        ));
-                    } else if !has_slices {
-                        content = content.child(crate::components::empty_state_note(
-                            "Nothing running here yet.",
-                            cx,
-                        ));
-                    }
-                }
-                ProjectHomeSection::Loading => {
-                    content = content.child(super::widgets::loading_active_work(cx))
-                }
-                ProjectHomeSection::Failed(_) => {
-                    content = content.child(project_home_active_work_error(
-                        model.selection,
-                        model.active_work_read,
-                        AppDestination::ProjectScope(scope),
-                        shell,
-                        cx,
-                    ))
-                }
-            }
-        }
-        if scope.slice().is_none() {
-            content = content.child(mission_usage_line(model, scope, idle, cx));
-        }
-        content
-    } else {
-        let content = content.child(back);
-        let content = if loading {
-            content.child(
-                crate::components::loading_status(
-                    "mission-details-loading",
-                    unresolved_message,
-                    cx,
-                )
-                .test_support(),
-            )
-        } else if let Some(model) =
-            model.filter(|model| matches!(model.mission_tree, ProjectHomeSection::Failed(_)))
-        {
-            content.child(mission_tree_error(
-                model,
-                AppDestination::ProjectScope(scope),
-                shell,
-                cx,
-            ))
-        } else {
-            content.child(
-                div()
-                    .id("mission-details-unavailable")
-                    .text_size(px(BODY_SIZE))
-                    .text_color(theme.text_muted)
-                    .child(unresolved_message),
-            )
-        };
-        if scope.slice().is_none() {
-            content.child(mission_usage_line(model, scope, false, cx))
-        } else {
-            content
-        }
-    };
-    div()
-        .id("project-scope-scroll")
-        .flex_1()
-        .h_full()
-        .overflow_y_scroll()
-        .bg(theme.bg)
-        .child(
-            div().w_full().flex().justify_center().child(
-                div()
-                    .w_full()
-                    .max_w(px(PROJECT_HOME_MAX_WIDTH))
-                    .px(px(spacing::LG))
-                    .py(px(spacing::XL))
-                    .child(content),
-            ),
-        )
-        .into_any_element()
-}
-
-fn mission_tree_error(
-    model: &ProjectHomeModel,
-    destination: AppDestination,
-    shell: &gpui::WeakEntity<AppShell>,
-    cx: &gpui::App,
-) -> impl IntoElement + use<> {
-    let weak = shell.clone();
-    let selection = model.selection;
-    let read = model.mission_tree_read;
-    let root_blocked = !matches!(
-        model.root_recovery_issue,
-        None | Some(crate::runtime_data::ProjectRecoveryIssue::ContextUnavailable)
-    );
-    error_state_with_button(
-        "retry-project-mission-tree".into(),
-        "Mission details unavailable.",
-        action_button(
-            "retry-project-mission-tree",
-            ActionVariant::Quiet,
-            ActionSize::Small,
-        )
-        .label("Retry")
-        .disabled(root_blocked)
-        .on_click(move |_, _, cx| {
-            weak.update(cx, |shell, cx| {
-                shell.retry_project_mission_tree(selection, read, destination, cx)
-            })
-            .ok();
-        }),
-        cx,
-    )
-}
-
-/// The muted usage line that ends a mission page; an idle mission prefixes it with "Idle · ".
-fn mission_usage_line(
-    model: Option<&ProjectHomeModel>,
-    scope: hull_core::Scope,
-    idle: bool,
-    cx: &gpui::App,
-) -> gpui::AnyElement {
-    let theme = cx.hull_theme();
-    let usage = model
-        .filter(|model| {
-            model.project == scope.project() && model.mission_usage_mission == scope.mission()
-        })
-        .map(|model| &model.mission_usage);
-    let (usage_content, show_retry) = match usage {
-        Some(ProjectHomeSection::Ready(usage)) => {
-            let line = crate::format::usage_label(usage).map_or_else(
-                || "No usage yet".to_owned(),
-                |cost| {
-                    format!(
-                        "{cost} · {} tokens",
-                        crate::format::grouped_count(usage_tokens(usage))
-                    )
-                },
-            );
-            let line = if idle {
-                format!("Idle · {line}")
-            } else {
-                line
-            };
-            (line.into_any_element(), false)
-        }
-        Some(ProjectHomeSection::Failed(_)) => ("Usage unavailable".into_any_element(), true),
-        Some(ProjectHomeSection::Loading) | None => ("Loading usage…".into_any_element(), false),
-    };
-    let tooltip_usage = h_flex()
-        .id("mission-usage-summary")
-        .when(
-            matches!(usage, Some(ProjectHomeSection::Loading) | None),
-            |row| row.role(gpui::Role::Status).aria_label("Loading usage…"),
-        )
-        .when(show_retry, |row| {
-            row.role(gpui::Role::Status).aria_label("Usage unavailable")
-        })
-        .items_center()
-        .min_h(px(CONTROL_HEIGHT_SM))
-        .text_size(px(META_SIZE))
-        .text_color(theme.text_muted)
-        .tooltip(|window, cx| {
-            Tooltip::new("Includes this mission and its slices.").build(window, cx)
-        })
-        .child(usage_content);
-    tooltip_usage.into_any_element()
-}
-
-fn usage_tokens(usage: &hull_core::UsageTotals) -> u64 {
-    usage
-        .input_tokens
-        .saturating_add(usage.output_tokens)
-        .saturating_add(usage.cache_read_tokens)
-        .saturating_add(usage.cache_write_tokens)
+        .track_scroll(scroll)
+        .bg(cx.hull_theme().bg)
+        .child(page_column(back, content))
 }
 
 fn project_home_header(
@@ -621,7 +285,7 @@ fn project_home_header(
         )
         .when(
             !model.is_some_and(ProjectHomeModel::shows_unavailable_folder_recovery),
-            |header| header.child(metadata),
+            |header| header.children(metadata),
         )
         .when_some(root_recovery, gpui::ParentElement::child)
 }
@@ -673,52 +337,6 @@ fn stop_team_button(
     )
 }
 
-pub(super) fn project_seat_state_counts(
-    model: &ProjectHomeModel,
-    seats: &[crate::project_home::ProjectHomeSeat],
-) -> Option<Vec<(usize, &'static str)>> {
-    if model.folder_issue.is_some() || model.recovery_issue.is_some() {
-        return None;
-    }
-    use crate::project_home::ProjectSeatStatus;
-    let mut counts = [
-        (0, "working"),
-        (0, "waiting"),
-        (0, "failed"),
-        (0, "interrupted"),
-        (0, "idle"),
-        (0, "status unknown"),
-    ];
-    for seat in seats {
-        let slot = match model.seat_status(seat) {
-            ProjectSeatStatus::Running => 0,
-            ProjectSeatStatus::Queued | ProjectSeatStatus::Waiting => 1,
-            ProjectSeatStatus::Failed => 2,
-            ProjectSeatStatus::Interrupted => 3,
-            ProjectSeatStatus::Idle => 4,
-            ProjectSeatStatus::Unknown => 5,
-        };
-        counts[slot].0 += 1;
-    }
-    Some(counts.into_iter().filter(|(count, _)| *count > 0).collect())
-}
-
-pub(super) fn seat_state_summary(
-    counts: &[(usize, &'static str)],
-    cx: &gpui::App,
-) -> impl IntoElement + use<> {
-    let theme = cx.hull_theme();
-    let labels = counts
-        .iter()
-        .map(|(count, label)| format!("{count} {label}"))
-        .collect::<Vec<_>>()
-        .join(" · ");
-    div()
-        .text_size(px(META_SIZE))
-        .text_color(theme.text_muted)
-        .child(labels)
-}
-
 fn project_home_sections(
     model: &ProjectHomeModel,
     shell: &gpui::WeakEntity<AppShell>,
@@ -731,35 +349,41 @@ fn project_home_sections(
         .flex_col()
         .w_full()
         .gap(px(PROJECT_HOME_SECTION_GAP));
-    let missions = if model.shows_unavailable_folder_recovery() {
-        None
-    } else {
-        sections = sections
-            .children(
-                super::project_active_work_rendering::project_home_needs_you(
-                    model,
-                    &input.view,
-                    input.scroll,
-                    input.row_focus,
-                    window,
-                    cx,
-                ),
-            )
-            .children(
-                super::project_active_work_rendering::project_home_active_work(model, shell, cx),
-            );
-        super::project_active_work_rendering::project_home_missions(
-            model,
-            &input.view,
+    let delivered = input.completed_results.and_then(|results| {
+        super::project_completed_work_rendering::delivered_section(
+            results,
+            Some(model),
             input.scroll,
-            input.row_focus,
             window,
             cx,
         )
-    };
-    sections
-        .children(input.completed_results.cloned())
-        .children(missions)
+    });
+    if model.shows_unavailable_folder_recovery() {
+        return sections.children(delivered);
+    }
+    sections = sections
+        .children(
+            super::project_active_work_rendering::project_home_needs_you(
+                model,
+                &input.view,
+                input.scroll,
+                input.row_focus,
+                window,
+                cx,
+            ),
+        )
+        .children(
+            super::project_active_work_rendering::project_home_active_work(
+                model,
+                input.scroll,
+                shell,
+                window,
+                cx,
+            ),
+        );
+    let missions =
+        super::project_missions_rendering::project_home_missions(model, input, shell, window, cx);
+    sections.children(missions).children(delivered)
 }
 
 pub(super) fn project_home_section(
@@ -804,7 +428,7 @@ pub(super) fn project_home_active_work_error(
             error_state_with_button(
                 retry_id.clone(),
                 "Couldn't load this project",
-                action_button(retry_id, ActionVariant::Quiet, ActionSize::Small)
+                action_button(retry_id, ActionVariant::Default, ActionSize::Small)
                     .debug_selector(|| "retry-project-home-Active work".to_owned())
                     .label("Retry")
                     .on_click(move |_, _, cx| {
@@ -834,21 +458,4 @@ pub(super) fn project_home_active_work_error(
         ),
         cx,
     )
-}
-
-pub(super) fn project_cost_label_for(
-    cost: Option<ProjectCostSummary>,
-    no_active_work: bool,
-) -> String {
-    let Some(cost) = cost else {
-        return "Cost unknown".to_owned();
-    };
-    crate::format::cost_label(cost.cost_microusd, cost.responses, cost.priced_responses)
-        .unwrap_or_else(|| {
-            if no_active_work {
-                "No cost yet".to_owned()
-            } else {
-                "Cost $0.00".to_owned()
-            }
-        })
 }

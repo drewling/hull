@@ -24,16 +24,13 @@ pub(crate) use send::ResultFollowUp;
 pub(crate) use team_tiles::{SelectSeat, TeamTiles, TilesLeft, team_tile_bindings};
 pub(crate) mod welcome;
 
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::sync::Arc;
 
 use gpui::{
     Context, Entity, EventEmitter, FocusHandle, Focusable, Subscription, Task, Window, prelude::*,
 };
 use gpui_component::input::{InputEvent, TextareaState};
-use hull_core::{RunId, RunState, SeatView as RuntimeSeatView, ViewError};
+use hull_core::{ComposerDraft, RunId, RunState, SeatView as RuntimeSeatView, ViewError};
 
 use crate::{
     composer_pill::{Composer, ComposerConfig, Listener},
@@ -55,33 +52,35 @@ const DRAFT_LOAD_ERROR: &str = "Couldn't load the saved draft. The composer star
 const DRAFT_SAVE_ERROR: &str =
     "Couldn't save this draft. Copy it before leaving this chat or closing Hull.";
 
-fn load_seat_composer_draft(
-    preferences_path: &Path,
+/// A seat's draft with the Run later choice its unsent files keep, which outlives empty text.
+fn with_attachment_schedule(
     data: &RuntimeHostData,
     target: SeatViewTarget,
-) -> (crate::voice_preferences::SeatComposerDraft, Option<String>) {
-    let (mut draft, error) = match crate::voice_preferences::load_seat_composer_draft(
-        preferences_path,
-        data.data_dir(),
-        target.project,
-        target.seat,
-    ) {
-        Ok(draft) => (draft.unwrap_or_default(), None),
-        Err(error) => {
-            tracing::warn!(%error, project = ?target.project, seat = %target.seat, "failed to load seat composer draft");
-            (
-                crate::voice_preferences::SeatComposerDraft::default(),
-                Some(DRAFT_LOAD_ERROR.to_owned()),
-            )
-        }
-    };
+    mut draft: ComposerDraft,
+) -> ComposerDraft {
     if let Some(schedule) = data
         .composer_attachments()
         .schedule(target.project, target.seat)
     {
         draft.schedule = schedule;
     }
-    (draft, error)
+    draft
+}
+
+/// The composer content for a saved draft, with its command token when the range still fits.
+fn draft_content(draft: &ComposerDraft) -> gpui_component::input::InputContent {
+    let content = gpui_component::input::InputContent::new(draft.text.clone());
+    let Some(text) = draft
+        .token
+        .and_then(|(start, end)| draft.text.get(start..end).map(|text| (start..end, text)))
+    else {
+        return content;
+    };
+    let (range, text) = text;
+    let label = text.trim_end();
+    let token = gpui_component::input::InlineToken::new(label.to_owned(), text.to_owned())
+        .with_label(label.to_owned());
+    content.clone().with_token(range, token).unwrap_or(content)
 }
 
 pub(crate) fn composer_config(show_model_chip: bool) -> ComposerConfig {
@@ -161,7 +160,7 @@ pub(crate) struct SeatView {
     target: SeatViewTarget,
     header_details: header::HeaderDetails,
     overflow_focus: FocusHandle,
-    message_task: Option<Task<()>>,
+    files_focus: FocusHandle,
     attachment_task: Option<Task<()>>,
     effort_task: Option<Task<()>>,
     effort_retry: Option<std::rc::Rc<effort::EffortSaveFailure>>,
@@ -203,13 +202,12 @@ pub(crate) struct SeatView {
     terminal: Option<terminal::TerminalPanel>,
     terminal_task: Option<Task<()>>,
     _transcript_subscription: Subscription,
-    context_usage: hull_runtime::ContextUsageState,
+    context_usage: crate::transcript::ContextUsage,
     todo_view: Option<Entity<crate::seat_todo_view::SeatTodoView>>,
     todo_subscription: Option<Subscription>,
     todo_open: bool,
     todo_popup_focus: Option<gpui::WeakFocusHandle>,
     editor: Entity<TextareaState>,
-    draft_preferences_path: PathBuf,
     draft_write_running: bool,
     restoring_draft: Option<String>,
     send_blocked_placeholder: bool,
@@ -244,13 +242,25 @@ pub(crate) struct SeatView {
     provider_recovery_task: Option<Task<()>>,
     composer_notice: Option<String>,
     /// The pull request for the branch this seat's checkout is on; `None` until looked up.
-    pull_request: Option<hull_runtime::PullRequestLookup>,
+    pull_request: Option<hull_runtime::PullRequest>,
     pull_request_task: Option<Task<()>>,
     active: bool,
-    unread: bool,
 }
 
 impl SeatView {
+    pub(crate) fn open_work_evidence(
+        &mut self,
+        selection: hull_core::WorkEvidenceArtifactSelection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((data, _)) = &self.project_seat else {
+            return;
+        };
+        self.file_preview.update(cx, |preview, cx| {
+            preview.request_work_evidence(data.clone(), selection, window, cx);
+        });
+    }
     pub(crate) fn showing_open_folder(&self, cx: &gpui::App) -> bool {
         self.show_open_folder && self.transcript.read(cx).is_empty_hull_chat()
     }
@@ -325,9 +335,19 @@ impl SeatView {
         }
     }
 
+    fn stoppable_run(&self) -> Option<RunId> {
+        self.active_run()
+            .or_else(|| self.seat().and_then(|seat| seat.background_run))
+    }
+
     /// Stops the seat's current run; false when nothing is running.
     pub(crate) fn stop_active_run(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(run) = self.active_run() else {
+        if self.data.runtime.compaction(self.target.seat)
+            == Some(hull_runtime::CompactionKind::Manual)
+        {
+            return self.data.runtime.cancel_compaction(self.target.seat);
+        }
+        let Some(run) = self.stoppable_run() else {
             return false;
         };
         self.stop_run(self.target, run, StopKind::Stop, cx);
@@ -426,36 +446,24 @@ impl SeatView {
         cx: &mut gpui::App,
     ) -> Result<Entity<Self>, &'static str> {
         Self::validate_target(target, project_seat.as_ref(), data.hull_seat_id())?;
-        let preferences_path = crate::voice_preferences::preferences_path(data.data_dir());
-        Ok(cx.new(|cx| {
-            Self::new_with_draft_preferences_path(
-                data,
-                target,
-                project_seat,
-                preferences_path,
-                transcript,
-                window,
-                cx,
-            )
-        }))
+        Ok(cx.new(|cx| Self::build(data, target, project_seat, transcript, window, cx)))
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        clippy::too_many_lines,
-        reason = "Keeps view setup in one path and permits isolated preference-path tests."
-    )]
-    fn new_with_draft_preferences_path(
+    #[expect(clippy::too_many_lines, reason = "Keeps view setup in one path.")]
+    fn build(
         data: RuntimeHostData,
         target: SeatViewTarget,
         project_seat: Option<(RuntimeProjectData, RuntimeSeatView)>,
-        draft_preferences_path: PathBuf,
         transcript: Option<Entity<crate::transcript::TranscriptView>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (initial_draft, initial_draft_error) =
-            load_seat_composer_draft(&draft_preferences_path, &data, target);
+        let queued_draft = data.queued_composer_draft(target.seat);
+        if queued_draft.is_none() {
+            Self::load_draft(data.clone(), target, window, cx);
+        }
+        let initial_draft =
+            with_attachment_schedule(&data, target, queued_draft.unwrap_or_default());
         let seat_name = project_seat
             .as_ref()
             .map_or("Hull", |(_, seat)| seat.display_name.as_str())
@@ -540,15 +548,22 @@ impl SeatView {
                     target,
                     path,
                     lines,
-                } if view.target == *target => {
+                    fragment,
+                } if view.active && view.target == *target => {
                     view.file_preview.update(cx, |preview, cx| {
-                        preview.request_file(path.clone(), lines.clone(), window, cx);
+                        preview.request_file(
+                            path.clone(),
+                            lines.clone(),
+                            fragment.clone(),
+                            window,
+                            cx,
+                        );
                     });
                 }
                 crate::transcript::TranscriptEvent::ContextUsageChanged { target, usage }
                     if view.target == *target && view.context_usage != *usage =>
                 {
-                    view.context_usage = *usage;
+                    view.context_usage.clone_from(usage);
                     cx.notify();
                 }
                 crate::transcript::TranscriptEvent::OpenSeatRequested {
@@ -560,6 +575,11 @@ impl SeatView {
                     seat: *seat,
                     task: *task,
                 }),
+                crate::transcript::TranscriptEvent::ContinueRequested { target } => {
+                    if view.target == *target {
+                        view.continue_failed_run(cx);
+                    }
+                }
                 crate::transcript::TranscriptEvent::Rewound { target, restored } => {
                     match (view.target == *target, restored) {
                         (true, Some(taken)) => view.restore_taken_back(taken.clone(), window, cx),
@@ -595,7 +615,7 @@ impl SeatView {
                 .placeholder(format!("Message {seat_name}…"))
                 .submit_on_enter(true);
             if !initial_draft.text.is_empty() {
-                editor.set_value(initial_draft.content(), window, cx);
+                editor.set_value(draft_content(&initial_draft), window, cx);
             }
             editor
         });
@@ -709,7 +729,7 @@ impl SeatView {
             target,
             header_details: header::HeaderDetails::default(),
             overflow_focus,
-            message_task: None,
+            files_focus: cx.focus_handle().tab_stop(true),
             attachment_task: None,
             effort_task: None,
             effort_retry: None,
@@ -751,7 +771,6 @@ impl SeatView {
             todo_open: false,
             todo_popup_focus: None,
             editor,
-            draft_preferences_path,
             draft_write_running: false,
             restoring_draft: None,
             send_blocked_placeholder: false,
@@ -773,7 +792,7 @@ impl SeatView {
             failed_sent_drafts: Vec::new(),
             stop_requested_for: None,
             stop_error: None,
-            composer_error: initial_draft_error.map(Into::into),
+            composer_error: None,
             provider_recovery,
             provider_recovery_id: std::rc::Rc::new(()),
             provider_toast_failure_id: std::rc::Rc::new(std::cell::RefCell::new(std::rc::Rc::new(
@@ -787,7 +806,6 @@ impl SeatView {
             pull_request: None,
             pull_request_task: None,
             active: true,
-            unread: false,
         };
         #[cfg(feature = "offscreen-capture")]
         if target.project.is_some()
@@ -831,7 +849,7 @@ impl SeatView {
                 scenario.failed_image_edit_seeded = false
             });
         }
-        view.observe_run_changes(cx);
+        view.observe_run_changes(window, cx);
         view.refresh_run_state(cx);
         view.refresh_pull_request(cx);
         view
@@ -911,8 +929,7 @@ impl SeatView {
             self.clear_effort_retry(window, cx);
             self.target = target;
             self.refresh_queued_messages(cx);
-            self.context_usage = hull_runtime::ContextUsageState::Unknown;
-            self.message_task = None;
+            self.context_usage = self.transcript.read(cx).context_usage();
             self.attachment_task = None;
             self.command_task = None;
             self.command_registry = None;
@@ -929,23 +946,20 @@ impl SeatView {
             self.provider_recovery_busy = false;
             self.provider_recovery_task = None;
             self.composer_notice = None;
-            let (draft, error) =
-                load_seat_composer_draft(&self.draft_preferences_path, &data, target);
+            self.send_blocked_placeholder = false;
+            let queued_draft = data.queued_composer_draft(target.seat);
+            if queued_draft.is_none() {
+                Self::load_draft(data.clone(), target, window, cx);
+            }
+            let draft = with_attachment_schedule(&data, target, queued_draft.unwrap_or_default());
             self.schedule_selected = draft.schedule;
             self.restoring_draft = Some(draft.text.clone());
-            self.send_blocked_placeholder = false;
             self.editor.update(cx, |editor, cx| {
                 editor.set_placeholder(format!("Message {name}…"), window, cx);
-                editor.set_value(draft.content(), window, cx);
+                editor.set_value(draft_content(&draft), window, cx);
             });
-            self.composer_error = error.map(Into::into);
-        }
-        if target_changed {
-            if let Some(todo) = &self.todo_view {
-                todo.update(cx, |todo, cx| todo.set_popup_open(false, window, cx));
-            }
-            self.todo_open = false;
-            self.todo_popup_focus = None;
+            self.composer_error = None;
+            self.close_work_plan(cx);
             self.todo_view = (target.project.is_none() || project_seat.is_some()).then(|| {
                 let attention = project_seat
                     .as_ref()
@@ -1050,11 +1064,6 @@ impl SeatView {
                             this.stop_error = None;
                         }
                     }
-                    if target.project.is_none()
-                        && let Some(quit) = cx.try_global::<crate::quit_warning::QuitWarningState>()
-                    {
-                        quit.set_response_active(matches!(state, Ok(Some(_))));
-                    }
                     this.current_run = state;
                     cx.notify();
                 }
@@ -1063,46 +1072,85 @@ impl SeatView {
         }));
     }
 
-    fn observe_run_changes(&mut self, cx: &mut Context<Self>) {
+    fn observe_run_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use hull_runtime::RuntimeChange;
         use tokio::sync::broadcast::error::RecvError;
 
         let mut changes = self.data.subscribe_changes();
-        self.run_change_task = Some(cx.spawn(async move |this, cx| {
+        self.run_change_task = Some(cx.spawn_in(window, async move |this, cx| {
             loop {
-                let change = match changes.recv().await {
-                    Ok(RuntimeChange::Run(change)) => Some(change),
-                    Ok(RuntimeChange::Data { project, .. }) => {
-                        // A folder added or removed elsewhere reaches an open file tree.
-                        let open = this.update(cx, |view, cx| {
-                            if project.is_some() && project == view.target.project {
-                                view.file_preview
-                                    .update(cx, |preview, cx| preview.refresh_project_folders(cx));
-                            }
-                        });
-                        if open.is_err() {
-                            break;
-                        }
-                        continue;
-                    }
-                    Ok(RuntimeChange::Todo { .. }) => continue,
+                let event = match changes.recv().await {
+                    Ok(event) => Some(event),
                     Err(RecvError::Lagged(_)) => None,
                     Err(RecvError::Closed) => break,
                 };
                 if this
-                    .update(cx, |view, cx| {
+                    .update_in(cx, |view, window, cx| {
                         let target = view.target;
-                        if change.is_some_and(|change| {
-                            change.project != target.project || change.owner != target.seat
-                        }) {
-                            return;
-                        }
-                        match change {
-                            Some(change) => view.transcript.update(cx, |transcript, cx| {
-                                transcript.refresh_changed_run(change.run, cx);
-                            }),
-                            None => view.refresh_transcript_for(target, cx),
-                        }
+                        let change = match event {
+                            Some(RuntimeChange::Tools { .. }) => return,
+                            Some(RuntimeChange::SeatWorkingDirectory { project, seat }) => {
+                                if target
+                                    == (SeatViewTarget {
+                                        project: Some(project),
+                                        seat,
+                                    })
+                                {
+                                    view.transcript.update(cx, |transcript, cx| {
+                                        transcript.invalidate_live_image_context(cx)
+                                    });
+                                }
+                                return;
+                            }
+                            Some(RuntimeChange::Data { project, .. }) => {
+                                if project == target.project {
+                                    view.transcript.update(cx, |transcript, cx| {
+                                        transcript.refresh_shell_activity(cx)
+                                    });
+                                }
+                                if project.is_none() {
+                                    view.transcript.update(cx, |transcript, cx| {
+                                        transcript.refresh_context_usage(cx)
+                                    });
+                                } else if project == target.project {
+                                    view.file_preview.update(cx, |preview, cx| {
+                                        preview.refresh_project_folders(cx)
+                                    });
+                                }
+                                return;
+                            }
+                            Some(RuntimeChange::Todo { project, seat }) => {
+                                if target == (SeatViewTarget { project, seat }) {
+                                    view.refresh_todo(window, cx);
+                                }
+                                return;
+                            }
+                            Some(
+                                RuntimeChange::Run(change) | RuntimeChange::Transcript(change),
+                            ) => {
+                                // Any teammate's tool call may have written or committed files.
+                                if target.project.is_some() && change.project == target.project {
+                                    view.file_preview.update(cx, |preview, cx| {
+                                        preview.project_files_changed(cx)
+                                    });
+                                }
+                                if change.project != target.project || change.owner != target.seat {
+                                    return;
+                                }
+                                view.transcript.update(cx, |transcript, cx| {
+                                    transcript.refresh_changed_run(change.run, cx)
+                                });
+                                if matches!(event, Some(RuntimeChange::Transcript(_))) {
+                                    return;
+                                }
+                                Some(change)
+                            }
+                            None => {
+                                view.refresh_transcript_for(target, cx);
+                                view.refresh_todo(window, cx);
+                                None
+                            }
+                        };
                         view.refresh_run_state(cx);
                         view.refresh_queued_messages(cx);
                         if let Some(change) = change
@@ -1111,7 +1159,7 @@ impl SeatView {
                             view.apply_run_transition(target, change.run, state, cx);
                             if state != RunState::Running {
                                 view.transcript.update(cx, |transcript, cx| {
-                                    transcript.settle_context_usage(change.run, cx);
+                                    transcript.refresh_context_usage(cx);
                                 });
                                 view.look_up_pull_request(cx);
                             }
@@ -1123,19 +1171,6 @@ impl SeatView {
                 }
             }
         }));
-    }
-
-    pub(crate) fn is_history_settled(&self, cx: &gpui::App) -> bool {
-        self.transcript.read(cx).is_history_settled()
-    }
-
-    /// Passes `from`'s open file viewer to the view replacing it, which draws it shutting.
-    pub(crate) fn hand_file_viewer(from: &Entity<Self>, to: &Entity<Self>, cx: &mut gpui::App) {
-        let (from, to) = (
-            from.read(cx).file_preview.clone(),
-            to.read(cx).file_preview.clone(),
-        );
-        from.update(cx, |from, cx| to.update(cx, |to, _| from.hand_over(to)));
     }
 
     pub(crate) fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
@@ -1150,10 +1185,13 @@ impl SeatView {
         self.docked_composer_top.take();
         self.transcript
             .update(cx, |transcript, cx| transcript.set_active(active, cx));
-        self.file_preview
-            .update(cx, |preview, _| preview.set_active(active));
+        self.file_preview.update(cx, |preview, _| {
+            preview.set_active(active);
+            if !active {
+                preview.reset_panel();
+            }
+        });
         if active {
-            self.unread = false;
             self.restore_effort_retry_toast(cx);
             self.update_command_suggestions(cx);
         } else {
@@ -1176,18 +1214,7 @@ impl SeatView {
                         .ok();
                 });
             }
-            self.todo_open = false;
-            self.todo_popup_focus = None;
-            if let Some(todo) = self.todo_view.clone() {
-                let window = self.window_handle;
-                cx.defer(move |cx| {
-                    window
-                        .update(cx, |_, window, cx| {
-                            todo.update(cx, |todo, cx| todo.set_popup_open(false, window, cx));
-                        })
-                        .ok();
-                });
-            }
+            self.close_work_plan(cx);
             self.command_task = None;
             // Only the shown view opens a Terminal, so the shell never gets a session for a
             // view that already left.
@@ -1210,16 +1237,8 @@ impl SeatView {
             .update(cx, |transcript, cx| transcript.open_find(window, cx));
     }
 
-    pub(crate) fn has_unread(&self) -> bool {
-        self.unread
-    }
-
-    fn current_draft(
-        &self,
-        text: &str,
-        cx: &Context<Self>,
-    ) -> crate::voice_preferences::SeatComposerDraft {
-        crate::voice_preferences::SeatComposerDraft {
+    fn current_draft(&self, text: &str, cx: &Context<Self>) -> ComposerDraft {
+        ComposerDraft {
             text: text.to_owned(),
             schedule: self.schedule_selected,
             token: self.editor.read(cx).tokens().first().map(|token| {
@@ -1229,56 +1248,91 @@ impl SeatView {
         }
     }
 
-    /// Saves the draft before returning, for a send, retry or restore that needs to know it landed.
-    fn persist_draft(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
-        let draft = self.current_draft(text, cx);
-        if let Err(error) = crate::voice_preferences::save_seat_composer_draft(
-            &self.draft_preferences_path,
-            self.data.data_dir(),
-            self.target.project,
-            self.target.seat,
-            &draft,
-        ) {
-            self.draft_save_failed(&error, cx);
-            return false;
-        }
-        true
+    /// Shows a seat's saved draft once the Store returns it, unless the person already started
+    /// typing there.
+    fn load_draft(
+        data: RuntimeHostData,
+        target: SeatViewTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let window_handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            let loaded = data.composer_draft(target.seat).await;
+            // The view or window may already be closed.
+            window_handle
+                .update(cx, |_, window, cx| {
+                    this.update(cx, |view, cx| {
+                        if view.target != target {
+                            return;
+                        }
+                        match loaded {
+                            Ok(Some(draft)) if view.editor.read(cx).value().is_empty() => {
+                                let draft = with_attachment_schedule(&view.data, target, draft);
+                                view.schedule_selected = draft.schedule;
+                                view.restoring_draft = Some(draft.text.clone());
+                                view.editor.update(cx, |editor, cx| {
+                                    editor.set_value(draft_content(&draft), window, cx)
+                                });
+                            }
+                            Ok(_) => {}
+                            Err(error) => {
+                                tracing::warn!(%error, project = ?target.project, seat = %target.seat, "failed to load seat composer draft");
+                                view.composer_error = Some(DRAFT_LOAD_ERROR.into());
+                            }
+                        }
+                        cx.notify();
+                    })
+                    .ok();
+                })
+                .ok();
+        })
+        .detach();
+    }
+
+    /// Saves the composer now, then runs `on_saved`; a failed save stays queued and is reported.
+    fn persist_draft(
+        &mut self,
+        text: &str,
+        cx: &mut Context<Self>,
+        on_saved: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+    ) {
+        self.data
+            .queue_composer_draft(self.target.seat, self.current_draft(text, cx));
+        let data = self.data.clone();
+        cx.spawn(async move |this, cx| {
+            let result = data.save_queued_composer_drafts().await;
+            this.update(cx, |view, cx| match result {
+                Ok(()) => on_saved(view, cx),
+                Err(error) => view.draft_save_failed(&error, cx),
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Keeps typing off the disk: the newest draft is written in the background, one write at a
     /// time, however many keys arrive meanwhile.
     fn queue_draft(&mut self, text: &str, cx: &mut Context<Self>) {
-        let draft = self.current_draft(text, cx);
-        crate::voice_preferences::queue_seat_composer_draft(
-            &self.draft_preferences_path,
-            self.data.data_dir(),
-            self.target.project,
-            self.target.seat,
-            draft,
-        );
+        self.data
+            .queue_composer_draft(self.target.seat, self.current_draft(text, cx));
         self.write_queued_drafts(cx);
     }
 
     fn write_queued_drafts(&mut self, cx: &mut Context<Self>) {
-        if self.draft_write_running
-            || !crate::voice_preferences::has_queued_seat_drafts(&self.draft_preferences_path)
-        {
+        if self.draft_write_running || !self.data.has_queued_composer_drafts() {
             return;
         }
         self.draft_write_running = true;
-        let path = self.draft_preferences_path.clone();
+        let data = self.data.clone();
+        // Detached: a closed view still finishes saving what it queued.
         cx.spawn(async move |this, cx| {
-            let write_path = path.clone();
-            let result = cx
-                .background_spawn(async move {
-                    crate::voice_preferences::write_queued_seat_drafts(&write_path)
-                })
-                .await;
-            // The view may be gone; the draft is already on disk or reported at quit.
+            let result = data.save_queued_composer_drafts().await;
             this.update(cx, |view, cx| {
                 view.draft_write_running = false;
+                cx.notify();
                 match result {
-                    // Keys typed during the write are written next; a failure waits for the next key.
+                    // Keys typed as the save finished are written next.
                     Ok(()) => view.write_queued_drafts(cx),
                     Err(error) => view.draft_save_failed(&error, cx),
                 }
@@ -1369,6 +1423,21 @@ impl SeatView {
         });
     }
 
+    fn close_work_plan(&mut self, cx: &mut Context<Self>) {
+        self.todo_open = false;
+        self.todo_popup_focus = None;
+        if let Some(todo) = self.todo_view.clone() {
+            let window = self.window_handle;
+            cx.defer(move |cx| {
+                window
+                    .update(cx, |_, window, cx| {
+                        todo.update(cx, |todo, cx| todo.set_popup_open(false, window, cx));
+                    })
+                    .ok();
+            });
+        }
+    }
+
     fn work_plan_changed(
         &mut self,
         todo: Entity<crate::seat_todo_view::SeatTodoView>,
@@ -1413,11 +1482,6 @@ impl SeatView {
         let target = self.target;
         self.current_run = Ok(Some(run));
         self.stream_run = Some(run);
-        if target.project.is_none()
-            && let Some(quit) = cx.try_global::<crate::quit_warning::QuitWarningState>()
-        {
-            quit.set_response_active(true);
-        }
         let (sender, receiver) = tokio::sync::oneshot::channel();
         let completion = std::mem::replace(&mut started.completion, receiver);
         cx.spawn(async move |this, cx| {
@@ -1429,7 +1493,11 @@ impl SeatView {
             };
             let succeeded = matches!(&result, Ok(Ok(RunState::Completed)));
             let cancelled = matches!(&result, Ok(Ok(RunState::Cancelled)));
-            let failure = presentation::turn_failure_message(&result);
+            // The transcript already shows this failure, with a Continue action under it.
+            let in_transcript = presentation::continues_in_chat(&result);
+            let failure = (!in_transcript)
+                .then(|| presentation::turn_failure_message(&result))
+                .flatten();
             if let Ok(result) = result {
                 // A closed transcript no longer needs the completion.
                 drop(sender.send(result));
@@ -1443,14 +1511,11 @@ impl SeatView {
                     if let Some(failure) = failure {
                         this.record_failed_sent_draft(run, failure, cx);
                     }
-                    if cancelled {
+                    if cancelled || in_transcript {
                         this.pending_sent_drafts
                             .retain(|pending| pending.run != run);
                     }
                     if succeeded {
-                        if !this.active {
-                            this.unread = true;
-                        }
                         this.apply_run_transition(target, run, RunState::Completed, cx);
                     }
                     this.refresh_run_state(cx);

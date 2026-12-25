@@ -1,5 +1,5 @@
 use super::{
-    DueWakePage, HostProviderRouteSettings, ProjectId, ProviderEffort, RouteId, RunId, Runtime,
+    DueWakePage, DueWakeProjectPage, ProjectId, ProviderEffort, RouteId, RunId, Runtime,
     RuntimeError, StoreError, Timestamp, WakeFailure, WakeId, WakeIntent, WakeState,
     WakeStopReason, wake_scan::decide_wake_retry, workflows,
 };
@@ -38,9 +38,63 @@ fn cancellation_context_messages(context: &str) -> [Message; 2] {
     [framing, data]
 }
 
+/// Sender of a command's result that joins the turn that started it.
+const COMMAND_SENDER: &str = "Background command";
+const COMMAND_FINISHED: &str = "Background command finished.";
+
+/// The results in a saved shell completion, as the model reads them.
+fn command_results_text(context: &serde_json::Value) -> String {
+    let results = context["results"].as_array().map_or(&[][..], Vec::as_slice);
+    results
+        .iter()
+        .map(|entry| {
+            let result = &entry["result"];
+            format!(
+                "{COMMAND_FINISHED} status {}; exit code {}; {} bytes of output. Its durable result is:\n{}",
+                result["status"].as_str().unwrap_or("unknown"),
+                result["exit_code"]
+                    .as_i64()
+                    .map_or("none".to_owned(), |code| code.to_string()),
+                result["output_bytes"].as_u64().unwrap_or(0),
+                result
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// A finished command's results as the running turn that started it reads them.
+pub(crate) fn command_result_message(id: MessageId, context: &str) -> Message {
+    let context = serde_json::from_str(context).unwrap_or_default();
+    Message::new(
+        id,
+        Role::User,
+        vec![ContentBlock::Text {
+            text: command_results_text(&context),
+        }],
+    )
+    .with_sender_label(COMMAND_SENDER.to_owned())
+}
+
+/// Whether this brought a background command's result into the turn that started it. The chat
+/// shows the result on the command instead.
+#[must_use]
+pub fn is_command_result(message: &Message) -> bool {
+    message.sender_label() == Some(COMMAND_SENDER)
+        && matches!(message.content(), [ContentBlock::Text { text }] if text.starts_with(COMMAND_FINISHED))
+}
+
 fn apply_continuation_context(messages: &mut Vec<Message>, context: &str) {
     let data = serde_json::from_str::<serde_json::Value>(context).ok();
-    if data
+    if let Some(data) = data
+        .as_ref()
+        .filter(|value| value["kind"] == "shell_completion")
+    {
+        // This turn did not contain the original assistant tool call, so a Tool result would be
+        // rejected by providers that enforce tool-call pairing. Preserve the completion as a
+        // normal continuation message instead; it must never cause the command to run again.
+        messages.push(Message::from_text(Role::User, command_results_text(data)));
+    } else if data
         .as_ref()
         .is_some_and(|value| value["kind"] == "cancelled")
     {
@@ -55,41 +109,11 @@ fn apply_continuation_context(messages: &mut Vec<Message>, context: &str) {
     }
 }
 
-#[cfg(test)]
-mod handoff_message_tests {
-    use super::*;
-
-    #[test]
-    fn cancelled_decision_is_never_presented_as_an_answer() {
-        let context = r#"{"kind":"cancelled","answer_supplied":false,"safe_next_step":"Do not infer an answer."}"#;
-
-        let mut messages = Vec::new();
-        apply_continuation_context(&mut messages, context);
-        let [framing, data] = messages.as_slice() else {
-            panic!("expected cancellation framing and metadata");
-        };
-
-        assert_eq!(framing.role(), Role::System);
-        assert_eq!(data.role(), Role::User);
-        assert!(framing.content().iter().any(|block| {
-            matches!(block, ContentBlock::Text { text }
-                if text.contains("not an answer") && text.contains("do not infer one"))
-        }));
-        assert!(data.content().iter().any(|block| {
-            matches!(block, ContentBlock::Text { text }
-                if text.contains("cancellation metadata") && !text.contains("answered your earlier question"))
-        }));
-    }
-}
-
 /// Trusted host configuration and durable wake identity for one automatic work dispatch.
-/// `route` is a compatibility snapshot used only when the Runtime has no
-/// host route settings. Normal route selection comes from the target seat's persisted selection.
 #[derive(Clone, Debug)]
 pub struct WakeDispatchInput {
     pub project: Option<ProjectId>,
     pub wake: WakeIntent,
-    pub route: Option<RouteId>,
     pub effort: Option<ProviderEffort>,
     pub max_output_tokens: Option<u32>,
 }
@@ -191,7 +215,6 @@ fn chat_generation_input(
         pending_message: None,
         admission_receipt: None,
         submission_receipt: None,
-        provisional_events: None,
     })
 }
 
@@ -227,6 +250,20 @@ impl Runtime {
         limit: usize,
     ) -> Result<DueWakePage, RuntimeError> {
         self.store_call(move |store| store.pending_host_wakes_due_page(now, after, limit))
+            .await
+    }
+
+    /// Reads one bounded page of projects with eligible due wakes.
+    ///
+    /// # Errors
+    /// Returns a Store or blocking-worker error when the page cannot be loaded.
+    pub async fn pending_wake_projects_due_page(
+        &self,
+        now: Timestamp,
+        after: Option<ProjectId>,
+        limit: usize,
+    ) -> Result<DueWakeProjectPage, RuntimeError> {
+        self.store_call(move |store| store.pending_wake_projects_due_page(now, after, limit))
             .await
     }
 
@@ -312,13 +349,15 @@ impl Runtime {
                     .await;
             }
         };
-        if self
-            .inner
-            .active
-            .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?
-            .values()
-            .any(|active| active.project == Some(project) && active.owner == seat)
+        // Checked first, so the compaction lock is never taken while holding active runs.
+        if self.compaction(seat) == Some(crate::CompactionKind::Manual)
+            || self
+                .inner
+                .active
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                .values()
+                .any(|active| active.project == Some(project) && active.owner == seat)
         {
             return Err(RuntimeError::from_store(StoreError::Run(
                 hull_store::RunErrorKind::OwnerBusy,
@@ -346,20 +385,18 @@ impl Runtime {
             ));
         }
 
-        let (route_registry, selected_route_id) = match self
-            .seat_wake_route(Some(project), seat, input.route.clone())
-            .await?
-        {
-            Ok(route) => route,
-            Err(reason) => {
-                return Ok(WakeDispatchExecution::Finished(
-                    WakeDispatchOutcome::Unavailable {
-                        wake: wake_id,
-                        reason,
-                    },
-                ));
-            }
-        };
+        let (route_registry, selected_route_id) =
+            match self.seat_wake_route(Some(project), seat).await? {
+                Ok(route) => route,
+                Err(reason) => {
+                    return Ok(WakeDispatchExecution::Finished(
+                        WakeDispatchOutcome::Unavailable {
+                            wake: wake_id,
+                            reason,
+                        },
+                    ));
+                }
+            };
 
         let work_snapshot = self
             .store_call(move |store| {
@@ -447,7 +484,6 @@ impl Runtime {
             pending_message: None,
             admission_receipt: None,
             submission_receipt: None,
-            provisional_events: None,
         };
         self.generate_wake_dispatch(request, wake_id, wait_for_completion, operation, reply)
             .await
@@ -503,18 +539,8 @@ impl Runtime {
         &self,
         project: Option<ProjectId>,
         seat: hull_core::SeatId,
-        fallback: Option<RouteId>,
     ) -> Result<Result<ProjectWakeRoute, WakeUnavailableReason>, RuntimeError> {
-        let mut registry = self.route_registry_snapshot()?;
-        if registry.host_settings.is_none()
-            && let Some(route) = fallback
-        {
-            registry.host_settings = Some(HostProviderRouteSettings {
-                default_route: Some(route.clone()),
-                configured_routes: registry.routes.keys().cloned().collect(),
-                ..HostProviderRouteSettings::default()
-            });
-        }
+        let registry = self.route_registry_snapshot()?;
         if registry
             .host_settings
             .as_ref()
@@ -552,13 +578,15 @@ impl Runtime {
         {
             return Ok(Some(WakeUnavailableReason::Backoff));
         }
-        if self
-            .inner
-            .active
-            .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?
-            .values()
-            .any(|active| active.project == project && active.owner == seat)
+        // Checked first, so the compaction lock is never taken while holding active runs.
+        if self.compaction(seat) == Some(crate::CompactionKind::Manual)
+            || self
+                .inner
+                .active
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                .values()
+                .any(|active| active.project == project && active.owner == seat)
         {
             return Err(RuntimeError::from_store(StoreError::Run(
                 hull_store::RunErrorKind::OwnerBusy,
@@ -609,10 +637,7 @@ impl Runtime {
         let Some(task) = source.context.task() else {
             return Ok(None);
         };
-        if source.context.project() != Some(project)
-            || source.context.owner != seat
-            || source.source_task_id.is_some()
-        {
+        if source.context.project() != Some(project) || source.context.owner != seat {
             return Ok(None);
         }
         Ok(Some((task, source.state)))
@@ -658,10 +683,7 @@ impl Runtime {
         {
             return Ok(WakeDispatchExecution::Finished(outcome));
         }
-        let (registry, route) = match self
-            .seat_wake_route(Some(project), seat, input.route.clone())
-            .await?
-        {
+        let (registry, route) = match self.seat_wake_route(Some(project), seat).await? {
             Ok(route) => route,
             Err(reason) => return Ok(WakeDispatchExecution::Finished(unavailable(reason))),
         };
@@ -706,10 +728,7 @@ impl Runtime {
         {
             return Ok(WakeDispatchExecution::Finished(outcome));
         }
-        let (registry, route) = match self
-            .seat_wake_route(None, seat, input.route.clone())
-            .await?
-        {
+        let (registry, route) = match self.seat_wake_route(None, seat).await? {
             Ok(route) => route,
             Err(reason) => return Ok(WakeDispatchExecution::Finished(unavailable(reason))),
         };
@@ -768,7 +787,12 @@ impl Runtime {
                         wake.id,
                         seat,
                         wake.revision,
-                        WakeStopReason::AttemptsExhausted,
+                        if failure == WakeFailure::Cancelled {
+                            WakeStopReason::Cancelled
+                        } else {
+                            WakeStopReason::AttemptsExhausted
+                        },
+                        failure,
                     )
                 })
                 .await
@@ -776,5 +800,52 @@ impl Runtime {
         };
         persistence?;
         Ok(decision)
+    }
+}
+
+#[cfg(test)]
+mod handoff_message_tests {
+    use super::*;
+
+    #[test]
+    fn cancelled_decision_is_never_presented_as_an_answer() {
+        let context = r#"{"kind":"cancelled","answer_supplied":false,"safe_next_step":"Do not infer an answer."}"#;
+
+        let mut messages = Vec::new();
+        apply_continuation_context(&mut messages, context);
+        let [framing, data] = messages.as_slice() else {
+            panic!("expected cancellation framing and metadata");
+        };
+
+        assert_eq!(framing.role(), Role::System);
+        assert_eq!(data.role(), Role::User);
+        assert!(framing.content().iter().any(|block| {
+            matches!(block, ContentBlock::Text { text }
+                if text.contains("not an answer") && text.contains("do not infer one"))
+        }));
+        assert!(data.content().iter().any(|block| {
+            matches!(block, ContentBlock::Text { text }
+                if text.contains("cancellation metadata") && !text.contains("answered your earlier question"))
+        }));
+    }
+
+    #[test]
+    fn shell_completion_is_a_user_continuation_without_an_unpaired_tool_result() {
+        let context = serde_json::json!({
+            "kind": "shell_completion",
+            "results": [{"call_id": "call", "result": {"status": "completed", "output": "done"}}],
+        })
+        .to_string();
+        let mut messages = Vec::new();
+        apply_continuation_context(&mut messages, &context);
+
+        let [message] = messages.as_slice() else {
+            panic!("expected one tool result");
+        };
+        assert_eq!(message.role(), Role::User);
+        assert!(message.content().iter().any(|block| {
+            matches!(block, ContentBlock::Text { text }
+                if text.contains("status completed") && text.contains("done"))
+        }));
     }
 }

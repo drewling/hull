@@ -5,6 +5,7 @@ use hull_runtime::ShutdownMode;
 use std::{fs, time::Duration};
 use uuid::Uuid;
 
+mod file_paths;
 mod fixtures;
 mod model_selection_tests;
 

@@ -197,7 +197,12 @@ mod tests {
         let keys = CredentialFile::new(dir.path(), "keys");
         assert!(keys.load::<String>("route").is_err());
         assert!(keys.save("route", &"synthetic-key").is_err());
-        assert_eq!(std::fs::read_to_string(path).unwrap(), "not json");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "not json");
+
+        // Retrying cannot repair a saved record, so it is not a connection problem.
+        std::fs::write(&path, r#"{"keys/route": 1}"#).unwrap();
+        let unreadable = keys.load::<String>("route").unwrap_err();
+        assert!(unreadable.temporary_provider_error().is_none());
     }
 
     #[test]

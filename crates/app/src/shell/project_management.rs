@@ -302,10 +302,7 @@ impl AppShell {
         preserve_hull: bool,
         cx: &mut Context<Self>,
     ) {
-        self.pending_inbox_seat = None;
-        self.pending_lead_chat = None;
-        self.retain_pending_palette_draft(cx);
-        self.pending_lead_command = None;
+        self.abandon_seat_navigation(cx);
         let keep_hull = preserve_hull && self.destination == AppDestination::HullConversation;
         if self
             .runtime_data
@@ -332,48 +329,6 @@ impl AppShell {
             self.request_project_entry_load(cx);
             cx.notify();
         }
-    }
-
-    /// Opens a mission or slice and moves focus into the page, so Tab starts at Back
-    /// rather than on the row that opened it, which is no longer drawn.
-    pub(crate) fn open_project_scope(
-        &mut self,
-        scope: hull_core::Scope,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let scope_is_present = self.project_home.as_ref().is_some_and(|home| {
-            home.project == scope.project()
-                && matches!(
-                    &home.mission_tree,
-                    crate::project_home::ProjectHomeSection::Ready(snapshot)
-                        if crate::project_home::scope_is_in_mission_snapshot(scope, snapshot)
-                )
-        });
-        if !scope_is_present
-            || self
-                .runtime_data
-                .as_ref()
-                .is_none_or(|data| data.project() != scope.project())
-        {
-            return;
-        }
-        self.set_destination(AppDestination::ProjectScope(scope), cx);
-        self.selected_index = None;
-        self.started_seat_to_select = None;
-        self.request_project_home_load(cx);
-        self.main_content_focus.focus(window, cx);
-        cx.notify();
-    }
-
-    pub(super) fn apply_theme(&self, cx: &mut Context<Self>) {
-        crate::theme::Theme::set_active(
-            self.ui
-                .appearance_override
-                .unwrap_or_else(|| crate::theme::effective_appearance(cx.window_appearance(), cx)),
-            self.ui.increase_contrast,
-            cx,
-        );
     }
 
     pub(super) fn reset_project_event_consumer(&mut self) {
@@ -769,13 +724,22 @@ impl AppShell {
         };
         let window_handle = self.window_handle;
         self.load_in_flight = true;
-        self.snapshot = SeatRoster::loading(data.project_name().to_owned());
+        // A reload of the same project keeps its teammates on screen until the new list arrives.
+        if self.snapshot.seats.is_empty()
+            || self
+                .snapshot
+                .seats
+                .iter()
+                .any(|seat| seat.project != data.project())
+        {
+            self.snapshot = SeatRoster::loading(data.project_name().to_owned());
+        }
         self.sync_routines_roster(cx);
         let task = cx.spawn(async move |this, cx| {
             let outcome = data.load_project(selection).await;
             cx.update_window(window_handle, |_, window, app| {
                 this.update(app, |shell, cx| {
-                    shell.finish_project_load(outcome, window, cx);
+                    shell.finish_project_load(outcome, cx);
                     shell.sync_seat_view(window, cx);
                 })
             })
@@ -788,7 +752,6 @@ impl AppShell {
     pub(super) fn finish_project_load(
         &mut self,
         outcome: ProjectLoadOutcome,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.load_in_flight = false;
@@ -818,25 +781,6 @@ impl AppShell {
                 &mut self.started_seat_to_select,
                 previously_selected,
             );
-            if let Some((project, seat)) = self.pending_inbox_seat.take()
-                && self
-                    .runtime_data
-                    .as_ref()
-                    .is_some_and(|data| data.project() == project)
-                && self.destination == AppDestination::ProjectHome
-            {
-                if let Some(index) = self
-                    .snapshot
-                    .seats
-                    .iter()
-                    .position(|item| item.project == project && item.seat == seat)
-                {
-                    self.selected_index = Some(index);
-                    self.set_destination(AppDestination::Seats, cx);
-                } else {
-                    Self::show_seat_notice("Requesting seat unavailable.", window, cx);
-                }
-            }
             self.rail_index = self
                 .selected_index
                 .unwrap_or(0)

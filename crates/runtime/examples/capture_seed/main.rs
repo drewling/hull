@@ -566,7 +566,7 @@ async fn seed(
             scope,
             title: "Resolve the failed review check".to_owned(),
             outcome: "Confirm the review checklist is complete".to_owned(),
-            done_condition: "The checklist has a passing review result".to_owned(),
+            done_condition: Some("The checklist has a passing review result".to_owned()),
             owner: designer,
             input: vec![hull_core::Message::from_text(
                 hull_core::Role::User,
@@ -607,7 +607,7 @@ async fn seed_completed_result(
             scope: Scope::new(project, None, None)?,
             title: "Review release evidence".into(),
             outcome: "Record notes and archive".into(),
-            done_condition: "Both evidence references are present".into(),
+            done_condition: Some("Both evidence references are present".into()),
             owner: seat,
             input: vec![hull_core::Message::from_text(
                 hull_core::Role::User,
@@ -643,15 +643,15 @@ async fn seed_completed_result(
         route_id: "capture".into(),
         model: "capture".into(),
     })?;
-    store.declare_work_completed(
-        task,
+    store.finish_run_completing_work(
         run,
-        AttemptId::FIRST,
         seat,
+        AttemptId::FIRST,
+        task,
         outcome,
-        vec![conversation, archive],
+        &[conversation, archive],
+        None,
     )?;
-    store.finish_run(run, RunState::Completed, seat, None)?;
     fs::write(
         root.join("last-destination.json"),
         serde_json::to_vec(&serde_json::json!({
@@ -1057,6 +1057,7 @@ fn seed_transcript(
         attempt: hull_core::AttemptId::FIRST,
         owner: seat,
         expected_revision: 0,
+        new_item_ids: items.iter().map(|item| item.id).collect(),
         content: TodoPlanContent { items },
     })?;
     if fixture == CaptureFixture::FailedImageEdit {

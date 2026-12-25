@@ -84,7 +84,7 @@ fn symlinked_skill_metadata_is_reported_and_not_discovered() {
 
     let registry = SkillRegistry::discover(Some(&project), None);
 
-    assert_eq!(registry.entries().len(), 5);
+    assert_eq!(registry.entries().len(), 4);
     assert_eq!(registry.diagnostics().len(), 1);
     let diagnostic = &registry.diagnostics()[0];
     assert_eq!(diagnostic.source, source);
@@ -94,7 +94,7 @@ fn symlinked_skill_metadata_is_reported_and_not_discovered() {
         "skill metadata file is a symlink and was ignored"
     );
     assert!(
-        registry
+        !registry
             .model_index()
             .contains("skill metadata file is a symlink and was ignored")
     );
@@ -107,9 +107,9 @@ fn symlinked_skill_metadata_is_reported_and_not_discovered() {
     );
 }
 
-/// A user with many skills can still name any of them.
+/// A small catalog stays visible, and a large one moves discovery to the tool.
 #[test]
-fn a_full_skill_index_keeps_every_name() {
+fn model_skill_index_is_bounded_without_losing_on_demand_discovery() {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
     let description = "d".repeat(400);
@@ -123,11 +123,95 @@ fn a_full_skill_index_keeps_every_name() {
             "body",
         );
     }
-    let index = SkillRegistry::discover(Some(&project), None).model_index();
+    write_skill(
+        &project,
+        ".agents/skills/release-review/SKILL.md",
+        "release-review",
+        "Review a pull request before release.",
+        "body",
+    );
+    let registry = SkillRegistry::discover(Some(&project), None);
+    let index = registry.model_index();
+    assert!(index.len() <= MAX_MODEL_SKILL_INDEX_BYTES);
+    assert!(index.contains("on demand"));
     for number in 0..60 {
         assert!(
-            index.contains(&format!("- skill-{number:02}: {description}")),
-            "skill-{number:02} missing"
+            registry
+                .load_for_model(&format!("skill-{number:02}"))
+                .is_ok()
         );
     }
+    assert_eq!(
+        registry.search("review pull request", 0).entries[0].name,
+        "release-review"
+    );
+    assert!(index.contains("- hull-app:"));
+}
+
+#[test]
+fn small_catalog_and_fuzzy_search_stay_discoverable() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    write_skill(
+        &project,
+        ".agents/skills/review/SKILL.md",
+        "review",
+        "Review a pull request for correctness.",
+        "body",
+    );
+    write_skill(
+        &project,
+        ".agents/skills/reviewer/SKILL.md",
+        "reviewer",
+        "Review a pull request for correctness.",
+        "body",
+    );
+    let registry = SkillRegistry::discover(Some(&project), None);
+    assert!(
+        registry
+            .model_index()
+            .contains("- review: Review a pull request for correctness.")
+    );
+    assert_eq!(
+        registry.search("check my pull request", 0).entries[0].name,
+        "review"
+    );
+    assert_eq!(registry.search("review", 0).entries[0].name, "review");
+}
+
+#[test]
+fn unavailable_project_root_keeps_user_skills_and_builtins_available() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    let user = temp.path().join("user");
+    write_skill(
+        &user,
+        ".agents/skills/inspect/SKILL.md",
+        "inspect",
+        "Inspect a project.",
+        "body",
+    );
+    fs::create_dir_all(&project).unwrap();
+    fs::remove_dir(&project).unwrap();
+
+    let registry = SkillRegistry::discover(Some(&project), Some(&user));
+
+    assert!(
+        registry
+            .entries()
+            .iter()
+            .any(|skill| skill.name == "inspect")
+    );
+    assert!(
+        registry
+            .entries()
+            .iter()
+            .any(|skill| skill.name == "hull-app")
+    );
+    assert!(
+        registry
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.kind == SkillDiagnosticKind::IncompleteDiscovery)
+    );
 }

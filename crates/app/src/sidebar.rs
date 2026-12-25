@@ -14,6 +14,13 @@ pub(crate) const PROJECT_LIST_ROW_HEIGHT: f32 = 28.0;
 pub(crate) const SIDEBAR_HEADER_INSET_X: f32 = 12.0;
 /// Gap between the sidebar edge and its rounded row highlights, and above the first row.
 pub(crate) const SIDEBAR_ROW_INSET: f32 = 8.0;
+/// Where every count, dot and switch ends, measured in from its row's right edge.
+const SIDEBAR_TRAILING_INSET: f32 = SIDEBAR_ROW_PAD_X - spacing::XXXS;
+/// The margin that ends an icon button's glyph there too: half the button around the icon box,
+/// and the 2 px Lucide leaves inside the box.
+const SIDEBAR_TRAILING_BUTTON_INSET: f32 = SIDEBAR_TRAILING_INSET
+    - (crate::theme::CONTROL_HEIGHT_SM - crate::theme::ICON_SIZE) / 2.0
+    - spacing::XXXS;
 
 mod list;
 mod menu;
@@ -32,6 +39,8 @@ use gpui::{
     ParentElement, Pixels, Render, ScrollHandle, Styled, Task, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
+use gpui_component::FocusableExt as _;
+use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use hull_core::ProjectId;
 use hull_core::ProjectListItem;
 use menu::SwitcherMenu;
@@ -53,6 +62,7 @@ pub(crate) enum SidebarEvent {
     RenameProject(ProjectId),
     OpenProjectInstructions(ProjectId),
     OpenProjectSecrets(ProjectId),
+    ShowClearedResults(ProjectId),
     /// Asks for an existing folder to add to the project.
     AddProjectFolder(ProjectId),
     /// Removes an added folder from the project; its files stay on disk.
@@ -135,6 +145,9 @@ pub(crate) struct SidebarProps {
     pub needs_you: Option<usize>,
     pub inbox: InboxCountState,
     pub chat_unread: bool,
+    /// Seats, and the projects holding them, with a reply the user has not seen.
+    pub unread_seats: std::collections::HashSet<hull_core::SeatId>,
+    pub unread_projects: std::collections::HashSet<ProjectId>,
     pub away: AwayFooterState,
     pub command_busy: bool,
     /// The open project while a seat there is running; true once a stop is under way.
@@ -260,10 +273,6 @@ impl Sidebar {
         self.switcher(props, width, wrapper_focused, return_focus, cx)
     }
 
-    pub(crate) fn projected_hull_unread(&self) -> bool {
-        self.props.as_ref().is_some_and(|props| props.chat_unread)
-    }
-
     fn matches_rendered_host(&self, rendered: Option<&RuntimeHostData>) -> bool {
         self.data
             .as_ref()
@@ -337,11 +346,31 @@ impl Sidebar {
 /// The one sidebar surface decision: material beside the content, solid as an overlay or under Reduce Transparency.
 pub(crate) fn sidebar_surface(overlay: bool, cx: &App) -> gpui::Rgba {
     let surface = cx.hull_theme().surface;
-    if !overlay && crate::sidebar_material_enabled() {
+    if !overlay && cx.hull_theme().sidebar_material() {
         surface.opacity(crate::theme::SIDEBAR_MATERIAL_OPACITY)
     } else {
         surface
     }
+}
+
+/// A kit button on a sidebar row. The kit's own fills are solid grey blocks on the see-through
+/// sidebar, so it fills with `fill` instead: nothing for a row's own button, the tint for an icon.
+fn row_button(button: Button, fill: gpui::Rgba, cx: &App) -> Button {
+    // A row's own button has no fill: the row shows the press.
+    let pressed = if fill.a > 0. {
+        gpui::Hsla::from(cx.hull_theme().border_strong).opacity(0.3)
+    } else {
+        fill.into()
+    };
+    let style = ButtonCustomVariant::new(cx)
+        .foreground(cx.hull_theme().text.into())
+        .hover(fill.into())
+        .active(pressed);
+    button
+        .custom(style)
+        // A custom button adds an inner focus line, so it takes Hull's inset ring alone.
+        .focus_ring(false)
+        .focus_visible(crate::theme::inset_focus_ring(cx))
 }
 
 /// The sidebar while it opens or closes: the expanded panel and the rail share one clipped frame

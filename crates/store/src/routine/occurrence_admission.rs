@@ -4,8 +4,8 @@ use super::occurrence_input::{
 };
 use super::{
     AdmitScheduledOccurrenceInput, Store, StoreError, Timestamp, TransactionBehavior,
-    decode_routine, load_routine, routine_project, routine_task_title, timestamp_text,
-    validate_routine_definition, validate_scope_parents, validate_seat_membership,
+    decode_routine, has_unfinished_occurrence, load_routine, routine_project, routine_task_title,
+    timestamp_text, validate_routine_definition, validate_scope_parents, validate_seat_membership,
 };
 use hull_core::{Occurrence, RoutineDefinition};
 use rusqlite::{Transaction, params};
@@ -35,9 +35,9 @@ fn persist_routine_work(
         work.instruction.clone(),
     )])?;
     transaction.execute(
-        "INSERT INTO tasks(id,project_id,title,owner,mission_id,slice_id,outcome,done_condition,input_json)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-        params![task, project, title, target, scope.mission().map(|id| id.to_string()),
+        "INSERT INTO tasks(id,project_id,title,delivery_requested,owner,mission_id,slice_id,outcome,done_condition,input_json)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+        params![task, project, title, definition.report_requested, target, scope.mission().map(|id| id.to_string()),
             scope.slice().map(|id| id.to_string()), work.outcome, work.done_condition,
             input],
     )?;
@@ -46,6 +46,58 @@ fn persist_routine_work(
         params![wake.to_string(), project, task, target],
     )?;
 
+    Ok(())
+}
+
+fn ensure_occurrence_identifiers_available(
+    transaction: &Transaction<'_>,
+    occurrence: &Occurrence,
+) -> Result<(), StoreError> {
+    let task = occurrence
+        .task
+        .ok_or(StoreError::Routine(crate::RoutineErrorKind::Invalid))?;
+    let wake = occurrence
+        .wake
+        .ok_or(StoreError::Routine(crate::RoutineErrorKind::Invalid))?;
+    let identifiers_exist: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1)
+             OR EXISTS(SELECT 1 FROM wake_intents WHERE id=?2)
+             OR EXISTS(SELECT 1 FROM routine_occurrences WHERE occurrence_id=?3)",
+        params![
+            task.to_string(),
+            wake.to_string(),
+            occurrence.id.to_string()
+        ],
+        |row| row.get(0),
+    )?;
+    if identifiers_exist {
+        return Err(StoreError::Command(crate::CommandErrorKind::Conflict(
+            "a caller-supplied routine run identifier is already in use",
+        )));
+    }
+    Ok(())
+}
+
+fn persist_occurrence(
+    transaction: &Transaction<'_>,
+    project: super::ProjectId,
+    occurrence: &Occurrence,
+    command: &str,
+) -> Result<(), StoreError> {
+    transaction.execute(
+        "INSERT INTO routine_occurrences(project_id,occurrence_id,routine_id,revision,occurrence_key_json,disposition,command_id,occurrence_json,created_at)
+         VALUES(?1,?2,?3,?4,?5,'pending',?6,?7,?8)",
+        params![
+            project.to_string(),
+            occurrence.id.to_string(),
+            occurrence.routine.to_string(),
+            i64::try_from(occurrence.routine_revision.get()).map_err(|source| StoreError::caused(StoreError::Read(crate::ReadErrorKind::LimitExceeded), source))?,
+            serde_json::to_string(&occurrence.key)?,
+            command,
+            serde_json::to_string(occurrence)?,
+            timestamp_text(occurrence.created_at),
+        ],
+    )?;
     Ok(())
 }
 
@@ -63,7 +115,8 @@ impl Store {
         let command = validate_run_now_occurrence(&occurrence)?;
 
         self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let project = routine_project(&transaction, occurrence.routine)?;
             if project != project_scope {
                 return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
@@ -73,45 +126,22 @@ impl Store {
                 return Err(StoreError::Routine(crate::RoutineErrorKind::NotFound));
             }
             if record.definition.revision != occurrence.routine_revision {
-                return Err(StoreError::Command(crate::CommandErrorKind::RevisionConflict));
+                return Err(StoreError::Command(
+                    crate::CommandErrorKind::RevisionConflict,
+                ));
             }
             let definition = record.definition;
             validate_scope_parents(&transaction, &definition.scope)?;
             validate_seat_membership(&transaction, project, definition.target)?;
 
-            let task = occurrence.task.ok_or(StoreError::Routine(crate::RoutineErrorKind::Invalid))?;
-            let wake = occurrence.wake.ok_or(StoreError::Routine(crate::RoutineErrorKind::Invalid))?;
-            let identifiers_exist: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1)
-                     OR EXISTS(SELECT 1 FROM wake_intents WHERE id=?2)
-                     OR EXISTS(SELECT 1 FROM routine_occurrences WHERE occurrence_id=?3)",
-                rusqlite::params![
-                    task.to_string(),
-                    wake.to_string(),
-                    occurrence.id.to_string(),
-                ],
-                |row| row.get(0),
-            )?;
-            if identifiers_exist {
-                return Err(StoreError::Command(crate::CommandErrorKind::Conflict("a caller-supplied routine run identifier is already in use")));
+            // Identifier reuse is reported first, even while another run is active.
+            ensure_occurrence_identifiers_available(&transaction, &occurrence)?;
+            if record.has_active_manual_run {
+                return Err(StoreError::Command(crate::CommandErrorKind::Conflict(
+                    "this routine is already queued or running",
+                )));
             }
-
-            let occurrence_json = serde_json::to_string(&occurrence)?;
-            let now = Timestamp::now();
-            transaction.execute(
-                "INSERT INTO routine_occurrences(project_id,occurrence_id,routine_id,revision,occurrence_key_json,disposition,command_id,occurrence_json,created_at)
-                 VALUES(?1,?2,?3,?4,?5,'pending',?6,?7,?8)",
-                rusqlite::params![
-                    project.to_string(),
-                    occurrence.id.to_string(),
-                    occurrence.routine.to_string(),
-                    i64::try_from(occurrence.routine_revision.get()).map_err(|source| StoreError::caused(StoreError::Read(crate::ReadErrorKind::LimitExceeded), source))?,
-                    serde_json::to_string(&occurrence.key)?,
-                    command.to_string(),
-                    occurrence_json,
-                    timestamp_text(now),
-                ],
-            )?;
+            persist_occurrence(&transaction, project, &occurrence, &command.to_string())?;
 
             let title = routine_task_title(&definition.work.outcome);
             persist_routine_work(&transaction, project, &definition, &occurrence, &title)?;
@@ -177,20 +207,8 @@ impl Store {
             validate_seat_membership(&transaction, project, definition.target)?;
 
             // A run that is still active keeps this time from starting a second one.
-            let occurrence = match input.occurrence {
-                Some(occurrence)
-                    if !transaction.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM routine_occurrences
-                         WHERE project_id=?1 AND routine_id=?2
-                           AND disposition IN ('pending','running','interrupted'))",
-                        params![project.to_string(), routine.to_string()],
-                        |row| row.get::<_, bool>(0),
-                    )? =>
-                {
-                    Some(occurrence)
-                }
-                _ => None,
-            };
+            let has_unfinished_occurrence = has_unfinished_occurrence(&transaction, project, routine)?;
+            let occurrence = input.occurrence.filter(|_| !has_unfinished_occurrence);
 
             let mut advanced = record.definition;
             advanced.next_due = input.following_due;
@@ -205,32 +223,12 @@ impl Store {
             )?;
 
             if let Some(occurrence) = &occurrence {
-                let (Some(task), Some(wake)) = (occurrence.task, occurrence.wake) else {
-                    return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
-                };
-                let identifiers_exist: bool = transaction.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1)
-                         OR EXISTS(SELECT 1 FROM wake_intents WHERE id=?2)
-                         OR EXISTS(SELECT 1 FROM routine_occurrences WHERE occurrence_id=?3)",
-                    params![task.to_string(), wake.to_string(), occurrence.id.to_string()],
-                    |row| row.get(0),
-                )?;
-                if identifiers_exist {
-                    return Err(StoreError::Command(crate::CommandErrorKind::Conflict("a caller-supplied routine run identifier is already in use")));
-                }
-                transaction.execute(
-                    "INSERT INTO routine_occurrences(project_id,occurrence_id,routine_id,revision,occurrence_key_json,disposition,command_id,occurrence_json,created_at)
-                     VALUES(?1,?2,?3,?4,?5,'pending','scheduled:'||?2,?6,?7)",
-                    params![
-                        project.to_string(),
-                        occurrence.id.to_string(),
-                        routine.to_string(),
-                        i64::try_from(expected_revision.get())
-                            .map_err(|source| StoreError::caused(StoreError::Read(crate::ReadErrorKind::LimitExceeded), source))?,
-                        serde_json::to_string(&occurrence.key)?,
-                        serde_json::to_string(occurrence)?,
-                        timestamp_text(occurrence.created_at),
-                    ],
+                ensure_occurrence_identifiers_available(&transaction, occurrence)?;
+                persist_occurrence(
+                    &transaction,
+                    project,
+                    occurrence,
+                    &format!("scheduled:{}", occurrence.id),
                 )?;
                 let title = routine_task_title(&advanced.work.outcome);
                 persist_routine_work(&transaction, project, &advanced, occurrence, &title)?;

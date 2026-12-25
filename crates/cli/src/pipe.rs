@@ -1,45 +1,20 @@
 //! One-shot CLI pipe execution, foreground lifecycle, and output formatting.
 
 use super::{
-    CliError, Path, ProjectId, ROSTER_LIMIT, Runtime, SeatId, ShutdownMode, json_error,
+    CliError, Path, ProjectId, ROSTER_LIMIT, Runtime, SeatId, json_error,
+    runtime_setup::shutdown_command_runtime,
     seat_send::{SeatTurnRequest, send_message},
     transcript,
 };
 use hull_core::UsageTotals;
+use hull_runtime::RuntimeChange;
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
-    future::Future,
-    io,
     os::fd::AsRawFd,
     time::Duration,
 };
-
-pub(super) async fn wait_for_foreground_tick_or_shutdown(
-    shutdown: impl Future<Output = io::Result<()>>,
-) -> Result<bool, CliError> {
-    tokio::select! {
-        result = shutdown => {
-            result.map_err(|error| CliError(format!("wait for interrupt: {error}")))?;
-            Ok(false)
-        }
-        () = tokio::time::sleep(Duration::from_secs(5)) => Ok(true),
-    }
-}
-
-async fn wait_for_foreground_tick_or_idle_or_shutdown(
-    shutdown: impl Future<Output = io::Result<()>>,
-    idle_remaining: Duration,
-) -> Result<bool, CliError> {
-    tokio::select! {
-        result = shutdown => {
-            result.map_err(|error| CliError(format!("wait for interrupt: {error}")))?;
-            Ok(false)
-        }
-        () = tokio::time::sleep(Duration::from_secs(5)) => Ok(true),
-        () = tokio::time::sleep(idle_remaining) => Ok(false),
-    }
-}
+use tokio::sync::broadcast::error::RecvError;
 
 /// Runs one prompt to completion on the dedicated CLI seat and returns only transcript content.
 ///
@@ -49,7 +24,6 @@ pub async fn run_pipe_prompt(
     runtime: &Runtime,
     project: ProjectId,
     data_dir: &Path,
-    artifact_root: &Path,
     prompt: &str,
     cancellation: &tokio_util::sync::CancellationToken,
 ) -> Result<Value, CliError> {
@@ -87,7 +61,6 @@ pub async fn run_pipe_prompt(
     let run = Box::pin(send_message(
         runtime,
         project,
-        artifact_root,
         &SeatTurnRequest {
             seat,
             text: prompt,
@@ -95,12 +68,18 @@ pub async fn run_pipe_prompt(
             effort: None,
             max_output_tokens: None,
         },
+        // A one-shot prompt needs a reply of its own.
+        false,
         cancellation,
     ))
     .await?
-    .run;
+    .run
+    .ok_or_else(|| CliError("the prompt joined another turn and has no reply of its own".into()))?;
+    let runs = runtime
+        .wait_for_task_reply(project, run, cancellation)
+        .await?;
     let (answer, assistant_messages, _) =
-        transcript::pipe_assistant_transcript(runtime, project, run).await?;
+        transcript::pipe_assistant_transcript(runtime, project, &runs).await?;
     let after_usage = pipe_seat_usage(runtime, project, seat).await?;
     let usage = usage_delta(&before_usage, &after_usage);
     let provider_usage = runtime
@@ -234,104 +213,56 @@ pub fn render_stream_event(event: &Value) -> Result<String, CliError> {
     serde_json::to_string(event).map_err(|error| json_error(&error))
 }
 
-pub(super) async fn process_foreground_tick(
-    runtime: &Runtime,
-    project: ProjectId,
-    host_routes: &hull_runtime::HostProviderRoutes,
-) -> Result<bool, CliError> {
-    let now = hull_core::Timestamp::now();
-    let mut after = None;
-    let mut had_foreground_activity = false;
-    loop {
-        let page = runtime
-            .pending_wakes_due_page(project, now, after, hull_runtime::MAX_DUE_WAKE_PAGE_SIZE)
-            .await?;
-        had_foreground_activity |= !page.wakes.is_empty();
-        dispatch_due_foreground_wakes(runtime, project, host_routes, page.wakes).await?;
-        after = page.next_cursor;
-        if after.is_none() {
-            break;
-        }
-    }
-    Ok(had_foreground_activity)
-}
-
-async fn dispatch_due_foreground_wakes(
-    runtime: &Runtime,
-    project: ProjectId,
-    host_routes: &hull_runtime::HostProviderRoutes,
-    due_wakes: Vec<hull_runtime::WakeIntent>,
-) -> Result<(), CliError> {
-    for wake in due_wakes {
-        if let Err(error) = runtime
-            .dispatch_wake(hull_runtime::WakeDispatchInput {
-                project: Some(project),
-                wake,
-                route: host_routes.default_route.clone(),
-                effort: None,
-                max_output_tokens: None,
-            })
-            .await
-        {
-            if error.is_revision_conflict()
-                || matches!(
-                    error.store_error_kind(),
-                    Some(
-                        hull_runtime::RuntimeStoreErrorKind::WakeNotEligible
-                            | hull_runtime::RuntimeStoreErrorKind::OwnerBusy
-                    )
-                )
-            {
-                // Another admission may have consumed the wake, or the target may still have
-                // an active owner. Leave it pending for the next foreground scan.
-                tracing::debug!(%error, "wake dispatch raced with a concurrent admission");
-                continue;
-            }
-            return Err(error.into());
-        }
-    }
-    Ok(())
-}
-
 /// Runs the Runtime headlessly and shuts down on interrupt or after the configured idle timeout.
 /// A zero idle timeout leaves idle shutdown disabled.
 ///
 /// # Errors
-/// Returns an error when Runtime startup, foreground wake dispatch, or shutdown fails.
+/// Returns an error when Runtime startup, the interrupt wait or shutdown fails.
 pub async fn run_foreground(
     runtime: &Runtime,
     project: ProjectId,
     data_dir: &Path,
     idle_after_seconds: Option<u64>,
 ) -> Result<(), CliError> {
-    let host_routes = super::load_host_routes(data_dir).await?;
+    runtime
+        .register_host_project_context(data_dir, project)
+        .await
+        .map_err(|error| CliError(format!("open project context: {error}")))?;
+    // Subscribed before the scheduler starts, so no run it starts goes unseen.
+    let mut changes = runtime.subscribe_changes();
     runtime.start_routine_scheduler(None)?;
     let idle_timeout = idle_after_seconds
         .filter(|seconds| *seconds > 0)
         .map(Duration::from_secs);
     let mut idle_since = tokio::time::Instant::now();
+    let interrupt = tokio::signal::ctrl_c();
+    tokio::pin!(interrupt);
     let run_result = loop {
-        let idle_remaining =
-            idle_timeout.map(|timeout| timeout.saturating_sub(idle_since.elapsed()));
-        let keep_running = match idle_remaining {
-            Some(remaining) => {
-                wait_for_foreground_tick_or_idle_or_shutdown(tokio::signal::ctrl_c(), remaining)
-                    .await
+        let deadline = idle_timeout.and_then(|timeout| idle_since.checked_add(timeout));
+        let idle = async move {
+            match deadline {
+                Some(deadline) => tokio::time::sleep_until(deadline).await,
+                None => std::future::pending().await,
             }
-            None => wait_for_foreground_tick_or_shutdown(tokio::signal::ctrl_c()).await,
         };
-        match keep_running {
-            Ok(true) => {}
-            Ok(false) => break Ok(()),
-            Err(error) => break Err(error),
-        }
-        match process_foreground_tick(runtime, project, &host_routes).await {
-            Ok(true) => idle_since = tokio::time::Instant::now(),
-            Ok(false) => {}
-            Err(error) => break Err(error),
+        tokio::select! {
+            result = &mut interrupt => {
+                break result.map_err(|error| CliError(format!("wait for interrupt: {error}")));
+            }
+            change = changes.recv() => {
+                if matches!(change, Ok(RuntimeChange::Run(_)) | Err(RecvError::Lagged(_))) {
+                    idle_since = tokio::time::Instant::now();
+                }
+            }
+            () = idle => {
+                if !runtime.has_outstanding_work() {
+                    break Ok(());
+                }
+                idle_since = tokio::time::Instant::now();
+            }
         }
     };
-    let shutdown = runtime.shutdown(ShutdownMode::Drain).await;
+    let shutdown = shutdown_command_runtime(runtime).await;
     run_result?;
     shutdown?;
     Ok(())

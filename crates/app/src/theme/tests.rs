@@ -37,6 +37,28 @@ fn seat_tones_stay_readable_on_every_row_state() {
     }
 }
 
+#[test]
+fn sidebar_tints_keep_text_readable_over_any_desktop() {
+    for (appearance, desktop) in [
+        (WindowAppearance::Light, gpui::rgb(0x0000_0000)),
+        (WindowAppearance::Dark, gpui::rgb(0x00ff_ffff)),
+    ] {
+        let theme = Theme::for_appearance(appearance, false);
+        // The sidebar surface over the desktop that fights its text, then the tint over that.
+        let surface = desktop.blend(theme.surface.opacity(super::SIDEBAR_MATERIAL_OPACITY));
+        let (hover, selected) = theme.sidebar_tints();
+        for tint in [hover, selected] {
+            assert!(tint.a < 0.15, "{tint:?} hides the blur");
+            for text in [theme.text, theme.text_muted] {
+                assert!(
+                    contrast_ratio(text, surface.blend(tint)) >= 4.5,
+                    "{text:?} on {tint:?} ({appearance:?})"
+                );
+            }
+        }
+    }
+}
+
 fn contrast_ratio(foreground: gpui::Rgba, background: gpui::Rgba) -> f32 {
     let foreground = relative_luminance(foreground);
     let background = relative_luminance(background);

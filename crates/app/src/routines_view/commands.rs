@@ -64,6 +64,7 @@ impl RoutinesView {
         };
         self.outcome_input.read(cx).value().trim() == definition.work.outcome
             && (!creating || self.create_enabled == definition.enabled)
+            && self.report_requested == definition.report_requested
             && self.instruction_input.read(cx).value() == definition.work.instruction
             && self.selected_target == Some(definition.target)
             && parse_clock(&self.time_input.read(cx).value()).is_some_and(|(hour, minute)| {
@@ -110,13 +111,7 @@ impl RoutinesView {
         {
             return;
         }
-        let last_run = self.state.last_runs.get(&routine.id).copied().flatten();
-        let queued = accepted_run_is_queued(
-            self.accepted_runs.get(&routine.id).copied(),
-            self.selection,
-            routine.id,
-            last_run,
-        );
+        let queued = self.state.active_manual_runs.contains(&routine.id);
         if run_now_blocked_reason(self.commands_blocked(), queued).is_some() {
             return;
         }
@@ -216,6 +211,7 @@ impl RoutinesView {
             original.work.instruction = instruction;
             original.recurrence = recurrence;
             original.next_due = None;
+            original.report_requested = self.report_requested;
             PendingCommand::Edit(EditRoutineInput {
                 routine: original.id,
                 expected_revision,
@@ -237,11 +233,12 @@ impl RoutinesView {
                     target,
                     work: PinnedRoutineWork {
                         outcome: title.trim().to_owned(),
-                        done_condition: "The requested work is complete.".to_owned(),
+                        done_condition: None,
                         instruction,
                     },
                     recurrence,
                     enabled: self.create_enabled,
+                    report_requested: self.report_requested,
                     missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
                     paused_ranges: Vec::new(),
                     next_due: None,
@@ -347,14 +344,6 @@ impl RoutinesView {
         }
         self.edit_base_state = EditBaseState::Current;
         let selection = self.selection;
-        let accepted_run = match &command {
-            PendingCommand::RunNow(input) => Some(AcceptedRoutineRun {
-                selection,
-                routine: input.routine,
-                occurrence: input.id,
-            }),
-            _ => None,
-        };
         let data = self.data.clone();
         let window_handle = self.window_handle;
         let editor_intent = self
@@ -399,10 +388,6 @@ impl RoutinesView {
                                 view.editor_open = false;
                                 closed_owner = view.editor_dialog.take().and_then(|(owner, _)| owner);
                             }
-                        }
-                        if let Some(accepted_run) = accepted_run {
-                            view.accepted_runs
-                                .insert(accepted_run.routine, accepted_run);
                         }
                         view.clear_resolved_conflict_draft(edited_routine);
                         view.reload(cx);

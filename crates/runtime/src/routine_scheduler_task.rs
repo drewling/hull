@@ -31,17 +31,25 @@ impl crate::Runtime {
             .routine_scheduler_task
             .lock()
             .map_err(|_| crate::RuntimeError::StoreWorkerFailed)?;
+        if let Some(contexts) = contexts {
+            *self
+                .inner
+                .routine_scheduler_contexts
+                .lock()
+                .map_err(|_| crate::RuntimeError::StoreWorkerFailed)? =
+                Some(Arc::downgrade(contexts));
+        }
         if task.as_ref().is_some_and(|handle| !handle.is_finished()) {
+            self.inner.routine_scheduler_changed.notify_one();
             return Ok(());
         }
         let handle = tokio::runtime::Handle::try_current()
             .map_err(|_| crate::RuntimeError::StoreWorkerFailed)?;
         let weak = Arc::downgrade(&self.inner);
         let changed = Arc::clone(&self.inner.routine_scheduler_changed);
-        let stop = self.inner.routine_scheduler_stop.clone();
-        let contexts = contexts.map(Arc::downgrade);
+        let stop = self.inner.shutdown.clone();
         *task = Some(handle.spawn(async move {
-            scheduler_loop(weak, contexts, changed, stop).await;
+            scheduler_loop(weak, changed, stop).await;
         }));
         Ok(())
     }
@@ -53,7 +61,7 @@ impl crate::Runtime {
             .lock()
             .map_err(|_| crate::RuntimeError::StoreWorkerFailed)?
             .take();
-        self.inner.routine_scheduler_stop.cancel();
+        self.inner.shutdown.cancel();
         if let Some(task) = task {
             task.await
                 .map_err(|_| crate::RuntimeError::StoreWorkerFailed)?;
@@ -64,11 +72,12 @@ impl crate::Runtime {
 
 async fn scheduler_loop(
     runtime: Weak<crate::RuntimeInner>,
-    contexts: Option<Weak<ProjectRuntimeContexts>>,
     changed: Arc<tokio::sync::Notify>,
     stop: CancellationToken,
 ) {
     let mut pending_deadline = None;
+    let mut profile_tasks = tokio::task::JoinSet::new();
+    let mut profile_check = true;
     loop {
         if pending_deadline.is_some_and(|deadline| deadline <= Timestamp::now()) {
             pending_deadline = None;
@@ -84,9 +93,26 @@ async fn scheduler_loop(
             return;
         }
         let host = crate::Runtime { inner };
-        host.rewrite_due_user_profile(&changed, &stop).await;
+        if profile_check && profile_tasks.is_empty() {
+            profile_check = false;
+            let profile_host = host.clone();
+            let profile_stop = stop.clone();
+            profile_tasks.spawn(async move {
+                if let Err(error) = profile_host
+                    .update_user_profile(None, crate::ProfileUpdate::WhenDue, profile_stop)
+                    .await
+                {
+                    tracing::warn!(%error, "automatic profile rewrite failed");
+                }
+            });
+        }
         let now = Timestamp::now();
-        let contexts = contexts.as_ref().and_then(Weak::upgrade);
+        let contexts = host
+            .inner
+            .routine_scheduler_contexts
+            .lock()
+            .ok()
+            .and_then(|contexts| contexts.as_ref().and_then(Weak::upgrade));
         let scanned_deadline = match scan_and_fire(&host, contexts.as_deref(), now, &stop).await {
             Ok(deadline) => deadline,
             Err(_) => resync_deadline(now),
@@ -106,16 +132,24 @@ async fn scheduler_loop(
             let now = tokio::time::Instant::now();
             let deadline = now.checked_add(delay).unwrap_or(now);
             tokio::select! {
-                () = tokio::time::sleep_until(deadline) => pending_deadline = None,
-                () = &mut notified => {},
+                () = tokio::time::sleep_until(deadline) => { pending_deadline = None; profile_check = true; },
+                () = &mut notified => profile_check = true,
+                Some(result) = profile_tasks.join_next() => log_profile_task(result),
                 () = stop.cancelled() => return,
             }
         } else {
             tokio::select! {
-                () = &mut notified => {},
+                () = &mut notified => profile_check = true,
+                Some(result) = profile_tasks.join_next() => log_profile_task(result),
                 () = stop.cancelled() => return,
             }
         }
+    }
+}
+
+fn log_profile_task(result: Result<(), tokio::task::JoinError>) {
+    if let Err(error) = result {
+        tracing::warn!(%error, "automatic profile rewrite task ended unexpectedly");
     }
 }
 
@@ -128,6 +162,12 @@ async fn scan_and_fire(
     if stop.is_cancelled() {
         return Ok(None);
     }
+    // A Mac that woke itself for a moment sleeps again before a run can finish. What falls due
+    // then waits for a full wake, where the missed-run rule runs it once.
+    if in_brief_automatic_wake() {
+        return Ok(resync_deadline(now));
+    }
+    runtime.save_unsaved_shell_completions().await;
     let mut project_offset = 0;
     let mut earliest = None;
     let mut active_projects = Vec::new();
@@ -169,9 +209,8 @@ async fn scan_and_fire(
                         earliest =
                             Some(earliest.map_or(due, |current: Timestamp| current.min(due)));
                     }
-                    if let Some(candidate) = runtime
-                        .prepare_scheduled_occurrence(project.id, routine, now)
-                        .await?
+                    if let Some(candidate) =
+                        crate::routines::prepare_scheduled_input(&definition, now)
                         && let Err(error) = runtime
                             .admit_scheduled_occurrence(project.id, candidate)
                             .await
@@ -191,29 +230,30 @@ async fn scan_and_fire(
         project_offset = next;
     }
 
-    let fallback_route = runtime
-        .active_host_provider_route_settings()?
-        .and_then(|settings| settings.default_route);
-    for project in active_projects {
-        if stop.is_cancelled() {
-            return Ok(None);
+    let mut due_project_cursor = None;
+    loop {
+        let due_projects = runtime
+            .pending_wake_projects_due_page(now, due_project_cursor, crate::MAX_DUE_WAKE_PAGE_SIZE)
+            .await?;
+        for project in due_projects.projects {
+            if !active_projects.contains(&project) {
+                continue;
+            }
+            if stop.is_cancelled() {
+                return Ok(None);
+            }
+            if let Some(retry_at) =
+                dispatch_due_wakes(runtime, contexts, Some(project), now, stop).await?
+            {
+                earliest = Some(earliest.map_or(retry_at, |current| current.min(retry_at)));
+            }
         }
-        if let Some(retry_at) = dispatch_due_wakes(
-            runtime,
-            contexts,
-            Some(project),
-            fallback_route.clone(),
-            now,
-            stop,
-        )
-        .await?
-        {
-            earliest = Some(earliest.map_or(retry_at, |current| current.min(retry_at)));
-        }
+        let Some(next) = due_projects.next_cursor else {
+            break;
+        };
+        due_project_cursor = Some(next);
     }
-    if let Some(retry_at) =
-        dispatch_due_wakes(runtime, contexts, None, fallback_route, now, stop).await?
-    {
+    if let Some(retry_at) = dispatch_due_wakes(runtime, contexts, None, now, stop).await? {
         earliest = Some(earliest.map_or(retry_at, |current| current.min(retry_at)));
     }
 
@@ -229,7 +269,6 @@ async fn dispatch_due_wakes(
     runtime: &crate::Runtime,
     contexts: Option<&ProjectRuntimeContexts>,
     project: Option<ProjectId>,
-    route: Option<crate::RouteId>,
     now: Timestamp,
     stop: &CancellationToken,
 ) -> Result<Option<Timestamp>, crate::RuntimeError> {
@@ -257,8 +296,7 @@ async fn dispatch_due_wakes(
             if stop.is_cancelled() {
                 return Ok(earliest_retry);
             }
-            if let Some(retry_at) = dispatch_due_wake(runtime, project, route.clone(), wake).await?
-            {
+            if let Some(retry_at) = dispatch_due_wake(runtime, project, wake).await? {
                 earliest_retry =
                     Some(earliest_retry.map_or(retry_at, |current| current.min(retry_at)));
             }
@@ -274,7 +312,6 @@ async fn dispatch_due_wakes(
 async fn dispatch_due_wake(
     runtime: &crate::Runtime,
     project: Option<ProjectId>,
-    route: Option<crate::RouteId>,
     wake: crate::WakeIntent,
 ) -> Result<Option<Timestamp>, crate::RuntimeError> {
     if let Some(project) = project {
@@ -291,7 +328,6 @@ async fn dispatch_due_wake(
         .dispatch_wake_until_admitted(crate::WakeDispatchInput {
             project,
             wake: wake.clone(),
-            route,
             effort: None,
             max_output_tokens: None,
         })
@@ -384,6 +420,13 @@ fn trace_wake_completion(wake: crate::WakeId, delivery: crate::WakeDispatchDeliv
     drop(tokio::spawn(async move {
         match completion.await {
             Ok(Ok(())) => tracing::debug!(%wake, %run, "scheduled wake run completed"),
+            // A provider's own message stays out of the log.
+            Ok(Err(crate::RuntimeError::Provider(error))) => tracing::warn!(
+                %wake,
+                %run,
+                failure_class = crate::provider_error_class::provider_error_class(&error),
+                "scheduled wake run failed"
+            ),
             Ok(Err(error)) => tracing::warn!(%wake, %run, %error, "scheduled wake run failed"),
             Err(_) => tracing::warn!(%wake, %run, "scheduled wake completion observer closed"),
         }
@@ -395,4 +438,59 @@ fn resync_deadline(now: Timestamp) -> Option<Timestamp> {
         .checked_add(jiff::SignedDuration::from_secs(CLOCK_RESYNC_SECONDS))
         .ok()
         .and_then(Timestamp::from_utc)
+}
+
+/// Whether the Mac is running without its graphics, as in a Power Nap or other "dark wake". A
+/// display that has merely gone to sleep does not count.
+#[cfg(target_os = "macos")]
+fn in_brief_automatic_wake() -> bool {
+    use core_foundation::{
+        base::{CFAllocatorRef, CFType, CFTypeRef, TCFType as _, kCFAllocatorDefault},
+        number::CFNumber,
+        string::{CFString, CFStringRef},
+    };
+    use std::ffi::{c_char, c_void};
+
+    #[link(name = "IOKit", kind = "framework")]
+    unsafe extern "C" {
+        fn IOServiceMatching(name: *const c_char) -> *mut c_void;
+        fn IOServiceGetMatchingService(main_port: u32, matching: *mut c_void) -> u32;
+        fn IORegistryEntryCreateCFProperty(
+            entry: u32,
+            key: CFStringRef,
+            allocator: CFAllocatorRef,
+            options: u32,
+        ) -> CFTypeRef;
+        fn IOObjectRelease(object: u32) -> i32;
+    }
+    /// `kIOPMSystemCapabilityGraphics` in XNU's power management.
+    const GRAPHICS: i64 = 0x2;
+
+    let key = CFString::from_static_string("System Capabilities");
+    // SAFETY: the name is NUL-terminated; the lookup consumes the matching dictionary and accepts
+    // a null one. The property is owned by this call (Create rule) and released by `CFType`.
+    let capabilities = unsafe {
+        let domain = IOServiceGetMatchingService(0, IOServiceMatching(c"IOPMrootDomain".as_ptr()));
+        if domain == 0 {
+            return false;
+        }
+        let value = IORegistryEntryCreateCFProperty(
+            domain,
+            key.as_concrete_TypeRef(),
+            kCFAllocatorDefault,
+            0,
+        );
+        IOObjectRelease(domain);
+        (!value.is_null()).then(|| CFType::wrap_under_create_rule(value))
+    };
+    // A Mac that does not say is treated as awake, so routines still run.
+    capabilities
+        .and_then(|value| value.downcast::<CFNumber>())
+        .and_then(|number| number.to_i64())
+        .is_some_and(|capabilities| capabilities & GRAPHICS == 0)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn in_brief_automatic_wake() -> bool {
+    false
 }

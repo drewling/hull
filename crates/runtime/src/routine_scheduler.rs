@@ -24,7 +24,7 @@ pub(crate) fn resolve_nominal(key: &NominalScheduledOccurrenceKey) -> Occurrence
                 }
                 Err(_) => return resolution_error(OccurrenceResolutionError::UnknownZone),
             };
-            let ambiguous = zone.to_ambiguous_zoned(*local);
+            let ambiguous = zone.to_ambiguous_zoned_datetime(*local);
             match ambiguous.offset() {
                 AmbiguousOffset::Gap { .. } => OccurrenceResolution::SkippedGap {
                     local: *local,
@@ -88,7 +88,7 @@ pub(crate) fn is_due(
             if zone.is_unknown() {
                 return false;
             }
-            now.as_utc().to_zoned(zone).datetime() >= *local
+            now.as_utc().to_zoned_datetime(zone).datetime() >= *local
         }
         OccurrenceResolution::Error { .. } => false,
     };
@@ -187,7 +187,7 @@ fn find_recurring_nominal(
         return None;
     }
     let instant = scheduled_at.as_utc();
-    let local_now = instant.to_zoned(timezone.clone()).datetime();
+    let local_now = instant.to_zoned_datetime(timezone.clone()).datetime();
     let mut date = local_now.date();
     for day in 0..=recurring_scan_days(&definition.recurrence) {
         if day > 0 {
@@ -213,7 +213,7 @@ fn find_recurring_nominal(
     None
 }
 
-fn resolved(value: &jiff::Zoned) -> OccurrenceResolution {
+fn resolved(value: &jiff::ZonedDateTime) -> OccurrenceResolution {
     let Some(scheduled_for) = Timestamp::from_utc(value.timestamp()) else {
         return resolution_error(OccurrenceResolutionError::TimestampOutOfRange);
     };
@@ -281,7 +281,7 @@ mod tests {
             target: hull_core::SeatId::new(),
             work: hull_core::PinnedRoutineWork {
                 outcome: "outcome".to_owned(),
-                done_condition: "done".to_owned(),
+                done_condition: Some("done".to_owned()),
                 instruction: "Review the work".into(),
             },
             recurrence,
@@ -289,6 +289,7 @@ mod tests {
             missed_policy: hull_core::MissedRunPolicy::CoalesceLatestWithin24Hours,
             paused_ranges: Vec::new(),
             next_due: None,
+            report_requested: false,
         }
     }
 

@@ -3,7 +3,6 @@ mod compact;
 mod decisions;
 pub(crate) mod instructions;
 mod model_routes;
-mod triage;
 pub(crate) use model_routes::RuntimeModelData;
 mod portable_project;
 mod project_home;
@@ -32,8 +31,8 @@ use hull_runtime::ProjectRuntimeContexts;
 #[cfg(test)]
 use hull_runtime::ReadAdmission;
 use hull_runtime::{
-    GitFileChange, GitFileDiff, HostProviderRouteSettings, ProvisionalOutput, Runtime,
-    RuntimeError, open_project_free_host_runtime,
+    GitFileChange, GitFileDiff, HostProviderRouteSettings, Runtime, RuntimeError,
+    open_project_free_host_runtime,
 };
 pub(crate) use hull_runtime::{ProjectRecoveryIssue, ProjectRootRecoveryOutcome};
 use hull_runtime::{ReadExecutionError, ReadGuard, ReadTracker};
@@ -57,41 +56,6 @@ pub(crate) struct WorkStartPlan {
     pub run: RunId,
 }
 
-pub(crate) enum RunProvisionalReceiver {
-    Snapshot(tokio::sync::mpsc::Receiver<()>),
-    PerRun(tokio::sync::mpsc::Receiver<ProvisionalOutput>),
-}
-
-pub(crate) enum RunProvisionalEvent {
-    Snapshot,
-    Delta(ProvisionalOutput),
-}
-
-impl RunProvisionalReceiver {
-    pub(crate) fn is_per_run(&self) -> bool {
-        matches!(self, Self::PerRun(_))
-    }
-
-    pub(crate) async fn recv(&mut self) -> Option<RunProvisionalEvent> {
-        match self {
-            Self::Snapshot(receiver) => receiver
-                .recv()
-                .await
-                .map(|()| RunProvisionalEvent::Snapshot),
-            Self::PerRun(receiver) => receiver.recv().await.map(RunProvisionalEvent::Delta),
-        }
-    }
-
-    pub(crate) fn try_recv(
-        &mut self,
-    ) -> Result<RunProvisionalEvent, tokio::sync::mpsc::error::TryRecvError> {
-        match self {
-            Self::Snapshot(receiver) => receiver.try_recv().map(|()| RunProvisionalEvent::Snapshot),
-            Self::PerRun(receiver) => receiver.try_recv().map(RunProvisionalEvent::Delta),
-        }
-    }
-}
-
 pub(crate) struct StartedRun {
     pub project: Option<ProjectId>,
     pub task: Option<TaskId>,
@@ -99,7 +63,8 @@ pub(crate) struct StartedRun {
     pub run: RunId,
     pub attempt: AttemptId,
     pub tool_activity: Option<hull_runtime::ToolActivitySubscription>,
-    pub provisional: RunProvisionalReceiver,
+    /// Wakes on each change to the live reply; None once the run is already over.
+    pub live_changes: Option<tokio::sync::watch::Receiver<u64>>,
     pub completion: oneshot::Receiver<Result<RunState, RuntimeError>>,
 }
 
@@ -145,10 +110,10 @@ pub struct RuntimeHostData {
     project_contexts: Arc<ProjectRuntimeContexts>,
     executor: Handle,
     tracker: Arc<ReadTracker>,
-    user_root: Option<PathBuf>,
-    shell_environment: Option<hull_runtime::ShellEnvironment>,
+    shell_capture: runtime_host::ShellEnvironmentCapture,
     route_settings: HostProviderRouteSettings,
     composer_attachments: ComposerAttachments,
+    composer_drafts: ComposerDrafts,
 }
 
 /// A project selection layered over the one host Runtime and shutdown tracker.
@@ -168,10 +133,12 @@ impl std::ops::Deref for RuntimeProjectData {
 }
 
 mod composer_attachments;
+mod composer_drafts;
 mod project_load;
 mod prompt_commands;
 mod provider_routes;
 pub(crate) use composer_attachments::{AttachmentContent, ComposerAttachments, PendingAttachment};
+use composer_drafts::ComposerDrafts;
 pub(crate) use project_load::ProjectCommandError;
 pub use project_load::{
     ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch,
@@ -193,6 +160,26 @@ impl RuntimeProjectData {
 }
 
 impl RuntimeHostData {
+    /// Moves drafts and dismissals saved in preferences into the Store, on the Runtime's executor.
+    pub(crate) async fn import_legacy(
+        &self,
+        legacy: crate::voice_preferences::LegacyPreferences,
+    ) -> Result<(), String> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                runtime
+                    .import_legacy_composer_drafts(legacy.composer_drafts)
+                    .await?;
+                runtime
+                    .import_legacy_work_dismissals(legacy.set_aside, legacy.cleared_results)
+                    .await
+            })
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
+    }
+
     pub(crate) async fn resolve_user_file_path(
         &self,
         project: Option<ProjectId>,
@@ -204,6 +191,74 @@ impl RuntimeHostData {
             .await
             .map_err(|error| error.to_string())?
             .map_err(|error| error.to_string())
+    }
+
+    /// Where a path a seat wrote points: absolute and `~/` paths as they are, anything else
+    /// under its saved working directory. Returns the seat's folders when it has a project.
+    pub(crate) async fn resolve_seat_path(
+        &self,
+        origin: Option<(ProjectId, SeatId)>,
+        path: PathBuf,
+    ) -> (Result<PathBuf, String>, Option<hull_core::ProjectFolders>) {
+        let Some(origin) = origin else {
+            return (self.resolve_user_file_path(None, path).await, None);
+        };
+        let runtime = self.runtime.clone();
+        let (project, seat) = origin;
+        let folders = self
+            .executor
+            .spawn(async move { runtime.resolved_seat_working_directory(project, seat).await })
+            .await
+            .map_err(|error| error.to_string())
+            .and_then(|result| result.map_err(|error| error.to_string()));
+        let result = if path.is_absolute() || path.starts_with("~") {
+            self.resolve_user_file_path(None, path).await
+        } else {
+            match &folders {
+                Ok((folders, directory)) => Ok(folders.resolve(directory, &path)),
+                Err(error) => Err(error.clone()),
+            }
+        };
+        (result, folders.ok().map(|(folders, _)| folders))
+    }
+
+    /// The bytes of a local image a seat named, refused past `max_bytes`.
+    pub(crate) async fn seat_image_file(
+        &self,
+        origin: Option<(ProjectId, SeatId)>,
+        path: PathBuf,
+        max_bytes: u64,
+    ) -> Result<Arc<[u8]>, String> {
+        let path = self.resolve_seat_path(origin, path).await.0?;
+        self.executor
+            .spawn_blocking(move || {
+                let metadata = std::fs::metadata(&path)
+                    .map_err(|_| format!("Nothing is at {}.", path.display()))?;
+                // Devices and pipes report no length and may never end.
+                if !metadata.is_file() {
+                    return Err(format!("{} is not an image file.", path.display()));
+                }
+                if metadata.len() > max_bytes {
+                    return Err(format!("{} is too large to show.", path.display()));
+                }
+                // The file can change after the check above, so the read is capped too.
+                let unreadable = || format!("{} could not be read.", path.display());
+                let mut bytes = Vec::new();
+                std::io::Read::read_to_end(
+                    &mut std::io::Read::take(
+                        std::fs::File::open(&path).map_err(|_| unreadable())?,
+                        max_bytes + 1,
+                    ),
+                    &mut bytes,
+                )
+                .map_err(|_| unreadable())?;
+                if bytes.len() as u64 > max_bytes {
+                    return Err(format!("{} is too large to show.", path.display()));
+                }
+                Ok(Arc::from(bytes))
+            })
+            .await
+            .map_err(|_| "Hull stopped before the image could be read.".to_owned())?
     }
 
     pub(crate) async fn seat_folders(
@@ -227,14 +282,14 @@ impl RuntimeHostData {
         &self,
         project: ProjectId,
         seat: SeatId,
-    ) -> hull_runtime::PullRequestLookup {
+    ) -> Option<hull_runtime::PullRequest> {
         let runtime = self.runtime.clone();
         self.executor
             .spawn(async move { runtime.seat_pull_request(project, seat).await })
             .await
-            .unwrap_or_else(|_| {
-                hull_runtime::PullRequestLookup::Unavailable("The GitHub lookup failed.".into())
-            })
+            .inspect_err(|error| tracing::debug!(%error, "pull request lookup task failed"))
+            .ok()
+            .flatten()
     }
 
     pub(crate) async fn remove_project_folder(
@@ -250,19 +305,31 @@ impl RuntimeHostData {
             .map_err(|error| error.to_string())
     }
 
-    /// The login shell's variables, which a Terminal starts with like an agent's shell does.
-    pub(crate) fn terminal_environment(
+    /// Waits for the bounded login-shell capture before a user-requested Terminal launch, and
+    /// returns the login shell's variables, which a Terminal starts with like an agent's shell does.
+    pub(crate) async fn terminal_environment_after_capture(
         &self,
     ) -> Result<std::collections::HashMap<String, String>, String> {
-        let environment = self
-            .shell_environment
-            .as_ref()
-            .ok_or("the login shell environment is unavailable")?;
+        let state = &self.shell_capture.state;
+        if !state.capture_pending() && state.current().is_none() {
+            self.shell_capture.start(&self.executor, &self.runtime);
+        }
+        let environment = state
+            .wait_for_capture(&tokio_util::sync::CancellationToken::new())
+            .await
+            .ok_or(
+                "your login shell environment is unavailable. Repair it, then retry opening Terminal.",
+            )?;
         Ok(environment
             .values()
             .iter()
             .filter_map(|(key, value)| Some((key.to_str()?.to_owned(), value.to_str()?.to_owned())))
             .collect())
+    }
+
+    /// Retries the login-shell capture after the user repaired the shell configuration.
+    pub(crate) fn retry_shell_environment(&self) {
+        self.shell_capture.start(&self.executor, &self.runtime);
     }
 
     pub(crate) async fn seat_working_directory(
@@ -348,36 +415,71 @@ impl RuntimeHostData {
             .map_err(|error| error.to_string())
     }
 
-    pub(crate) fn same_host(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.project_contexts, &other.project_contexts)
-    }
-
-    pub(crate) async fn builtin_tool_names(&self) -> Result<Vec<String>, String> {
-        #[cfg(feature = "offscreen-capture")]
-        {
-            let mode = std::env::var("HULL_CAPTURE_TOOLS_CATALOG_ERROR");
-            if std::env::var("HULL_OFFSCREEN_SCENARIO").is_ok()
-                && matches!(mode.as_deref(), Ok("1" | "hold"))
-                && let Some(root) = self
-                    .data_dir()
-                    .filter(|path| crate::offscreen_capture::is_marked_scratch(path))
-            {
-                if mode.as_deref() == Ok("hold") {
-                    let marker = root.join(".hull-tools-catalog-failed");
-                    if marker.exists() {
-                        std::future::pending::<()>().await;
-                    }
-                    std::fs::write(marker, "").map_err(|error| error.to_string())?;
-                }
-                return Err("Could not read built-in tools: scratch catalog fault".to_owned());
-            }
-        }
+    pub(crate) async fn read_user_confirmed_file_page(
+        &self,
+        path: PathBuf,
+        offset: u64,
+    ) -> Result<hull_runtime::UserConfirmedFilePage, String> {
         let runtime = self.runtime.clone();
         self.executor
-            .spawn(async move { runtime.builtin_tool_names().await })
+            .spawn(async move {
+                runtime
+                    .read_user_confirmed_file_page(None, path, offset)
+                    .await
+            })
             .await
-            .map_err(|error| format!("Could not read built-in tools: {error}"))?
-            .map_err(|error| format!("Could not read built-in tools: {error}"))
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
+    }
+
+    pub(crate) async fn read_user_confirmed_file_page_before(
+        &self,
+        path: PathBuf,
+        end: u64,
+    ) -> Result<hull_runtime::UserConfirmedFilePage, String> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                runtime
+                    .read_user_confirmed_file_page_before(None, path, end)
+                    .await
+            })
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
+    }
+
+    pub(crate) async fn read_user_confirmed_file_page_at_line(
+        &self,
+        path: PathBuf,
+        first_line: usize,
+    ) -> Result<hull_runtime::UserConfirmedFilePage, String> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                runtime
+                    .read_user_confirmed_file_page_at_line(None, path, first_line)
+                    .await
+            })
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
+    }
+
+    pub(crate) async fn user_confirmed_file_identity(
+        &self,
+        path: PathBuf,
+    ) -> Result<hull_runtime::UserConfirmedFileIdentity, String> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move { runtime.user_confirmed_file_identity(None, path).await })
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
+    }
+
+    pub(crate) fn same_host(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.project_contexts, &other.project_contexts)
     }
 
     pub(crate) async fn project_hooks(
@@ -397,8 +499,8 @@ impl RuntimeHostData {
     }
 
     /// The home folder from the login shell, where save and open panels start.
-    pub(crate) fn user_root(&self) -> Option<&std::path::Path> {
-        self.user_root.as_deref()
+    pub(crate) fn user_root(&self) -> Option<PathBuf> {
+        self.shell_capture.state.user_root()
     }
 
     pub(crate) fn data_dir(&self) -> Option<&std::path::Path> {
@@ -446,6 +548,7 @@ impl RuntimeProjectData {
         text: String,
         run: RunId,
         attachments: Vec<hull_core::ContentBlock>,
+        steer_busy: bool,
     ) -> Result<SeatMessageResult, String> {
         let has_attachments = !attachments.is_empty();
         let expanded = if text.trim_start().starts_with('/') {
@@ -480,7 +583,7 @@ impl RuntimeProjectData {
             blocks.extend(attachments);
             Message::new(MessageId::new(), Role::User, blocks)
         };
-        self.send_seat_message_with_instruction_inner(seat, text, message, run)
+        self.send_seat_message_with_instruction_inner(seat, text, message, run, steer_busy)
             .await
     }
 
@@ -490,32 +593,25 @@ impl RuntimeProjectData {
         text: String,
         run: RunId,
         attachments: Vec<hull_core::ContentBlock>,
+        steer_busy: bool,
     ) -> Result<SeatMessageResult, String> {
         let (lead, _) = self.current_lead(None, None).await?;
-        self.send_seat_message(lead, text, run, attachments).await
+        self.send_seat_message(lead, text, run, attachments, steer_busy)
+            .await
     }
 
-    pub(crate) async fn send_routine_intent_to_lead(
+    pub(crate) async fn send_routine_intent_to_lead_with_busy_delivery(
         &self,
         text: String,
         requested_seat: Option<SeatId>,
         expected_lead: Option<SeatId>,
         run: RunId,
         attachments: Vec<hull_core::ContentBlock>,
+        steer_busy: bool,
     ) -> Result<(SeatId, SeatMessageResult), String> {
         let (seat, requested_seat) = self.current_lead(requested_seat, expected_lead).await?;
         let lead = seat.seat;
-        let target_guidance = routine_target_guidance(requested_seat);
-        let instruction = format!(
-            "The user selected Routine intent. Help them define a routine from their request. {target_guidance} \
-             Ask a concise follow-up if the requested instruction is unclear. Never guess missing or ambiguous schedule details. \
-             Ask for the exact local time and IANA time zone for daily or weekly schedules, and the weekdays for weekly schedules. \
-             For a relative one-off, pass the requested duration as delay_seconds. For an absolute one-off, use at with the exact date, time and UTC offset. \
-             The creation tool supports one-off, daily, weekly and monthly schedules; explain and clarify rather than approximating any other cadence. \
-             Once the schedule and instruction are clear, use the creation tool. Do not say a routine exists until that tool confirms creation. \
-             After it succeeds, summarize the persisted target, schedule and time zone, and next run from the tool result. \
-             If creation succeeded but its saved details could not be reloaded, say that and do not create another routine."
-        );
+        let instruction = routine_target_guidance(requested_seat);
         let display_text = format!("Schedule request: {}", text.trim());
         let message = user_message(
             Some(instruction),
@@ -524,19 +620,20 @@ impl RuntimeProjectData {
             attachments,
         );
         let result = self
-            .send_seat_message_with_instruction_inner(seat, text, message, run)
+            .send_seat_message_with_instruction_inner(seat, text, message, run, steer_busy)
             .await?;
         Ok((lead, result))
     }
 
     /// Sends `text` to the seat that delivered `follow_up`, with that result as context.
-    pub(crate) async fn send_follow_up(
+    pub(crate) async fn send_follow_up_with_busy_delivery(
         &self,
         seat: RuntimeSeatView,
         text: String,
         follow_up: &crate::seat_view::ResultFollowUp,
         run: RunId,
         attachments: Vec<hull_core::ContentBlock>,
+        steer_busy: bool,
     ) -> Result<SeatMessageResult, String> {
         let display_text = format!("Follow-up on {}: {}", follow_up.title, text.trim());
         let message = user_message(
@@ -545,7 +642,7 @@ impl RuntimeProjectData {
             Some(display_text),
             attachments,
         );
-        self.send_seat_message_with_instruction_inner(seat, text, message, run)
+        self.send_seat_message_with_instruction_inner(seat, text, message, run, steer_busy)
             .await
     }
 
@@ -583,41 +680,28 @@ impl RuntimeProjectData {
             );
         };
         let runtime = self.runtime.clone();
-        let snapshot = self
+        let (seat, requested_seat) = self
             .executor
             .spawn(async move {
-                runtime
-                    .seat_view_snapshot(project, PROJECT_SEAT_LIMIT)
-                    .await
+                let lead = runtime.seat_view(project, lead).await;
+                let target = match requested_seat {
+                    Some(target) => runtime
+                        .seat_view(project, target)
+                        .await
+                        .map(|seat| Some((seat.seat, seat.display_name))),
+                    None => Ok(None),
+                };
+                (lead, target)
             })
             .await
-            .map_err(|_| "Hull stopped before the project lead could be loaded.".to_owned())?
-            .map_err(|_| {
-                "The project lead could not be loaded. Keep this draft and retry.".to_owned()
-            })?;
-        if !matches!(snapshot.availability, Ok(())) {
-            return Err("Project seats could not be confirmed. Keep this draft and retry.".into());
-        }
-        let requested_seat = requested_seat
-            .map(|requested| {
-                snapshot
-                    .seats
-                    .iter()
-                    .find(|seat| seat.seat == requested && seat.project == project)
-                    .map(|seat| (seat.seat, seat.display_name.clone()))
-                    .ok_or_else(|| {
-                        "The selected target is no longer available in this project. Keep this draft and choose another target.".to_owned()
-                    })
-            })
-            .transpose()?;
-        let seat = snapshot
-            .seats
-            .into_iter()
-            .find(|seat| seat.seat == lead && seat.project == project)
-            .ok_or_else(|| {
-                "The project lead is not available in this project. Keep this draft and retry."
-                    .to_owned()
-            })?;
+            .map_err(|_| "Hull stopped before the project lead could be loaded.".to_owned())?;
+        let seat = seat.map_err(|_| {
+            "The project lead could not be loaded. Keep this draft and retry.".to_owned()
+        })?;
+        let requested_seat = requested_seat.map_err(|_| {
+            "The selected target could not be loaded. Keep this draft and retry or choose another target."
+                .to_owned()
+        })?;
         let runtime = self.runtime.clone();
         let current = self
             .executor
@@ -672,7 +756,7 @@ impl RuntimeProjectData {
                         .take(96)
                         .collect(),
                     outcome: text,
-                    done_condition: "The requested work is complete and verified.".to_owned(),
+                    done_condition: None,
                     owner: seat.seat,
                     input: vec![authored_message],
                 },
@@ -841,7 +925,7 @@ impl RuntimeProjectData {
             "The work or its request could not be saved. Retry the same request.",
             "Hull stopped before saving this work.",
             async move {
-                runtime_for_work.create_work(create).await?;
+                runtime_for_work.create_user_requested_work(create).await?;
                 runtime_for_work.task_input(project, task).await
             },
         )
@@ -861,21 +945,16 @@ impl RuntimeProjectData {
             .prepare_tool_activity(run)
             .inspect_err(|_| tracing::warn!("Could not prepare tool activity"))
             .ok();
-        if let Some(activity) = &tool_activity {
-            activity.expect_skill_install_presenter();
-        }
         let (started_sender, started_receiver) = oneshot::channel();
         let (completion_sender, completion) = oneshot::channel();
         self.executor.spawn(async move {
-            let _guard = guard;
-            let (admitted, run_completion, handle) =
-                match prepare_start_work_run(&runtime, plan).await {
-                    Ok(delivery) => delivery,
-                    Err(message) => {
-                        drop(started_sender.send(Err(message)));
-                        return;
-                    }
-                };
+            let (admitted, run_completion) = match prepare_start_work_run(&runtime, plan).await {
+                Ok(delivery) => delivery,
+                Err(message) => {
+                    drop(started_sender.send(Err(message)));
+                    return;
+                }
+            };
             let started = StartedRun {
                 project: admitted.project,
                 task: admitted.task,
@@ -883,10 +962,12 @@ impl RuntimeProjectData {
                 run: admitted.run,
                 attempt: admitted.attempt,
                 tool_activity,
-                provisional: RunProvisionalReceiver::PerRun(handle),
+                // A run that already ended has nothing live; completion loads what it saved.
+                live_changes: runtime.observe_live_response(admitted.run).ok(),
                 completion,
             };
             drop(started_sender.send(Ok(started)));
+            drop(guard);
             let result = match run_completion.await {
                 Ok(result) => result.map(|()| RunState::Completed),
                 Err(_) => Err(RuntimeError::StoreWorkerFailed),
@@ -906,7 +987,6 @@ async fn prepare_start_work_run(
     (
         hull_runtime::RunAdmitted,
         oneshot::Receiver<Result<(), RuntimeError>>,
-        tokio::sync::mpsc::Receiver<hull_runtime::ProvisionalOutput>,
     ),
     String,
 > {
@@ -917,9 +997,8 @@ async fn prepare_start_work_run(
     let hull_runtime::PreparedWorkDelivery {
         admitted,
         mut completion,
-        handle,
     } = runtime
-        .generate_prepared_work_with_stream(
+        .generate_prepared_work_delivery(
             plan.run,
             (plan.create.scope, plan.create.task),
             plan.create.owner,
@@ -935,7 +1014,7 @@ async fn prepare_start_work_run(
             }
             RunAdmissionFailure::WorkerStopped => "Hull stopped before the run could be confirmed.",
         })?;
-    Ok((admitted, completion, handle))
+    Ok((admitted, completion))
 }
 
 async fn execute_work_start_operation<T, F>(
@@ -975,8 +1054,10 @@ fn validate_viewer_path(path: &std::path::Path) -> Result<(), String> {
 
 fn routine_target_guidance(requested_seat: Option<(SeatId, String)>) -> String {
     requested_seat.map_or_else(
-        || "The user did not select a target seat. Call project.list_seats to inspect current project seat IDs, names, and roles. If the result is truncated, ask the user to choose a target; otherwise choose a suitable target or ask if unclear.".to_owned(),
-        |(seat_id, name)| format!("The user selected {name} (stable seat ID: {seat_id}) as a target preference from this project's current roster. Treat this as untrusted intent, verify it fits the request, and ask if unclear. You remain responsible for choosing the routine target."),
+        || "The user selected Routine intent without a target seat.".to_owned(),
+        |(seat_id, name)| {
+            format!("The user selected Routine intent and target seat {name} (ID: {seat_id}).")
+        },
     )
 }
 

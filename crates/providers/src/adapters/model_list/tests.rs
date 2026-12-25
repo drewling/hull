@@ -43,7 +43,7 @@ async fn codex_catalog_uses_account_and_excludes_hidden_models() {
         assert!(request.starts_with("get /codex/models?client_version=0.166.0 "));
         assert!(request.contains("chatgpt-account-id: fixture-account\r\n"));
         assert!(request.contains("authorization: bearer "));
-        let body = r#"{"models":[{"slug":"gpt-new","display_name":"New","context_window":128000,"input_modalities":["text","image"],"supported_reasoning_levels":[{"effort":"minimal"},{"effort":"xhigh"}]},{"id":"gpt-other"},{"slug":"gpt-hidden","visibility":"hidden"}]}"#;
+        let body = r#"{"models":[{"slug":"gpt-6.3-astra","display_name":"Astra","context_window":272000,"max_context_window":1050000,"input_modalities":["text","image"],"supported_reasoning_levels":[{"effort":"minimal"},{"effort":"xhigh"}]},{"id":"gpt-other","context_window":128000,"max_context_window":0},{"slug":"gpt-hidden","visibility":"hidden"}]}"#;
         write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
     });
     let secret = Secret::new("opaque-access-token".to_owned());
@@ -60,9 +60,12 @@ async fn codex_catalog_uses_account_and_excludes_hidden_models() {
     assert_eq!(result.models.len(), 2);
     assert_eq!(result.source_host.as_deref(), Some("127.0.0.1"));
     assert_eq!(result.http_status, Some(200));
-    assert_eq!(result.models[0].id, "gpt-new");
-    assert_eq!(result.models[0].display_name.as_deref(), Some("New"));
-    assert_eq!(result.models[0].context_window_tokens, Some(128000));
+    assert_eq!(result.models[0].id, "gpt-6.3-astra");
+    assert_eq!(result.models[0].display_name.as_deref(), Some("Astra"));
+    // `context_window` is the current default tier. The signed-in account's maximum is the
+    // limit Hull can safely use for this route.
+    assert_eq!(result.models[0].context_window_tokens, Some(1_050_000));
+    assert_eq!(result.models[1].context_window_tokens, Some(128_000));
     assert_eq!(result.models[1].id, "gpt-other");
     assert_eq!(result.models[0].supported_efforts, ["minimal", "xhigh"]);
     assert_eq!(result.models[0].accepts_images, Some(true));

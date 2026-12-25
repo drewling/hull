@@ -5,14 +5,11 @@
 //!
 //! The composer and the Inbox answer each own one.
 
-use std::{
-    ops::Range,
-    path::PathBuf,
-    time::{Duration, Instant},
-};
+use std::{ops::Range, path::PathBuf};
 
 use gpui::{
-    App, AppContext as _, Context, Entity, KeyDownEvent, KeyUpEvent, Subscription, Task, Window,
+    App, AppContext as _, Context, Entity, KeyDownEvent, KeyUpEvent, SharedString, Subscription,
+    Task, Window,
 };
 use gpui_component::{
     input::TextareaState,
@@ -48,17 +45,17 @@ mod parakeet {
     }
 }
 
-pub(crate) const MAX_RECORDING: Duration = Duration::from_secs(60);
-const MODEL_POLL_INTERVAL: Duration = Duration::from_secs(2);
-
 pub(crate) fn hold_to_talk_enabled(cx: &App) -> bool {
     cx.try_global::<crate::voice_preferences::VoicePreferences>()
         .is_none_or(|preferences| preferences.hold_to_talk)
 }
 
-/// Text before and right after the transcript went in, so Discard can put it back.
+/// What the transcript replaced and the text right after it went in, so Discard can put the
+/// words and the cursor back.
 struct Draft {
-    before: String,
+    /// Where the transcript is, and what it replaced there.
+    words: Range<usize>,
+    replaced: String,
     inserted: String,
 }
 
@@ -73,9 +70,8 @@ pub(crate) struct Dictation {
     hold: DictateKeyPhase,
     hold_chord: Option<gpui::Keystroke>,
     hold_task: Option<Task<()>>,
-    started: Option<Instant>,
     message: Option<String>,
-    notice: Option<String>,
+    model_root: Option<PathBuf>,
     model_missing: bool,
     model_confirmed_missing: bool,
     _subscriptions: [Subscription; 3],
@@ -125,25 +121,10 @@ impl Dictation {
         }
         let root = data.data_dir().map(|dir| dir.join("artifacts"));
         let executor = data.executor();
-        let model_missing = root
-            .as_deref()
-            .is_none_or(|root| !parakeet::model_installed(root));
         let speech = cx.new(|cx| parakeet::speech_state(root.clone(), executor, cx));
         let mut dictation = Self::with_speech(editor, speech, window, cx);
-        dictation.model_missing = model_missing;
-        #[cfg(feature = "voice")]
-        {
-            dictation.model_confirmed_missing = model_missing
-                && root.as_deref().is_some_and(|root| {
-                    matches!(
-                        hull_voice::model_state(root),
-                        None | Some(hull_voice::ModelState::IncompleteManaged)
-                    )
-                });
-        }
-        if let Some(root) = root.filter(|_| model_missing) {
-            dictation.watch_for_model(root, cx);
-        }
+        dictation.model_root = root;
+        dictation.refresh_model_state(cx);
         dictation
     }
 
@@ -154,10 +135,21 @@ impl Dictation {
         cx: &mut Context<Self>,
     ) -> Self {
         let events = cx.subscribe_in(&speech, window, Self::on_speech_event);
-        let progress = cx.observe(&speech, Self::on_speech_progress);
+        // The microphone reports a new level every 80ms, which nothing here draws: only a
+        // change of status redraws.
+        let mut status = speech.read(cx).status();
+        let progress = cx.observe(&speech, move |_, speech, cx| {
+            let next = speech.read(cx).status();
+            if std::mem::replace(&mut status, next) != next {
+                cx.notify();
+            }
+        });
         let blur = cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
                 this.release_hold(cx);
+            } else {
+                // An external install or removal is checked when this editor becomes usable.
+                this.refresh_model_state(cx);
             }
         });
         Self {
@@ -170,49 +162,52 @@ impl Dictation {
             hold: DictateKeyPhase::Idle,
             hold_chord: None,
             hold_task: None,
-            started: None,
             message: None,
-            notice: None,
+            model_root: None,
             model_missing: false,
             model_confirmed_missing: false,
             _subscriptions: [events, progress, blur],
         }
     }
 
-    /// The user installs the model in Terminal while Hull is open, so look again until it is there.
-    fn watch_for_model(&self, root: PathBuf, cx: &mut Context<Self>) {
+    /// Looks for the model off the UI thread; an install or removal outside Hull shows up the
+    /// next time this editor's window becomes active.
+    fn refresh_model_state(&mut self, cx: &mut Context<Self>) {
+        // An injected recognizer (such as the system test fixture) has no Parakeet model to
+        // inspect. A production dictation editor always supplies its artifacts root; without
+        // one, `SpeechState::has_recognizer` keeps the control hidden.
+        let Some(root) = self.model_root.clone() else {
+            return;
+        };
         cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(MODEL_POLL_INTERVAL).await;
-                let present = parakeet::model_installed(&root);
-                #[cfg(feature = "voice")]
-                let confirmed_missing = matches!(
-                    hull_voice::model_state(&root),
-                    None | Some(hull_voice::ModelState::IncompleteManaged)
-                );
-                #[cfg(not(feature = "voice"))]
-                let confirmed_missing = false;
-                let waiting = this
-                    .update(cx, |this, cx| {
-                        if this.model_confirmed_missing != (!present && confirmed_missing) {
-                            this.model_confirmed_missing = !present && confirmed_missing;
-                            cx.notify();
-                        }
-                        if present {
-                            this.model_missing = false;
-                            this.model_confirmed_missing = false;
-                            if this.message.as_deref() == Some(MODEL_MISSING_MESSAGE) {
-                                this.message = None;
-                            }
-                            cx.notify();
-                        }
-                        !present
-                    })
-                    .unwrap_or(false);
-                if !waiting {
-                    break;
+            let (present, confirmed_missing) = cx
+                .background_executor()
+                .spawn(async move {
+                    let present = parakeet::model_installed(&root);
+                    #[cfg(feature = "voice")]
+                    let confirmed_missing = matches!(
+                        hull_voice::model_state(&root),
+                        None | Some(hull_voice::ModelState::IncompleteManaged)
+                    );
+                    #[cfg(not(feature = "voice"))]
+                    let confirmed_missing = false;
+                    (present, confirmed_missing)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                let missing = !present;
+                if (this.model_missing, this.model_confirmed_missing)
+                    != (missing, missing && confirmed_missing)
+                {
+                    this.model_missing = missing;
+                    this.model_confirmed_missing = missing && confirmed_missing;
+                    if present && this.message.as_deref() == Some(MODEL_MISSING_MESSAGE) {
+                        this.message = None;
+                    }
+                    cx.notify();
                 }
-            }
+            })
+            .ok();
         })
         .detach();
     }
@@ -239,19 +234,23 @@ impl Dictation {
         }
     }
 
-    pub(crate) fn clear_notice(&mut self, cx: &mut Context<Self>) {
-        if self.notice.take().is_some() {
-            cx.notify();
+    /// The editor's text with the words heard so far where the transcript will land, and their
+    /// range. Only drawn, never put in the editor, so they cannot be sent.
+    pub(crate) fn draft_preview(&self, cx: &App) -> Option<(SharedString, Range<usize>)> {
+        let speech = self.speech.read(cx);
+        let words = speech.transcript();
+        let words = words.trim();
+        let (selection, before) = self.pinned.as_ref()?;
+        if !speech.status().is_active() || words.is_empty() {
+            return None;
         }
+        let (text, end) = replace_at_selection(before, selection.clone(), words)?;
+        Some((text.into(), selection.start..end))
     }
 
     /// A failure to show, such as a missing model or an unavailable microphone.
     pub(crate) fn message(&self) -> Option<&str> {
         self.message.as_deref()
-    }
-
-    pub(crate) fn notice(&self) -> Option<&str> {
-        self.notice.as_deref()
     }
 
     fn live_draft(&self, cx: &App) -> Option<&Draft> {
@@ -290,19 +289,11 @@ impl Dictation {
         }
         match self.control_state(cx) {
             VoiceControlState::Starting => Some("Preparing microphone…".to_owned()),
-            VoiceControlState::Recording => {
-                let seconds = self
-                    .started
-                    .map_or(0, |started| started.elapsed().as_secs());
-                let remaining = MAX_RECORDING.as_secs().saturating_sub(seconds);
-                Some(if remaining <= 5 {
-                    format!("Listening. {remaining}s left")
-                } else if self.hold == DictateKeyPhase::Holding {
-                    "Listening. Release to insert.".to_owned()
-                } else {
-                    "Listening. Click to stop.".to_owned()
-                })
-            }
+            VoiceControlState::Recording => Some(if self.hold == DictateKeyPhase::Holding {
+                "Listening. Release to insert.".to_owned()
+            } else {
+                "Listening. Click to stop.".to_owned()
+            }),
             VoiceControlState::Transcribing => Some("Transcribing…".to_owned()),
             VoiceControlState::Draft => {
                 Some("Voice draft · editable. Send remains a separate action.".to_owned())
@@ -330,7 +321,6 @@ impl Dictation {
         let editor = self.editor.read(cx);
         self.pinned = Some((editor.selected_range(), editor.value().to_string()));
         self.message = None;
-        self.notice = None;
         self.speech.update(cx, |speech, cx| speech.start(cx));
         cx.notify();
     }
@@ -357,14 +347,19 @@ impl Dictation {
         }
     }
 
-    /// Restores the pre-dictation text, unless the user has edited the transcript since.
+    /// Restores the pre-dictation text and selection, unless the user has edited the transcript
+    /// since.
     pub(crate) fn discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(draft) = self.draft.take() else {
             return;
         };
         if self.editor.read(cx).value().as_str() == draft.inserted {
+            let start = draft.words.start;
+            let selection = start..start + draft.replaced.len();
             self.editor.update(cx, |editor, cx| {
-                editor.replace_all(draft.before, window, cx)
+                editor.set_selected_range(draft.words, cx);
+                editor.replace(draft.replaced, window, cx);
+                editor.set_selected_range(selection, cx);
             });
         }
         cx.notify();
@@ -513,21 +508,6 @@ impl Dictation {
         self.hold_task = None;
     }
 
-    /// Stops at the recording limit. Level updates from the microphone drive this check.
-    fn on_speech_progress(&mut self, _: Entity<SpeechState>, cx: &mut Context<Self>) {
-        let over_limit = self
-            .started
-            .is_some_and(|started| started.elapsed() >= MAX_RECORDING);
-        if over_limit && self.speech.read(cx).status() == SpeechStatus::Recording {
-            self.notice = Some(format!(
-                "Stopped at {} seconds. Dictate again to continue.",
-                MAX_RECORDING.as_secs()
-            ));
-            self.stop(cx);
-        }
-        cx.notify();
-    }
-
     fn on_speech_event(
         &mut self,
         _: &Entity<SpeechState>,
@@ -536,8 +516,8 @@ impl Dictation {
         cx: &mut Context<Self>,
     ) {
         match event {
-            SpeechEvent::Started => self.started = Some(Instant::now()),
-            SpeechEvent::Partial(_) => {}
+            // The redraw below shows the newest words from `draft_words`.
+            SpeechEvent::Started | SpeechEvent::Partial(_) => {}
             SpeechEvent::Final(text) => self.insert(text.trim(), window, cx),
             SpeechEvent::Cancelled => self.pinned = None,
             SpeechEvent::Error(error) => {
@@ -565,19 +545,24 @@ impl Dictation {
                 Some("No speech was recognised. Your text is unchanged. Try again.".to_owned());
             return;
         }
-        let Some((replacement, cursor)) = replace_at_selection(&before, selection, text) else {
+        let Some((_, end)) = replace_at_selection(&before, selection.clone(), text) else {
             self.message = Some(
                 "The selection changed. The transcript was not inserted. Record again.".to_owned(),
             );
             return;
         };
-        self.draft = Some(Draft {
-            before,
-            inserted: replacement.clone(),
+        let words = selection.start..end;
+        let replaced = before[selection.clone()].to_owned();
+        // Replacing only the selection keeps the skill chips elsewhere in the draft.
+        let inserted = self.editor.update(cx, |editor, cx| {
+            editor.set_selected_range(selection.clone(), cx);
+            editor.replace(text.to_owned(), window, cx);
+            editor.value().to_string()
         });
-        self.editor.update(cx, |editor, cx| {
-            editor.replace_all(replacement, window, cx);
-            editor.set_selected_range(cursor..cursor, cx);
+        self.draft = Some(Draft {
+            words,
+            replaced,
+            inserted,
         });
     }
 }
@@ -599,7 +584,7 @@ fn error_message(error: &SpeechError) -> String {
         SpeechError::Recognizer(error)
             if matches!(error.downcast_ref::<hull_voice::VoiceError>(), Some(hull_voice::VoiceError::ModelInvalid)) =>
         {
-            "Hull couldn’t load the local voice model. Your text is unchanged. Check Settings > Input, then try again."
+            "Hull couldn’t load the local voice model. Your text is unchanged. Check Settings > General, then try again."
                 .to_owned()
         }
         SpeechError::Recognizer(_) | SpeechError::Unsupported => {

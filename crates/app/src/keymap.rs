@@ -1,3 +1,4 @@
+use Context::{Implied, Shown};
 use gpui::{KeyDownEvent, KeybindingKeystroke, Keystroke, OperatingSystem};
 use gpui_component::kbd::Kbd;
 use std::{
@@ -99,7 +100,23 @@ pub(crate) struct ActionBinding {
     pub label: &'static str,
     pub section: &'static str,
     pub chord: &'static str,
-    pub context: &'static str,
+    pub context: Context,
+}
+
+/// Where a binding acts. Conflicts compare the text; Settings adds it under the name only when it
+/// says more than the section and the name already do.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Context {
+    Implied(&'static str),
+    Shown(&'static str),
+}
+
+impl Context {
+    fn text(self) -> &'static str {
+        match self {
+            Self::Implied(text) | Self::Shown(text) => text,
+        }
+    }
 }
 
 /// Ordered dispatch table. Scoped bindings may share a chord when their
@@ -111,182 +128,182 @@ pub(crate) const ACTION_BINDINGS: &[ActionBinding] = &[
         label: "Command palette",
         section: "General",
         chord: "secondary-k",
-        context: "Anywhere",
+        context: Implied("Anywhere"),
     },
     ActionBinding {
         id: ActionId::OpenHull,
         label: "Open Hull chat",
         section: "Navigation",
         chord: "secondary-shift-h",
-        context: "Anywhere",
+        context: Implied("Anywhere"),
     },
     ActionBinding {
         id: ActionId::ToggleSidebar,
         label: "Toggle sidebar",
         section: "General",
         chord: "secondary-\\",
-        context: "Anywhere",
+        context: Implied("Anywhere"),
     },
     ActionBinding {
         id: ActionId::OpenSettings,
         label: "Settings",
         section: "General",
         chord: "secondary-,",
-        context: "Anywhere",
+        context: Implied("Anywhere"),
     },
     ActionBinding {
         id: ActionId::OpenProjectFolder,
         label: "Open project folder",
         section: "General",
         chord: "secondary-o",
-        context: "Anywhere",
+        context: Implied("Anywhere"),
     },
     ActionBinding {
         id: ActionId::ZoomIn,
         label: "Zoom in",
         section: "General",
         chord: "secondary-+",
-        context: "Anywhere",
+        context: Implied("Anywhere"),
     },
     ActionBinding {
         id: ActionId::ZoomOut,
         label: "Zoom out",
         section: "General",
         chord: "secondary--",
-        context: "Anywhere",
+        context: Implied("Anywhere"),
     },
     ActionBinding {
         id: ActionId::ResetZoom,
         label: "Actual size",
         section: "General",
         chord: "secondary-0",
-        context: "Anywhere",
+        context: Implied("Anywhere"),
     },
     ActionBinding {
         id: ActionId::QuickEntry,
         label: "Quick Entry from any app",
         section: "Anywhere on your Mac",
         chord: "secondary-ctrl-alt-shift-h",
-        context: ANY_APP_CONTEXT,
+        context: Shown(ANY_APP_CONTEXT),
     },
     ActionBinding {
         id: ActionId::NewWork,
         label: "Open lead chat",
         section: "Work",
         chord: "secondary-n",
-        context: "Anywhere",
+        context: Implied("Anywhere"),
     },
     ActionBinding {
         id: ActionId::StopTeam,
         label: "Stop team",
         section: "Work",
         chord: "secondary-.",
-        context: "While a seat in the open project is running",
+        context: Shown("While a seat in the open project is running"),
     },
     ActionBinding {
         id: ActionId::Dictate,
         label: "Dictate",
         section: "Composer",
         chord: "secondary-shift-d",
-        context: "Composer focused",
+        context: Implied("Composer focused"),
     },
     ActionBinding {
         id: ActionId::AcceptInbox,
         label: "Accept",
         section: "Inbox",
         chord: "enter",
-        context: "In the Inbox",
+        context: Implied("In the Inbox"),
     },
     ActionBinding {
         id: ActionId::AnswerInbox,
         label: "Answer selected question",
         section: "Inbox",
         chord: "secondary-enter",
-        context: "Selected Inbox question",
+        context: Implied("Selected Inbox question"),
     },
     ActionBinding {
         id: ActionId::NextInbox,
         label: "Next",
         section: "Inbox",
         chord: "j",
-        context: "In the Inbox",
+        context: Implied("In the Inbox"),
     },
     ActionBinding {
         id: ActionId::PreviousInbox,
         label: "Previous",
         section: "Inbox",
         chord: "k",
-        context: "In the Inbox",
+        context: Implied("In the Inbox"),
     },
     ActionBinding {
         id: ActionId::RetryInbox,
         label: "Retry",
         section: "Inbox",
         chord: "r",
-        context: "In the Inbox when retry is available",
+        context: Shown("In the Inbox when retry is available"),
     },
     ActionBinding {
         id: ActionId::OpenInbox,
         label: "Open Inbox",
         section: "Inbox",
         chord: "secondary-i",
-        context: "Anywhere",
+        context: Implied("Anywhere"),
     },
     ActionBinding {
         id: ActionId::OpenAwayBriefing,
         label: "Open Away briefing",
         section: "Navigation",
         chord: "f1",
-        context: "Anywhere",
+        context: Implied("Anywhere"),
     },
     ActionBinding {
         id: ActionId::SwitchProject,
         label: "Switch project",
         section: "Navigation",
         chord: "secondary-shift-o",
-        context: "Anywhere",
+        context: Implied("Anywhere"),
     },
     ActionBinding {
         id: ActionId::FindInChat,
         label: "Find in chat",
         section: "Chat",
         chord: "secondary-f",
-        context: "In a chat",
+        context: Implied("In a chat"),
     },
     ActionBinding {
         id: ActionId::InterruptQueue,
         label: "Interrupt the turn and continue the queue",
         section: "Chat",
         chord: "ctrl-enter",
-        context: "In a chat with a queued message",
+        context: Shown("In a chat with a queued message"),
     },
     ActionBinding {
         id: ActionId::ToggleTeamChats,
         label: "Toggle tiled chats",
         section: "Chat",
         chord: "secondary-shift-t",
-        context: "In a project seat",
+        context: Shown("In a project seat"),
     },
     ActionBinding {
         id: ActionId::NextProjectHomeRow,
-        label: "Next Project Home row",
+        label: "Next",
         section: "Project Home",
         chord: "j",
-        context: "Project Home",
+        context: Implied("Project Home"),
     },
     ActionBinding {
         id: ActionId::PreviousProjectHomeRow,
-        label: "Previous Project Home row",
+        label: "Previous",
         section: "Project Home",
         chord: "k",
-        context: "Project Home",
+        context: Implied("Project Home"),
     },
     ActionBinding {
         id: ActionId::OpenProjectHomeRow,
-        label: "Open selected Project Home row",
+        label: "Open selected",
         section: "Project Home",
         chord: "enter",
-        context: "Project Home row selected",
+        context: Implied("Project Home row selected"),
     },
 ];
 
@@ -402,7 +419,9 @@ impl KeymapState {
     pub(crate) fn conflicting_action(&self, id: ActionId, chord: &Keystroke) -> Option<ActionId> {
         ACTION_BINDINGS.iter().find_map(|item| {
             (item.id != id
-                && binding(id).is_some_and(|target| contexts_overlap(item.context, target.context))
+                && binding(id).is_some_and(|target| {
+                    contexts_overlap(item.context.text(), target.context.text())
+                })
                 && self
                     .chord(item.id)
                     .and_then(|existing| parse_chord(existing).ok())
@@ -452,7 +471,7 @@ impl KeymapState {
                 continue;
             };
             for second in ACTION_BINDINGS.iter().skip(index + 1) {
-                if contexts_overlap(first.context, second.context)
+                if contexts_overlap(first.context.text(), second.context.text())
                     && self
                         .chord(second.id)
                         .is_some_and(|second_chord| chords_match(first_chord, second_chord))
@@ -590,14 +609,14 @@ pub(crate) fn matches_state(event: &KeyDownEvent, id: ActionId, state: &KeymapSt
     if !matches_chord(event, Some(chord)) {
         return false;
     }
-    let Some(action_context) = binding(id).map(|binding| binding.context) else {
+    let Some(action_context) = binding(id).map(|binding| binding.context.text()) else {
         return false;
     };
     !ACTION_BINDINGS
         .iter()
         .take_while(|candidate| candidate.id != id)
         .any(|candidate| {
-            contexts_overlap(candidate.context, action_context)
+            contexts_overlap(candidate.context.text(), action_context)
                 && state
                     .chord(candidate.id)
                     .is_some_and(|candidate_chord| chords_match(candidate_chord, chord))

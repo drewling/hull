@@ -29,9 +29,19 @@ pub(super) fn turn_failure_message(
         Ok(Err(hull_runtime::RuntimeError::AttachmentUnavailable)) => {
             Some("File unavailable. Attach it again.".to_owned())
         }
-        Ok(Err(error @ hull_runtime::RuntimeError::ImagePreparation { .. })) => {
-            Some(error.to_string())
+        Ok(Err(hull_runtime::RuntimeError::PromptInstructionSourceTooLarge(path))) => {
+            Some(format!(
+                "{} is over 1 MiB. Shorten it.",
+                path.file_name()
+                    .unwrap_or(path.as_os_str())
+                    .to_string_lossy()
+            ))
         }
+        Ok(Err(
+            error @ (hull_runtime::RuntimeError::ImagesUnsupported { .. }
+            | hull_runtime::RuntimeError::ImagePreparation { .. }
+            | hull_runtime::RuntimeError::SystemInstructionsExceedLimit { .. }),
+        )) => Some(error.to_string()),
         Ok(Err(hull_runtime::RuntimeError::ProjectRootChanged)) => Some(
             "Project folder changed or is unavailable. Reopen it before trying again.".to_owned(),
         ),
@@ -44,19 +54,22 @@ pub(super) fn turn_failure_message(
         _ => None,
     }
 }
+
+/// Failures that sending "Continue" can get past. The chat shows these once, on the run's own
+/// notice; the rest keep the composer notice that hands the message back.
+pub(super) fn continues_in_chat(
+    result: &Result<
+        Result<hull_core::RunState, hull_runtime::RuntimeError>,
+        tokio::sync::oneshot::error::RecvError,
+    >,
+) -> bool {
+    matches!(result, Ok(Err(hull_runtime::RuntimeError::Provider(error)))
+        if hull_runtime::ProviderError::reason_continues(&error.response_reason()))
+}
+
 fn provider_failure_message(error: &hull_runtime::ProviderError) -> String {
     if provider_setup_error(error) {
         return provider_error_message(error);
-    }
-    if matches!(
-        error,
-        hull_runtime::ProviderError::Transient
-            | hull_runtime::ProviderError::Caused {
-                kind: hull_runtime::FailureKind::Transient,
-                ..
-            }
-    ) {
-        return "Provider error: The response stream ended unexpectedly before all output was received. Check the transcript before sending again.".to_owned();
     }
     if matches!(
         error.failure_kind(),
@@ -67,10 +80,15 @@ fn provider_failure_message(error: &hull_runtime::ProviderError) -> String {
     ) {
         return error.to_string();
     }
-    format!(
-        "{} Check the transcript before sending again.",
-        provider_error_message(error)
-    )
+    let mut message = provider_error_message(error);
+    if matches!(
+        error,
+        hull_runtime::ProviderError::HttpResponse { .. }
+            | hull_runtime::ProviderError::Reported { .. }
+    ) {
+        message.push_str(" Check the transcript before sending again.");
+    }
+    message
 }
 
 fn provider_error_message(error: &hull_runtime::ProviderError) -> String {
@@ -156,7 +174,7 @@ impl SeatView {
     fn active_stop_error(&self) -> Option<String> {
         self.stop_error
             .as_ref()
-            .filter(|(target, run, _)| *target == self.target && Some(*run) == self.active_run())
+            .filter(|(target, run, _)| *target == self.target && Some(*run) == self.stoppable_run())
             .map(|(_, _, message)| message.clone())
     }
 
@@ -248,6 +266,7 @@ impl SeatView {
         };
         let show_open_folder = self.showing_open_folder(cx);
         let effort_levels = self.effort_levels(cx);
+        let speed = picker.and_then(crate::model_picker::ModelPicker::speed);
         let status = ComposerStatus {
             input_label: format!("Message {}", self.seat_name()),
             initial_history_pending: self.transcript.read(cx).is_initial_hull_history_pending(),
@@ -260,27 +279,37 @@ impl SeatView {
                 .as_ref()
                 .map(|follow_up| format!("Result: {}", follow_up.title)),
             attachment_busy: self.attachment_task.is_some(),
-            model: picker.map_or_else(Default::default, |picker| picker.label()),
+            model: picker.map_or_default(|picker| picker.label()),
             model_provider: picker.and_then(crate::model_picker::ModelPicker::configured_provider),
             model_chip_state: if provider_recovery_primary && show_open_folder {
                 ModelChipState::Hidden
             } else {
                 picker.map_or(ModelChipState::Quiet, |picker| picker.chip_state())
             },
-            model_choices: picker.map_or_else(Default::default, |picker| picker.choices()),
+            model_choices: picker.map_or_default(|picker| picker.choices()),
             model_menu_open: picker.is_some_and(|picker| picker.open),
             compact_model_menu: !welcome
                 && window.viewport_size().height
                     <= px(crate::shell::TITLEBAR_HEIGHT
                         + crate::toast_stack::COMPACT_SHELF_MAX_HEIGHT),
-            model_menu: picker.map_or_else(Default::default, |picker| picker.menu.clone()),
+            model_menu: picker.map_or_default(|picker| picker.menu.clone()),
             recovery_notice,
             error_action: error_action_identity.as_ref().map(|action| match action {
                 ComposerErrorAction::SaveDraft(_) => "Retry",
                 ComposerErrorAction::Edit(_) => "Edit",
-                ComposerErrorAction::Copy(_) => "Copy message",
+                ComposerErrorAction::Copy(_) => match self.failed_sent_drafts.first() {
+                    Some((draft, _)) if !draft.attachments.is_empty() => {
+                        if draft.content.text().is_empty() {
+                            "Add files"
+                        } else {
+                            "Copy text and add files"
+                        }
+                    }
+                    _ => "Copy message",
+                },
             }),
             error_action_identity,
+            error_in_transcript: !self.failed_sent_drafts.is_empty(),
             error,
             send_disabled_reason: self.send_blocker(cx).map(|blocker| match blocker {
                 super::send::SendBlocker::ComposerError(reason)
@@ -290,13 +319,23 @@ impl SeatView {
             host_unavailable: false,
             notice,
             sending: self.composer_sending,
-            stop_active: self.active_run().is_some(),
+            stop_active: self.stoppable_run().is_some()
+                || self.data.runtime.compaction(self.target.seat)
+                    == Some(hull_runtime::CompactionKind::Manual),
             stop_disabled: self.stop_requested_for.is_some(),
-            context_usage: Some(self.context_usage),
+            context_usage: Some(
+                picker
+                    .map(|picker| picker.context_usage(&self.context_usage))
+                    .unwrap_or_default(),
+            ),
+            auto_compact_percent: self.data.runtime.auto_compact_percent(),
             context_window_tokens: picker.and_then(|picker| picker.context_window_tokens()),
             effort: self.route_effort(cx).filter(|_| !effort_levels.is_empty()),
             effort_levels,
             effort_saving: self.effort_task.is_some(),
+            speeds: picker.map_or_default(|picker| picker.speeds().to_vec()),
+            speed,
+            speed_saving: picker.is_some_and(|picker| picker.submission_blocker().is_some()),
             ..ComposerStatus::default()
         };
         self.composer
@@ -335,7 +374,7 @@ impl SeatView {
                     *selected,
                 );
                 let text = self.editor.read(cx).value().to_string();
-                self.persist_draft(&text, cx);
+                self.queue_draft(&text, cx);
                 let lead = self.project_lead == Some(true);
                 self.composer.update(cx, |composer, cx| {
                     composer.set_schedule_available(lead, false, cx)
@@ -371,11 +410,10 @@ impl SeatView {
                             && self.can_retry_draft_save(cx) =>
                     {
                         let text = self.editor.read(cx).value().clone();
-                        if self.persist_draft(text.as_str(), cx) {
-                            self.composer_error = None;
-                            self.focus_composer(window, cx);
+                        self.persist_draft(text.as_str(), cx, |view, cx| {
+                            view.composer_error = None;
                             cx.notify();
-                        }
+                        });
                     }
                     _ => {}
                 }
@@ -392,7 +430,9 @@ impl SeatView {
             }
             ComposerEvent::ModelChanged(target) => {
                 self.clear_effort_retry(window, cx);
-                self.context_usage = hull_runtime::ContextUsageState::Unknown;
+                self.transcript
+                    .update(cx, |transcript, cx| transcript.clear_context_usage(cx));
+                self.context_usage = crate::transcript::ContextUsage::Unknown;
                 if let Some(picker) = &self.model_picker {
                     picker.update(cx, |picker, cx| picker.select(target.clone(), window, cx));
                 }
@@ -401,10 +441,21 @@ impl SeatView {
             ComposerEvent::EffortChanged(route, effort) => {
                 self.save_effort(route.clone(), effort.clone(), window, cx);
             }
-            ComposerEvent::Stop => {
-                if let Some(run) = self.active_run() {
-                    self.stop_run(self.target, run, super::StopKind::Stop, cx);
+            // Speed is saved with the seat's model choice, so the picker saves and retries it.
+            ComposerEvent::SpeedChanged(route, speed) => {
+                if let Some(picker) = &self.model_picker {
+                    let target = crate::composer_pill::ModelChoiceTarget::Configured(
+                        hull_core::SeatModelRoute {
+                            route_id: route.as_str().to_owned(),
+                            speed: speed.clone(),
+                        },
+                    );
+                    picker.update(cx, |picker, cx| picker.select(target, window, cx));
                 }
+                cx.notify();
+            }
+            ComposerEvent::Stop => {
+                self.stop_active_run(cx);
             }
             ComposerEvent::RecoveryAction(index, identity)
                 if self.recovery_notice(window, cx).is_some_and(|notice| {
@@ -435,34 +486,40 @@ impl SeatView {
                 .composer_attachments()
                 .get(self.target.project, self.target.seat)
                 .is_empty();
-            if self.can_restore_failed_draft(has_attachment, cx) {
-                let content = failed.content.clone();
-                let text = content.text().to_string();
-                let attachments = failed.attachments.clone();
+            let edit = self.can_restore_failed_draft(has_attachment, cx);
+            let text = failed.content.text().to_string();
+            if !edit {
+                if !text.is_empty() {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+                }
+                if failed.attachments.is_empty() {
+                    return;
+                }
+            }
+            let (failed, _) = self.failed_sent_drafts.remove(0);
+            if edit {
                 self.latest_submitted_run = None;
                 self.schedule_selected = failed.schedule;
-                self.data.composer_attachments().add(
-                    self.target.project,
-                    self.target.seat,
-                    attachments,
-                    self.schedule_selected,
-                );
-                self.restoring_draft = Some(text.clone());
-                self.editor
-                    .update(cx, |editor, cx| editor.set_value(content, window, cx));
-                self.persist_draft(&text, cx);
-                self.failed_sent_drafts.remove(0);
-                let shown = self.failed_sent_drafts.first().map(|(draft, _)| draft.run);
-                self.transcript.update(cx, |transcript, cx| {
-                    transcript.live_failure = shown;
-                    cx.notify();
-                });
-                self.focus_composer(window, cx);
-            } else {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                    failed.content.text().to_string(),
-                ));
             }
+            self.data.composer_attachments().add(
+                self.target.project,
+                self.target.seat,
+                failed.attachments,
+                self.schedule_selected,
+            );
+            if edit {
+                self.restoring_draft = Some(text.clone());
+                self.editor.update(cx, |editor, cx| {
+                    editor.set_value(failed.content, window, cx)
+                });
+                self.queue_draft(&text, cx);
+                self.focus_composer(window, cx);
+            }
+            let shown = self.failed_sent_drafts.first().map(|(draft, _)| draft.run);
+            self.transcript.update(cx, |transcript, cx| {
+                transcript.live_failure = shown;
+                cx.notify();
+            });
             cx.notify();
         }
     }

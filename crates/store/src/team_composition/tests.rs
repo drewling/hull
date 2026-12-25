@@ -226,7 +226,7 @@ fn roster_pages_keep_routes_with_their_seats() {
         .seats
         .iter()
         .chain(&second.seats)
-        .map(|(seat, _)| seat.id)
+        .map(|(seat, ..)| seat.id)
         .collect();
     assert_eq!(listed.len(), 3);
     assert!(listed.contains(&seats[1]));
@@ -235,7 +235,7 @@ fn roster_pages_keep_routes_with_their_seats() {
             .seats
             .iter()
             .chain(&second.seats)
-            .find(|(seat, _)| seat.id == seats[1])
+            .find(|(seat, ..)| seat.id == seats[1])
             .unwrap()
             .1,
         Some(route)

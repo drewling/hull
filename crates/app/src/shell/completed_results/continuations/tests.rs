@@ -111,7 +111,7 @@ fn outcome_pages_append_exact_text_and_reject_wrong_sources() {
         0,
         0,
     );
-    assert_eq!(state.error.as_deref(), Some(&ContinuationError::Changed));
+    assert_eq!(state.error, Some(ContinuationError::Changed));
 
     let mut wrong_source = outcome_page(binding, 0, "wrong!", None);
     wrong_source.source_task = hull_core::TaskId::new();
@@ -127,24 +127,7 @@ fn outcome_pages_append_exact_text_and_reject_wrong_sources() {
         0,
     );
     assert!(state.text.is_empty());
-    assert_eq!(state.error.as_deref(), Some(&ContinuationError::Changed));
-}
-
-#[test]
-fn refresh_rejects_title_and_outcome_completions_started_before_it() {
-    let task = hull_core::TaskId::new();
-    let before_refresh: usize = 4;
-    let after_refresh = before_refresh.wrapping_add(1);
-    let mut details = std::collections::HashMap::from([(task, CompletedWorkDetail::default())]);
-    details.get_mut(&task).unwrap().outcome = Some(OutcomeContinuation {
-        text: "new request".to_owned(),
-        ..OutcomeContinuation::default()
-    });
-
-    // The old completion sees the new item but cannot write into its replacement detail state.
-    assert!(current_detail(&mut details, after_refresh, before_refresh, task).is_none());
-    assert_eq!(details[&task].outcome.as_ref().unwrap().text, "new request");
-    assert!(current_detail(&mut details, after_refresh, after_refresh, task).is_some());
+    assert_eq!(state.error, Some(ContinuationError::Changed));
 }
 
 #[test]
@@ -159,13 +142,13 @@ fn outcome_revision_conflicts_discard_partial_pages_but_other_errors_preserve_th
     };
     let mut outcome = partial_outcome(project, task, evidence.clone());
     apply_outcome_error(&mut outcome, &outcome_conflict);
-    assert_eq!(outcome.error.as_deref(), Some(&ContinuationError::Changed));
+    assert_eq!(outcome.error, Some(ContinuationError::Changed));
     assert!(outcome.text.is_empty() && outcome.evidence.is_empty());
     assert!(outcome.next.is_none());
     assert_eq!(outcome.content, OutcomeContentState::NotLoaded);
     let mut outcome = partial_outcome(project, task, evidence.clone());
     apply_outcome_error(&mut outcome, &crate::runtime_data::ProjectLoadError::Busy);
-    assert_eq!(outcome.error.as_deref(), Some(&ContinuationError::Request));
+    assert_eq!(outcome.error, Some(ContinuationError::Request));
     assert_eq!(outcome.text, "partial outcome");
     assert_eq!(outcome.evidence, vec![evidence]);
     assert!(outcome.next.is_some());

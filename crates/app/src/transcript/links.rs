@@ -11,6 +11,29 @@ pub(crate) fn suppress_image(_: &gpui::SharedUri) -> gpui::ImageSource {
     gpui::ImageSource::Custom(Arc::new(|_, _| None))
 }
 
+/// File names carried by a message are exact identities, unlike a dotted word in prose.
+pub(crate) fn attached_file_names(message: &hull_core::Message) -> Vec<&str> {
+    fn collect<'a>(blocks: &'a [hull_core::ContentBlock], names: &mut Vec<&'a str>) {
+        for block in blocks {
+            match block {
+                hull_core::ContentBlock::File { name, .. } => names.push(name),
+                hull_core::ContentBlock::ToolResult(result) => {
+                    if let hull_core::ToolOutcome::Success { content } = result.outcome() {
+                        collect(content, names);
+                    }
+                }
+                hull_core::ContentBlock::Text { .. }
+                | hull_core::ContentBlock::Image { .. }
+                | hull_core::ContentBlock::ToolCall(_) => {}
+            }
+        }
+    }
+
+    let mut names = Vec::new();
+    collect(message.content(), &mut names);
+    names
+}
+
 #[derive(Debug, PartialEq)]
 enum LinkTarget {
     File(PathBuf),
@@ -20,17 +43,17 @@ enum LinkTarget {
 /// Bare extensions that make a slash-free word a file mention, like `README.md`.
 const FILE_EXTENSIONS: &[&str] = &[
     "c", "cc", "cfg", "conf", "cpp", "cs", "css", "csv", "dart", "env", "gif", "go", "gradle", "h",
-    "hpp", "html", "ini", "java", "jpeg", "jpg", "js", "json", "jsonl", "jsx", "kt", "lock", "log",
-    "lua", "md", "mdx", "mjs", "pdf", "php", "plist", "png", "py", "rb", "rs", "scss", "sh", "sql",
-    "svelte", "svg", "swift", "toml", "ts", "tsx", "txt", "vue", "xml", "yaml", "yml", "zig",
-    "zsh",
+    "hpp", "htm", "html", "ini", "java", "jpeg", "jpg", "js", "json", "jsonl", "jsx", "kt", "lock",
+    "log", "lua", "md", "mdx", "mjs", "pdf", "php", "plist", "png", "py", "rb", "rs", "scss", "sh",
+    "sql", "svelte", "svg", "swift", "toml", "ts", "tsx", "txt", "vue", "xml", "yaml", "yml",
+    "zig", "zsh",
 ];
 
 /// Lines a link cites, 1-based and inclusive.
 pub(crate) type CitedLines = std::ops::RangeInclusive<usize>;
 
 fn line_number(value: &str) -> Option<usize> {
-    let value = value.strip_prefix('L').unwrap_or(value);
+    let value = value.trim_prefix('L');
     (!value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()))
         .then(|| value.parse().ok())
         .flatten()
@@ -75,8 +98,19 @@ fn without_location(value: &str) -> &str {
 
 /// Whether a word reads as a local file path an agent mentioned, such as `src/main.rs:12`,
 /// `~/notes.md`, `/tmp/out.log` or `Cargo.toml`.
-fn looks_like_path(word: &str) -> bool {
+fn looks_like_path(word: &str, known_file_names: &[&str]) -> bool {
     let path = without_location(word);
+    if !path.contains("://")
+        && is_html_path(Path::new(
+            path.split_once('#').map_or(path, |(file, _)| file),
+        ))
+        && path
+            .chars()
+            .all(|c| c.is_alphanumeric() || "/._-~@+ %#".contains(c))
+        && valid_escapes(path)
+    {
+        return true;
+    }
     if path.is_empty()
         || !path
             .chars()
@@ -85,6 +119,9 @@ fn looks_like_path(word: &str) -> bool {
         || path.ends_with('/')
     {
         return false;
+    }
+    if known_file_names.contains(&path) {
+        return true;
     }
     let name = path.rsplit('/').next().unwrap_or(path);
     let extension = name
@@ -112,7 +149,7 @@ fn looks_like_path(word: &str) -> bool {
             let first = path.split('/').next().unwrap_or("");
             first.starts_with('.') || !first.contains('.')
         }
-        // Product names such as Node.js read like files; real file names rarely start uppercase.
+        // An attached file is an exact identity; ordinary prose still uses the conservative list.
         Some((stem, extension)) => {
             FILE_EXTENSIONS.contains(&extension.as_str())
                 && !(extension == "js" && stem.starts_with(char::is_uppercase))
@@ -121,10 +158,10 @@ fn looks_like_path(word: &str) -> bool {
     }
 }
 
-/// Turns file paths mentioned in assistant Markdown into links, so every mention opens in the
-/// file viewer. Existing links, URLs and fenced code are left alone; an inline code span that
+/// Turns local paths in assistant Markdown into links. Existing links, URLs and
+/// fenced code are left alone. An inline code span that
 /// holds exactly one path becomes a link around the code.
-pub(crate) fn linkify_paths(text: &str) -> Cow<'_, str> {
+pub(crate) fn linkify_paths<'a>(text: &'a str, known_file_names: &[&str]) -> Cow<'a, str> {
     let mut output = String::with_capacity(text.len());
     let mut changed = false;
     let mut fence: Option<(u8, usize)> = None;
@@ -144,7 +181,7 @@ pub(crate) fn linkify_paths(text: &str) -> Cow<'_, str> {
             fence = Some((marker, length));
             continue;
         }
-        changed |= linkify_line(line, &mut output);
+        changed |= linkify_line(line, known_file_names, &mut output);
     }
     if changed {
         Cow::Owned(output)
@@ -153,7 +190,7 @@ pub(crate) fn linkify_paths(text: &str) -> Cow<'_, str> {
     }
 }
 
-fn linkify_line(line: &str, output: &mut String) -> bool {
+fn linkify_line(line: &str, known_file_names: &[&str], output: &mut String) -> bool {
     let mut plain = String::new();
     let mut changed = false;
     let mut bracket_depth = 0_i32;
@@ -171,10 +208,14 @@ fn linkify_line(line: &str, output: &mut String) -> bool {
             remaining = "";
             break;
         };
-        changed |= linkify_plain(&plain, output, &mut bracket_depth);
+        changed |= linkify_plain(&plain, known_file_names, output, &mut bracket_depth);
         plain.clear();
         let code = &after[..end];
-        if ticks == 1 && !code.contains('`') && bracket_depth == 0 && looks_like_path(code.trim()) {
+        if ticks == 1
+            && !code.contains('`')
+            && bracket_depth == 0
+            && looks_like_path(code.trim(), known_file_names)
+        {
             output.push_str(&format!(
                 "[{delimiter}{code}{delimiter}](<{}>)",
                 code.trim()
@@ -188,7 +229,7 @@ fn linkify_line(line: &str, output: &mut String) -> bool {
         remaining = &after[end + ticks..];
     }
     plain.push_str(remaining);
-    changed | linkify_plain(&plain, output, &mut bracket_depth)
+    changed | linkify_plain(&plain, known_file_names, output, &mut bracket_depth)
 }
 
 fn closing_inline_code(text: &str, delimiter: &str) -> Option<usize> {
@@ -204,7 +245,32 @@ fn closing_inline_code(text: &str, delimiter: &str) -> Option<usize> {
     None
 }
 
-fn linkify_plain(line: &str, output: &mut String, bracket_depth: &mut i32) -> bool {
+fn known_file_name_at<'a>(text: &str, known_file_names: &'a [&str]) -> Option<&'a str> {
+    known_file_names
+        .iter()
+        .copied()
+        .filter(|name| {
+            !name.is_empty()
+                && text.starts_with(name)
+                && text[name.len()..]
+                    .chars()
+                    .next()
+                    .is_none_or(file_name_boundary)
+        })
+        .max_by_key(|name| name.len())
+}
+
+fn file_name_boundary(character: char) -> bool {
+    character.is_whitespace()
+        || ['.', ',', ';', ':', '!', '?', ')', '"', '\'', '*'].contains(&character)
+}
+
+fn linkify_plain(
+    line: &str,
+    known_file_names: &[&str],
+    output: &mut String,
+    bracket_depth: &mut i32,
+) -> bool {
     // Words inside `[link text]` stay as they are.
     let mut changed = false;
     let mut rest = line;
@@ -215,20 +281,34 @@ fn linkify_plain(line: &str, output: &mut String, bracket_depth: &mut i32) -> bo
                 .unwrap_or(rest.len());
             output.push_str(&rest[..start]);
             rest = &rest[start..];
+            if *bracket_depth == 0
+                && let Some(name) = known_file_name_at(rest, known_file_names)
+            {
+                output.push_str(&format!("[{name}](<{name}>)"));
+                rest = &rest[name.len()..];
+                changed = true;
+                continue;
+            }
             let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
             let (word, tail) = rest.split_at(end);
             rest = tail;
             let inside_link_text = *bracket_depth > 0;
-            *bracket_depth += word.matches('[').count() as i32 - word.matches(']').count() as i32;
+            *bracket_depth += word.bytes().fold(0, |depth, byte| match byte {
+                b'[' => depth + 1,
+                b']' => depth - 1,
+                _ => depth,
+            });
             let leading = word.len() - word.trim_start_matches(['(', '"', '\'', '*', '_']).len();
             let core = word[leading..]
                 .trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '"', '\'', '*', '_']);
+            // Only a path or a known file name can link; most words are neither.
             if inside_link_text
                 || core.is_empty()
+                || !core.contains(['.', '/']) && !known_file_names.contains(&without_location(core))
                 || ["](", "://", "[", "]", "<", ">", "|"]
                     .iter()
                     .any(|mark| word.contains(mark))
-                || !looks_like_path(core)
+                || !looks_like_path(core, known_file_names)
             {
                 output.push_str(word);
                 continue;
@@ -245,8 +325,34 @@ fn linkify_plain(line: &str, output: &mut String, bracket_depth: &mut i32) -> bo
 /// Byte ranges of file paths in plain text, such as a user's or seat's message, using the same
 /// detection as assistant Markdown. Surrounding quotes, brackets, backticks and punctuation
 /// stay outside the range.
-pub(crate) fn path_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
+pub(crate) fn path_ranges(text: &str, known_file_names: &[&str]) -> Vec<std::ops::Range<usize>> {
     let mut ranges = Vec::new();
+    for name in known_file_names {
+        if name.is_empty() {
+            continue;
+        }
+        for (start, _) in text.match_indices(name) {
+            let end = start + name.len();
+            if text[..start]
+                .chars()
+                .next_back()
+                .is_none_or(file_name_boundary)
+                && text[end..].chars().next().is_none_or(file_name_boundary)
+            {
+                ranges.push(start..end);
+            }
+        }
+    }
+    ranges.sort_by_key(|range| (range.start, std::cmp::Reverse(range.end)));
+    let mut last_end = 0;
+    ranges.retain(|range| {
+        if range.start < last_end {
+            false
+        } else {
+            last_end = range.end;
+            true
+        }
+    });
     let mut offset = 0;
     for word in text.split_inclusive(char::is_whitespace) {
         let start = offset;
@@ -259,14 +365,18 @@ pub(crate) fn path_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
         let core = word[leading..]
             .trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '"', '\'', '*', '_', '`']);
         if !core.is_empty()
+            && !ranges.iter().any(|range| {
+                range.start < start + leading + core.len() && start + leading < range.end
+            })
             && !["://", "[", "]", "<", ">", "|"]
                 .iter()
                 .any(|mark| core.contains(mark))
-            && looks_like_path(core)
+            && looks_like_path(core, known_file_names)
         {
             ranges.push(start + leading..start + leading + core.len());
         }
     }
+    ranges.sort_by_key(|range| range.start);
     ranges
 }
 
@@ -324,12 +434,29 @@ fn valid_escapes(value: &str) -> bool {
 pub(crate) enum OpenLink {
     File(PathBuf, Option<CitedLines>),
     Web(String),
+    Html(PathBuf, Option<String>),
 }
 
 /// Resolves a clicked link, joining a relative path to `base`. Unsafe destinations resolve to
 /// nothing.
 pub(crate) fn resolve_link(value: &str, base: Option<&std::path::Path>) -> Option<OpenLink> {
-    match link_target(value)? {
+    let decoded = percent_encoding::percent_decode_str(value)
+        .decode_utf8()
+        .ok()?;
+    if without_control_and_bidi(&decoded) != decoded {
+        return None;
+    }
+    let (destination, fragment) = match value.split_once('#') {
+        Some((path, fragment))
+            if (!path.contains("://") || path.starts_with("file://"))
+                && is_html_path(Path::new(path))
+                && valid_escapes(fragment) =>
+        {
+            (path, Some(fragment.to_owned()))
+        }
+        _ => (value, None),
+    };
+    match link_target(destination)? {
         LinkTarget::File(path) => {
             let path = if path.is_relative() {
                 base.map_or(path.clone(), |base| base.join(path))
@@ -345,36 +472,74 @@ pub(crate) fn resolve_link(value: &str, base: Option<&std::path::Path>) -> Optio
             } else {
                 split_location(value.trim()).1
             };
-            Some(OpenLink::File(path, lines))
+            if is_html_path(&path) {
+                Some(OpenLink::Html(path, fragment))
+            } else {
+                Some(OpenLink::File(path, lines))
+            }
         }
         LinkTarget::Web(url) => Some(OpenLink::Web(url)),
     }
 }
 
+/// Opens a clicked link in a message. A relative path resolves against the folder the message was
+/// written in, and is refused when that folder is unknown.
 pub(crate) fn open_link(
     weak: &WeakEntity<TranscriptView>,
     value: &str,
-    base: Option<&std::path::Path>,
-    _window: &mut Window,
+    context: Option<&hull_core::MessagePathContext>,
+    window: &mut Window,
     cx: &mut App,
 ) {
-    match resolve_link(value, base) {
-        Some(OpenLink::File(path, lines)) => {
+    match resolve_message_link(value, context) {
+        Some(link @ (OpenLink::File(..) | OpenLink::Html(..))) => {
             let Some(transcript) = weak.upgrade() else {
                 return;
             };
             let target = transcript.read(cx).target;
+            let (path, lines, fragment) = match link {
+                OpenLink::File(path, lines) => (path, lines, None),
+                OpenLink::Html(path, fragment) => (path, None, fragment),
+                OpenLink::Web(_) => return,
+            };
             transcript.update(cx, |_, cx| {
                 cx.emit(TranscriptEvent::OpenFileRequested {
                     target,
                     path,
                     lines,
-                });
+                    fragment,
+                })
             });
         }
         Some(OpenLink::Web(url)) => open_browser(url, cx),
-        None => {}
+        None => notify_file_unavailable(window, cx),
     }
+}
+
+fn resolve_message_link(
+    value: &str,
+    context: Option<&hull_core::MessagePathContext>,
+) -> Option<OpenLink> {
+    match resolve_link(value, None)? {
+        OpenLink::File(path, lines) => Some(OpenLink::File(message_path(path, context)?, lines)),
+        OpenLink::Html(path, fragment) => {
+            Some(OpenLink::Html(message_path(path, context)?, fragment))
+        }
+        web => Some(web),
+    }
+}
+
+/// Where a path in a message leads. A relative path joins the folder the message was written in;
+/// without that folder it leads nowhere, so an old message never opens today's file.
+pub(crate) fn message_path(
+    path: PathBuf,
+    context: Option<&hull_core::MessagePathContext>,
+) -> Option<PathBuf> {
+    if path.is_absolute() || path.starts_with("~") {
+        return Some(path);
+    }
+    let context = context?;
+    Some(context.folders.resolve(&context.working_directory, &path))
 }
 
 pub(crate) fn review_web_destination(value: &str) -> Option<String> {
@@ -390,6 +555,67 @@ pub(crate) fn open_browser(url: String, cx: &mut App) {
     }
 }
 
+pub(crate) fn is_html_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            extension.eq_ignore_ascii_case("html") || extension.eq_ignore_ascii_case("htm")
+        })
+}
+
+pub(crate) fn open_html(path: &Path, fragment: Option<&str>, window: &mut Window, cx: &mut App) {
+    use objc2_app_kit::{NSWorkspace, NSWorkspaceOpenConfiguration};
+    use objc2_foundation::{NSAppleEventDescriptor, NSString, NSURL};
+
+    let url = safe_external_file(path).and_then(|path| url::Url::from_file_path(path).ok());
+    let Some(mut url) = url else {
+        notify_file_unavailable(window, cx);
+        return;
+    };
+    url.set_fragment(fragment);
+    let workspace = NSWorkspace::sharedWorkspace();
+    let browser = NSURL::URLWithString(&NSString::from_str("https://example.com"))
+        .and_then(|url| workspace.URLForApplicationToOpenURL(&url));
+    let Some(browser) = browser else {
+        notify_file_unavailable(window, cx);
+        return;
+    };
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    let window_handle = window.window_handle();
+    cx.spawn(async move |cx| {
+        if receiver.recv().await == Some(true) {
+            cx.update(|cx| {
+                // A closed window no longer needs the notice.
+                window_handle
+                    .update(cx, |_, window, cx| notify_file_unavailable(window, cx))
+                    .ok();
+            });
+        }
+    })
+    .detach();
+    let completion = block2::RcBlock::new(move |_, error: *mut objc2_foundation::NSError| {
+        if sender.send(!error.is_null()).is_err() && !error.is_null() {
+            tracing::warn!("Couldn’t open HTML in the default browser");
+        }
+    });
+    // Launch Services treats file URLs as documents and drops fragments. Send Get URL instead.
+    let get_url = u32::from_be_bytes(*b"GURL");
+    let event = NSAppleEventDescriptor::appleEventWithEventClass_eventID_targetDescriptor_returnID_transactionID(
+        get_url, get_url, None, -1, 0,
+    );
+    event.setParamDescriptor_forKeyword(
+        &NSAppleEventDescriptor::descriptorWithString(&NSString::from_str(url.as_str())),
+        u32::from_be_bytes(*b"----"),
+    );
+    let config = NSWorkspaceOpenConfiguration::configuration();
+    config.setAppleEvent(Some(&event));
+    workspace.openApplicationAtURL_configuration_completionHandler(
+        &browser,
+        &config,
+        Some(&completion),
+    );
+}
+
 pub(crate) fn open_external_file(path: PathBuf, window: &mut Window, cx: &mut App) {
     let Some(label) = path.to_str() else {
         return;
@@ -397,8 +623,13 @@ pub(crate) fn open_external_file(path: PathBuf, window: &mut Window, cx: &mut Ap
     if !path.is_absolute() || without_control_and_bidi(label) != label {
         return;
     }
-    if let Some(path) = safe_external_file(&path) {
-        cx.open_with_system(&path);
+    // Finder reveals a folder, so a bundle folder such as an installer package never launches.
+    if let Some((folder, metadata)) = checked_target(&path)
+        && metadata.is_dir()
+    {
+        cx.reveal_path(&folder);
+    } else if let Some(file) = safe_external_file(&path) {
+        cx.open_with_system(&file);
     } else {
         notify_file_unavailable(window, cx);
     }
@@ -417,6 +648,13 @@ pub(crate) fn notify_file_unavailable(window: &mut Window, cx: &mut App) {
 pub(crate) fn safe_external_file(path: &Path) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt as _;
 
+    let (canonical, metadata) = checked_target(path)?;
+    (metadata.is_file() && metadata.permissions().mode() & 0o111 == 0).then_some(canonical)
+}
+
+/// The canonical target, unless its path has control or bidi characters or names a script,
+/// app or installer anywhere along it.
+fn checked_target(path: &Path) -> Option<(PathBuf, std::fs::Metadata)> {
     let canonical = path.canonicalize().ok()?;
     let text = canonical.to_str()?;
     if without_control_and_bidi(text) != text
@@ -452,11 +690,71 @@ pub(crate) fn safe_external_file(path: &Path) -> Option<PathBuf> {
         return None;
     }
     let metadata = canonical.metadata().ok()?;
-    (metadata.is_file() && metadata.permissions().mode() & 0o111 == 0).then_some(canonical)
+    Some((canonical, metadata))
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn message_links_keep_the_original_folder_and_refuse_unknown_context() {
+        use super::{OpenLink, resolve_message_link};
+        use std::path::PathBuf;
+        let context = hull_core::MessagePathContext {
+            folders: hull_core::ProjectFolders::new(PathBuf::from("/project"), vec![]),
+            working_directory: PathBuf::from("/project/old"),
+        };
+        assert!(matches!(
+            resolve_message_link("brief.md:12", Some(&context)),
+            Some(OpenLink::File(path, Some(lines)))
+                if path == std::path::Path::new("/project/old/brief.md") && lines == (12..=12)
+        ));
+        assert!(resolve_message_link("brief.md", None).is_none());
+        assert!(matches!(
+            resolve_message_link("/project/new/brief.md", None),
+            Some(OpenLink::File(_, _))
+        ));
+    }
+    #[test]
+    fn html_links_resolve_paths_and_preserve_fragments() {
+        use super::{OpenLink, resolve_link};
+        let base = std::path::Path::new("/project");
+        for (value, expected, fragment) in [
+            (
+                "docs/my%20page.html#intro",
+                "/project/docs/my page.html",
+                Some("intro"),
+            ),
+            ("/tmp/page.HTM#L12", "/tmp/page.HTM", Some("L12")),
+            (
+                "file:///tmp/my%20page.html#part",
+                "/tmp/my page.html",
+                Some("part"),
+            ),
+            ("index.html", "/project/index.html", None),
+        ] {
+            assert!(
+                matches!(resolve_link(value, Some(base)), Some(OpenLink::Html(path, actual))
+                if path == std::path::Path::new(expected) && actual.as_deref() == fragment),
+                "{value}"
+            );
+        }
+        assert!(resolve_link("index.html#%0A", Some(base)).is_none());
+        assert!(super::linkify_paths("See page.htm#intro", &[]).contains("](<page.htm#intro>)"));
+        assert_eq!(super::linkify_paths("`bad>.html`", &[]), "`bad>.html`");
+        assert!(
+            super::linkify_paths("Open `docs/my page.html#intro`", &[])
+                .contains("](<docs/my page.html#intro>)")
+        );
+        assert!(
+            matches!(resolve_link("https://example.com/a.html#section", Some(base)),
+            Some(OpenLink::Web(url)) if url.ends_with("#section"))
+        );
+        assert!(matches!(
+            resolve_link("notes.md", Some(base)),
+            Some(OpenLink::File(_, _))
+        ));
+    }
+
     #[test]
     fn locations_name_the_cited_lines() {
         for (value, path, lines) in [
@@ -477,7 +775,7 @@ mod tests {
     #[test]
     fn plain_messages_link_only_the_path() {
         let text = "Check (src/main.rs:12), `~/notes.md` and github.com/x/y.rs, not Node.js.\nAlso /tmp/out.log from .claude/skills/release/SKILL.md";
-        let paths: Vec<_> = super::path_ranges(text)
+        let paths: Vec<_> = super::path_ranges(text, &[])
             .into_iter()
             .map(|range| &text[range])
             .collect();
@@ -488,6 +786,30 @@ mod tests {
                 "~/notes.md",
                 "/tmp/out.log",
                 ".claude/skills/release/SKILL.md"
+            ]
+        );
+        let text = "Open _draft.md, first design.figcraft and second design.figcraft, then My report.verylongextension and README";
+        let paths: Vec<_> = super::path_ranges(
+            text,
+            &[
+                "_draft.md",
+                "first design.figcraft",
+                "second design.figcraft",
+                "My report.verylongextension",
+                "README",
+            ],
+        )
+        .into_iter()
+        .map(|range| &text[range])
+        .collect();
+        assert_eq!(
+            paths,
+            [
+                "_draft.md",
+                "first design.figcraft",
+                "second design.figcraft",
+                "My report.verylongextension",
+                "README",
             ]
         );
     }
@@ -609,6 +931,7 @@ mod tests {
                 "Open [~/notes.md](<~/notes.md>) and **[README.md](<README.md>)**",
             ),
             ("(/tmp/out.log)", "([/tmp/out.log](</tmp/out.log>))"),
+            ("_src/main.rs_", "_[src/main.rs](<src/main.rs>)_"),
             (
                 "```sh\nls a.rs\n```\nthen b.rs",
                 "```sh\nls a.rs\n```\nthen [b.rs](<b.rs>)",
@@ -619,8 +942,30 @@ mod tests {
             ),
             ("é `a.rs` `b.rs`", "é [`a.rs`](<a.rs>) [`b.rs`](<b.rs>)"),
         ] {
-            assert_eq!(linkify_paths(input), expected);
+            assert_eq!(linkify_paths(input, &[]), expected);
         }
+        assert_eq!(
+            linkify_paths(
+                "Open _draft.md, report.webp, My design.figcraft, document.verylongextension and README",
+                &[
+                    "_draft.md",
+                    "report.webp",
+                    "My design.figcraft",
+                    "document.verylongextension",
+                    "README",
+                ],
+            ),
+            "Open [_draft.md](<_draft.md>), [report.webp](<report.webp>), [My design.figcraft](<My design.figcraft>), [document.verylongextension](<document.verylongextension>) and [README](<README>)"
+        );
+        let names = ["", "report", "report.final.pdf"];
+        assert_eq!(
+            linkify_paths("See report.final.pdf.", &names),
+            "See [report.final.pdf](<report.final.pdf>)."
+        );
+        assert_eq!(
+            super::path_ranges("See report.final.pdf.", &names),
+            vec![4..20]
+        );
         for unchanged in [
             "and/or e.g. 1/2 v1.2 Node.js example.com",
             "[a.rs](a.rs) https://x.dev/a.rs <b.rs>",
@@ -632,7 +977,7 @@ mod tests {
             "```\nsrc/main.rs\n```\n~~~\ncat `pwd`/src/a.rs\n~~~\n",
             "[open the main.rs file](https://x.dev) github.com/drewling/hull",
         ] {
-            assert_eq!(linkify_paths(unchanged), unchanged);
+            assert_eq!(linkify_paths(unchanged, &[]), unchanged);
         }
         assert_eq!(
             link_target("src/main.rs:12:4"),

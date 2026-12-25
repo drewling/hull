@@ -1,0 +1,250 @@
+[
+  {
+    "name": "list_apps",
+    "description": "List running apps with bundle IDs and pids. Pass name to also find installed apps whose name, bundle ID or path contains it.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string"},
+        "session": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "list_windows",
+    "description": "Find window_id and pid by app name or pid, including background windows.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "app": {
+          "type": "string"
+        },
+        "on_screen_only": {
+          "type": "boolean"
+        },
+        "pid": {
+          "type": "integer"
+        },
+        "session": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_window_state",
+    "description": "Read a window and its fresh tree[].element_token handles. Pass since:latest after an earlier read to receive only changed rows. Returns the tree only; set include_screenshot:true when you need to see pixels, or capture_mode:vision for pixels only. Screenshots are scaled to fit 1568 px and about 1.1 megapixels, the space pixel coordinates use. max_image_dimension overrides the size; 0 is full resolution, which models may shrink and then misplace clicks.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "capture_mode": {
+          "enum": [
+            "ax",
+            "vision"
+          ],
+          "type": "string"
+        },
+        "include_accessibility_tree": {
+          "type": "boolean"
+        },
+        "include_screenshot": {
+          "type": "boolean"
+        },
+        "max_depth": {
+          "type": "integer"
+        },
+        "max_elements": {
+          "type": "integer"
+        },
+        "max_image_dimension": {
+          "type": "integer"
+        },
+        "pid": {
+          "type": "integer"
+        },
+        "query": {
+          "type": "string"
+        },
+        "screenshot_out_file": {
+          "type": "string"
+        },
+        "screenshot_format": {
+          "enum": [
+            "png",
+            "jpeg"
+          ],
+          "type": "string"
+        },
+        "screenshot_quality": {
+          "maximum": 95,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "session": {
+          "type": "string"
+        },
+        "since": {
+          "type": "string"
+        },
+        "timeout_ms": {
+          "maximum": 120000,
+          "minimum": 100,
+          "type": "integer"
+        },
+        "window_id": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "pid",
+        "window_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "launch_app",
+    "description": "Open an installed app by name or bundle_id without activating it. With only urls (http, https or file://), opens them behind the user's work in their default browser and returns that window; check its title.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "additional_arguments": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "bundle_id": {
+          "type": "string"
+        },
+        "creates_new_application_instance": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "urls": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "kill_app",
+    "description": "Ask the application at pid to quit.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "pid": {
+          "type": "integer"
+        },
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pid"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "set_window_frame",
+    "description": "Move and resize a window in screen points.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "height": {
+          "type": "number"
+        },
+        "pid": {
+          "type": "integer"
+        },
+        "session": {
+          "type": "string"
+        },
+        "width": {
+          "type": "number"
+        },
+        "window_id": {
+          "type": "integer"
+        },
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "pid",
+        "window_id",
+        "x",
+        "y",
+        "width",
+        "height"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "set_agent_cursor_enabled",
+    "description": "Show or hide the session cursor.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session",
+        "enabled"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_agent_cursor_state",
+    "description": "Check the session cursor window visibility and position in global points.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "check_permissions",
+    "description": "Read Accessibility and Screen Recording grants without prompting.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "session": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  }
+]

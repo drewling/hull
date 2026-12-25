@@ -1,7 +1,7 @@
 //! Store/provider startup, separate from opt-in project tools and MCP.
 
 use super::{HostProviderRoutes, OpenHostRuntime, OpenHostRuntimeError, load_host_provider_routes};
-use crate::{Runtime, RuntimeError, ToolRegistration};
+use crate::{Runtime, RuntimeError, ShellEnvironmentState, ToolRegistration};
 use hull_core::ProjectId;
 use hull_store::Store;
 use std::path::Path;
@@ -18,8 +18,10 @@ use std::path::Path;
 /// Returns an error if the Store cannot be opened or Runtime initialization fails.
 pub async fn open_project_free_host_runtime(
     data_dir: &Path,
-    shell_environment: crate::ShellEnvironment,
+    shell_environment: impl Into<ShellEnvironmentState>,
 ) -> Result<OpenHostRuntime, OpenHostRuntimeError> {
+    let shell_environment = shell_environment.into();
+    let initial_environment = shell_environment.current();
     let host_cwd = tokio::fs::canonicalize(data_dir).await.map_err(|_| {
         OpenHostRuntimeError::Runtime(RuntimeError::LoginShellEnvironment(
             "data directory unavailable",
@@ -56,6 +58,8 @@ pub async fn open_project_free_host_runtime(
         .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))??;
     let mut route_settings = host_routes.settings();
     let catalog_identities = host_routes.catalog_identities.clone();
+    let seat_preference = host_routes.seat_preference;
+    let auto_compact_percent = host_routes.auto_compact_percent;
     route_settings.provider_config_unavailable = provider_config_unavailable;
     let data_reset = store.moved_aside_as().map(str::to_owned);
     eprintln!("hull: initializing host runtime from store");
@@ -67,17 +71,22 @@ pub async fn open_project_free_host_runtime(
             host_routes.routes,
             host_routes.providers,
             vec![
-                ToolRegistration::skill_with_scope(None, shell_environment.user_root.clone()),
+                ToolRegistration::skill_with_scope(
+                    None,
+                    initial_environment
+                        .as_ref()
+                        .and_then(|environment| environment.user_root.clone()),
+                ),
                 crate::web_search::registration(data_dir),
                 crate::web_fetch::registration(),
             ],
             mcp.0,
             Some(crate::hooks::HookConfigPaths {
                 user_data_dir: host_cwd.clone(),
-                user_root: shell_environment.user_root.clone(),
+                user_root: None,
                 scope: crate::hooks::HookScope::Host { cwd: host_cwd },
             }),
-            Some(shell_environment),
+            shell_environment,
         )
         .await
         .map_err(OpenHostRuntimeError::Runtime)?;
@@ -96,8 +105,21 @@ pub async fn open_project_free_host_runtime(
             .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))?
             .catalog_identities = catalog_identities.into_iter().collect();
         runtime
+            .inner
+            .route_registry
+            .write()
+            .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))?
+            .seat_preference = seat_preference;
+        runtime
+            .inner
+            .route_registry
+            .write()
+            .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))?
+            .auto_compact_percent = auto_compact_percent;
+        runtime
             .set_initial_host_provider_route_settings(route_settings.clone())
             .map_err(OpenHostRuntimeError::Runtime)?;
+        runtime.follow_network(crate::network_path::system_network_path());
         Ok(OpenHostRuntime {
             runtime,
             route_settings,
@@ -155,10 +177,11 @@ pub async fn open_host_runtime(
             .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))??;
         let mut route_settings = host_routes.settings();
         let catalog_identities = host_routes.catalog_identities.clone();
+        let seat_preference = host_routes.seat_preference;
+        let auto_compact_percent = host_routes.auto_compact_percent;
         route_settings.provider_config_unavailable = provider_config_unavailable;
         let tools = crate::tools::host_tool_registrations_with_user_root(
             project,
-            &project_root,
             &runtime_data_dir,
             shell_environment.user_root.clone(),
             [None, None],
@@ -183,7 +206,7 @@ pub async fn open_host_runtime(
             loaded.0,
             Some(crate::hooks::HookConfigPaths {
                 user_data_dir: runtime_data_dir,
-                user_root: shell_environment.user_root.clone(),
+                user_root: None,
                 scope: crate::hooks::HookScope::Project { root: project_root },
             }),
             Some(shell_environment),
@@ -205,8 +228,21 @@ pub async fn open_host_runtime(
             .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))?
             .catalog_identities = catalog_identities.into_iter().collect();
         runtime
+            .inner
+            .route_registry
+            .write()
+            .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))?
+            .seat_preference = seat_preference;
+        runtime
+            .inner
+            .route_registry
+            .write()
+            .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))?
+            .auto_compact_percent = auto_compact_percent;
+        runtime
             .set_initial_host_provider_route_settings(route_settings.clone())
             .map_err(OpenHostRuntimeError::Runtime)?;
+        runtime.follow_network(crate::network_path::system_network_path());
         runtime
             .set_host_project(project)
             .map_err(OpenHostRuntimeError::Runtime)?;

@@ -1,23 +1,26 @@
 use crate::theme::ActiveHullTheme as _;
 use std::{
     cell::Cell,
+    ops::Range,
     rc::Rc,
     time::{Duration, Instant},
 };
 
 use gpui::{
-    AnyElement, ClickEvent, FocusHandle, KeyDownEvent, Styled, Window, div, prelude::*, px,
+    AnyElement, ClickEvent, Entity, FocusHandle, KeyDownEvent, Pixels, SharedString, Styled,
+    Window, div, prelude::*, px,
 };
 use gpui_component::{
-    Colorize as _, Disableable as _, Icon, IconName, Sizable,
+    Colorize as _, Disableable as _, Icon, IconName,
     button::{ButtonCustomVariant, ButtonVariant, ButtonVariants},
+    input::TextareaState,
     tooltip::Tooltip,
 };
 
 use crate::hull_spinner::HULL_SPINNER_INLINE_SIZE;
 use crate::{
     composer_pill::{ComposerPillFocusHandles, Listener},
-    theme::{CONTROL_HEIGHT, ICON_SIZE, META_SIZE, spacing},
+    theme::{CONTROL_HEIGHT, META_SIZE, spacing},
 };
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -31,7 +34,7 @@ pub(crate) enum DictateKeyPhase {
 pub(crate) const HOLD_TO_TALK_THRESHOLD: std::time::Duration =
     std::time::Duration::from_millis(250);
 pub(crate) const MODEL_MISSING_MESSAGE: &str =
-    "To record, download the voice model in Settings > Input.";
+    "To record, download the voice model in Settings > General.";
 pub(crate) const MODEL_MISSING_TOOLTIP: &str = MODEL_MISSING_MESSAGE;
 pub(crate) const fn voice_record_enabled(model_missing: bool) -> bool {
     !model_missing
@@ -190,7 +193,7 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
     handler.as_ref()?;
     let id = format!("{}.{}", props.id_prefix, spec.suffix);
     let tooltip = voice_button_tooltip(props, spec.tooltip, spec.show_shortcut);
-    // With no model the record button stays live: its handler opens Settings > Input instead.
+    // With no model the record button stays live: its handler opens Settings > General instead.
     let active_handler = handler;
     let key_handler = (!props.interactions_disabled)
         .then(|| active_handler.clone())
@@ -200,17 +203,10 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         (Some(reason), "voice-record") => format!("{} unavailable: {reason}", spec.label),
         _ => spec.label.to_owned(),
     };
-    let round = matches!(spec.suffix, "voice-record" | "voice-stop" | "voice-cancel");
     let mut control = crate::components::action_button(
         id.clone(),
-        if spec.suffix == "voice-record" {
-            crate::components::ActionVariant::Selector
-        } else if round {
-            crate::components::ActionVariant::Icon
-        } else {
-            crate::components::ActionVariant::QuietIcon
-        },
-        crate::components::ActionSize::Default,
+        crate::components::ActionVariant::Default,
+        crate::components::ActionSize::Icon,
     )
     .debug_selector(move || selector)
     .accessibility_id(id.clone())
@@ -219,8 +215,6 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         ButtonContent::Icon(icon) => button.icon(Icon::new(icon)),
         ButtonContent::Element(child) => button.child(child).p_0(),
     })
-    .size(px(CONTROL_HEIGHT))
-    .when(spec.suffix == "voice-record", |button| button.p_0())
     .border_1()
     .disabled(props.interactions_disabled)
     .tab_stop(spec.focus.is_none())
@@ -323,7 +317,7 @@ fn render_discard(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
     let id = format!("{}.voice-discard", props.id_prefix);
     let control = crate::components::action_button(
         id.clone(),
-        crate::components::ActionVariant::Quiet,
+        crate::components::ActionVariant::Default,
         crate::components::ActionSize::Small,
     )
     .accessibility_id(id)
@@ -343,6 +337,115 @@ fn render_discard(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
         props.window,
         props.cx,
     ))
+}
+
+/// The editor's own right margin, which its text wraps before.
+const EDITOR_WRAP_MARGIN: f32 = 10.0;
+
+/// The editor `field`, with the words heard so far drawn where they will land: the draft and the
+/// words, muted and italic so they read as provisional, fill the editor's own text box, so nothing
+/// moves. The editor stays underneath, unseen, to keep focus and keys.
+pub(crate) fn editor_with_draft_words(
+    editor: &Entity<TextareaState>,
+    field: impl IntoElement,
+    preview: Option<(SharedString, Range<usize>)>,
+    text_size: f32,
+) -> gpui::Div {
+    let editor = editor.clone();
+    div()
+        .relative()
+        .w_full()
+        .child(
+            div()
+                .w_full()
+                .when(preview.is_some(), |field| field.opacity(0.))
+                .child(field),
+        )
+        .children(preview.map(|(text, words)| {
+            div()
+                .debug_selector(|| "dictation-draft".to_owned())
+                .absolute()
+                .inset_0()
+                .child(
+                    gpui::canvas(
+                        |_, _, _| (),
+                        move |_, (), window, cx| {
+                            paint_draft_words(&editor, &text, &words, px(text_size), window, cx);
+                        },
+                    )
+                    .size_full(),
+                )
+        }))
+}
+
+/// Paints `text` over the editor's last laid-out text box, keeping the editor's scroll unless the
+/// end of the new words would fall outside it.
+fn paint_draft_words(
+    editor: &Entity<TextareaState>,
+    text: &SharedString,
+    words: &Range<usize>,
+    text_size: Pixels,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    let state = editor.read(cx);
+    let (Some(bounds), Some(line_height)) = (state.text_bounds(), state.line_height()) else {
+        return;
+    };
+    let scrolled = -state.scroll_offset().y;
+    let theme = cx.hull_theme();
+    let font = window.text_style().font();
+    let run = |len, color: gpui::Rgba, font: gpui::Font| gpui::TextRun {
+        len,
+        font,
+        color: color.into(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let runs = [
+        run(words.start, theme.text, font.clone()),
+        run(words.len(), theme.text_muted, font.clone().italic()),
+        run(text.len() - words.end, theme.text, font),
+    ];
+    let wrap = bounds.size.width - px(EDITOR_WRAP_MARGIN);
+    // A shaping failure only costs this frame of the preview.
+    let Ok(lines) =
+        window
+            .text_system()
+            .shape_text(text.clone(), text_size, &runs, Some(wrap), None)
+    else {
+        return;
+    };
+    let (mut start, mut top, mut words_end) = (0, px(0.), px(0.));
+    for line in &lines {
+        if (start..=start + line.len()).contains(&words.end)
+            && let Some(at) = line.position_for_index(words.end - start, line_height)
+        {
+            words_end = top + at.y;
+        }
+        start += line.len() + 1;
+        top += line.size(line_height).height;
+    }
+    let scroll = scrolled
+        .max(words_end + line_height - bounds.size.height)
+        .min(words_end);
+    window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+        let mut origin = bounds.origin - gpui::point(px(0.), scroll);
+        for line in &lines {
+            // As above: a paint failure leaves a gap for one frame.
+            line.paint(
+                origin,
+                line_height,
+                gpui::TextAlign::Left,
+                Some(bounds),
+                window,
+                cx,
+            )
+            .ok();
+            origin.y += line.size(line_height).height;
+        }
+    });
 }
 
 pub(crate) fn render_voice_controls(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
@@ -509,7 +612,6 @@ fn render_stop_control(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
             content: ButtonContent::Element(
                 Icon::empty()
                     .path("icons/recording-stop.svg")
-                    .with_size(px(ICON_SIZE))
                     .into_any_element(),
             ),
             handler: props.handlers.stop.clone(),

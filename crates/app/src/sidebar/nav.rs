@@ -11,13 +11,16 @@ use std::rc::Rc;
 use crate::hull_row::HullRow;
 use crate::sidebar::{
     SIDEBAR_RAIL_WIDTH, SIDEBAR_ROW_INSET, SIDEBAR_ROW_PAD_X, SIDEBAR_STATUS_GAP,
+    SIDEBAR_TRAILING_INSET,
 };
-use crate::theme::{BODY_SIZE, CONTROL_RADIUS, ICON_SIZE, INLINE_ICON_SIZE, spacing};
+use crate::theme::{BODY_SIZE, CONTROL_RADIUS, ICON_SIZE, spacing};
 
 type Activate = dyn Fn(&mut gpui::Window, &mut gpui::App) + 'static;
 
 /// The rail button is a square sized so the icon sits centered in the rail.
 const RAIL_BUTTON: f32 = SIDEBAR_RAIL_WIDTH - 2.0 * SIDEBAR_ROW_INSET;
+/// The column a row's icon centres in, so labels line up with project names.
+const ICON_COLUMN: f32 = ICON_SIZE + spacing::XXXS;
 
 pub(super) fn lerp(from: f32, to: f32, progress: f32) -> f32 {
     from + (to - from) * progress
@@ -154,16 +157,18 @@ impl NavItem {
         let rail_like = self.morph.rail;
         let actionable = !self.rail_only_action || rail_like;
         let scale = self.content_scale;
-        let icon_size = lerp(ICON_SIZE, INLINE_ICON_SIZE, progress) * scale;
-        let icon = self.icon.size(px(icon_size)).text_color(self.icon_color);
+        let icon = self
+            .icon
+            .size(px(ICON_SIZE * scale))
+            .text_color(self.icon_color);
         let icon_column = div()
             .debug_selector(|| format!("{}-icon", self.id))
-            .w(px(ICON_SIZE * scale))
+            .w(px(ICON_COLUMN * scale))
             .flex_none()
             .flex()
             .justify_center()
             .child(icon);
-        let mut row = HullRow::new(self.id)
+        let mut row = HullRow::sidebar(self.id)
             .selected(self.selected)
             .accessibility_label(self.accessibility_label)
             .w_full()
@@ -173,7 +178,7 @@ impl NavItem {
             .relative()
             .overflow_hidden()
             .pl(px(lerp(
-                (RAIL_BUTTON - ICON_SIZE) / 2.0,
+                (RAIL_BUTTON - ICON_COLUMN) / 2.0,
                 SIDEBAR_ROW_PAD_X - spacing::XXXS,
                 progress,
             ) * scale))
@@ -219,11 +224,7 @@ impl NavItem {
                             (self.expanded_row - dot) / 2.0,
                             progress,
                         )))
-                        .right(px(lerp(
-                            spacing::XXS,
-                            SIDEBAR_ROW_PAD_X - spacing::XXXS,
-                            progress,
-                        )))
+                        .right(px(lerp(spacing::XXS, SIDEBAR_TRAILING_INSET, progress)))
                         .opacity(if keep_expanded { 1.0 } else { 1.0 - progress })
                         .child(badge),
                 )

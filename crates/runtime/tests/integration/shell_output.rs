@@ -4,7 +4,7 @@ use std::{
     time::Duration,
 };
 
-use hull_core::{ContentBlock, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId};
+use hull_core::{ContentBlock, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId, Timestamp};
 use hull_providers::RouteId;
 use hull_runtime::{
     DeliverSeatMessageInput, Runtime, SeatMessageExecution, ShutdownMode, ToolRegistration,
@@ -75,7 +75,7 @@ async fn scripted_runtime(
     provider: Arc<ScriptedProvider>,
 ) -> Runtime {
     let project_root = root.join("project");
-    std::fs::create_dir(&project_root).unwrap();
+    std::fs::create_dir_all(&project_root).unwrap();
     let environment = hull_runtime::capture_login_shell_environment(
         std::path::Path::new("/bin/sh"),
         vec![("HOME".into(), root.as_os_str().to_owned())],
@@ -99,6 +99,10 @@ async fn scripted_runtime(
         .await
         .unwrap();
     runtime
+        .register_host_project_context(root, project)
+        .await
+        .unwrap();
+    runtime
 }
 
 fn shell_access_provider(
@@ -109,7 +113,6 @@ fn shell_access_provider(
 ) -> Arc<ScriptedProvider> {
     Arc::new(
         ScriptedProvider::new(Vec::new())
-            .with_input_tokens(1)
             .with_responder(move |call, _| match call {
                 0 => tool_turn(
                     "shell",
@@ -146,7 +149,13 @@ async fn create_project_shell_seat(
         .await
         .unwrap();
     runtime
-        .create_task(project, task, "Shell task".into(), seat)
+        .create_task_with_input(
+            project,
+            task,
+            "Shell task".into(),
+            seat,
+            vec![Message::from_text(Role::User, "Check shell output access")],
+        )
         .await
         .unwrap();
 }
@@ -158,6 +167,7 @@ fn project_shell_message(
     run: RunId,
 ) -> DeliverSeatMessageInput {
     DeliverSeatMessageInput {
+        steer_busy: false,
         seat,
         message: Message::from_text(Role::User, "Check shell output access"),
         execution: SeatMessageExecution {
@@ -177,10 +187,7 @@ async fn submit_project_shell_run(
     run: RunId,
 ) -> hull_runtime::RunHandle {
     runtime
-        .send_to_seat_with_cancellation(
-            project_shell_message(seat, project, task, run),
-            tokio_util::sync::CancellationToken::new(),
-        )
+        .send_to_seat(project_shell_message(seat, project, task, run))
         .await
         .unwrap()
 }
@@ -217,7 +224,8 @@ fn continue_after_denied_read(
     );
 }
 
-fn assert_first_page(request: &Value, result: &Value, fail: bool) {
+/// Checks a long command's own result and returns its start, ahead of what was left out.
+fn assert_first_page<'a>(request: &Value, result: &'a Value, fail: bool) -> &'a str {
     assert_eq!(result["status"], if fail { "failed" } else { "completed" });
     assert_eq!(result["has_more"], true);
     if fail {
@@ -225,6 +233,12 @@ fn assert_first_page(request: &Value, result: &Value, fail: bool) {
         let last = last_tool_text(request);
         assert!(last.contains("unsuccessfully") && last.contains("Retained output page: "));
     }
+    let output = result["output"].as_str().unwrap();
+    assert!(output.starts_with("START🦀") && output.ends_with("END"));
+    assert!(output.len() < 33 * 1024);
+    let (head, rest) = output.split_once("\n[... ").unwrap();
+    assert!(rest.starts_with(&format!("{} bytes left out", 100_012 - 32 * 1024)));
+    head
 }
 
 fn shell_provider(
@@ -252,9 +266,8 @@ fn shell_provider(
             } else {
                 let result = tool_result(&request).expect("shell result in provider context");
                 if action == "run" && index == 1 {
-                    assert_first_page(&request, &result, fail);
+                    output.push_str(assert_first_page(&request, &result, fail));
                     task_id = result["task_id"].as_str().unwrap().to_owned();
-                    output.push_str(result["output"].as_str().unwrap());
                     first_after = result["next_offset"].as_u64().unwrap();
                     completed = true;
                     response(
@@ -344,10 +357,7 @@ async fn concurrent_foreground_cancellation_reaps_child_without_replay() {
     let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
     let run = RunId::new();
     let delivery = runtime
-        .send_to_seat_with_cancellation(
-            shell_message(&runtime, run, "scripted"),
-            tokio_util::sync::CancellationToken::new(),
-        )
+        .send_to_seat(shell_message(&runtime, run, "scripted"))
         .await
         .unwrap();
     let marker = root.path().join("project/execution-count");
@@ -405,7 +415,7 @@ async fn another_project_seat_is_denied_a_live_shell_task_handle() {
         gate_started.clone(),
         release.clone(),
     );
-    let runtime = scripted_runtime(root.path(), project, provider).await;
+    let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
     create_project_shell_seat(&runtime, project, owner, owner_task).await;
     create_project_shell_seat(&runtime, project, reader, reader_task).await;
 
@@ -484,10 +494,7 @@ async fn shell_output_storage_failure_is_reported_without_replaying_the_command(
 
     let run = RunId::new();
     let completed = runtime
-        .send_to_seat_with_cancellation(
-            shell_message(&runtime, run, "scripted"),
-            tokio_util::sync::CancellationToken::new(),
-        )
+        .send_to_seat(shell_message(&runtime, run, "scripted"))
         .await
         .unwrap()
         .wait_for_completion()
@@ -511,6 +518,7 @@ async fn shell_output_storage_failure_is_reported_without_replaying_the_command(
 
 fn shell_message(runtime: &Runtime, run: RunId, route: &str) -> DeliverSeatMessageInput {
     DeliverSeatMessageInput {
+        steer_busy: false,
         seat: runtime.hull_seat_id(),
         message: Message::from_text(Role::User, "Run shell"),
         execution: SeatMessageExecution {
@@ -556,10 +564,7 @@ async fn shell_output_can_be_reconstructed(action: &'static str, fail: bool) {
         .unwrap();
     let run = RunId::new();
     let result = runtime
-        .send_to_seat_with_cancellation(
-            shell_message(&runtime, run, "local"),
-            tokio_util::sync::CancellationToken::new(),
-        )
+        .send_to_seat(shell_message(&runtime, run, "local"))
         .await
         .unwrap()
         .wait_for_completion()
@@ -605,7 +610,6 @@ async fn idle_seat_wakes_once_with_the_failed_command_output() {
     let recorded = seen.clone();
     let provider = Arc::new(
         ScriptedProvider::new(Vec::new())
-            .with_input_tokens(1)
             .with_responder(move |call, messages| match call {
                 0 => tool_turn(
                     "shell",
@@ -613,28 +617,11 @@ async fn idle_seat_wakes_once_with_the_failed_command_output() {
                     json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"while [ ! -f go ]; do sleep 0.02; done; echo 'suite failed'; exit 3"}),
                 ),
                 1 => text_turn("Waiting for the build"),
-                2 => {
-                    let wake = messages.last().map(message_text).unwrap_or_default();
-                    let id = wake
-                        .split_once("task_id ")
-                        .and_then(|(_, rest)| rest.split_whitespace().next())
-                        .unwrap_or_default()
-                        .to_owned();
-                    recorded.lock().unwrap().push(wake);
-                    tool_turn(
-                        "shell",
-                        "shell",
-                        json!({"project_id":project,"action":"read","task_id":id}),
-                    )
-                }
                 _ => {
-                    let output = messages
-                        .iter()
-                        .rev()
-                        .find(|message| message.role() == Role::Tool)
-                        .map(message_text)
-                        .unwrap_or_default();
-                    recorded.lock().unwrap().push(output);
+                    recorded
+                        .lock()
+                        .unwrap()
+                        .push(messages.last().map(message_text).unwrap_or_default());
                     text_turn("Saw the failure")
                 }
             }),
@@ -657,15 +644,387 @@ async fn idle_seat_wakes_once_with_the_failed_command_output() {
     assert_eq!(provider.request_count(), 2, "the seat is idle");
     std::fs::write(root.path().join("project/go"), "").unwrap();
     crate::eventually(Duration::from_secs(30), "the seat must wake", || {
-        provider.request_count() == 4
+        provider.request_count() == 3
     })
     .await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 
-    let seen = seen.lock().unwrap();
-    assert!(seen[0].contains("status failed") && seen[0].contains("exit code 3"));
-    assert!(seen[1].contains("suite failed") && seen[1].contains("\"exit_code\":3"));
-    assert_eq!(provider.request_count(), 4, "the wake arrives once");
+    {
+        let seen = seen.lock().unwrap();
+        assert!(seen[0].contains("suite failed") && seen[0].contains("\"exit_code\":3"));
+    }
+    assert_eq!(provider.request_count(), 3, "the wake arrives once");
+
+    let restarted = scripted_runtime(root.path(), project, provider.clone()).await;
+    assert!(
+        restarted
+            .pending_wakes_due(project, Timestamp::now(), 10)
+            .await
+            .unwrap()
+            .is_empty(),
+        "a delivered shell completion must not wake again after restart"
+    );
+    let runs = restarted
+        .seat_transcript_runs(Some(project), seat)
+        .await
+        .unwrap();
+    let activity = restarted
+        .shell_activity(Some(project), runs[1].run)
+        .await
+        .unwrap();
+    let results = activity.results;
+    assert_eq!(runs[0].shell_completion_source, Some(runs[1].run));
+    assert_eq!(runs[1].shell_completion_source, None);
+    assert!(
+        matches!(results.as_slice(), [result] if matches!(result.outcome(), hull_core::ToolOutcome::Error { message, .. } if message.contains("suite failed")))
+    );
+    assert_eq!(
+        provider.request_count(),
+        3,
+        "restart does not redeliver completion"
+    );
+    restarted.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn held_source_turn_persists_shell_result_but_never_resumes_after_interruption() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let (seat, task, run) = (SeatId::new(), TaskId::new(), RunId::new());
+    let gate = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(Vec::new())
+            .with_responder(move |call, _| match call {
+                0 => tool_turn(
+                    "shell",
+                    "shell",
+                    json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"echo retained-result"}),
+                ),
+                _ => text_turn("This turn must not complete before interruption."),
+            })
+            .with_gate_at_call(1, gate.clone(), release.clone()),
+    );
+    let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
+    runtime
+        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
+            default_route: Some(RouteId::from("scripted")),
+            configured_routes: vec![RouteId::from("scripted")],
+            ..hull_runtime::HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    create_project_shell_seat(&runtime, project, seat, task).await;
+    let handle = submit_project_shell_run(&runtime, project, seat, task, run).await;
+    crate::eventually(
+        Duration::from_secs(30),
+        "the source turn must be held",
+        || provider.request_count() == 2,
+    )
+    .await;
+    crate::eventually(
+        Duration::from_secs(30),
+        "shell result must be durable before turn ends",
+        || {
+            let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+            database
+                .query_row(
+                    "SELECT continuation_context FROM wake_intents WHERE source_run_id=?1",
+                    [run.to_string()],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+                .unwrap_or(None)
+                .is_some_and(|context| context.contains("retained-result"))
+        },
+    )
+    .await;
+    assert!(
+        runtime
+            .pending_wakes_due(project, Timestamp::now(), 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    let activity = runtime.shell_activity(Some(project), run).await.unwrap();
+    assert!(activity.running.is_empty());
+    assert!(
+        matches!(activity.results.as_slice(), [result] if matches!(result.outcome(), hull_core::ToolOutcome::Success { .. }))
+    );
+    runtime.cancel(run).await.unwrap();
+    release.notify_waiters();
+    assert!(
+        handle.wait_for_completion().await.is_err(),
+        "the deliberately interrupted source turn must not report success"
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+
+    let resumed_provider = Arc::new(ScriptedProvider::new(vec![text_turn("must not run")]));
+    let reopened = scripted_runtime(root.path(), project, resumed_provider.clone()).await;
+    assert!(
+        reopened
+            .pending_wakes_due(project, Timestamp::now(), 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        resumed_provider.request_count(),
+        0,
+        "interrupted source never resumes itself"
+    );
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Log {
+    type Writer = Self;
+    fn make_writer(&'a self) -> Self {
+        self.clone()
+    }
+}
+impl Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Log {
+    fn failed_saves(&self) -> usize {
+        String::from_utf8_lossy(&self.0.lock().unwrap())
+            .matches("shell completion wake could not be stored")
+            .count()
+    }
+}
+
+/// An idle seat whose command result could not be saved twice because SQLite stayed locked. The
+/// returned connection still holds the writer lock, and the log is captured while its guard lives.
+/// Needs a `current_thread` runtime.
+async fn unsaved_shell_result() -> (
+    tempfile::TempDir,
+    Runtime,
+    Arc<ScriptedProvider>,
+    rusqlite::Connection,
+    ProjectId,
+    RunId,
+    (Log, tracing::subscriber::DefaultGuard),
+) {
+    // No Runtime change reports the worker's failed completion write, so the test reads the log.
+    // `set_default` is thread-local, hence the current_thread flavor.
+    let log = Log::default();
+    let subscriber = tracing_subscriber::fmt().with_writer(log.clone()).finish();
+    let guard = tracing::subscriber::set_default(subscriber);
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let (seat, task, run) = (SeatId::new(), TaskId::new(), RunId::new());
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "shell",
+            "shell",
+            json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"while [ ! -f go ]; do sleep 0.02; done; echo final-flush-result"}),
+        ),
+        text_turn("source finished"),
+        text_turn("result read"),
+    ]));
+    let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
+    runtime
+        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
+            default_route: Some(RouteId::from("scripted")),
+            configured_routes: vec![RouteId::from("scripted")],
+            ..hull_runtime::HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    create_project_shell_seat(&runtime, project, seat, task).await;
+
+    submit_project_shell_run(&runtime, project, seat, task, run)
+        .await
+        .wait_for_completion()
+        .await
+        .unwrap();
+    crate::eventually(Duration::from_secs(10), "source turn must finish", || {
+        provider.request_count() == 2
+    })
+    .await;
+    let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    connection.execute_batch("BEGIN IMMEDIATE").unwrap();
+    std::fs::write(root.path().join("project/go"), "").unwrap();
+    crate::eventually(
+        Duration::from_secs(30),
+        "the completion write and its one retry must fail under the lock",
+        || log.failed_saves() == 2,
+    )
+    .await;
+    (
+        root,
+        runtime,
+        provider,
+        connection,
+        project,
+        run,
+        (log, guard),
+    )
+}
+
+/// Without a later turn or command to retry it, the scheduler's next scan saves the result.
+#[tokio::test(flavor = "current_thread")]
+async fn an_unsaved_shell_result_wakes_its_idle_seat_at_the_next_scheduler_scan() {
+    let (_root, runtime, provider, connection, ..) = unsaved_shell_result().await;
+    connection.execute_batch("COMMIT").unwrap();
+    // Starting a running scheduler wakes it, as its clock resync does.
+    runtime.start_routine_scheduler(None).unwrap();
+    crate::eventually(
+        Duration::from_secs(10),
+        "the saved result must wake the seat",
+        || provider.request_count() == 3 && !runtime.has_outstanding_work(),
+    )
+    .await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+/// A final shutdown must not tear down retained output when the durable completion write is still
+/// blocked. Releasing the real SQLite writer lock lets the same Runtime retry its final flush.
+#[tokio::test(flavor = "current_thread")]
+async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
+    let (root, runtime, _provider, connection, project, run, (log, _guard)) =
+        unsaved_shell_result().await;
+    // The scheduler, running since the command's turn ended, may be retrying the save as Hull
+    // quits. Put it there: quitting waits for the locked database once, not once per writer.
+    runtime.start_routine_scheduler(None).unwrap();
+    tokio::task::yield_now().await;
+    let first = tokio::time::timeout(
+        Duration::from_secs(30),
+        runtime.shutdown(ShutdownMode::Drain),
+    )
+    .await
+    .expect("the locked durable write must reach SQLite's bounded failure");
+    assert!(
+        matches!(
+            first,
+            Err(hull_runtime::RuntimeError::ShellCompletionPersistenceLost)
+        ),
+        "expected retained output to block shutdown, got {first:?}"
+    );
+    assert_eq!(log.failed_saves(), 3, "quitting waits for one refused save");
+    assert!(
+        connection
+            .query_row(
+                "SELECT continuation_context FROM wake_intents WHERE source_run_id=?1",
+                [run.to_string()],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .unwrap_or(None)
+            .is_none(),
+        "the locked write must not be mistaken for a durable wake"
+    );
+
+    connection.execute_batch("COMMIT").unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    let wakes: i64 = database
+        .query_row(
+            "SELECT COUNT(*) FROM wake_intents WHERE source_run_id=?1 AND shell_task_id IS NOT NULL",
+            [run.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(wakes, 1, "retry must retain one durable completion wake");
+    let context: String = database
+        .query_row(
+            "SELECT continuation_context FROM wake_intents WHERE source_run_id=?1 AND shell_task_id IS NOT NULL",
+            [run.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(context.contains("final-flush-result"));
+    drop(database);
+    drop(runtime);
+
+    let resumed_provider = Arc::new(ScriptedProvider::new(vec![text_turn("result read")]));
+    let reopened = scripted_runtime(root.path(), project, resumed_provider).await;
+    let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    let stopped: Option<String> = database
+        .query_row(
+            "SELECT stop_reason FROM wake_intents WHERE source_run_id=?1 AND shell_task_id IS NOT NULL",
+            [run.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(stopped, None, "restart must keep a saved shell result");
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn source_read_retires_a_durable_shell_wake_before_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let (seat, task, run) = (SeatId::new(), TaskId::new(), RunId::new());
+    // The turn's end also retires a wake it read, so look right after the read.
+    let database_path = root.path().join("hull.sqlite");
+    let after_read = Arc::new(Mutex::new(None::<String>));
+    let recorded = after_read.clone();
+    let provider = Arc::new(
+        ScriptedProvider::new(Vec::new()).with_responder(move |call, messages| match call {
+            0 => tool_turn("start", "shell", json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"echo consume-before-restart"})),
+            1 => tool_turn("wait", "shell", json!({"project_id":project,"action":"run","command":"sleep 1"})),
+            2 => {
+                let id = messages.iter().find_map(|message| serde_json::from_str::<Value>(&message_text(message)).ok()?.get("task_id")?.as_str().map(str::to_owned)).unwrap();
+                tool_turn("read", "shell", json!({"project_id":project,"action":"read","task_id":id,"after_offset":0,"max_bytes":65536}))
+            }
+            _ => {
+                *recorded.lock().unwrap() = rusqlite::Connection::open(&database_path)
+                    .unwrap()
+                    .query_row("SELECT stop_reason FROM wake_intents", [], |row| row.get(0))
+                    .unwrap();
+                text_turn("consumed")
+            }
+        }),
+    );
+    let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
+    runtime
+        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
+            default_route: Some(RouteId::from("scripted")),
+            configured_routes: vec![RouteId::from("scripted")],
+            ..hull_runtime::HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    create_project_shell_seat(&runtime, project, seat, task).await;
+    submit_project_shell_run(&runtime, project, seat, task, run)
+        .await
+        .wait_for_completion()
+        .await
+        .unwrap();
+    assert_eq!(provider.request_count(), 4);
+    assert!(
+        after_read.lock().unwrap().is_some(),
+        "source read must durably retire its wake"
+    );
+    let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    let context: Option<String> = database
+        .query_row(
+            "SELECT continuation_context FROM wake_intents WHERE source_run_id=?1",
+            [run.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(context.is_some_and(|value| value.contains("consume-before-restart")));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let reopened_provider = Arc::new(ScriptedProvider::new(vec![text_turn("must not replay")]));
+    let reopened = scripted_runtime(root.path(), project, reopened_provider.clone()).await;
+    assert!(
+        reopened
+            .pending_wakes_due(project, Timestamp::now(), 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(reopened_provider.request_count(), 0);
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
@@ -675,7 +1034,6 @@ async fn stopping_a_waking_command_cancels_its_wake() {
     let (seat, task) = (SeatId::new(), TaskId::new());
     let provider = Arc::new(
         ScriptedProvider::new(Vec::new())
-            .with_input_tokens(1)
             .with_responder(move |call, messages| match call {
                 0 => tool_turn(
                     "shell",
@@ -717,7 +1075,7 @@ async fn stopping_a_waking_command_cancels_its_wake() {
 }
 
 #[tokio::test]
-async fn commands_that_exit_while_the_seat_is_busy_wake_it_once_with_their_commands() {
+async fn commands_that_exit_while_their_turn_runs_reach_its_next_step() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let (seat, task) = (SeatId::new(), TaskId::new());
@@ -725,7 +1083,6 @@ async fn commands_that_exit_while_the_seat_is_busy_wake_it_once_with_their_comma
     let recorded = seen.clone();
     let provider = Arc::new(
         ScriptedProvider::new(Vec::new())
-            .with_input_tokens(1)
             .with_responder(move |call, messages| match call {
                 0..=2 => tool_turn(
                     "shell",
@@ -737,9 +1094,9 @@ async fn commands_that_exit_while_the_seat_is_busy_wake_it_once_with_their_comma
                     "shell",
                     json!({"project_id":project,"action":"run","command":"sleep 1"}),
                 ),
-                4 => text_turn("Waiting for the jobs"),
                 _ => {
-                    *recorded.lock().unwrap() = messages.last().map(message_text).unwrap_or_default();
+                    *recorded.lock().unwrap() =
+                        messages.iter().filter(|message| hull_runtime::is_command_result(message)).map(message_text).collect::<Vec<_>>().join("\n");
                     text_turn("Saw them")
                 }
             }),
@@ -759,10 +1116,6 @@ async fn commands_that_exit_while_the_seat_is_busy_wake_it_once_with_their_comma
         .wait_for_completion()
         .await
         .unwrap();
-    crate::eventually(Duration::from_secs(30), "the seat must wake", || {
-        provider.request_count() == 6
-    })
-    .await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 
     let seen = seen.lock().unwrap();
@@ -776,7 +1129,16 @@ async fn commands_that_exit_while_the_seat_is_busy_wake_it_once_with_their_comma
             && seen.contains("echo job-2")
             && seen.contains("bytes of output")
     );
-    assert_eq!(provider.request_count(), 6, "one wake for all three");
+    assert_eq!(provider.request_count(), 5, "no wake turn follows");
+    let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    let live: i64 = database
+        .query_row(
+            "SELECT COUNT(*) FROM wake_intents WHERE state='pending' AND stop_reason IS NULL",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(live, 0, "nothing is left to wake the seat after a restart");
 }
 
 #[tokio::test]
@@ -790,7 +1152,6 @@ async fn a_stopped_seat_is_not_woken_by_commands_that_exit_later() {
     let (seat, task) = (SeatId::new(), TaskId::new());
     let provider = Arc::new(
         ScriptedProvider::new(Vec::new())
-            .with_input_tokens(1)
             .with_responder(move |call, _| match call {
                 0 => tool_turn(
                     "shell",
@@ -845,7 +1206,6 @@ async fn hull_chat_timer_wakes_it_after_the_turn_ends() {
     let recorded = seen.clone();
     let provider = Arc::new(
         ScriptedProvider::new(Vec::new())
-            .with_input_tokens(1)
             .with_responder(move |call, messages| match call {
                 0 => tool_turn(
                     "shell",
@@ -869,10 +1229,7 @@ async fn hull_chat_timer_wakes_it_after_the_turn_ends() {
         .unwrap();
 
     runtime
-        .send_to_seat_with_cancellation(
-            shell_message(&runtime, RunId::new(), "scripted"),
-            tokio_util::sync::CancellationToken::new(),
-        )
+        .send_to_seat(shell_message(&runtime, RunId::new(), "scripted"))
         .await
         .unwrap()
         .wait_for_completion()
@@ -956,7 +1313,7 @@ async fn leftover_preview_child_releases_the_seat_and_its_queued_messages() {
     );
 }
 
-async fn leftover_child(child: &str, cancel: bool, cleaned: bool) {
+async fn leftover_child(child: &str, cancel: bool, in_group: bool) {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let (seat, task, run) = (SeatId::new(), TaskId::new(), RunId::new());
@@ -964,16 +1321,14 @@ async fn leftover_child(child: &str, cancel: bool, cleaned: bool) {
         "printf x >> runs; printf saved > preview.html; {child} & echo $! > child; while [ ! -f exit ]; do sleep 0.05; done"
     );
     let provider = Arc::new(
-        ScriptedProvider::new(Vec::new())
-            .with_input_tokens(1)
-            .with_responder(move |call, _| match call {
-                0 => tool_turn(
-                    "shell",
-                    "shell",
-                    json!({"project_id":project,"action":"run","command":command}),
-                ),
-                _ => text_turn("done"),
-            }),
+        ScriptedProvider::new(Vec::new()).with_responder(move |call, _| match call {
+            0 => tool_turn(
+                "shell",
+                "shell",
+                json!({"project_id":project,"action":"run","command":command}),
+            ),
+            _ => text_turn("done"),
+        }),
     );
     let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
     create_project_shell_seat(&runtime, project, seat, task).await;
@@ -991,12 +1346,7 @@ async fn leftover_child(child: &str, cancel: bool, cleaned: bool) {
     for text in sent {
         let mut input = project_shell_message(seat, project, task, RunId::new());
         input.message = Message::from_text(Role::User, text);
-        followups.push(
-            runtime
-                .send_to_seat_with_cancellation(input, tokio_util::sync::CancellationToken::new())
-                .await
-                .unwrap(),
-        );
+        followups.push(runtime.send_to_seat(input).await.unwrap());
     }
     if cancel {
         runtime.cancel(run).await.unwrap();
@@ -1013,15 +1363,21 @@ async fn leftover_child(child: &str, cancel: bool, cleaned: bool) {
     .expect("a leftover child must not hold the seat");
 
     if !cancel {
-        let hull_core::ToolOutcome::Error { code, message } =
-            last_tool_outcome(&runtime, Some(project), run).await
-        else {
-            panic!("a leftover child leaves the outcome uncertain");
+        let page = match last_tool_outcome(&runtime, Some(project), run).await {
+            hull_core::ToolOutcome::Success { content } if in_group => {
+                let [ContentBlock::Text { text }] = content.as_slice() else {
+                    panic!("a shell result is one text block");
+                };
+                text.clone()
+            }
+            hull_core::ToolOutcome::Error { code, message } if !in_group => {
+                assert_eq!(code, "outcome_unknown");
+                message
+            }
+            outcome => panic!("unexpected leftover child outcome: {outcome:?}"),
         };
-        assert_eq!(code, "outcome_unknown");
-        let page = tool_result(&Value::String(message)).unwrap();
+        let page = tool_result(&Value::String(page)).unwrap();
         assert_eq!(page["exit_code"], 0);
-        assert_eq!(page["cleanup_complete"], cleaned);
     }
     let alive = std::process::Command::new("/bin/kill")
         .args(["-9", pid.trim()])
@@ -1029,7 +1385,7 @@ async fn leftover_child(child: &str, cancel: bool, cleaned: bool) {
         .unwrap()
         .status
         .success();
-    assert_eq!(alive, !cleaned);
+    assert_eq!(alive, !in_group);
     assert_eq!(std::fs::read_to_string(files.join("runs")).unwrap(), "x");
     assert_eq!(
         std::fs::read_to_string(files.join("preview.html")).unwrap(),
@@ -1056,8 +1412,8 @@ async fn leftover_child(child: &str, cancel: bool, cleaned: bool) {
 }
 
 #[tokio::test]
-async fn a_message_moves_a_foreground_command_to_the_background() {
-    for stop in [false, true] {
+async fn a_message_or_two_minutes_moves_a_foreground_command_to_the_background() {
+    for (stop, message) in [(false, true), (true, true), (false, false)] {
         let root = tempfile::tempdir().unwrap();
         let project = ProjectId::new();
         let (seat, task) = (SeatId::new(), TaskId::new());
@@ -1066,7 +1422,6 @@ async fn a_message_moves_a_foreground_command_to_the_background() {
         let (gate, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
         let provider = Arc::new(
             ScriptedProvider::new(Vec::new())
-                .with_input_tokens(1)
                 .with_responder(move |call, messages| {
                     if call == 0 {
                         return tool_turn(
@@ -1100,20 +1455,32 @@ async fn a_message_moves_a_foreground_command_to_the_background() {
         })
         .await;
 
-        let mut correction = project_shell_message(seat, project, task, RunId::new());
-        correction.message = Message::from_text(Role::User, "also check the logs");
-        let queued = correction.execution.run;
-        let _correction = runtime
-            .send_to_seat_with_cancellation(correction, tokio_util::sync::CancellationToken::new())
-            .await
-            .unwrap();
-        assert!(runtime.steer_queued_seat_message(queued).unwrap());
+        if message {
+            let mut correction = project_shell_message(seat, project, task, RunId::new());
+            correction.message = Message::from_text(Role::User, "also check the logs");
+            let queued = correction.execution.run;
+            let _correction = runtime.send_to_seat(correction).await.unwrap();
+            assert!(runtime.steer_queued_seat_message(queued).await.unwrap());
+        } else {
+            crate::code_mode_cancel::skip(Duration::from_secs(120)).await;
+        }
         tokio::time::timeout(Duration::from_secs(30), gate.notified())
             .await
-            .expect("the seat reads the message while the command runs");
+            .expect("the seat works on while the command runs");
 
+        let activity = runtime.shell_activity(Some(project), run).await.unwrap();
+        assert_eq!(activity.running.len(), 1);
+        assert!(activity.results.is_empty());
         if stop {
             runtime.cancel(run).await.unwrap();
+            assert!(
+                runtime
+                    .shell_activity(Some(project), run)
+                    .await
+                    .unwrap()
+                    .running
+                    .is_empty()
+            );
             let pid = std::fs::read_to_string(&pid_file).unwrap();
             let alive = std::process::Command::new("/bin/kill")
                 .args(["-0", pid.trim()])
@@ -1133,15 +1500,18 @@ async fn a_message_moves_a_foreground_command_to_the_background() {
         }
         release.notify_one();
         handle.wait_for_completion().await.unwrap();
-        std::fs::write(root.path().join("project/go"), "").unwrap();
-        crate::eventually(Duration::from_secs(30), "the seat must wake", || {
-            provider.request_count() == 3
-        })
-        .await;
+        // A one-shot prompt waits for the turn that reads the result.
+        let cancellation = tokio_util::sync::CancellationToken::new();
+        let (runs, ()) = tokio::join!(
+            runtime.wait_for_task_reply(project, run, &cancellation),
+            async { std::fs::write(root.path().join("project/go"), "").unwrap() }
+        );
+        assert_eq!(runs.unwrap().len(), 2);
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
         let seen = seen.lock().unwrap();
         assert!(
-            seen[0].contains("also check the logs")
+            seen[0].contains("also check the logs") == message
+                && seen[0].contains("ran for two minutes") != message
                 && seen[0].contains("early")
                 && seen[0].contains("moved to the background"),
             "{}",

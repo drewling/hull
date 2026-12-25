@@ -16,7 +16,7 @@ fn daily_at_nine_utc(paused_ranges: Vec<PausedRange>) -> RoutineDefinition {
         target: SeatId::new(),
         work: PinnedRoutineWork {
             outcome: "Review".into(),
-            done_condition: "Reviewed".into(),
+            done_condition: Some("Reviewed".into()),
             instruction: "Review the work".into(),
         },
         recurrence: Recurrence::Daily {
@@ -27,6 +27,7 @@ fn daily_at_nine_utc(paused_ranges: Vec<PausedRange>) -> RoutineDefinition {
         missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
         paused_ranges,
         next_due: None,
+        report_requested: false,
     };
     definition.next_due =
         crate::routine_scheduler::next_due(&definition, at("2026-01-01T00:00:00Z"));
@@ -34,13 +35,7 @@ fn daily_at_nine_utc(paused_ranges: Vec<PausedRange>) -> RoutineDefinition {
 }
 
 fn prepare(definition: &RoutineDefinition, now: Timestamp) -> AdmitScheduledOccurrenceInput {
-    prepare_scheduled_input(
-        definition,
-        definition.id,
-        definition.next_due.clone().unwrap(),
-        now,
-    )
-    .unwrap()
+    prepare_scheduled_input(definition, now).unwrap()
 }
 
 fn scheduled_for(input: &AdmitScheduledOccurrenceInput) -> Option<Timestamp> {
@@ -90,4 +85,18 @@ fn times_older_than_a_day_or_inside_a_pause_only_advance_the_schedule() {
         input.following_due.unwrap().resolved_at,
         Some(at("2026-01-05T09:00:00Z"))
     );
+}
+
+#[test]
+fn delayed_one_off_waits_until_its_due_time() {
+    let due = at("2026-01-01T09:05:00Z");
+    let mut definition = daily_at_nine_utc(Vec::new());
+    definition.recurrence = Recurrence::OneOff { at: due };
+    definition.next_due =
+        crate::routine_scheduler::next_due(&definition, at("2026-01-01T09:00:00Z"));
+
+    assert!(prepare_scheduled_input(&definition, at("2026-01-01T09:04:59Z")).is_none());
+
+    let input = prepare_scheduled_input(&definition, due).unwrap();
+    assert_eq!(scheduled_for(&input), Some(due));
 }
