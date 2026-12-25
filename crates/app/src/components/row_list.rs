@@ -339,9 +339,57 @@ fn render_row(
                                 .opacity(0.)
                                 .group_hover(group, |style| style.opacity(1.))
                         })
-                        .child(action)
+                        // The row lies underneath, so a press on the action must not click it too.
+                        .child(
+                            div()
+                                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation();
+                                })
+                                .child(action),
+                        )
                 })),
         )
         .children(row.below)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ListRow, row_list};
+    use crate::components::{ActionSize, ActionVariant, action_button};
+    use gpui::{Context, InteractiveElement as _, IntoElement, Render, Window};
+    use std::{cell::Cell, rc::Rc};
+
+    #[derive(Default)]
+    struct Host {
+        opened: Rc<Cell<usize>>,
+        acted: Rc<Cell<usize>>,
+    }
+
+    impl Render for Host {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let (opened, acted) = (self.opened.clone(), self.acted.clone());
+            let action = action_button("act", ActionVariant::Quiet, ActionSize::Small)
+                .label("Clear")
+                .debug_selector(|| "act".into())
+                .on_click(move |_, _, _| acted.set(acted.get() + 1));
+            let row = ListRow::new("row", "Result")
+                .action(action)
+                .on_click(move |_, _| opened.set(opened.get() + 1));
+            row_list(vec![row], None, window, cx)
+        }
+    }
+
+    /// The action lies over its row. Opening the row too stole the focus the action had moved.
+    #[gpui::test]
+    fn clicking_a_rows_action_does_not_also_click_the_row(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::theme::init_test_app);
+        let (host, window) = cx.add_window_view(|_, _| Host::default());
+        let action = window.debug_bounds("act").expect("the action is drawn");
+        window.simulate_click(action.center(), gpui::Modifiers::default());
+        window.update(|_, cx| {
+            let host = host.read(cx);
+            assert_eq!((host.acted.get(), host.opened.get()), (1, 0));
+        });
+    }
 }

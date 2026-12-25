@@ -5,7 +5,7 @@ use gpui::{
     Window, div, px,
 };
 use gpui_component::{
-    input::{InlineToken, Textarea, TextareaState},
+    input::{InlineToken, TextareaState},
     speech::{
         AudioFormat, AudioInput, AudioSink, RecognitionSession, SpeechError, SpeechRecognizer,
         SpeechSink, SpeechState,
@@ -15,7 +15,10 @@ use gpui_component::{
 use super::{Dictation, replace_at_selection};
 
 mod key_release;
-use crate::voice_controls::VoiceControlState;
+use crate::{
+    composer_pill::{Composer, ComposerConfig},
+    voice_controls::VoiceControlState,
+};
 
 /// Recognizes any recording as "fix".
 struct FakeRecognizer;
@@ -61,36 +64,31 @@ impl AudioInput for FakeMicrophone {
 }
 
 struct Harness {
+    composer: Entity<Composer>,
     dictation: Entity<Dictation>,
     editor: Entity<TextareaState>,
     microphone: FakeMicrophone,
 }
 
 impl Render for Harness {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         use gpui::{InteractiveElement as _, ParentElement as _, Styled as _};
-        let preview = self.dictation.read(cx).draft_preview(cx);
-        // The window stretches the root, so the field is measured one level down.
+        // The window stretches the root, so the composer is measured one level down.
         div().child(
             div()
-                .w(px(300.))
-                .debug_selector(|| "field".to_owned())
-                .child(crate::voice_controls::editor_with_draft_words(
-                    &self.editor,
-                    Textarea::new(&self.editor).h(px(60.)),
-                    preview,
-                    14.,
-                )),
+                .w(px(600.))
+                .debug_selector(|| "composer".to_owned())
+                .child(self.composer.clone()),
         )
     }
 }
 
-fn drawn_field(cx: &mut gpui::VisualTestContext) -> gpui::Bounds<gpui::Pixels> {
+fn drawn_composer(cx: &mut gpui::VisualTestContext) -> gpui::Bounds<gpui::Pixels> {
     cx.update(|window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
     });
-    cx.debug_bounds("field").expect("the field")
+    cx.debug_bounds("composer").expect("the composer")
 }
 
 fn harness(test_cx: &mut TestAppContext) -> (Entity<Harness>, &mut gpui::VisualTestContext) {
@@ -98,7 +96,25 @@ fn harness(test_cx: &mut TestAppContext) -> (Entity<Harness>, &mut gpui::VisualT
     test_cx.add_window_view(|window, cx| {
         let editor = cx.new(|cx| TextareaState::new(window, cx));
         let (dictation, microphone) = recording_fixture(editor.clone(), window, cx);
+        let composer = cx.new(|cx| {
+            Composer::new(
+                ComposerConfig {
+                    id_prefix: "dictation-test",
+                    send_label: "Send",
+                    empty_send_label: "Write work",
+                    max_width: 600.,
+                    show_routine: false,
+                    show_schedule: false,
+                    show_model_chip: false,
+                    provider_sign_in: false,
+                },
+                editor.clone(),
+                Some(dictation.clone()),
+                cx,
+            )
+        });
         Harness {
+            composer,
             dictation,
             editor,
             microphone,
@@ -210,12 +226,16 @@ fn transcript_lands_at_the_cursor_and_discard_restores_text_and_cursor(
         });
     });
 
-    let idle = drawn_field(cx);
+    let idle = drawn_composer(cx);
     act(&harness, cx, |dictation, _, cx| dictation.begin(cx));
     assert_eq!(state(&harness, cx), VoiceControlState::Recording);
-    // The words are drawn over the editor, so the field does not grow to hold them.
-    assert_eq!(drawn_field(cx), idle);
-    assert_eq!(cx.debug_bounds("dictation-draft"), Some(idle));
+    // The words are drawn over the editor's own text, so the composer does not grow to hold them.
+    assert_eq!(drawn_composer(cx), idle);
+    let typed = harness.read_with(cx, |harness, cx| harness.editor.read(cx).text_bounds());
+    assert_eq!(
+        cx.debug_bounds("dictation-draft").map(|draft| draft.origin),
+        typed.map(|typed| typed.origin)
+    );
     // The words so far are drawn where they will land, and stay out of the text, where they
     // could be sent.
     assert_eq!(

@@ -2,6 +2,19 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.59 (2026-12-25) — Glimmer
+
+### Improved
+
+- The step running now in a chat has a soft shimmer across its label, so you can tell at a glance what is in progress. It stays still with Reduce Motion or Increase contrast.
+
+### Fixed
+
+- Clearing a result in Delivered with the mouse no longer opens it too, and Return then opens the next one.
+- A result whose report is only a heading is listed under that heading instead of "Result".
+- When a script calls an unknown tool, Hull suggests a matching name or shows the agent how to find available tools.
+- An agent using your Mac can press a shortcut written as one key, such as Command-A, and typing after it clicks a web form field lands in that field.
+
 ## v0.1.1-beta.58 (2026-12-25) — Loose Ends
 
 ### Improved

@@ -8,6 +8,7 @@ import select
 import subprocess
 import sys
 import tempfile
+import time
 
 
 def read(process):
@@ -54,13 +55,21 @@ def exercise(panel, first, second, directory):
     scale = state["scale_factor"]
     x, y = [(text["bounds"][key] - state["bounds"][key] + text["bounds"][size] / 2) * scale
             for key, size in (("x", "width"), ("y", "height"))]
+    # Posted key events may still be in AppKit's queue when the tool returns.
+    def expect_text(expected):
+        deadline = time.monotonic() + 2
+        while True:
+            state = call("get_window_state", **window, include_screenshot=False)
+            if next(e["value"] for e in state["tree"] if e.get("title") == "Paced text") == expected:
+                return state
+            assert time.monotonic() < deadline, f"Paced text did not become {expected}"
+            time.sleep(0.05)
+
     call("type_text", **window, x=x, y=y, text="paced", delay_ms=1)
-    state = call("get_window_state", **window, include_screenshot=False)
-    assert next(e["value"] for e in state["tree"] if e.get("title") == "Paced text") == "paced"
-    # A run of keys is one call.
-    call("press_key", **window, key=["1", "2"])
-    state = call("get_window_state", **window, include_screenshot=False)
-    assert next(e["value"] for e in state["tree"] if e.get("title") == "Paced text") == "paced12"
+    expect_text("paced")
+    for key, expected in [(["1", "2"], "paced12"), ("shift+e", "paced12E"), (["shift+f"], "paced12EF")]:
+        call("press_key", **window, key=key)
+        state = expect_text(expected)
     token = next(e["element_token"] for e in state["tree"] if e.get("title") == "Oak")
     call("click", pid=second.pid, window_id=window["window_id"], element_token=token, reject=True)
     batch = [{"tool": "click", "args": {"name": title, "role": "button"}} for title in ("Pear", "Elm")]

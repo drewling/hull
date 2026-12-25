@@ -11,9 +11,19 @@ pub(in crate::shell) fn result_words(item: &ProjectCompletedWorkItem) -> (String
 }
 
 fn words(markdown: &str, cut: bool) -> (String, Option<String>) {
-    let mut sentences = sentences(&plain_report(markdown));
-    // The Store cut the preview, so its last sentence may be unfinished.
-    if cut && let Some(last) = sentences.last_mut() {
+    let (mut lines, headings) = report_lines(markdown);
+    let mut text = plain_text(&lines.join("\n"));
+    // A report that is only a heading is named by it.
+    if text.trim().is_empty() {
+        lines = headings;
+        text = plain_text(&lines.join("\n"));
+    }
+    let mut sentences = sentences(&text);
+    // The Store cut the preview, so a sentence that runs to its end may be unfinished.
+    if cut
+        && lines.last().copied() == markdown.lines().next_back()
+        && let Some(last) = sentences.last_mut()
+    {
         *last = cut_text(last);
     }
     let mut sentences = sentences.into_iter();
@@ -24,23 +34,30 @@ fn words(markdown: &str, cut: bool) -> (String, Option<String>) {
     (title, sentences.next())
 }
 
-/// The prose of a report: no headings, tables or code blocks, links as their labels and files by
-/// name.
-fn plain_report(markdown: &str) -> String {
+/// A report's prose lines and its heading lines, leaving out tables and code blocks.
+fn report_lines(markdown: &str) -> (Vec<&str>, Vec<&str>) {
     let mut fenced = false;
-    let prose = markdown
-        .lines()
-        .filter(|line| {
-            let line = line.trim_start();
-            if line.starts_with("```") {
-                fenced = !fenced;
-                return false;
+    let (mut prose, mut headings) = (Vec::new(), Vec::new());
+    for line in markdown.lines() {
+        let start = line.trim_start();
+        if start.starts_with("```") {
+            fenced = !fenced;
+        } else if !fenced && !start.starts_with('|') {
+            // `#12` is a number, not a heading.
+            if start.starts_with('#') && start.trim_start_matches('#').starts_with(' ') {
+                headings.push(line);
+            } else {
+                prose.push(line);
             }
-            !fenced && !line.starts_with('#') && !line.starts_with('|')
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let text = match gpui_kit::base::text::editor_host::parse_markdown(&prose, Default::default()) {
+        }
+    }
+    (prose, headings)
+}
+
+/// Markdown as plain text, with links as their labels and files by name.
+fn plain_text(markdown: &str) -> String {
+    let text = match gpui_kit::base::text::editor_host::parse_markdown(markdown, Default::default())
+    {
         Ok(blocks) => blocks
             .iter()
             .map(|block| block.text())
@@ -163,6 +180,12 @@ mod tests {
                 format!("{region} · stock.csv — 2 data rows")
             );
         }
+        // A heading names a report with no prose, whole even when the Store cut what followed it.
+        assert_eq!(
+            words("## Release checklist ready\n\n| step | st", true),
+            ("Release checklist ready".to_owned(), None)
+        );
+        assert_eq!(words("#12 is fixed.", false).0, "#12 is fixed");
         assert_eq!(words("", false), ("Result".to_owned(), None));
     }
 }

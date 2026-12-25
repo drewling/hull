@@ -76,7 +76,8 @@ if [ "$mode" = "--real-model" ]; then
   fi
   cp "$auth_file" "$D/data/provider-auth.json"
   # OAuth sessions live in credentials.json beside the profile metadata; without it the run fails sign-in.
-  [ ! -f "$HOME_DATA/credentials.json" ] || install -m 600 "$HOME_DATA/credentials.json" "$D/data/credentials.json"
+  # Its copy cannot renew a sign-in: that would spend the installed app's refresh token.
+  "$(dirname "$0")/scratch-credentials" "$HOME_DATA" "$D/data" || exit 2
   commit=$(git -C "$REPO" rev-parse HEAD)
   host=$(uname -srm)
   timeout 180 "$H" -p 'Reply with exactly HULL-P4-03-SMOKE-OK.' > "$D/model.out" 2> "$D/model.err" && ran=0 || ran=$?

@@ -42,7 +42,7 @@ impl Visit for Milliseconds {
     fn record_str(&mut self, field: &Field, value: &str) {
         match field.name() {
             "reason" => self.reason = Some(value.to_owned()),
-            name @ ("protocol" | "request_id") => {
+            name @ ("protocol" | "request_id" | "tool") => {
                 self.details.push_str(&format!(" {name}={value}"));
             }
             _ => {}

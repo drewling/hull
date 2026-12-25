@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 
 repository = Path(__file__).resolve().parents[2]
 with tempfile.TemporaryDirectory() as temporary:
@@ -39,6 +40,9 @@ if args[0] == "-p":
                 or not auth["profiles"].get("cheap")
                 or str(data).startswith(str(Path(os.environ["HOME"])) )):
             sys.exit("real-smoke scratch route/auth limits were not applied")
+        saved = json.loads((data / "credentials.json").read_text())["openai-siwc/opaque-test-ref"]
+        if saved["refresh_token"] == "synthetic-refresh" or saved["access_token"] != "synthetic-access":
+            sys.exit("real-smoke scratch sign-in could renew the installed one")
         Path(os.environ["SMOKE_CALL_LOG"]).write_text(prompt)
         if "REAL_SMOKE_EXIT" in os.environ:
             print("MODEL-DETAIL-SENTINEL", file=sys.stderr)
@@ -111,6 +115,15 @@ else:
     (home_data / "provider-auth.json").write_text(
         '{"version":1,"profiles":{"cheap":{"provider":"openai","credential_ref":"opaque-test-ref"}}}'
     )
+    def sign_in(expires_at):
+        text = json.dumps({"openai-siwc/opaque-test-ref": {
+            "access_token": "synthetic-access", "refresh_token": "synthetic-refresh",
+            "expires_at": int(expires_at),
+        }})
+        (home_data / "credentials.json").write_text(text)
+        return text
+
+    saved_sign_in = sign_in(time.time() + 3600)
     calls = root / "real-smoke-calls"
     real_environment = {
         **os.environ, "HOME": str(home), "HULL_SMOKE_ROUTE_ID": "cheap",
@@ -131,6 +144,16 @@ else:
     assert "PASS real-model smoke" in result.stdout and "model=gpt-6-luna" in result.stdout
     assert "SECRET" not in result.stdout + result.stderr
     assert calls.read_text().count("HULL-P4-03-SMOKE-OK") == 1
+    assert (home_data / "credentials.json").read_text() == saved_sign_in
+    sign_in(time.time() - 1)
+    result = subprocess.run(
+        ["bash", str(repository / "scripts/smoke.sh"), "--real-model", str(binary)],
+        cwd=repository, env=real_environment, capture_output=True, text=True,
+    )
+    assert result.returncode == 2 and "Open Hull" in result.stderr, result.stderr
+    assert "synthetic-" not in result.stdout + result.stderr
+    assert calls.read_text().count("HULL-P4-03-SMOKE-OK") == 1
+    sign_in(time.time() + 3600)
     for exit_code in ("7", "124"):
         result = subprocess.run(
             ["bash", str(repository / "scripts/smoke.sh"), "--real-model", str(binary)],

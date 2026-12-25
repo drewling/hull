@@ -17,7 +17,7 @@ const REDUCED_MOTION_OPACITY: f32 = 0.6;
 /// spare room absorbs it: only the top of a hop passes the edge, by under a tenth of a pixel.
 const DRAWN_SCALE: f32 = 1.05;
 /// The loader moves at 60 frames a second, on faster displays too.
-const FRAME_INTERVAL: Duration = Duration::from_nanos(1_000_000_000 / 60);
+pub(crate) const FRAME_INTERVAL: Duration = Duration::from_nanos(1_000_000_000 / 60);
 /// Atlas keys for the resting bowl and block, in that order.
 const PARTS: [&str; 2] = ["hull-loader-bowl", "hull-loader-block"];
 
