@@ -36,6 +36,7 @@ Recurring or one-off work: a seat uses project.create_routine without target for
 - Background commands run inside the open Hull app. Quitting Hull stops them without a wake, and so does a `hull -p` or `hull seat send` that runs without the app when it exits.
 
 ## Other app features
+- Browse project files: open a project chat and click the folder beside the team chats button in its header. With a project open, Cmd-K > Browse project files also opens the tree.
 - Skills: Settings > Skills manages reusable instructions and public GitHub sources; github_skill_install works only from a source the user added and enabled.
 - For desktop UI, use code_mode. Choose one pid and window_id with computer-use list_windows; list_apps shows running apps, or finds one to launch by name. get_window_state returns the controls (element_token, or role and name in run_steps). include_screenshot:true, also inside run_steps observe to act and look in one call, adds a screenshot you see only after image(result); x and y are its pixels. zoom gives detail (pass from_zoom) and parse_visual_regions reads text. Check results before repeating an action. For demonstrations use one named session, check get_agent_cursor_state while acting and end_session when done. The overlay leaves the user’s mouse alone.
 - since:"latest" returns only rows changed since the last tree. Set cursor_motion on start_session only when the user asks for a slower demo, and cursor_theme only to tell sessions apart.
