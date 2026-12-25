@@ -1,4 +1,6 @@
 import AppKit
+import ScriptingBridge
+import UniformTypeIdentifiers
 
 typealias Fields = [String: Any]
 
@@ -174,32 +176,93 @@ private func launch(_ args: Fields) throws -> Fields {
 /// The pages this worker opened, by window.
 private var openedPages: [CGWindowID: [Page]] = [:]
 
+/// An app that opens web links and pages holds the user's tabs. The kernel names the program, because
+/// AppKit at times reports no application for a running one, which would leave its tabs unguarded.
+func isBrowser(_ pid: pid_t) -> Bool {
+  var path = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+  guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { return false }
+  // <name>.app/Contents/MacOS/<program>. Safari's path differs from its registered one.
+  let bundle = URL(fileURLWithFileSystemRepresentation: path, isDirectory: false, relativeTo: nil)
+    .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+  guard let id = Bundle(url: bundle)?.bundleIdentifier else { return false }
+  let workspace = NSWorkspace.shared
+  return [
+    workspace.urlsForApplications(toOpen: URL(string: "https://a.example")!),
+    workspace.urlsForApplications(toOpen: .html),
+  ].allSatisfy { apps in apps.contains { Bundle(url: $0)?.bundleIdentifier == id } }
+}
+
 /// The user shares the browser. A window the agent opened a page in takes input only while it
-/// shows such a page, and nothing else in a browser is closed or reloaded.
+/// shows such a page, and nothing else in a browser is closed or reloaded. Returns the page's
+/// address when the keys would close or reload it.
 func confirmPage(_ name: String, _ args: Fields, pid: pid_t, id: CGWindowID, window: AXUIElement)
-  throws
+  throws -> URL?
 {
   let modifiers = Set((args["modifiers"] as? [String] ?? []).map { $0.lowercased() })
   let keys = Set(pressedKeys(args).map { $0.lowercased() })
   let closing =
     name == "press_key" && !modifiers.isDisjoint(with: ["cmd", "command"])
     && !keys.isDisjoint(with: ["w", "r", "q"])
+  let browser = closing && isBrowser(pid)
   let opened = openedPages[id] ?? []
-  if closing,
-    let app = NSRunningApplication(processIdentifier: pid)?.bundleURL,
-    NSWorkspace.shared.urlsForApplications(toOpen: URL(string: "https://a.example")!)
-      .contains(where: { $0.path == app.path }),
-    opened.isEmpty || keys.contains("q") || keys.contains("w") && modifiers.contains("shift")
-  {
+  let wholeWindow = keys.contains("w") && modifiers.contains("shift")
+  if browser, opened.isEmpty || wholeWindow || keys.contains("q") {
     throw ToolError(
       "That would close or reload the user's tabs. Only a tab you opened with launch_app can be closed or reloaded.")
   }
-  if opened.isEmpty { return }
+  if opened.isEmpty { return nil }
   let now = Page(window)
-  guard opened.contains(where: { $0.shows(now, exactly: closing) }) else {
+  guard let page = opened.first(where: { $0.shows(now, exactly: closing) }) else {
     throw ToolError(
       "This window no longer shows the page you opened (the user may have switched tabs), so nothing was sent. Open it again with launch_app.")
   }
+  guard browser else { return nil }
+  // Only ever a tab on the site that was opened.
+  if let url = now.url, let first = page.url, Page.sameSite(url, first) { return url }
+  return page.url
+}
+
+/// A browser ignores close and reload keys in the background, and raises itself to open a window of
+/// the agent's own. Its scripting dictionary does both behind the user's work.
+func scriptTab(_ pid: pid_t, showing page: URL, reload: Bool) throws {
+  let unsupported = ToolError(
+    reload
+      ? "This browser cannot reload a tab from the background. Click its Reload button instead."
+      : "This browser cannot close a tab from the background, so the page stays open.")
+  let windowsKey = Selector(("windows"))
+  guard let browser = SBApplication(processIdentifier: pid), browser.responds(to: windowsKey),
+    let windows = browser.value(forKey: "windows") as? SBElementArray
+  else { throw unsupported }
+  func checkAllowed() throws {
+    guard let error = browser.lastError() as NSError? else { return }
+    throw ToolError(
+      error.code == errAEEventNotPermitted
+        ? "macOS blocked it. The user can allow Hull to control this browser in System Settings > Privacy & Security > Automation."
+        : "The browser refused: \(error.localizedDescription)")
+  }
+  let matches = windows.flatMap {
+    ($0 as? SBObject)?.value(forKey: "tabs") as? SBElementArray ?? SBElementArray()
+  }
+  .compactMap { $0 as? SBObject }
+  .filter { $0.value(forKey: "URL") as? String == page.absoluteString }
+  try checkAllowed()
+  guard matches.count == 1, let tab = matches.first else {
+    throw ToolError(
+      "\(matches.isEmpty ? "No tab" : "More than one tab") shows \(page.absoluteString), so nothing was done.")
+  }
+  // Chromium's dictionary names these close and reload; Safari's only has the standard close.
+  let plain = Selector((reload ? "reload" : "close"))
+  let saving = Selector(("closeSaving:savingIn:"))
+  if tab.responds(to: plain) {
+    tab.perform(plain)
+  } else if !reload, tab.responds(to: saving) {
+    typealias Close = @convention(c) (AnyObject, Selector, UInt32, AnyObject?) -> Void
+    let neverSave: UInt32 = 0x6E6F_2020  // 'no  '
+    unsafeBitCast(tab.method(for: saving), to: Close.self)(tab, saving, neverSave, nil)
+  } else {
+    throw unsupported
+  }
+  try checkAllowed()
 }
 
 final class Desktop {
@@ -218,17 +281,11 @@ final class Desktop {
     case "get_window_state": return try state(args)
     case "launch_app": return try launch(args)
     case "kill_app":
-      guard let pid = args["pid"] as? Int32, pid > 0, pid != getpid(),
+      guard let pid = args["pid"] as? Int32, pid > 0, pid != getpid(), !isBrowser(pid),
         let app = NSRunningApplication(processIdentifier: pid),
         app.terminate()
       else { throw ToolError("App unavailable or quit refused") }
       return ["quit_requested": true]
-    case "bring_to_front":
-      let t = try target(args)
-      guard let app = NSRunningApplication(processIdentifier: t.pid), app.activate(),
-        AXUIElementPerformAction(t.window, kAXRaiseAction as CFString) == .success
-      else { throw ToolError("Could not raise window") }
-      return ["raised": true]
     case "set_window_frame":
       let t = try target(args)
       guard let x = args["x"] as? Double, let y = args["y"] as? Double,

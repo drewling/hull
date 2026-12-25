@@ -160,29 +160,6 @@
     }
   },
   {
-    "name": "bring_to_front",
-    "description": "Activate this exact window.",
-    "inputSchema": {
-      "additionalProperties": false,
-      "properties": {
-        "pid": {
-          "type": "integer"
-        },
-        "session": {
-          "type": "string"
-        },
-        "window_id": {
-          "type": "integer"
-        }
-      },
-      "required": [
-        "pid",
-        "window_id"
-      ],
-      "type": "object"
-    }
-  },
-  {
     "name": "set_window_frame",
     "description": "Move and resize a window in screen points.",
     "inputSchema": {

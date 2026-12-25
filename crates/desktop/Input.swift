@@ -44,8 +44,12 @@ extension Desktop {
       return ["ok": true]
     }
     let t = try target(args)
-    if name != "move_cursor" {
-      try confirmPage(name, args, pid: t.pid, id: t.id, window: t.window)
+    if name != "move_cursor",
+      let page = try confirmPage(name, args, pid: t.pid, id: t.id, window: t.window)
+    {
+      let reload = !pressedKeys(args).contains { $0.lowercased() == "w" }
+      try scriptTab(t.pid, showing: page, reload: reload)
+      return ["ok": true]
     }
     let waitsAfterAction = name != "move_cursor" && args["post_action_wait"] as? String != "none"
     let app = AXUIElementCreateApplication(t.pid)
@@ -178,6 +182,14 @@ extension Desktop {
       }
       return ["ok": true]
     }
+    // The window's close button takes every tab with it, and a browser may draw its own over it.
+    func spareTabs(_ point: CGPoint) throws {
+      if let close = axGet(t.window, kAXCloseButtonAttribute),
+        try axFrame(unsafeBitCast(close, to: AXUIElement.self)).contains(point), isBrowser(t.pid)
+      {
+        throw ToolError("That would close the user's tabs. Close your own tab with press_key cmd+w.")
+      }
+    }
     if name == "click", let element = t.element {
       guard args["modifier"] == nil, args["button"] == nil, args["count"] == nil else {
         throw ToolError("Mouse options require coordinates")
@@ -189,6 +201,7 @@ extension Desktop {
       let action = args["action"] as? String ?? "press"
       let frame = try axFrame(element)
       let point = CGPoint(x: frame.midX, y: frame.midY)
+      try spareTabs(point)
       var status = AXError.success
       let perform = {
         status = AXUIElementPerformAction(element, (actionNames[action] ?? action) as CFString)
@@ -235,8 +248,17 @@ extension Desktop {
         }
         node = next
       }
-      let status = AXUIElementPerformAction(
-        unsafeBitCast(node, to: AXUIElement.self), kAXPressAction as CFString)
+      let item = unsafeBitCast(node, to: AXUIElement.self)
+      // AXPress reports success on a disabled item, which does nothing.
+      guard axGet(item, kAXEnabledAttribute) as? Bool != false else {
+        throw ToolError("That menu item is disabled while the app is in the background.")
+      }
+      if let key = axGet(item, kAXMenuItemCmdCharAttribute) as? String,
+        ["W", "R", "Q"].contains(key), isBrowser(t.pid)
+      {
+        throw ToolError("Close or reload your tab with press_key cmd+w or cmd+r.")
+      }
+      let status = AXUIElementPerformAction(item, kAXPressAction as CFString)
       guard status == .success else { throw ToolError("Menu action failed: \(status.rawValue)") }
       return ["ok": true]
     }
@@ -270,6 +292,7 @@ extension Desktop {
       let mouseFlags = try flags(args["modifier"] as? [String] ?? [])
       let start = try location(name == "drag" ? "from_x" : "x", name == "drag" ? "from_y" : "y")
       let end = name == "drag" ? try location("to_x", "to_y") : start
+      try spareTabs(start)
       let buttonName = args["button"] as? String ?? "left"
       guard ["left", "right", "middle"].contains(buttonName) else {
         throw ToolError("Invalid mouse button")

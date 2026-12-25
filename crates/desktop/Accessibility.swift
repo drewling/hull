@@ -95,7 +95,7 @@ private func axRow(_ element: AXUIElement) -> [String: Any] {
 /// A page as its window showed it: the selected tab, or where the app shows none, its address.
 struct Page {
   private var tab: AXUIElement?
-  private var url: URL?
+  private(set) var url: URL?
 
   init(_ window: AXUIElement, opened: URL? = nil) {
     var pending = [window]
@@ -122,7 +122,7 @@ struct Page {
     if let opened, url.map({ Self.sameSite($0, opened) }) != true { url = opened }
   }
 
-  private static func sameSite(_ a: URL, _ b: URL) -> Bool {
+  static func sameSite(_ a: URL, _ b: URL) -> Bool {
     a.isFileURL
       ? b.isFileURL && a.deletingLastPathComponent().path == b.deletingLastPathComponent().path
       : a.host == b.host && a.port == b.port && a.scheme == b.scheme

@@ -6,7 +6,7 @@ The tools cover app and window control, AX targets, input, sessions, the cursor,
 
 Read the embedded schemas before porting scripts. Use fresh `tree[].element_token` handles and screenshot pixel coordinates, or window points where a window has no screenshot. A token stays good while its element does. Replay resolves named controls again and rejects stale capture IDs. JSON redaction cannot mask pixels. Foreground switching and undirected input are unavailable. Vision icon candidates are shape hints.
 
-A browser window the worker opened a page in takes input only while it shows that page. Elsewhere in a browser, Command-W and Command-R are refused.
+A browser window the worker opened a page in takes input only while it shows that page. Elsewhere in a browser, Command-W and Command-R are refused. A browser ignores those keys in the background and raises itself to open a window, so the worker closes and reloads its tab with Apple events, through the standard scripting dictionary. macOS asks the user once per browser. A browser without that dictionary, such as Firefox, keeps the tab open, and Safari has no reload command. No tool brings an app forward.
 
 Set travel on `start_session`; the pointer swings from its tip on its own and Reduce Motion holds it still. Recording follows the starting session unless `scope` is `"run"`. Stop recording in the starting session. See the [agent guide](../runtime/src/skills/hull-app.txt) for examples.
 
