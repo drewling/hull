@@ -1214,8 +1214,18 @@ impl Store {
                  LEFT JOIN tasks origin ON origin.id=joined.origin_task
                  JOIN tasks request ON request.id=CASE
                      WHEN origin.owner=run.seat_id THEN origin.id ELSE joined.id END
-                 WHERE run.state='completed' AND run.rewound=0 AND joined.state='completed'
-                     AND run.rowid=(SELECT MAX(rowid) FROM runs WHERE seat_id=run.seat_id)
+                 WHERE run.state='completed' AND run.rewound=0
+                     AND CASE joined.state
+                         WHEN 'completed' THEN run.rowid=(SELECT MAX(rowid) FROM runs WHERE seat_id=run.seat_id)
+                         -- A request still held for its work has no turn or message of its own, so
+                         -- the last turn that read it owes the answer, however long ago that was.
+                         WHEN 'pending' THEN NOT EXISTS(SELECT 1 FROM runs WHERE task_id=joined.id)
+                             AND NOT EXISTS(SELECT 1 FROM pending_messages WHERE task_id=joined.id)
+                             AND run.rowid=(SELECT MAX(held.rowid) FROM transcripts read
+                                 JOIN runs held ON held.id=read.run_id
+                                 WHERE read.message_id=json_extract(joined.input_json,'$[0].id')
+                                     AND held.seat_id=run.seat_id)
+                     END
                      AND request.requester_seat<>run.seat_id
                      AND request.reply_message_id IS NULL AND request.needs_no_answer=0 AND request.outcome IS NOT NULL
                      AND joined.id<>run.task_id",

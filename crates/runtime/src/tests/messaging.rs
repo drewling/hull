@@ -3241,10 +3241,11 @@ async fn a_request_that_joined_a_turn_never_waits_for_work_the_turn_passed_on() 
 }
 
 /// Work passed on for a request that joined a turn holds that request alone, and a request that
-/// joins a turn still waiting for a second result does not get its progress as the answer.
+/// joins a turn still waiting for a second result does not get its progress as the answer. A held
+/// request stays unfinished until its answer, which still comes when Hull restarts in between.
 #[tokio::test]
 async fn work_passed_on_holds_only_the_request_it_is_for() {
-    for for_alpha in [true, false] {
+    for (for_alpha, restart) in [(true, false), (false, false), (true, true)] {
         let root = tempfile::tempdir().unwrap();
         let ids = BusySeat {
             project: ProjectId::new(),
@@ -3333,7 +3334,7 @@ async fn work_passed_on_holds_only_the_request_it_is_for() {
             gates[calls(seat)[turn].0].notify_one();
         };
         let ask = async |from: SeatId, text: &str| {
-            ask_and_finish(&runtime, ids, from, text, hull_core::RunState::Completed).await;
+            ask_and_finish(&runtime, ids, from, text, hull_core::RunState::Completed).await
         };
         ask(dora, "survey the garden").await;
         // Alpha asks while Bravo is on its first call, or on the one Charlie's result resumes.
@@ -3348,7 +3349,7 @@ async fn work_passed_on_holds_only_the_request_it_is_for() {
             calls(ids.bravo).len() > joins
         })
         .await;
-        ask(ids.alpha, "what do we have").await;
+        let joined = ask(ids.alpha, "what do we have").await;
         let (first, second, helper) = if for_alpha {
             (
                 (dora, "the garden is fine"),
@@ -3376,6 +3377,47 @@ async fn work_passed_on_holds_only_the_request_it_is_for() {
         // The helper is still working.
         assert_eq!(calls(ids.bravo).len(), resumes, "{for_alpha}");
         assert!(calls(second.0).is_empty(), "{for_alpha}");
+        let state = async || {
+            runtime
+                .store_call(move |store| store.work_snapshot(ids.project, joined, 1))
+                .await
+                .unwrap()
+                .state
+        };
+        if for_alpha {
+            assert_eq!(state().await, hull_core::TaskState::Pending);
+            let active = runtime
+                .store_call(move |store| store.project_active_work(ids.project))
+                .await
+                .unwrap();
+            assert!(active.items.iter().any(|item| item.task == joined));
+        }
+        if restart {
+            // Charlie's turn ends with Hull, so the last answer Bravo gave is all there will be.
+            runtime.shutdown(ShutdownMode::CancelActive).await.unwrap();
+            let runtime = busy_seat_runtime_again(root.path(), provider.clone()).await;
+            runtime
+                .open_projects_with_pending_messages(root.path())
+                .await
+                .unwrap();
+            step(ids.alpha, 0).await;
+            eventually("Alpha is answered after the restart", || async {
+                runtime
+                    .store_call(move |store| store.work_snapshot(ids.project, joined, 1))
+                    .await
+                    .unwrap()
+                    .state
+                    == hull_core::TaskState::Completed
+            })
+            .await;
+            runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+            let heard = calls(ids.alpha);
+            assert_eq!(heard.len(), 1, "{heard:?}");
+            assert!(heard[0].1.contains("the garden is fine"), "{heard:?}");
+            let store = Store::open(root.path().join("store.sqlite")).unwrap();
+            assert!(store.unanswered_requests().unwrap().is_empty());
+            continue;
+        }
         step(helper, 0).await;
         step(ids.bravo, resumes).await;
         step(second.0, 0).await;
@@ -3387,6 +3429,7 @@ async fn work_passed_on_holds_only_the_request_it_is_for() {
                 .is_empty()
         })
         .await;
+        assert_eq!(state().await, hull_core::TaskState::Completed, "{for_alpha}");
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
         for (seat, answer) in [first, second] {
             let heard = calls(seat);
@@ -3560,9 +3603,9 @@ async fn ask_and_finish(
     from: SeatId,
     text: &str,
     end: hull_core::RunState,
-) {
+) -> TaskId {
     let (_, run) = begin_requester(runtime, ids.project, from).await;
-    runtime
+    let (_, task) = runtime
         .queue_seat_message(
             (Some(ids.project), ids.bravo),
             from,
@@ -3572,11 +3615,13 @@ async fn ask_and_finish(
             Settle::No,
         )
         .await
-        .unwrap();
+        .unwrap()
+        .expect("project requests create work");
     runtime
         .store_call(move |store| store.finish_run(run, end, from, None))
         .await
         .unwrap();
+    task
 }
 
 /// A question withdrawn after shutdown still tells the requester why its work stopped on reopen.
