@@ -446,6 +446,8 @@ pub(crate) const BUTTON_ACTIVE_BASE_WEIGHT: f32 = 0.84;
 pub(crate) const META_LINE_HEIGHT: f32 = 14.0;
 pub(crate) const SETTINGS_ROW_META_LINE_HEIGHT: f32 = 15.0;
 pub(crate) const SETTINGS_ROW_TEXT_GAP: f32 = 5.0;
+pub(crate) const SETTINGS_ROW_MIN_HEIGHT: f32 = 40.0;
+pub(crate) const SETTINGS_GROUP_RADIUS: f32 = 10.0;
 pub const LABEL_SIZE: f32 = 11.0;
 pub(crate) const LARGE_BODY_SIZE: f32 = 14.0;
 pub(crate) const LABEL_LINE_HEIGHT: f32 = 13.0;
@@ -482,9 +484,6 @@ pub const CONTROL_HEIGHT_SM: f32 = 24.0;
 
 /// Single-line list rows (palette, menus, compact lists).
 pub const LIST_ROW_HEIGHT: f32 = 32.0;
-
-/// Label column of a detail sheet's label and value rows.
-pub(crate) const DETAIL_LABEL_WIDTH: f32 = 112.0;
 
 /// Menu drop shadow: black at 7.84%, 2 px down, 6 px blur.
 pub(crate) fn menu_shadow() -> gpui::BoxShadow {

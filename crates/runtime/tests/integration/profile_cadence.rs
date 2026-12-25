@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use hull_core::{ProjectId, SeatId, Timestamp};
 use hull_runtime::{
-    AnswerDecisionInput, HostProviderRouteSettings, Runtime, ShutdownMode,
+    AnswerDecisionInput, HostProviderRouteSettings, ProfileUpdate, Runtime, ShutdownMode,
     testing::{ScriptedProvider, create_question, text_turn},
 };
 use hull_store::Store;
@@ -243,7 +243,11 @@ async fn cancelled_settings_rewrite_waiting_on_automatic_rewrite_never_starts_a_
     let runtime = fixture.runtime.clone();
     let waiting = tokio::spawn(async move {
         runtime
-            .rewrite_user_profile(hull_runtime::RouteId::from("profile"), waiting_cancellation)
+            .update_user_profile(
+                Some(hull_runtime::RouteId::from("profile")),
+                ProfileUpdate::WhenStale,
+                waiting_cancellation,
+            )
             .await
     });
     tokio::task::yield_now().await;
@@ -264,8 +268,9 @@ async fn settings_rewrite_waiting_on_automatic_rewrite_rechecks_the_new_revision
     let runtime = fixture.runtime.clone();
     let settings = tokio::spawn(async move {
         runtime
-            .rewrite_due_user_profile_with_route(
-                hull_runtime::RouteId::from("profile"),
+            .update_user_profile(
+                Some(hull_runtime::RouteId::from("profile")),
+                ProfileUpdate::WhenDue,
                 tokio_util::sync::CancellationToken::new(),
             )
             .await

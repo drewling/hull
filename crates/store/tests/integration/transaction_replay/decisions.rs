@@ -47,6 +47,7 @@ fn question_without_result() -> (
             actor: Actor::Seat(owner),
             owner,
             request,
+            about_seat: None,
         })
         .unwrap();
     (directory, store, project, owner, run, decision, source)
@@ -247,6 +248,7 @@ fn unanswered_run_decision_blocks_new_run_admission_without_writing() {
             actor: Actor::Seat(owner),
             owner,
             request,
+            about_seat: None,
         })
         .unwrap();
     let new_run = hull_store::NewRun {
@@ -287,6 +289,7 @@ fn duplicate_run_question_preserves_the_original_decision_and_blocker() {
         actor: Actor::Seat(owner),
         owner,
         request,
+        about_seat: None,
     };
     let connection = super::reject_decision_activity(&directory);
     let unblocked = store.work_snapshot(project, task, 10).unwrap();
@@ -347,6 +350,7 @@ fn briefing_keeps_pre_interval_waiting_in_the_interval_snapshot() {
             actor: Actor::Seat(owner),
             owner,
             request,
+            about_seat: None,
         })
         .unwrap();
     let interval = hull_core::AwayIntervalId::new();
@@ -453,6 +457,7 @@ fn live_ask_user_can_be_created_when_cancelled_work_has_no_source_task() {
             actor: Actor::Seat(owner),
             owner,
             request: request.clone(),
+            about_seat: None,
         })
         .unwrap();
 
@@ -513,6 +518,7 @@ fn forged_tool_call_provenance_is_rejected_without_writing() {
                     actor: Actor::Seat(owner),
                     owner,
                     request: request.clone(),
+                    about_seat: None,
                 }),
                 Err(StoreError::Decision(
                     hull_store::DecisionErrorKind::InvalidState
@@ -558,6 +564,7 @@ fn run_bound_decision_rejects_an_unrelated_same_scope_work_origin() {
         actor: Actor::Seat(owner),
         owner,
         request,
+        about_seat: None,
     };
 
     assert!(matches!(

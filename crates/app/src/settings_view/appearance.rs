@@ -7,7 +7,8 @@ use gpui::{
 use super::SettingsView;
 use crate::app_icon::{self, AppIcon};
 use crate::components::{
-    ActionSize, ActionVariant, action_button, settings_page, settings_row, settings_section,
+    ActionSize, ActionVariant, action_button, settings_group, settings_page, settings_row,
+    settings_row_shell, settings_section,
 };
 use crate::theme::{ActiveHullTheme as _, META_SIZE, SURFACE_RADIUS, Theme, spacing};
 use crate::voice_preferences::VoicePreferences;
@@ -156,10 +157,21 @@ impl SettingsView {
             window,
             cx,
         );
-        let theme_row = settings_row("Theme", Some("System follows macOS."), cx)
-            .child(div().w_full().child(themes));
-        let icon_row = settings_row("App icon", Some("Shown in the Dock."), cx)
-            .child(div().w_full().child(icons));
+        let choice_group = |choices: gpui::AnyElement| {
+            settings_group(cx).child(settings_row_shell().child(div().w_full().child(choices)))
+        };
+        let theme_section = settings_section(
+            "Theme",
+            Some("System follows macOS."),
+            choice_group(themes.into_any_element()),
+            cx,
+        );
+        let icon_section = settings_section(
+            "App icon",
+            Some("Shown in the Dock."),
+            choice_group(icons.into_any_element()),
+            cx,
+        );
         type Save = fn(&mut VoicePreferences, Option<bool>) -> Result<(), String>;
         let switches: [(_, _, _, _, _, _, Save); 2] = [
             (
@@ -181,12 +193,7 @@ impl SettingsView {
                 VoicePreferences::set_reduce_transparency,
             ),
         ];
-        let mut accessibility = settings_section(
-            "Accessibility",
-            Some("Follows macOS until you change it.".into_any_element()),
-            None,
-            cx,
-        );
+        let mut accessibility = settings_group(cx);
         for (id, follow_id, title, help, on, chosen, save) in switches {
             let weak = cx.weak_entity();
             let switch = crate::components::toggle(id, on, false, cx)
@@ -202,7 +209,7 @@ impl SettingsView {
                     .ok();
                 });
             let follow = chosen.then(|| {
-                action_button(follow_id, ActionVariant::Default, ActionSize::Small)
+                action_button(follow_id, ActionVariant::Default, ActionSize::Default)
                     .label("Follow macOS")
                     .accessibility_label(format!("Follow macOS for {title}"))
                     .on_click(cx.listener(move |view, _, window, cx| {
@@ -216,8 +223,14 @@ impl SettingsView {
             );
         }
         settings_page("Appearance", "Choose how Hull looks.", None, cx)
-            .child(div().child(theme_row).child(icon_row))
-            .child(accessibility)
+            .child(theme_section)
+            .child(icon_section)
+            .child(settings_section(
+                "Accessibility",
+                Some("Follows macOS until you change it."),
+                accessibility,
+                cx,
+            ))
     }
 }
 

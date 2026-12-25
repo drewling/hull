@@ -51,6 +51,8 @@ pub(crate) struct UserModelView {
     busy: bool,
     notice: Option<String>,
     active: bool,
+    /// Set when the page opens: an out-of-date profile is updated once, as soon as it has loaded.
+    update_on_load: bool,
     dismissed: bool,
     failure: Rc<()>,
     confirmation: Option<Rc<u64>>,
@@ -66,6 +68,8 @@ pub(crate) struct UserModelView {
     reset_focus: FocusHandle,
     load_task: Option<Task<()>>,
     change_task: Option<Task<()>>,
+    /// The automatic update, which leaves the page's controls usable.
+    update_task: Option<Task<()>>,
     /// Why the last read failed. Kept apart from `notice` so a change's own outcome is not overwritten.
     reload_error: Option<Rc<str>>,
 }
@@ -84,6 +88,7 @@ impl UserModelView {
             busy: false,
             notice: None,
             active: false,
+            update_on_load: false,
             dismissed: false,
             failure: Rc::new(()),
             confirmation: None,
@@ -98,6 +103,7 @@ impl UserModelView {
             reset_focus: cx.focus_handle().tab_stop(true),
             load_task: None,
             change_task: None,
+            update_task: None,
             reload_error: None,
         };
         view.reload(None, cx);
@@ -143,6 +149,10 @@ impl UserModelView {
         }
         self.active = active;
         self.failure = Rc::new(());
+        if active && !self.busy {
+            self.update_on_load = true;
+            self.reload(None, cx);
+        }
         let handle = self.window_handle;
         let view = cx.weak_entity();
         cx.defer(move |cx| {
@@ -326,7 +336,17 @@ impl UserModelView {
                             if retrying {
                                 this.notice = None;
                             }
+                            let stale = profile.learning_enabled
+                                && profile.rewrite_required
+                                && !profile.evidence.is_empty();
                             this.profile = Some(profile);
+                            if std::mem::take(&mut this.update_on_load)
+                                && stale
+                                && this.active
+                                && !this.busy
+                            {
+                                this.update_profile(cx);
+                            }
                             #[cfg(feature = "offscreen-capture")]
                             if capture_first_read {
                                 cx.on_next_frame(window, |this, _, cx| this.reload(None, cx));
@@ -349,6 +369,26 @@ impl UserModelView {
             .ok();
         }));
         cx.notify();
+    }
+
+    /// Brings an out-of-date profile up to date without locking the page.
+    fn update_profile(&mut self, cx: &mut Context<Self>) {
+        let data = self.data.clone();
+        self.update_task = Some(cx.spawn(async move |this, cx| {
+            let result = data.change_user_profile(ProfileChange::Rewrite).await;
+            // The view may have closed while the provider was answering.
+            this.update(cx, |this, cx| {
+                // A change in flight reports and reloads when it finishes.
+                if this.busy {
+                    return;
+                }
+                if let Err(error) = result {
+                    this.notice = Some(profile_change_error_copy(error, ProfileChange::Rewrite));
+                }
+                this.reload(None, cx);
+            })
+            .ok();
+        }));
     }
 
     fn forget(&mut self, evidence: EventId, window: &mut Window, cx: &mut Context<Self>) {

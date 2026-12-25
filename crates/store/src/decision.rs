@@ -19,6 +19,8 @@ pub struct CreateDecisionForRunInput {
     pub actor: Actor,
     pub owner: SeatId,
     pub request: DecisionRequest,
+    /// The seat this question only matters for. Removing that seat withdraws the question.
+    pub about_seat: Option<SeatId>,
 }
 
 /// Authorization and target scope for one decision read.
@@ -54,6 +56,7 @@ mod queries;
 mod triage;
 mod triage_status;
 
+pub use commands::WithdrawnQuestion;
 pub use triage::AwayTriageClaim;
 
 fn canonical_projects(

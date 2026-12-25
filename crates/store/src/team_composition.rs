@@ -224,7 +224,8 @@ impl Store {
     /// Removes an idle project seat for any live run owner.
     ///
     /// The seat's pending work is cancelled and its pending wakes, queued messages, questions and
-    /// routines go with it, so nothing wakes it again. Runs, transcripts and usage stay as history.
+    /// routines go with it, so nothing wakes it again. Other seats' questions that only mattered
+    /// while it was on the team are withdrawn and returned. Runs, transcripts and usage stay as history.
     ///
     /// # Errors
     /// Returns an error if the run owner is invalid, the seat is outside the project, is the
@@ -236,7 +237,7 @@ impl Store {
         run: RunId,
         owner: SeatId,
         has_background_work: impl FnOnce() -> bool,
-    ) -> Result<(), StoreError> {
+    ) -> Result<Vec<crate::WithdrawnQuestion>, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -322,6 +323,7 @@ impl Store {
                 params![project_id, seat_id],
             )?;
             transaction.execute("DELETE FROM decisions WHERE requester_seat_id=?1", [&seat_id])?;
+            let withdrawn = self.withdraw_about_seat(&transaction, seat, Actor::Seat(owner))?;
             transaction.execute(
                 "UPDATE tasks SET state='cancelled',revision=revision+1 WHERE project_id=?1 AND owner=?2 AND state='pending'",
                 params![project_id, seat_id],
@@ -333,7 +335,7 @@ impl Store {
             )?;
             transaction.execute("DELETE FROM seats WHERE id=?1", [&seat_id])?;
             transaction.commit()?;
-            Ok(())
+            Ok(withdrawn)
         })
     }
 

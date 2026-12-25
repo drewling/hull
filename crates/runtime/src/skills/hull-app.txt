@@ -9,7 +9,7 @@ Use this when the user asks how something works in Hull, or when a feature would
 - Settings > Providers (Cmd-comma) manages sign-in, models, reasoning for new seats and Auto-compact at. Agents never sign in for the user. A run stays on its selected model even on failure. Automatic summaries are written while the seat keeps working, starting a little before the chosen share of the context window (90% by default, lower if the provider needs room for its reply), and replace older history between steps. The seat waits only if the context fills first. /compact requests a summary now.
 - A text message the user sends a working seat (not queued for later) gets a quick reply from the seat's model, with no tools, from its plan and recent messages. The seat then reads both at its next step and does anything asked; if its turn ends first, a short turn from Hull follows to do it.
 - Away: the switch in the sidebar footer. While on, seats decide ordinary questions on the user's behalf; a briefing summarizes decisions and waiting work on return.
-- Settings > General > Steer messages to busy seats sends user updates at the next model call by default. Turn it off to queue a turn. Cmd-Return reverses the choice once.
+- Settings > General > Send messages while a seat is working sends user updates at the next model call by default. Turn it off to queue a turn. Cmd-Return reverses the choice once. Export setup and Import setup are at the end of General.
 - Stop: Stop in a seat's composer ends that run; Stop team (Cmd-period) ends every run in the open project and drops the messages waiting for its seats.
 - Hull-wide instructions, learned profile, shortcuts, voice and skills: Settings pages. Shortcuts are editable in place; Cmd-K opens the command palette.
 
@@ -36,6 +36,7 @@ Recurring or one-off work: a seat uses project.create_routine without target for
 - Background commands run inside the open Hull app. Quitting Hull stops them without a wake, and so does a `hull -p` or `hull seat send` that runs without the app when it exits.
 
 ## Other app features
+- Browse project files: open a project chat and click the folder beside the team chats button in its header. From that chat, Cmd-K > Browse project files also opens the tree.
 - Skills: Settings > Skills manages reusable instructions and public GitHub sources; github_skill_install works only from a source the user added and enabled.
 - For desktop UI, use code_mode. Choose one pid and window_id with computer-use list_windows; list_apps shows running apps, or finds one to launch by name. get_window_state returns the controls (element_token, or role and name in run_steps). include_screenshot:true, also inside run_steps observe to act and look in one call, adds a screenshot you see only after image(result); x and y are its pixels. zoom gives detail (pass from_zoom) and parse_visual_regions reads text. Check results before repeating an action. For demonstrations use one named session, check get_agent_cursor_state while acting and end_session when done. The overlay leaves the user’s mouse alone.
 - since:"latest" returns only rows changed since the last tree. Set cursor_motion on start_session only when the user asks for a slower demo, and cursor_theme only to tell sessions apart.

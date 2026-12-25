@@ -5,6 +5,17 @@ use hull_core::{
 };
 use rusqlite::{OptionalExtension as _, Transaction, TransactionBehavior, params};
 
+/// An open question withdrawn because what it was about is gone.
+#[derive(Clone, Copy, Debug)]
+pub struct WithdrawnQuestion {
+    pub decision: hull_core::DecisionId,
+    /// `None` for a Hull chat question.
+    pub project: Option<hull_core::ProjectId>,
+    pub requester: hull_core::SeatId,
+    /// The run and task that asked, when nothing else is left to continue that task.
+    pub asked: Option<(hull_core::RunId, hull_core::TaskId)>,
+}
+
 #[derive(Clone, Copy)]
 enum AutomaticAnswerTarget {
     Host,
@@ -48,8 +59,7 @@ impl Store {
         self.answer_decision_inner(input, Some((source, owner, AutomaticAnswerTarget::Project)))
     }
 
-    /// Withdraws an open question on behalf of the seat that asked it. No wake is queued. Returns
-    /// the run and task that asked when nothing else is left to continue that task.
+    /// Withdraws an open question on behalf of the seat that asked it. No wake is queued.
     ///
     /// # Errors
     /// Returns an error when the decision is missing, answered, withdrawn already, asked by
@@ -60,7 +70,7 @@ impl Store {
         owner: hull_core::SeatId,
         project: Option<hull_core::ProjectId>,
         reason: &str,
-    ) -> Result<Option<(hull_core::RunId, hull_core::TaskId)>, StoreError> {
+    ) -> Result<WithdrawnQuestion, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -82,33 +92,113 @@ impl Store {
             if request.state != DecisionState::Open {
                 return Err(StoreError::Decision(crate::DecisionErrorKind::InvalidState));
             }
-            self.withdraw_in(&transaction, &snapshot, Actor::Seat(owner), reason)?;
-            let asked: Option<(String, String)> = transaction
-                .query_row(
-                    "SELECT asked.id,asked.task_id FROM decisions
-                     JOIN runs asked ON asked.id=source_run_id
-                     WHERE decision_id=?1 AND asked.task_id IS NOT NULL
-                         AND NOT EXISTS(SELECT 1 FROM runs
-                             LEFT JOIN decisions other ON other.source_run_id=runs.id AND other.state='open'
-                             WHERE runs.task_id=asked.task_id
-                                 AND (runs.state='running' OR other.decision_id IS NOT NULL))
-                         AND NOT EXISTS(SELECT 1 FROM wake_intents
-                             WHERE task_id=asked.task_id AND state='pending' AND stop_reason IS NULL)
-                         AND NOT EXISTS(SELECT 1 FROM pending_messages
-                             WHERE task_id=asked.task_id AND claimed_run IS NULL)",
-                    [decision.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()?;
-            let asked = asked
-                .map(|(run, task)| Ok::<_, StoreError>((crate::parse_id(&run)?, crate::parse_id(&task)?)))
-                .transpose()?;
-            if let Some((_, task)) = asked {
-                crate::runs::close_ended_task(&transaction, task)?;
-            }
+            let asked =
+                self.withdraw_settling(&transaction, &snapshot, Actor::Seat(owner), reason)?;
             transaction.commit()?;
-            Ok(asked)
+            Ok(WithdrawnQuestion {
+                decision,
+                project,
+                requester: owner,
+                asked,
+            })
         })
+    }
+
+    /// Withdraws one open question and ends the task that asked it when nothing else is left to
+    /// continue it, returning that task and its run so whoever asked for the work can be told.
+    fn withdraw_settling(
+        &self,
+        transaction: &Transaction<'_>,
+        snapshot: &DecisionSnapshot,
+        actor: Actor,
+        reason: &str,
+    ) -> Result<Option<(hull_core::RunId, hull_core::TaskId)>, StoreError> {
+        self.withdraw_in(transaction, snapshot, actor, reason)?;
+        let asked: Option<(String, String)> = transaction
+            .query_row(
+                "SELECT asked.id,asked.task_id FROM decisions
+                 JOIN runs asked ON asked.id=source_run_id
+                 WHERE decision_id=?1 AND asked.task_id IS NOT NULL
+                     AND NOT EXISTS(SELECT 1 FROM runs
+                         LEFT JOIN decisions other ON other.source_run_id=runs.id AND other.state='open'
+                         WHERE runs.task_id=asked.task_id
+                             AND (runs.state='running' OR other.decision_id IS NOT NULL))
+                     AND NOT EXISTS(SELECT 1 FROM wake_intents
+                         WHERE task_id=asked.task_id AND state='pending' AND stop_reason IS NULL)
+                     AND NOT EXISTS(SELECT 1 FROM pending_messages
+                         WHERE task_id=asked.task_id AND claimed_run IS NULL)",
+                [snapshot.request.id.to_string()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let asked = asked
+            .map(|(run, task)| {
+                Ok::<_, StoreError>((crate::parse_id(&run)?, crate::parse_id(&task)?))
+            })
+            .transpose()?;
+        if let Some((_, task)) = asked {
+            crate::runs::close_ended_task(transaction, task)?;
+        }
+        Ok(asked)
+    }
+
+    /// Withdraws every open question that only mattered while `seat` was on the team, whoever
+    /// asked it.
+    pub(crate) fn withdraw_about_seat(
+        &self,
+        transaction: &Transaction<'_>,
+        seat: hull_core::SeatId,
+        actor: Actor,
+    ) -> Result<Vec<WithdrawnQuestion>, StoreError> {
+        let questions = decision_snapshots(
+            transaction,
+            "SELECT * FROM decisions WHERE about_seat_id=?1 AND state='open'",
+            &seat.to_string(),
+        )?;
+        if questions.is_empty() {
+            return Ok(Vec::new());
+        }
+        let name: String = transaction.query_row(
+            "SELECT name FROM seats WHERE id=?1",
+            [seat.to_string()],
+            |row| row.get(0),
+        )?;
+        let reason = format!("{name} was removed.");
+        questions
+            .into_iter()
+            .map(|question| {
+                Ok(WithdrawnQuestion {
+                    decision: question.request.id,
+                    project: question.request.scope.project(),
+                    requester: question.request.origin.requester,
+                    asked: self.withdraw_settling(transaction, &question, actor, &reason)?,
+                })
+            })
+            .collect()
+    }
+
+    /// Withdraws Hull chat's open questions about a project's seats, which would otherwise
+    /// outlive the deleted project. Hull chat has no tasks, so nobody is waiting on them.
+    pub(crate) fn withdraw_about_project(
+        &self,
+        transaction: &Transaction<'_>,
+        project: hull_core::ProjectId,
+    ) -> Result<(), StoreError> {
+        let questions = decision_snapshots(
+            transaction,
+            "SELECT * FROM decisions WHERE state='open' AND project_id IS NULL
+                 AND about_seat_id IN (SELECT id FROM seats WHERE project_id=?1)",
+            &project.to_string(),
+        )?;
+        for question in &questions {
+            self.withdraw_in(
+                transaction,
+                question,
+                Actor::User,
+                "Its project was deleted.",
+            )?;
+        }
+        Ok(())
     }
 
     /// Cancels one open question and frees the task it blocked.
@@ -350,4 +440,18 @@ fn acknowledge_answer_retry(
             crate::CommandErrorKind::PayloadConflict,
         ))
     }
+}
+
+fn decision_snapshots(
+    transaction: &Transaction<'_>,
+    sql: &str,
+    id: &str,
+) -> Result<Vec<DecisionSnapshot>, StoreError> {
+    let mut statement = transaction.prepare(sql)?;
+    let mut rows = statement.query([id])?;
+    let mut snapshots = Vec::new();
+    while let Some(row) = rows.next()? {
+        snapshots.push(super::read_decision_snapshot(row)?);
+    }
+    Ok(snapshots)
 }

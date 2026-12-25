@@ -4,7 +4,7 @@ use gpui::{
     AnyWindowHandle, Context, FocusHandle, InteractiveElement as _, Render, Task, Window, div,
     prelude::*, px,
 };
-use gpui_component::{Icon, h_flex};
+use gpui_component::h_flex;
 use gpui_kit::TestSupportExt as _;
 use hull_voice::{InstallPhase, MODEL_DOWNLOAD_BYTES, VoiceError};
 use std::{path::PathBuf, sync::Arc};
@@ -12,15 +12,12 @@ use tokio::{runtime::Handle, sync::watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::components::{settings_row_shell, settings_row_text};
-use crate::theme::{ActiveHullTheme as _, SURFACE_RADIUS, spacing};
+use crate::theme::{ActiveHullTheme as _, LABEL_SIZE, META_SIZE, spacing};
 use crate::toast_stack::{Notice, ToastWindowExt as _};
 
 /// The action button's id. Its focus handle is the button's own, found again under this id.
 const ACTION_ID: &str = "voice-model-action";
 
-/// Row geometry from the approved frames: a 36px icon tile with a 24px glyph.
-const ICON_TILE: f32 = 36.0;
-const ICON_GLYPH: f32 = 24.0;
 const PROGRESS_WIDTH: f32 = 380.0;
 
 /// Decimal megabytes, as the approved frames show them (487,211,443 bytes is 487 MB).
@@ -425,43 +422,32 @@ impl Render for VoiceInstall {
             .aria_label(status)
             .when(failed, |line| line.text_color(theme.status_error))
             .child(status)
-            .test_support()
-            .into_any_element();
+            .test_support();
+        // A finished download is the state at the row's right; anything else reads under the name.
+        let installed = matches!(rendered_state, InstallState::Installed);
+        let mut lines = vec!["Parakeet v3".into_any_element()];
+        let state = if installed {
+            Some(status.text_color(theme.text_muted).text_size(px(META_SIZE)))
+        } else {
+            lines.push(status.into_any_element());
+            None
+        };
+        lines.extend(detail.map(IntoElement::into_any_element));
         settings_row_shell()
             .id("voice-model-card")
             .track_focus(&self.focus_anchor)
-            .child(
-                div()
-                    .size(px(ICON_TILE))
-                    .flex_shrink_0()
-                    .rounded(px(SURFACE_RADIUS + spacing::XXXS))
-                    .bg(theme.surface)
-                    .text_color(theme.text_muted)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(Icon::new(gpui_kit::assets::IconName::Bird).size(px(ICON_GLYPH))),
-            )
-            .child(settings_row_text(
-                "Parakeet v3",
-                std::iter::once(status)
-                    .chain(detail.map(IntoElement::into_any_element))
-                    .chain(std::iter::once(
-                        "Audio stays on this Mac. Parakeet TDT 0.6B v3 int8 by NVIDIA · CC BY 4.0."
-                            .into_any_element(),
-                    )),
-                cx,
-            ))
+            .child(settings_row_text("Voice model", lines, cx))
+            .children(state)
             .when_some(action, |row, label| {
                 use crate::components::{ActionSize, ActionVariant};
                 use crate::theme::WIDE_RETRY_WIDTH;
-                let (variant, size) = match (failed, active) {
-                    (true, _) => (ActionVariant::Primary, ActionSize::Default),
-                    (false, true) => (ActionVariant::Default, ActionSize::Default),
-                    (false, false) => (ActionVariant::Default, ActionSize::Small),
+                let variant = if failed {
+                    ActionVariant::Primary
+                } else {
+                    ActionVariant::Default
                 };
                 row.child(
-                    crate::components::action_button(ACTION_ID, variant, size)
+                    crate::components::action_button(ACTION_ID, variant, ActionSize::Default)
                         .when(failed, |button| button.w(px(WIDE_RETRY_WIDTH)).max_w_full())
                         .when(label == "Download voice model", |button| {
                             button.w(px(162.0)).max_w_full()
@@ -479,12 +465,16 @@ impl Render for VoiceInstall {
                         })),
                 )
             })
-            .children(progress.map(|fraction| {
+            .children(progress.map(|fraction| div().w_full().child(download_bar(fraction, cx))))
+            .child(
                 div()
                     .w_full()
-                    .pl(px(ICON_TILE + spacing::MD))
-                    .child(download_bar(fraction, cx))
-            }))
+                    .text_size(px(LABEL_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(
+                        "Audio stays on this Mac. Parakeet TDT 0.6B v3 int8 by NVIDIA · CC BY 4.0.",
+                    ),
+            )
     }
 }
 

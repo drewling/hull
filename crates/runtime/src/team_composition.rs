@@ -819,7 +819,7 @@ pub(super) async fn remove_seat(
         .store_call(move |store| store.seat_working_directory(project, seat))
         .await
         .map(|folder| folder.checkout);
-    if let Err(error) = runtime
+    let questions = match runtime
         .store_change_with_team_definition(project, Some(project), None, move |store| {
             store.remove_seat_for_run_owner(project, seat, run, owner, || {
                 host.background_run(project, Some(seat)).is_some()
@@ -827,11 +827,16 @@ pub(super) async fn remove_seat(
         })
         .await
     {
-        return command_failure(error);
-    }
-    let removed = format!(
+        Ok(questions) => questions,
+        Err(error) => return command_failure(error),
+    };
+    let mut removed = format!(
         "Removed seat {seat}. Its pending work was cancelled and its queued messages were dropped."
     );
+    if !questions.is_empty() {
+        removed.push_str(" Open questions about it were withdrawn.");
+    }
+    runtime.settle_withdrawn_questions(run, questions).await;
     let worktree = match checkout {
         Ok(Some(worktree)) => worktree,
         Ok(None) => return success(removed),

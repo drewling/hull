@@ -2,6 +2,29 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.60 (2026-12-25) — Tidy Shelves
+
+### Improved
+
+- Settings pages group related options into clear, headed sections, with plainer wording throughout. Export and Import setup moved to the end of General.
+- Each provider has its own page. Your selected models stay visible when you collapse the list.
+- Skills are grouped into yours, this project's and built-in ones, and the whole row opens a skill.
+- Hooks says when each one runs, marks any that can never run and can create your first hooks file.
+- Learned updates itself, shows your profile as short points and lists what it is based on.
+- The project files button now sits in the chat header, beside the team chats button.
+
+### Fixed
+
+- Model names match across the menu, composer and Settings. When names on one account match, hover over the name to see the model ID.
+- The Settings sidebar spaces every row evenly.
+- A question about a seat now leaves Needs you when that seat is removed.
+- A message answered while a seat was finishing no longer adds a second "nothing more to do" reply, and a chat no longer shows as unread when there is nothing new to read.
+- Quitting while the database is busy no longer waits more than once for the same lock.
+- When an agent opens a web page, Hull brings your previous app back to the front. The browser can still briefly take focus.
+- A page reloaded in Aside's pop-up window no longer stays blank.
+- Command-A now selects the full value in a focused background web field. Some browser windows still drop input when the page lacks focus.
+- Holding a modifier key such as Command no longer changes an agent’s clicks or typed text.
+
 ## v0.1.1-beta.59 (2026-12-25) — Glimmer
 
 ### Improved

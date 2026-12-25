@@ -254,7 +254,6 @@ async fn seat_page_outcome(
             .map(|choice| {
                 serde_json::json!({
                     "model": choice.model,
-                    "display_name": choice.display_name,
                     "source": choice.source(),
                     "status": if choice.configured { "configured" } else { "catalog_only" },
                     "efforts": choice.efforts,

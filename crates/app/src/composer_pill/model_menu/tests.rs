@@ -133,6 +133,45 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
     }
 }
 
+#[gpui::test]
+fn duplicate_model_names_use_distinct_compact_suffixes(cx: &mut TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (view, window) = cx.add_window_view(fixture);
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.props.model_choices = [
+                ("claude-sonnet-4-5", "Anthropic 1"),
+                ("claude-sonnet-4-5-20250929", "Anthropic 1"),
+                ("claude-sonnet-4-5", "Anthropic 2"),
+                ("claude-sonnet-4-5-20250929", "Anthropic 2"),
+            ]
+            .into_iter()
+            .map(|(model_id, account)| ModelPickerChoice {
+                label: crate::model_display::name(model_id),
+                route_label: Some(account.to_owned()),
+                model_id: Some(model_id.to_owned()),
+                target: Some(explicit_target()),
+                ..Default::default()
+            })
+            .collect();
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    let menu_id = open_model_menu(&view, window);
+    window.update(|_, cx| {
+        let menu = view.read(cx).props.model_menu.borrow().clone().unwrap();
+        assert_eq!(menu.entity_id(), menu_id);
+        assert_eq!(menu.read(cx).route_suffix(0).as_deref(), Some(" · 1"));
+        assert_eq!(menu.read(cx).route_suffix(1).as_deref(), Some(" · 2"));
+        assert_eq!(menu.read(cx).route_suffix(2).as_deref(), Some(" · 3"));
+        assert_eq!(
+            menu.read(cx).accessible_label(1),
+            "Claude Sonnet 4.5, Anthropic 1, claude-sonnet-4-5-20250929"
+        );
+    });
+}
+
 fn open_model_menu(view: &Entity<ModelMenuHarness>, window: &mut VisualTestContext) -> EntityId {
     let chip = window
         .debug_bounds("model-menu-trigger-button")

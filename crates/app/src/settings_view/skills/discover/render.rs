@@ -1,7 +1,7 @@
 use super::*;
 use crate::components::{
-    ActionSize, ActionVariant, action_button, empty_state, settings_page, settings_row,
-    settings_row_shell, settings_row_text, settings_section,
+    ActionSize, ActionVariant, action_button, empty_state, settings_group, settings_page,
+    settings_row, settings_row_shell, settings_row_text, settings_section,
 };
 use crate::dialogs::WindowDialogExt as _;
 use crate::theme::ActiveHullTheme as _;
@@ -156,18 +156,12 @@ fn render_empty_repositories(
             cx,
         ))
         .when(has_suggestions, |empty| {
-            empty.child(
-                settings_section(
-                    "Suggested repositories",
-                    Some(
-                        "Suggestions are added only when you choose Add and scan."
-                            .into_any_element(),
-                    ),
-                    None,
-                    cx,
-                )
-                .children(rows),
-            )
+            empty.child(settings_section(
+                "Suggested repositories",
+                Some("Suggestions are added only when you choose Add and scan."),
+                settings_group(cx).children(rows),
+                cx,
+            ))
         })
 }
 
@@ -234,14 +228,11 @@ fn render_candidates(
             .child(message)
             .into_any_element();
     }
-    div()
-        .w_full()
-        .children(
-            candidates
-                .into_iter()
-                .map(|candidate| render_candidate(view, &candidate, theme, cx)),
-        )
-        .into_any_element()
+    let rows = candidates
+        .into_iter()
+        .map(|candidate| render_candidate(view, &candidate, theme, cx))
+        .collect::<Vec<_>>();
+    settings_group(cx).children(rows).into_any_element()
 }
 
 fn render_candidate(
@@ -472,7 +463,9 @@ fn render_repository_row(
         .unwrap_or_else(|| "Not scanned".to_owned());
     let scan_weak = weak.clone();
     let remove_weak = weak;
+    // In a dialog, the row lines up with the dialog's own text.
     settings_row(repository_label(repository), Some(scan_status), cx)
+        .px_0()
         .child(
             action_button(
                 format!("scan-github-repository-{}-{}", id.owner, id.repo),

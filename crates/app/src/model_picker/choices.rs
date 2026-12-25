@@ -127,16 +127,13 @@ pub(crate) fn choices(
         } else {
             copy_to_pick(settings, route, current_effort)
         };
-        let display_name = discovered
-            .iter()
-            .find(|found| found.route_id.as_str() == key.0 && found.model.id == key.1)
-            .and_then(|found| found.model.display_name.as_deref());
         groups
             .entry((signed_out(route), route.provider_name))
             .or_default()
             .push(ModelPickerChoice {
-                label: crate::model_display::label(&route.model, display_name),
+                label: crate::model_display::name(&route.model),
                 route_label: names.get(route.id.as_str()).cloned(),
+                model_id: Some(crate::format::without_control_and_bidi(&route.model)),
                 selected: is_selected,
                 disabled: !route.enabled || signed_out(route),
                 target: Some(ModelChoiceTarget::Configured(SeatModelRoute {
@@ -171,10 +168,9 @@ pub(crate) fn choices(
             continue;
         }
         candidates.push(ModelPickerChoice {
-            label: crate::model_display::label(
-                &found.model.id,
-                found.model.display_name.as_deref(),
-            ),
+            label: crate::model_display::name(&found.model.id),
+            route_label: names.get(source.as_str()).cloned(),
+            model_id: Some(crate::format::without_control_and_bidi(&found.model.id)),
             target: Some(ModelChoiceTarget::ManageDiscovered {
                 route: source.as_str().to_owned(),
                 model: found.model.id.clone(),

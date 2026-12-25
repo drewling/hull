@@ -190,6 +190,7 @@ fn create_project_chat_question(
             actor: Actor::Seat(owner),
             owner,
             request,
+            about_seat: None,
         })
         .unwrap();
     (decision, source_message, option)

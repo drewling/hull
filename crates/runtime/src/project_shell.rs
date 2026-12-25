@@ -6,6 +6,7 @@ use super::{
 use crate::tools::messaging::Serves;
 use crate::tools::tool_error;
 use std::ffi::OsString;
+use std::sync::{PoisonError, atomic::Ordering};
 
 /// How long a foreground command may hold its seat when nothing is waiting.
 const FOREGROUND_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
@@ -618,6 +619,18 @@ impl Runtime {
         let mut completions = self.inner.shell_tasks.take_completions_for(owner);
         let mut delivery = ShellCompletionDelivery::default();
         while let Some(completion) = completions.pop() {
+            if self
+                .inner
+                .shell_tasks
+                .quit_save_failed
+                .load(Ordering::Acquire)
+            {
+                self.inner
+                    .shell_tasks
+                    .finish_delivery(&completion.id, false);
+                delivery.failed = true;
+                continue;
+            }
             let run = completion.run;
             let mut batch = vec![completion];
             let mut other = Vec::new();
@@ -693,6 +706,20 @@ impl Runtime {
                 }
                 Err(error) => {
                     tracing::warn!(%error, ?task_ids, "shell completion wake could not be stored");
+                    // A rejected batch says nothing about the other seats' results.
+                    if matches!(&error, crate::RuntimeError::Store(failure) if failure.0.is_locked())
+                        && self
+                            .inner
+                            .shutting_down
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .is_some()
+                    {
+                        self.inner
+                            .shell_tasks
+                            .quit_save_failed
+                            .store(true, Ordering::Release);
+                    }
                     for task_id in &task_ids {
                         self.inner.shell_tasks.finish_delivery(task_id, false);
                     }

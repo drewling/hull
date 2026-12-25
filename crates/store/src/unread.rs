@@ -5,9 +5,10 @@ use crate::{Store, StoreError, parse_id};
 use hull_core::{RunContext, RunState, SeatId, UnreadChat};
 use rusqlite::{Transaction, params};
 
-/// Marks the seat's chat unread when an ending run answered the user. Hull chat always does. A
-/// seat does when the user's own message started or joined the run, or the run continues such a
-/// request; work between teammates does not. A stopped or interrupted run answers no one.
+/// Marks the seat's chat unread when an ending run answered the user; one that completed without
+/// saving a reply did not. Hull chat always does. A seat does when the user's own message started
+/// or joined the run, or the run continues such a request; work between teammates does not. A
+/// stopped or interrupted run answers no one.
 pub(crate) fn mark_reply(
     transaction: &Transaction<'_>,
     context: &RunContext,
@@ -18,6 +19,11 @@ pub(crate) fn mark_reply(
         RunState::Failed => "failed",
         RunState::Running | RunState::Cancelled | RunState::Interrupted => return Ok(()),
     };
+    if state == RunState::Completed
+        && crate::seat_view::newest_reply(transaction, context.run)?.is_none()
+    {
+        return Ok(());
+    }
     transaction.execute(
         "WITH RECURSIVE served(requester,origin) AS (
              SELECT requester_seat,origin_task FROM tasks WHERE id=?4

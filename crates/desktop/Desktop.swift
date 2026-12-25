@@ -91,13 +91,38 @@ private func frontmostPid() -> pid_t? {
   return NSWorkspace.shared.frontmostApplication?.processIdentifier
 }
 
-/// The app's front window, once it is new or its title changed since `before`. A page that was
-/// already open changes neither, so the front window also counts after a short wait.
+/// A browser brings itself forward a moment after it is sent a link, whatever was asked, and
+/// AppKit reports that only once its window is up. So the user's app is told to stay in front
+/// throughout, until the browser has left it alone for a while or the user goes elsewhere.
+private func keepInFront(_ userApp: pid_t, of browser: pid_t) {
+  let app = AXUIElementCreateApplication(userApp)
+  // Being the front app does not raise a window the browser has put above the user's.
+  let window = axGet(app, kAXFocusedWindowAttribute)
+  let now = { ProcessInfo.processInfo.systemUptime }
+  var deadline = now() + 1
+  while now() < deadline {
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.003))
+    let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    guard front == userApp || front == browser else { return }
+    if front == browser { deadline = min(deadline, now() + 0.3) }
+    AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+    if let window {
+      AXUIElementPerformAction(
+        unsafeBitCast(window, to: AXUIElement.self), kAXRaiseAction as CFString)
+    }
+  }
+}
+
+/// A window of the app that is new since `before`, or its front window once that one's title
+/// changed. A browser may give a link a window of its own and leave it behind another. A page that
+/// was already open changes neither, so the front window also counts after a short wait.
 private func openedWindow(_ pid: Int, since before: [Int: String]) throws -> Fields {
   let start = ProcessInfo.processInfo.systemUptime
   while true {
     let waited = ProcessInfo.processInfo.systemUptime - start
-    if let front = try mainWindows(["pid": pid]).first, let id = front["window_id"] as? Int {
+    let open = try mainWindows(["pid": pid])
+    if let new = open.first(where: { before[$0["window_id"] as? Int ?? 0] == nil }) { return new }
+    if let front = open.first, let id = front["window_id"] as? Int {
       if before[id] != front["title"] as? String || waited > 2 { return front }
     } else if waited > 10 {
       return [
@@ -145,7 +170,7 @@ private func launch(_ args: Fields) throws -> Fields {
   config.createsNewApplicationInstance = args["creates_new_application_instance"] as? Bool ?? false
   let userApp = urls.isEmpty ? nil : frontmostPid()
   let before = try Dictionary(
-    uniqueKeysWithValues: (urls.isEmpty ? [] : mainWindows()).compactMap { window in
+    uniqueKeysWithValues: (urls.isEmpty ? [] : windows([:])).compactMap { window in
       (window["window_id"] as? Int).map { ($0, window["title"] as? String ?? "") }
     })
   var result: Result<NSRunningApplication, Error>?
@@ -171,16 +196,7 @@ private func launch(_ args: Fields) throws -> Fields {
   }
   let pid = Int(try result!.get().processIdentifier)
   guard let link = urls.last else { return ["pid": pid] }
-  // A browser brings itself forward a moment after it is sent a link, whatever was asked.
-  if let userApp, userApp != pid_t(pid) {
-    let deadline = Date(timeIntervalSinceNow: 1)
-    while Date() < deadline {
-      guard frontmostPid() == pid_t(pid) else { continue }
-      AXUIElementSetAttributeValue(
-        AXUIElementCreateApplication(userApp), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
-      break
-    }
-  }
+  if let userApp, userApp != pid_t(pid) { keepInFront(userApp, of: pid_t(pid)) }
   let window = try openedWindow(pid, since: before)
   if let id = (window["window_id"] as? Int).map(CGWindowID.init),
     let element = try? axWindow(pid_t(pid), id)
@@ -245,13 +261,15 @@ func confirmPage(_ name: String, _ args: Fields, pid: pid_t, id: CGWindowID, win
   return url
 }
 
+enum TabAction { case close, reload, load }
+
 /// A browser ignores close and reload keys in the background, and raises itself to open a window of
 /// the agent's own. Its scripting dictionary does both behind the user's work.
-func scriptTab(_ pid: pid_t, showing page: URL, reload: Bool) throws {
+func scriptTab(_ pid: pid_t, showing page: URL, _ action: TabAction) throws {
   let unsupported = ToolError(
-    reload
-      ? "This browser cannot reload a tab from the background. Click its Reload button instead."
-      : "This browser cannot close a tab from the background, so the page stays open.")
+    action == .close
+      ? "This browser cannot close a tab from the background, so the page stays open."
+      : "This browser cannot reload a tab from the background. Click its Reload button instead.")
   let windowsKey = Selector(("windows"))
   guard let browser = SBApplication(processIdentifier: pid), browser.responds(to: windowsKey),
     let windows = browser.value(forKey: "windows") as? SBElementArray
@@ -277,11 +295,13 @@ func scriptTab(_ pid: pid_t, showing page: URL, reload: Bool) throws {
       "\(matches.isEmpty ? "No tab" : "More than one tab") shows \(page.absoluteString), so nothing was done.")
   }
   // Chromium's dictionary names these close and reload; Safari's only has the standard close.
-  let plain = Selector((reload ? "reload" : "close"))
+  let plain = Selector((action == .close ? "close" : "reload"))
   let saving = Selector(("closeSaving:savingIn:"))
-  if tab.responds(to: plain) {
+  if action == .load {
+    tab.setValue(page.absoluteString, forKey: "URL")
+  } else if tab.responds(to: plain) {
     tab.perform(plain)
-  } else if !reload, tab.responds(to: saving) {
+  } else if action == .close, tab.responds(to: saving) {
     typealias Close = @convention(c) (AnyObject, Selector, UInt32, AnyObject?) -> Void
     let neverSave: UInt32 = 0x6E6F_2020  // 'no  '
     unsafeBitCast(tab.method(for: saving), to: Close.self)(tab, saving, neverSave, nil)
@@ -289,6 +309,23 @@ func scriptTab(_ pid: pid_t, showing page: URL, reload: Bool) throws {
     throw unsupported
   }
   try checkAllowed()
+}
+
+/// A reload takes the page away for a moment, so it answers once the page is back. Aside leaves a
+/// reloaded pop-up window blank while other windows cover it, until it is sent the address again.
+func awaitReload(_ pid: pid_t, _ page: URL, in window: AXUIElement) throws {
+  // The old page is still there at first.
+  RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.6))
+  let deadline = ProcessInfo.processInfo.systemUptime + 0.5
+  while Page(window).url == nil {
+    guard ProcessInfo.processInfo.systemUptime < deadline else {
+      let userApp = frontmostPid()
+      try scriptTab(pid, showing: page, .load)
+      if let userApp, userApp != pid { keepInFront(userApp, of: pid) }
+      return
+    }
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+  }
 }
 
 final class Desktop {

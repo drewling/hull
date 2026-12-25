@@ -57,6 +57,8 @@ fn duplicate_models_use_safe_route_labels_without_changing_route_targets() {
     assert_eq!(shown.len(), 2);
     assert_eq!(shown[0].route_label.as_deref(), Some("OpenAI-compatible 1"));
     assert_eq!(shown[1].route_label.as_deref(), Some("OpenAI-compatible 2"));
+    assert_eq!(shown[0].model_id.as_deref(), Some("shared-model"));
+    assert_eq!(shown[1].model_id.as_deref(), Some("shared-model"));
     assert!(matches!(
         &shown[0].target,
         Some(ModelChoiceTarget::Configured(route))
@@ -100,12 +102,23 @@ fn only_models_enabled_in_settings_are_offered() {
         (base.clone(), "unchecked-model".to_owned()),
         (base, "never-checked-model".to_owned()),
     ]);
-    discovered[0].model.display_name = Some("Checked Model".to_owned());
+    // The composer has no model list, so a provider's own spelling must not rename the model here.
+    discovered[0].model.display_name = Some("Checked-Model".to_owned());
 
     let shown = choices(&settings, None, &discovered);
 
     let labels: Vec<_> = shown.iter().map(|choice| choice.label.as_str()).collect();
     assert_eq!(labels, ["Checked Model"]);
+    for (id, name) in [
+        ("claude-haiku-4-5-20251001", "Claude Haiku 4.5"),
+        ("claude-sonnet-4-5", "Claude Sonnet 4.5"),
+        ("claude-sonnet-4-5-20250929", "Claude Sonnet 4.5"),
+        ("openai/gpt-5", "GPT-5"),
+        ("x-ai/grok-4", "Grok 4"),
+        ("/Users/me/models/llama-3_8b", "Llama 3 8b"),
+    ] {
+        assert_eq!(crate::model_display::name(id), name, "{id}");
+    }
     assert!(matches!(
         &shown[0].target,
         Some(ModelChoiceTarget::Configured(route)) if route.route_id == "base"

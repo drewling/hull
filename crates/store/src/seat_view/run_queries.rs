@@ -11,9 +11,9 @@ use std::collections::BTreeSet;
 mod tests;
 
 mod task_result_pages;
-pub(crate) use task_result_pages::capture_final_reply;
 pub use task_result_pages::{TaskResultCursor, TaskResultPage, TaskResultPageRequest};
 use task_result_pages::{TaskResultIdentity, task_result_page};
+pub(crate) use task_result_pages::{capture_final_reply, newest_reply};
 
 /// The requester's own turns, plus outstanding dependencies of its answer.
 pub enum TaskReplies {

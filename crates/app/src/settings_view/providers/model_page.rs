@@ -1,29 +1,24 @@
 //! The models of one provider: the live list with a checkbox each. A toggle saves at once.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use gpui::{
-    Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    Task, div, prelude::FluentBuilder, px,
-};
+use gpui::{Context, ParentElement, Styled, Task, div, prelude::FluentBuilder, px};
 use gpui_component::ElementExt as _;
 use hull_runtime::{HostProviderRouteSettings, ProviderModel, RouteId};
 use tokio_util::sync::CancellationToken;
 
 use super::{ProviderProfiles, SettingsEvent, SettingsView};
-use crate::components::settings_row_shell;
+use crate::components::{settings_row_shell, settings_row_text, settings_section};
 use crate::model_catalog;
-use crate::theme::{ActiveHullTheme as _, BODY_LINE_HEIGHT, BODY_SIZE, META_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
 use gpui_kit::base::CheckboxState;
 
-const ROW_HEIGHT: f32 = 40.0;
-const LIST_MAX_HEIGHT: f32 = 5.0 * ROW_HEIGHT + 2.0;
+/// How many of the provider's models are initially visible.
+const INITIAL_MODELS: usize = 6;
 
 struct ModelFocus {
     model: String,
     handle: gpui::FocusHandle,
-    list: gpui::ScrollHandle,
     row_revealed: std::rc::Rc<std::cell::Cell<bool>>,
-    list_revealed: std::rc::Rc<std::cell::Cell<bool>>,
 }
 
 impl SettingsView {
@@ -37,20 +32,14 @@ impl SettingsView {
         self.focus_page_entry(window, cx);
         let route = RouteId::from(action.route.as_str());
         let profiles = &mut self.provider_profiles;
-        if profiles.model_page.as_ref() != Some(&route) {
-            profiles.open_models(route.clone(), cx);
-        } else {
-            profiles.find_models(&route, cx);
-        }
+        profiles.open_models(route.clone(), cx);
         if let Some(page) = profiles.model_drafts.get_mut(&route) {
             let handle = cx.focus_handle();
             window.focus(&handle, cx);
             page.focus = Some(ModelFocus {
                 model: action.model.clone(),
                 handle,
-                list: gpui::ScrollHandle::new(),
                 row_revealed: Default::default(),
-                list_revealed: Default::default(),
             });
         }
         cx.notify();
@@ -63,6 +52,9 @@ pub(super) struct ModelPage {
     /// The live list, plus any chosen or default model the provider did not report.
     models: Vec<ProviderModel>,
     selected: HashSet<String>,
+    /// Models ticked or unticked here, which stay in view wherever they sit in the list.
+    touched: HashSet<String>,
+    show_older: bool,
     default_model: Option<String>,
     saving: bool,
     loading: bool,
@@ -90,6 +82,8 @@ impl ModelPage {
             focus: None,
             models: Vec::new(),
             selected: HashSet::new(),
+            touched: HashSet::new(),
+            show_older: false,
             default_model: None,
             saving: false,
             loading: false,
@@ -153,73 +147,99 @@ impl ModelPage {
     pub(super) fn render(
         &self,
         outer: &gpui::ScrollHandle,
+        group: gpui::Div,
         cx: &mut Context<SettingsView>,
-    ) -> gpui::AnyElement {
+    ) -> gpui::Div {
         let theme = cx.hull_theme();
         let route = self.route.clone();
-        let rows = self.models.iter().map(|model| {
-            let name = crate::model_display::label(&model.id, model.display_name.as_deref());
-            let is_default = self.default_model.as_ref() == Some(&model.id);
-            let (id, route) = (model.id.clone(), route.clone());
-            let weak = cx.weak_entity();
-            let focus = self.focus.as_ref().filter(|target| target.model == id);
-            settings_row_shell()
-                .flex_nowrap()
-                .when_some(focus, |row, focus| {
-                    row.on_prepaint(crate::components::reveal_focused(
-                        focus.list.clone(),
-                        focus.handle.clone(),
-                        focus.row_revealed.clone(),
-                    ))
-                })
-                .min_h(px(ROW_HEIGHT))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .whitespace_normal()
-                        .text_size(px(BODY_SIZE))
-                        .line_height(px(BODY_LINE_HEIGHT))
-                        .child(name.clone()),
-                )
-                .when(is_default, |row| {
-                    row.child(
-                        div()
-                            .flex_shrink_0()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child("Default"),
+        let current = |index: usize, id: &String| {
+            index < INITIAL_MODELS
+                || self.selected.contains(id)
+                || self.touched.contains(id)
+                || self.default_model.as_ref() == Some(id)
+                || self.focus.as_ref().is_some_and(|focus| &focus.model == id)
+        };
+        let older = self
+            .models
+            .iter()
+            .enumerate()
+            .any(|(index, model)| !current(index, &model.id));
+        let names = self
+            .models
+            .iter()
+            .map(|model| crate::model_display::name(&model.id))
+            .collect::<Vec<_>>();
+        let mut uses = HashMap::<&str, usize>::new();
+        for name in &names {
+            *uses.entry(name).or_default() += 1;
+        }
+        let rows = self
+            .models
+            .iter()
+            .zip(&names)
+            .enumerate()
+            .filter(|(index, (model, _))| self.show_older || current(*index, &model.id))
+            .map(|(_, (model, name))| {
+                // The ID tells apart two models that read the same.
+                let shared_id = (uses.get(name.as_str()) > Some(&1))
+                    .then(|| crate::format::without_control_and_bidi(&model.id));
+                let spoken = match &shared_id {
+                    Some(id) => format!("{name}, {id}"),
+                    None => name.clone(),
+                };
+                let is_default = self.default_model.as_ref() == Some(&model.id);
+                let (id, route) = (model.id.clone(), route.clone());
+                let weak = cx.weak_entity();
+                let focus = self.focus.as_ref().filter(|target| target.model == id);
+                settings_row_shell()
+                    .flex_nowrap()
+                    .when_some(focus, |row, focus| {
+                        row.on_prepaint(crate::components::reveal_focused(
+                            crate::components::RevealScroll::BelowToast(outer.clone()),
+                            focus.handle.clone(),
+                            focus.row_revealed.clone(),
+                        ))
+                    })
+                    .child(settings_row_text(name.clone(), shared_id, cx))
+                    .when(is_default, |row| {
+                        row.child(
+                            div()
+                                .flex_shrink_0()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.text_muted)
+                                .child("Default"),
+                        )
+                    })
+                    .child(
+                        crate::components::checkbox(
+                            format!("provider-model-{id}"),
+                            if is_default || self.selected.contains(&id) {
+                                CheckboxState::Checked
+                            } else {
+                                CheckboxState::Unchecked
+                            },
+                            is_default || self.saving,
+                            cx,
+                        )
+                        .flex_shrink_0()
+                        .when_some(focus, |checkbox, focus| checkbox.track_focus(&focus.handle))
+                        .accessibility_label(spoken)
+                        .on_change(move |state, _, _, cx| {
+                            weak.update(cx, |view, cx| {
+                                let on = state == CheckboxState::Checked;
+                                view.provider_profiles.toggle_model(&route, &id, on, cx);
+                            })
+                            .ok();
+                        }),
                     )
-                })
-                .child(
-                    crate::components::checkbox(
-                        format!("provider-model-{id}"),
-                        if is_default || self.selected.contains(&id) {
-                            CheckboxState::Checked
-                        } else {
-                            CheckboxState::Unchecked
-                        },
-                        is_default || self.saving,
-                        cx,
-                    )
-                    .flex_shrink_0()
-                    .when_some(focus, |checkbox, focus| checkbox.track_focus(&focus.handle))
-                    .accessibility_label(name)
-                    .on_change(move |state, _, _, cx| {
-                        weak.update(cx, |view, cx| {
-                            let on = state == CheckboxState::Checked;
-                            view.provider_profiles.toggle_model(&route, &id, on, cx);
-                        })
-                        .ok();
-                    }),
-                )
-        });
+            })
+            .collect::<Vec<_>>();
         let mut page = div()
             .w_full()
-            .pt(px(spacing::XS))
             .flex()
             .flex_col()
-            .gap(px(spacing::SM));
+            .items_start()
+            .gap(px(spacing::XS));
         if let Some(error) = &self.error {
             let route = self.route.clone();
             page = page.child(crate::components::error_state(
@@ -236,23 +256,73 @@ impl ModelPage {
                 cx,
             ));
         }
-        page.child(
-            div()
-                .id("provider-model-list")
-                .w_full()
-                .max_h(px(LIST_MAX_HEIGHT))
-                .when_some(self.focus.as_ref(), |list, focus| {
-                    list.track_scroll(&focus.list)
-                        .on_prepaint(crate::components::reveal_focused(
-                            crate::components::RevealScroll::BelowToast(outer.clone()),
-                            focus.handle.clone(),
-                            focus.list_revealed.clone(),
-                        ))
+        if !rows.is_empty() {
+            page = page.child(settings_section(
+                "Models",
+                Some("Shown in the model menu."),
+                group.children(rows),
+                cx,
+            ));
+        }
+        if older {
+            let route = self.route.clone();
+            page = page.child(
+                crate::components::action_button(
+                    "provider-older-models",
+                    crate::components::ActionVariant::Default,
+                    crate::components::ActionSize::Default,
+                )
+                .label(if self.show_older {
+                    "Hide extra models"
+                } else {
+                    "Show more models"
                 })
-                .overflow_y_scroll()
-                .children(rows),
-        )
-        .into_any_element()
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    if let Some(page) = view.provider_profiles.model_drafts.get_mut(&route) {
+                        page.show_older = !page.show_older;
+                        cx.notify();
+                    }
+                })),
+            );
+        }
+        page
+    }
+}
+
+impl SettingsView {
+    /// Shows one account's page in place of the list, with its Back button focused.
+    pub(super) fn open_provider_account(
+        &mut self,
+        route: RouteId,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.provider_profiles.open_models(route, cx);
+        self.scroll.set_offset(gpui::Point::default());
+        if let Some(focus) = &self.provider_profiles.back_focus {
+            focus.focus(window, cx);
+        }
+    }
+
+    /// Back to the list, with focus on the row that was opened.
+    pub(super) fn close_provider_account(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        let profiles = &mut self.provider_profiles;
+        if let Some(account) = profiles.model_page.take() {
+            let row = profiles
+                .rows
+                .iter()
+                .find(|row| row.option.route_id == account)
+                .map(|row| &row.action_focus)
+                .or_else(|| profiles.route_focus.get(&account));
+            if let Some(focus) = row {
+                focus.focus(window, cx);
+            }
+        }
+        cx.notify();
     }
 }
 
@@ -295,12 +365,13 @@ impl ProviderProfiles {
         let Some(base) = self.credential_base(&route) else {
             return;
         };
-        if self.model_page.as_ref() == Some(&base) {
-            self.model_page = None;
-            cx.notify();
-            return;
-        }
+        self.back_focus
+            .get_or_insert_with(|| cx.focus_handle().tab_stop(true));
         self.model_page = Some(base.clone());
+        // Where Back returns focus, however the page was opened.
+        self.route_focus
+            .entry(base.clone())
+            .or_insert_with(|| cx.focus_handle().tab_stop(true));
         self.model_drafts
             .entry(base.clone())
             .or_insert_with(|| ModelPage::new(base.clone(), &settings))
@@ -367,6 +438,7 @@ impl ProviderProfiles {
             return;
         }
         let previous = page.selected.clone();
+        page.touched.insert(model.to_owned());
         if on {
             page.selected.insert(model.to_owned());
         } else {

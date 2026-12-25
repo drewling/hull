@@ -16,7 +16,7 @@ impl Store {
     ///
     /// Returns an error for invalid request state, project/work scope, actor/owner, or persistence.
     pub fn create_decision(&self, input: CreateDecisionInput) -> Result<(), StoreError> {
-        create_decision_inner(self, input, None)
+        create_decision_inner(self, input, None, None)
     }
 
     /// Persists a decision only while the exact asking attempt is still active for its owner.
@@ -35,7 +35,7 @@ impl Store {
             owner: input.owner,
             request: input.request,
         };
-        create_decision_inner(self, ordinary, Some(source))
+        create_decision_inner(self, ordinary, Some(source), input.about_seat)
     }
 }
 
@@ -43,13 +43,14 @@ fn create_decision_inner(
     store: &Store,
     mut input: CreateDecisionInput,
     run_binding: Option<DecisionSource>,
+    about_seat: Option<hull_core::SeatId>,
 ) -> Result<(), StoreError> {
     store.with_connection(|connection| {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Some(binding) = run_binding {
             input.request.scope = validate_run_decision_authority(&transaction, binding, &input)?;
         }
-        persist_decision_create(transaction, &input, run_binding)
+        persist_decision_create(transaction, &input, run_binding, about_seat)
     })
 }
 
@@ -126,6 +127,7 @@ fn persist_decision_create(
     transaction: Transaction<'_>,
     input: &CreateDecisionInput,
     source: Option<DecisionSource>,
+    about_seat: Option<hull_core::SeatId>,
 ) -> Result<(), StoreError> {
     let request = &input.request;
     let decision_exists: bool = transaction.query_row(
@@ -195,6 +197,18 @@ fn persist_decision_create(
         ambiguous_triage_messages: Vec::new(),
     };
     insert_snapshot(&transaction, &snapshot)?;
+    if let Some(seat) = about_seat {
+        // Hull chat has no project of its own, so it may name any project's seat.
+        let linked = transaction.execute(
+            "UPDATE decisions SET about_seat_id=?2 WHERE decision_id=?1
+                 AND EXISTS(SELECT 1 FROM seats WHERE id=?2
+                     AND (decisions.project_id IS NULL OR seats.project_id=decisions.project_id))",
+            [request.id.to_string(), seat.to_string()],
+        )?;
+        if linked != 1 {
+            return Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound));
+        }
+    }
     super::append_decision_activity(
         &transaction,
         &snapshot,

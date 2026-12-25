@@ -1,3 +1,4 @@
+use super::messaging::{BusySeat, ask_and_finish, set_up_busy_seat};
 use super::*;
 use tokio::sync::{Semaphore, mpsc, oneshot};
 
@@ -162,6 +163,39 @@ async fn a_message_to_a_working_seat_is_answered_beside_the_turn_and_still_reach
     );
     assert!(turn.send(text_turn("dated")).is_ok());
     idle(&runtime).await;
+    // A final answer written while the reply lands may already have done what was asked. The
+    // follow-up that finds nothing left saves no reply of its own.
+    let (_, satisfied) = send("write the summary").await;
+    let (_, turn) = requests.recv().await.unwrap();
+    let (_, question) = send("stop looking and report now").await;
+    reply_requests.recv().await.unwrap();
+    reply_gate.add_permits(1);
+    assert!(matches!(
+        question.admitted.await.unwrap(),
+        Err(RuntimeError::RunSteered)
+    ));
+    assert!(turn.send(text_turn("summary")).is_ok());
+    satisfied.wait_for_completion().await.unwrap();
+    let (request, turn) = requests.recv().await.unwrap();
+    assert!(request.iter().any(crate::is_side_reply_follow_up));
+    runtime.mark_chat_seen(seat).await.unwrap();
+    assert!(turn.send(text_turn("")).is_ok());
+    idle(&runtime).await;
+    // Nothing new to read, so a chat already seen stays read.
+    assert!(runtime.unread_chats().await.unwrap().is_empty());
+    // Newest first.
+    let runs = runtime.seat_transcript_runs(None, seat).await.unwrap();
+    let follow_up = runtime
+        .load_transcript_history(runs.first().unwrap().run)
+        .await
+        .unwrap();
+    assert!(follow_up.iter().any(crate::is_side_reply_follow_up));
+    assert!(
+        follow_up
+            .iter()
+            .all(|message| message.role() != Role::Assistant),
+        "{follow_up:?}"
+    );
     // Clearing the chat also drops what was not read.
     runtime.side_replies().insert(
         (None, seat),
@@ -209,4 +243,113 @@ async fn a_message_to_a_working_seat_is_answered_beside_the_turn_and_still_reach
     .expect("a quick reply stalled shutdown")
     .unwrap();
     assert!(runtime.inner.side_replies.lock().unwrap().is_empty());
+}
+
+/// The turn ends waiting on a teammate, so its follow-up has nothing to add and owes no answer.
+#[tokio::test]
+async fn a_silent_follow_up_leaves_work_waiting_on_a_teammate() {
+    let root = tempfile::tempdir().unwrap();
+    let (turns, mut requests) = mpsc::unbounded_channel();
+    let (replies, mut reply_requests) = mpsc::unbounded_channel();
+    let reply_gate = Arc::new(Semaphore::new(0));
+    let ids = BusySeat {
+        project: ProjectId::new(),
+        alpha: SeatId::new(),
+        bravo: SeatId::new(),
+        task: TaskId::new(),
+    };
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(BesideProvider {
+            turns,
+            replies,
+            reply_gate: reply_gate.clone(),
+        }),
+        vec![ToolRegistration::project_send_message(ids.project)],
+    );
+    set_up_busy_seat(&runtime, root.path(), ids).await;
+    runtime
+        .create_seat(
+            ids.project,
+            SeatId::new(),
+            "Charlie".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    let request = ask_and_finish(
+        &runtime,
+        ids,
+        ids.alpha,
+        "count the beds",
+        RunState::Completed,
+    )
+    .await;
+    let (_, turn) = requests.recv().await.unwrap();
+    let question = runtime
+        .send_to_seat(DeliverSeatMessageInput {
+            seat: ids.bravo,
+            message: Message::from_text(Role::User, "and the chairs"),
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::of_project(ids.project), request)),
+                route: RouteId::from("scripted-route"),
+                max_output_tokens: None,
+            },
+            steer_busy: true,
+        })
+        .await
+        .unwrap();
+    reply_requests.recv().await.unwrap();
+    reply_gate.add_permits(1);
+    assert!(matches!(
+        question.admitted.await.unwrap(),
+        Err(RuntimeError::RunSteered)
+    ));
+    let pass_on = serde_json::json!({"to": "Charlie", "text": "count the trees", "wait_for_reply": true, "on_behalf_of": "Alpha"});
+    // The user's message joined this turn, so the call names the request it serves.
+    assert!(
+        turn.send(tool_turn("pass", "send_message", pass_on))
+            .is_ok()
+    );
+    // Charlie's turn stays open. The other request is the follow-up.
+    let (mut follow_up, mut helper) = (None, None);
+    while follow_up.is_none() || helper.is_none() {
+        let (messages, answer) = requests.recv().await.unwrap();
+        if messages.iter().any(crate::is_side_reply_follow_up) {
+            follow_up = Some(answer);
+        } else {
+            helper = Some(answer);
+        }
+    }
+    let follow_up = follow_up.unwrap();
+    assert!(follow_up.send(text_turn("")).is_ok());
+    let bravo = (Some(ids.project), ids.bravo);
+    // Idle, without another call demanding a reply.
+    let asked_again = tokio::select! {
+        request = requests.recv() => request.map(|(messages, _)| said(&messages)),
+        () = async {
+            while runtime.working_seats().contains(&bravo) {
+                tokio::task::yield_now().await;
+            }
+        } => None,
+    };
+    assert_eq!(asked_again, None);
+    let runs = runtime
+        .seat_transcript_runs(Some(ids.project), ids.bravo)
+        .await
+        .unwrap();
+    let record = runtime
+        .run_record(Some(ids.project), runs.first().unwrap().run)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.state, RunState::Completed);
+    let work = runtime
+        .work_snapshot(ids.project, request, 1)
+        .await
+        .unwrap();
+    assert_eq!(work.state, hull_core::TaskState::Pending);
+    drop(helper);
+    runtime.shutdown(ShutdownMode::CancelActive).await.unwrap();
 }

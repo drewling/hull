@@ -3,23 +3,23 @@ use gpui_component::{Disableable, ElementExt as _};
 use hull_core::UserProfileSnapshot;
 
 use super::{ProfileChange, UserModelView};
-use crate::components::{settings_row, settings_row_shell, settings_section};
+use crate::components::{
+    settings_group, settings_row, settings_row_box, settings_row_shell, settings_row_text,
+    settings_section,
+};
 use crate::hull_row::HullRow;
-use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, spacing};
 use crate::toast_stack::ToastWindowExt as _;
 
 mod evidence_text;
-use evidence_text::format_evidence_text;
-
-const FORGET_BUTTON_WIDTH: f32 = 70.0;
-/// A comfortable reading width for the profile.
-const PROFILE_TEXT_WIDTH: f32 = 560.0;
+use evidence_text::evidence_parts;
 
 impl Render for UserModelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
         let mut content = div().w_full().flex().flex_col().gap(px(spacing::SM));
-        if self.busy || self.loading {
+        // A refresh of what is already on screen stays quiet, so the page doesn't flash.
+        if self.busy || (self.loading && self.profile.is_none()) {
             let label = if self.busy {
                 "Updating profile…"
             } else {
@@ -42,7 +42,7 @@ impl Render for UserModelView {
                 crate::components::action_button(
                     "profile-dismissed-retry",
                     crate::components::ActionVariant::Default,
-                    crate::components::ActionSize::Small,
+                    crate::components::ActionSize::Default,
                 )
                 .label("Retry loading profile")
                 .disabled(self.busy || self.confirmation.is_some())
@@ -101,12 +101,18 @@ impl UserModelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let mut body = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::LG))
-            .child(self.render_learning(profile, cx));
+        let mut body =
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::LG))
+                .child(settings_section(
+                    "Learning",
+                    None,
+                    settings_group(cx).child(self.render_learning(profile, cx)),
+                    cx,
+                ));
         if profile.text.is_empty() && profile.evidence.is_empty() {
             body = body.child(crate::components::empty_state(
                 gpui_kit::assets::IconName::Sparkles,
@@ -130,7 +136,12 @@ impl UserModelView {
         let revision = profile.revision;
         let learning = profile.learning_enabled;
         let weak = cx.weak_entity();
-        settings_row("Learn from answers and corrections", None::<&str>, cx).child(
+        settings_row(
+            "Learn from answers and corrections",
+            Some("Turn off to stop new updates."),
+            cx,
+        )
+        .child(
             crate::components::toggle("profile-learning", learning, self.busy, cx)
                 .accessibility_label(if self.reload_error.is_some() {
                     "Learn from answers and corrections (last loaded setting)"
@@ -152,47 +163,43 @@ impl UserModelView {
         )
     }
 
-    /// The profile text, with Update now beside its heading and the reason to use it.
+    /// The profile as short points; Hull keeps it up to date itself.
     fn render_summary(
         &self,
         profile: &UserProfileSnapshot,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let learning = profile.learning_enabled;
-        let status = (!learning || profile.rewrite_required).then(|| {
-            let message = match (learning, self.reload_error.is_some()) {
-                (true, true) => "This profile was out of date when it last loaded.",
-                (false, true) => "Learning was off when this profile last loaded.",
-                (true, false) => "Hull won’t use this profile until you update it.",
-                (false, false) => "Learning is off, so this profile can’t be updated.",
-            };
-            div()
-                .id("profile-learning-status")
-                .role(gpui::Role::Status)
-                .aria_label(message)
-                .child(message)
-                .into_any_element()
-        });
-        let update = crate::components::action_button(
-            "profile-rebuild",
-            crate::components::ActionVariant::Default,
-            crate::components::ActionSize::Small,
-        )
-        .label("Update now")
-        .disabled(self.busy || !profile.learning_enabled || profile.evidence.is_empty())
-        .on_click(cx.listener(|this, _, _, cx| this.change(ProfileChange::Rewrite, cx)))
-        .into_any_element();
-        settings_section("Profile", status, Some(update), cx).child(
-            div()
-                .w_full()
-                .max_w(px(PROFILE_TEXT_WIDTH))
-                .pt(px(spacing::XS))
-                .text_size(px(BODY_SIZE))
-                .child(if profile.text.is_empty() {
-                    "No profile yet.".to_owned()
-                } else {
-                    profile.text.clone()
-                }),
+        let points = if profile.text.is_empty() {
+            vec![div().child("No profile yet.")]
+        } else {
+            profile
+                .text
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .map(|line| match line.strip_prefix("- ") {
+                    Some(point) => div()
+                        .flex()
+                        .gap(px(spacing::XS))
+                        .child("•")
+                        .child(div().flex_1().min_w_0().child(point.to_owned())),
+                    None => div().child(line.to_owned()),
+                })
+                .collect()
+        };
+        settings_section(
+            "Profile",
+            (!profile.text.is_empty()).then_some("To fix a point, forget what it’s based on."),
+            settings_group(cx).child(
+                div()
+                    .w_full()
+                    .p(px(spacing::XS))
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::XXS))
+                    .text_size(px(BODY_SIZE))
+                    .children(points),
+            ),
+            cx,
         )
     }
 
@@ -207,12 +214,8 @@ impl UserModelView {
         let reset_disabled = self.busy || (profile.text.is_empty() && profile.evidence.is_empty());
         let reset = crate::components::action_button(
             "profile-reset",
-            if reset_disabled {
-                crate::components::ActionVariant::Default
-            } else {
-                crate::components::ActionVariant::Destructive
-            },
-            crate::components::ActionSize::Small,
+            crate::components::ActionVariant::Default,
+            crate::components::ActionSize::Default,
         )
         .label("Reset profile")
         .tab_stop(false)
@@ -230,21 +233,18 @@ impl UserModelView {
                 &self.reset_focus,
                 window,
                 cx,
-                (crate::theme::CONTROL_HEIGHT_SM / 2., true),
+                (crate::theme::CONTROL_HEIGHT / 2., true),
             )
             .into_any_element()
         };
-        settings_row(
-            "Reset profile",
-            Some("Remove this profile and all evidence."),
-            cx,
-        )
-        .on_prepaint(crate::components::reveal_focused(
-            self.scroll.clone(),
-            self.reset_focus.clone(),
-            self.reset_was_focused.clone(),
-        ))
-        .child(reset)
+        div()
+            .flex()
+            .on_prepaint(crate::components::reveal_focused(
+                self.scroll.clone(),
+                self.reset_focus.clone(),
+                self.reset_was_focused.clone(),
+            ))
+            .child(reset)
     }
 
     fn render_evidence(
@@ -259,101 +259,96 @@ impl UserModelView {
             .iter()
             .map(|evidence| self.render_evidence_row(evidence, window, cx))
             .collect::<Vec<_>>();
-        let count = profile.evidence.len();
-        let count = div()
-            .text_size(px(META_SIZE))
-            .text_color(theme.text_muted)
-            .child(format!(
-                "{count} {}",
-                if count == 1 { "item" } else { "items" }
-            ))
-            .into_any_element();
-        settings_section("Evidence", None, Some(count), cx)
-            .when(rows.is_empty(), |group| {
-                group.child(
-                    div()
-                        .py(px(spacing::SM))
-                        .text_size(px(BODY_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("No evidence yet."),
-                )
-            })
-            .children(rows)
+        let empty = rows.is_empty().then(|| {
+            settings_row_shell()
+                .text_color(theme.text_muted)
+                .child("No evidence yet.")
+        });
+        settings_section(
+            "What this is based on",
+            None,
+            settings_group(cx).children(empty).children(rows),
+            cx,
+        )
     }
 
-    /// One evidence row: the question and answer, all of it once selected, and its Forget action.
+    /// One evidence row: what the user said, then the question and day. Selecting it shows all of
+    /// it; Forget shows while the row is hovered or has the keyboard.
     fn render_evidence_row(
         &self,
         evidence: &hull_core::ProfileEvidence,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        let theme = cx.hull_theme();
         let evidence_id = evidence.id;
         let weak = cx.weak_entity();
-        let text = format_evidence_text(&evidence.text);
-        let summary = if self.expanded_evidence.contains(&evidence_id) {
-            div().child(text.clone())
+        let (said, question) = evidence_parts(&evidence.text);
+        let meta = if question.is_empty() {
+            crate::format::short_date(evidence.at)
         } else {
-            let mut lines = text.lines();
-            let question = lines.next().unwrap_or_default().to_owned();
-            let answer = lines
-                .clone()
-                .find(|line| line.starts_with("Answer: "))
-                .or_else(|| lines.next())
-                .map(str::to_owned);
-            div().child(div().truncate().child(question)).children(
-                answer.map(|answer| div().truncate().text_color(theme.text_muted).child(answer)),
-            )
+            format!("{question} · {}", crate::format::short_date(evidence.at))
         };
-        let summary = HullRow::new(format!("profile-evidence-{evidence_id}"))
-            .accessibility_label(text)
+        let expanded = self.expanded_evidence.contains(&evidence_id);
+        let label = format!("{said}\n{meta}");
+        let [said, meta] =
+            [said, meta].map(|line| div().when(!expanded, |line| line.truncate()).child(line));
+        let group = gpui::SharedString::from(format!("profile-evidence-{evidence_id}"));
+        let row = HullRow::new(group.clone())
+            .accessibility_label(label)
             .focusable()
-            .px(px(spacing::SM))
-            .py(px(spacing::XXS))
-            .child(summary.flex_1().min_w_0().text_size(px(BODY_SIZE)))
+            .group(group.clone());
+        let mut row = settings_row_box(row)
+            .child(settings_row_text(said, Some(meta), cx))
             .on_click(cx.listener(move |view, _, _, cx| {
                 if !view.expanded_evidence.remove(&evidence_id) {
                     view.expanded_evidence.insert(evidence_id);
                 }
                 cx.notify();
             }));
-        let mut row = settings_row_shell()
-            .flex_nowrap()
-            .items_start()
-            .child(div().flex_1().min_w_0().mx(px(-spacing::SM)).child(summary));
+        let mut outer = div().w_full();
         if let (Some(focus), Some((row_focus, was_focused))) = (
             self.evidence_focus.get(&evidence_id),
             self.evidence_reveal.get(&evidence_id),
         ) {
-            row = row
+            outer = outer
                 .track_focus(row_focus)
                 .on_prepaint(crate::components::reveal_focused(
                     self.scroll.clone(),
                     row_focus.clone(),
                     was_focused.clone(),
                 ));
+            let shown = row_focus.contains_focused(window, cx) && window.last_input_was_keyboard();
             let button = crate::components::action_button(
                 format!("profile-forget-{evidence_id}"),
                 crate::components::ActionVariant::Default,
-                crate::components::ActionSize::Small,
+                crate::components::ActionSize::Default,
             )
             .label("Forget")
-            .w(px(FORGET_BUTTON_WIDTH))
             .tab_stop(false)
             .disabled(self.busy)
             .on_click(move |_, window, cx| {
                 weak.update(cx, |view, cx| view.forget(evidence_id, window, cx))
                     .ok();
+                cx.stop_propagation();
             });
-            row = row.child(crate::components::inset_focus_control(
-                button,
-                focus,
-                window,
-                cx,
-                (crate::theme::CONTROL_HEIGHT_SM / 2., true),
-            ));
+            row = row.child(
+                div()
+                    .flex_shrink_0()
+                    .when(!shown, |button| {
+                        // Transparent rather than hidden, so it keeps its place and its focus.
+                        button
+                            .opacity(0.)
+                            .group_hover(group, |button| button.opacity(1.))
+                    })
+                    .child(crate::components::inset_focus_control(
+                        button,
+                        focus,
+                        window,
+                        cx,
+                        (crate::theme::CONTROL_HEIGHT / 2., true),
+                    )),
+            );
         }
-        row
+        outer.child(row)
     }
 }

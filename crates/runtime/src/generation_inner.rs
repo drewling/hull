@@ -100,6 +100,8 @@ impl Runtime {
             let mut stop_continuation: Option<(MessageId, Vec<Message>)> = None;
             let mut awaiting_user_answer = false;
             let mut answer_requested = false;
+            let follow_up = messages.iter().any(crate::is_side_reply_follow_up);
+            let mut owes_nothing = false;
             let generation_result: Result<(), RuntimeError> = async {
                 if let Some(reason) = prompt? {
                     let notice = RuntimeError::PromptBlocked(reason);
@@ -548,9 +550,23 @@ impl Runtime {
                             break;
                         }
                     };
+                    // A follow-up with nothing left to do ends blank and owes no answer while its
+                    // work waits on something else. A request that joined it is still owed one.
+                    if follow_up
+                        && turn.tool_calls.is_empty() && turn.text.trim().is_empty()
+                        && let Some(task) = task
+                    {
+                        owes_nothing = self
+                            .store_call(move |store| {
+                                Ok(store.joined_tasks(run)?.is_empty()
+                                    && store.work_is_waiting(run, task)?)
+                            })
+                            .await?;
+                    }
                     // A blank close that would fail the work gets one chance to answer whoever is waiting.
                     if !final_landing_turn
                         && turn.tool_calls.is_empty() && turn.text.trim().is_empty()
+                        && !owes_nothing
                         && !answer_requested
                         && !cancellation.is_cancelled()
                         && let (Some(project), Some(task)) = (project, task)
@@ -705,13 +721,21 @@ impl Runtime {
             {
                 let message = Message::from_text(Role::Assistant, final_text.clone())
                     .with_reasoning_summary(&final_reasoning);
-                match self.persist_transcript(run, attempt, message.clone()).await {
+                // A follow-up that found nothing left to do adds no reply to the chat.
+                let silent = final_text.trim().is_empty() && follow_up;
+                let saved = if silent {
+                    Ok(())
+                } else {
+                    self.persist_transcript(run, attempt, message.clone()).await
+                };
+                match saved {
                     Ok(()) => final_assistant_message = Some(message),
                     Err(error) => outcome = generation_finalization::Outcome::Failed(error),
                 }
             }
             if matches!(outcome, generation_finalization::Outcome::Completed)
                 && !cancellation.is_cancelled()
+                && !(owes_nothing && final_text.trim().is_empty())
                 && let Some(message) = final_assistant_message
                 && let (Some(project), Some(task)) = (project, task)
             {

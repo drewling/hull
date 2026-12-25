@@ -5,7 +5,9 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use gpui_kit::TestSupportExt as _;
 
-use crate::components::{page_column, settings_page, settings_row, settings_section};
+use crate::components::{
+    page_column, settings_group, settings_page, settings_row, settings_section,
+};
 use crate::keymap::{self, ActionId};
 use crate::theme::ActiveHullTheme as _;
 use crate::voice_preferences::VoicePreferences;
@@ -369,7 +371,7 @@ impl SettingsView {
     fn render_learned(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         settings_page(
             "Learned",
-            "Learned from your answers and corrections, and used in every project.",
+            "Learned from your answers and corrections.",
             None,
             cx,
         )
@@ -492,17 +494,17 @@ impl SettingsView {
         let steer = preferences.is_none_or(|preferences| preferences.steer_busy_messages);
         let hold = preferences.is_none_or(|preferences| preferences.hold_to_talk);
         let keep_awake = preferences.is_some_and(|preferences| preferences.keep_awake);
-        let messages = settings_section("Messages", None, None, cx).child(preference_row(
+        let messages = settings_group(cx).child(preference_row(
             (
                 "steer-busy-messages-switch",
-                "Steer messages to busy seats",
-                "A busy seat gets your message at its next step. Off, it waits until the seat finishes. ⌘↩ does the opposite for one message.",
+                "Send messages while a seat is working",
+                "It reads them at its next step. Turn this off to wait until it finishes.",
             ),
             steer,
             VoicePreferences::set_steer_busy_messages,
             cx,
         ));
-        let dictation = settings_section("Dictation", None, None, cx).child(preference_row(
+        let dictation = settings_group(cx).child(preference_row(
             (
                 "hold-to-talk-switch",
                 "Hold to talk",
@@ -514,7 +516,7 @@ impl SettingsView {
         ));
         #[cfg(feature = "voice")]
         let dictation = dictation.children(self.voice_install.clone());
-        let this_mac = settings_section("This Mac", None, None, cx).child(preference_row(
+        let this_mac = settings_group(cx).child(preference_row(
             (
                 "settings-keep-awake",
                 "Keep Mac awake while seats work",
@@ -525,9 +527,15 @@ impl SettingsView {
             cx,
         ));
         let page = settings_page("General", "Messages, dictation and this Mac.", None, cx)
-            .child(messages)
-            .child(dictation)
-            .child(this_mac);
+            .child(settings_section("Messages", None, messages, cx))
+            .child(settings_section("Dictation", None, dictation, cx))
+            .child(settings_section("This Mac", None, this_mac, cx))
+            .child(settings_section(
+                "Move your setup",
+                None,
+                self.render_setup_actions(cx),
+                cx,
+            ));
         page.when_some(self.notice.clone(), |page, (id, text)| {
             page.child(shortcuts_render::render_shortcut_notice(id, text, cx))
         })

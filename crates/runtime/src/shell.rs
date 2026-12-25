@@ -2,7 +2,7 @@ use hull_core::{ProjectId, RunId, SeatId, ToolCallId};
 use std::{
     collections::HashMap,
     os::unix::fs::FileExt,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError, atomic::AtomicBool},
 };
 use tokio::{sync::Mutex as AsyncMutex, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
@@ -129,6 +129,9 @@ impl ShellTask {
 #[derive(Default)]
 pub(super) struct ShellTasks {
     tasks: Mutex<HashMap<String, Arc<ShellTask>>>,
+    /// A completion save failed while Hull was quitting. No writer tries again until the next
+    /// quit, which would otherwise wait out the locked database once for each of them.
+    pub(super) quit_save_failed: AtomicBool,
 }
 
 pub(super) struct ShellTaskHandle {

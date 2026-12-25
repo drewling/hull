@@ -1,8 +1,11 @@
 use super::render::{render_skill_toggle, skill_enabled_unavailable};
 use super::*;
-use crate::components::{ActionSize, ActionVariant, action_button, settings_page};
+use crate::components::{
+    ActionSize, ActionVariant, action_button, back_button, settings_group, settings_page,
+    settings_row, settings_row_shell, settings_row_text,
+};
 use crate::theme::ActiveHullTheme as _;
-use crate::theme::{DETAIL_LABEL_WIDTH, META_SIZE, spacing};
+use crate::theme::{META_SIZE, spacing};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
@@ -34,7 +37,16 @@ impl SkillsView {
         let actions = self
             .render_detail_actions(reveal_enabled, still_displayed.clone(), cx)
             .into_any_element();
-        settings_page(detail.name.clone(), detail.description.clone(), None, cx)
+        let back = back_button("skills-detail-back", "Skills").on_click(cx.listener({
+            let still_displayed = still_displayed.clone();
+            move |this, _, _, cx| {
+                if still_displayed(this) {
+                    this.detail = None;
+                    cx.notify();
+                }
+            }
+        }));
+        let page = settings_page(detail.name.clone(), detail.description.clone(), None, cx)
             .child(self.render_detail_metadata(detail, actions, cx))
             .when(detail.mode == SkillDetailMode::Expanded, |page| {
                 page.child(div().w_full().child(detail.body.clone()))
@@ -44,17 +56,21 @@ impl SkillsView {
                 |page| {
                     let still_displayed = still_displayed.clone();
                     page.child(
-                        action_button(
-                            "delete-skill-definition",
-                            ActionVariant::Destructive,
-                            ActionSize::Default,
-                        )
-                        .label("Delete skill…")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if still_displayed(this) {
-                                this.delete_definition(cx);
-                            }
-                        })),
+                        h_flex().child(
+                            action_button(
+                                "delete-skill-definition",
+                                ActionVariant::Default,
+                                ActionSize::Default,
+                            )
+                            .label("Delete skill…")
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    if still_displayed(this) {
+                                        this.delete_definition(cx);
+                                    }
+                                },
+                            )),
+                        ),
                     )
                 },
             )
@@ -65,21 +81,15 @@ impl SkillsView {
                     still_displayed.clone(),
                     cx,
                 ))
-            })
-            .child(
-                action_button(
-                    "skills-detail-back",
-                    ActionVariant::Default,
-                    ActionSize::Default,
-                )
-                .label("Done")
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if still_displayed(this) {
-                        this.detail = None;
-                        cx.notify();
-                    }
-                })),
-            )
+            });
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(spacing::LG))
+            .child(back)
+            .child(page)
             .into_any_element()
     }
 
@@ -89,7 +99,6 @@ impl SkillsView {
         actions: impl IntoElement,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let theme = cx.hull_theme();
         let definition = self.snapshot.as_ref().and_then(|snapshot| {
             snapshot.definitions.iter().find(|definition| {
                 definition.identity == detail.identity && definition.revision == detail.revision
@@ -113,28 +122,18 @@ impl SkillsView {
                 Some("Hull couldn’t tell whether this skill is in use.")
             }
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::SM))
+        settings_group(cx)
             .child(
-                h_flex().justify_between().child("Enabled").child(
+                settings_row("Enabled", None::<&str>, cx).child(
                     enabled.unwrap_or_else(|| {
                         skill_enabled_unavailable("skill-detail-unavailable", cx)
                     }),
                 ),
             )
-            .children(note.map(|note| detail_row("Status", note, theme)))
-            .child(detail_row(
-                "Source",
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::SM))
-                    .child(self.render_detail_source(detail))
-                    .child(actions),
-                theme,
-            ))
+            .children(note.map(|note| settings_row("Status", Some(note), cx)))
+            .child(
+                settings_row("Source", Some(self.render_detail_source(detail)), cx).child(actions),
+            )
             .children(
                 definition
                     .and_then(|item| item.github.as_ref())
@@ -148,7 +147,6 @@ impl SkillsView {
         github: &GitHubSkillInstallation,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let theme = cx.hull_theme();
         let installed = github
             .installed_at
             .to_zoned_datetime(jiff::tz::TimeZone::system())
@@ -157,30 +155,25 @@ impl SkillsView {
         div()
             .flex()
             .flex_col()
-            .gap(px(spacing::SM))
-            .child(detail_row(
+            .child(settings_row(
                 "GitHub",
-                div().min_w_0().truncate().child(format!(
+                Some(div().min_w_0().truncate().child(format!(
                     "{}/{} · {}",
                     discover::safe_text(&github.candidate.repository.owner),
                     discover::safe_text(&github.candidate.repository.repo),
                     discover::safe_text(&github.candidate.skill_path),
-                )),
-                theme,
+                ))),
+                cx,
             ))
-            .child(detail_row(
+            .child(settings_row(
                 "Version",
-                format!(
+                Some(format!(
                     "{} · installed {installed}",
                     render::short_commit(&github.candidate.commit_sha)
-                ),
-                theme,
+                )),
+                cx,
             ))
-            .child(detail_row(
-                "Updates",
-                self.render_detail_updates(detail.identity.clone(), cx),
-                theme,
-            ))
+            .child(self.render_detail_updates(detail.identity.clone(), cx))
     }
 
     fn render_detail_updates(
@@ -203,50 +196,43 @@ impl SkillsView {
                 this.check_for_update(identity.clone(), cx);
             }))
         };
-        let (title, message, actions) = match state {
+        let (lines, button) = match state {
             None | Some(SkillUpdateState::Checking) => (
-                div().child("Checking for updates…"),
-                None,
-                check("Check for updates", true, cx).into_any_element(),
+                vec![div().child("Checking for updates…")],
+                check("Check for updates", true, cx),
             ),
             Some(SkillUpdateState::UpToDate) => (
-                div().child("Up to date"),
-                None,
-                check("Check for updates", false, cx).into_any_element(),
+                vec![div().child("Up to date")],
+                check("Check for updates", false, cx),
             ),
             Some(SkillUpdateState::Failed { title, reason }) => (
-                div().text_color(theme.status_error).child(title),
-                Some(format!(
-                    "{} Your installed copy is unchanged.",
-                    discover::safe_text(&reason)
-                )),
-                check("Try again", false, cx).into_any_element(),
+                vec![
+                    div().text_color(theme.status_error).child(title),
+                    div().child(format!(
+                        "{} Your installed copy is unchanged.",
+                        discover::safe_text(&reason)
+                    )),
+                ],
+                check("Try again", false, cx),
             ),
             Some(SkillUpdateState::Available {
                 update,
                 show_changes,
                 updating,
             }) => {
-                return self.render_update_available(
-                    &identity,
-                    &update,
-                    (show_changes, updating),
-                    cx,
-                );
+                return settings_row_shell()
+                    .child(div().w_full().child(self.render_update_available(
+                        &identity,
+                        &update,
+                        (show_changes, updating),
+                        cx,
+                    )))
+                    .into_any_element();
             }
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::XXS))
-            .child(title.font_weight(gpui::FontWeight::SEMIBOLD))
-            .children(message.map(|message| {
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child(message)
-            }))
-            .child(h_flex().pt(px(spacing::XS)).child(actions))
+        settings_row_shell()
+            .child(settings_row_text("Updates", lines, cx))
+            .child(button)
             .into_any_element()
     }
 
@@ -472,26 +458,6 @@ impl SkillsView {
                 })),
             )
     }
-}
-
-/// One label and value row of the detail sheet, with labels in a fixed column.
-fn detail_row(
-    label: &'static str,
-    value: impl IntoElement,
-    theme: crate::theme::Theme,
-) -> impl IntoElement {
-    h_flex()
-        .items_start()
-        .gap(px(spacing::SM))
-        .child(
-            div()
-                .w(px(DETAIL_LABEL_WIDTH))
-                .flex_shrink_0()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child(label),
-        )
-        .child(div().flex_1().min_w_0().child(value))
 }
 
 fn file_change_label(change: &GitHubSkillFileChange) -> String {

@@ -204,6 +204,7 @@ pub use team_definition_file::ProjectTeamDefinitionIssueKind;
 pub use tool_activity::{
     SkillInstallPresentation, ToolActivityPhase, ToolActivitySnapshot, ToolActivitySubscription,
 };
+pub use user_profile::ProfileUpdate;
 mod tools;
 #[doc(hidden)]
 pub mod wake_diagnostics;

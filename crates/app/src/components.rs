@@ -444,7 +444,8 @@ pub(crate) use resize_divider::{
 };
 pub(crate) use row_list::{ListRow, flat_row, question_row, row_list};
 pub(crate) use settings::{
-    settings_page, settings_row, settings_row_shell, settings_row_text, settings_section,
+    settings_group, settings_page, settings_row, settings_row_box, settings_row_shell,
+    settings_row_text, settings_section, settings_tile,
 };
 
 pub(crate) fn text_input_state(
@@ -484,7 +485,6 @@ pub(crate) fn select_trigger(
     action_button(id, ActionVariant::Default, ActionSize::Default)
         .dropdown_caret(true)
         .focus_ring(false)
-        .rounded(px(crate::theme::SURFACE_RADIUS))
         .when(!disabled, |button| {
             button.focus_visible(move |style| {
                 style.shadow(vec![crate::theme::outer_focus_shadow(theme.focus)])

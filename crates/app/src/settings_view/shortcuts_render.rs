@@ -8,7 +8,7 @@ use gpui_component::{
 use crate::theme::ActiveHullTheme as _;
 use crate::{
     keymap::{self, ActionBinding, ActionId, KeymapState},
-    theme::{BODY_LINE_HEIGHT, BODY_SIZE, CONTROL_HEIGHT_SM, spacing},
+    theme::{BODY_LINE_HEIGHT, BODY_SIZE, CONTROL_HEIGHT, spacing},
 };
 use gpui_kit::TestSupportExt as _;
 
@@ -17,12 +17,12 @@ use super::{
     shortcuts_input::{ShortcutSaveIntent, normalize_query, row_matches_query},
 };
 use crate::components::{
-    ActionSize, ActionVariant, action_button, settings_page, settings_row_text, settings_section,
+    ActionSize, ActionVariant, action_button, settings_group, settings_page, settings_row_box,
+    settings_row_text, settings_section,
 };
 use gpui::AnyElement;
 
 /// P3-20 shortcut field geometry from the live FigCraft values sheet.
-const SHORTCUT_FIELD_RADIUS: f32 = 5.0;
 const SHORTCUT_KEY_MIN_WIDTH: f32 = 34.0;
 const SHORTCUT_RECORDING_FIELD_WIDTH: f32 = 98.0;
 
@@ -124,7 +124,7 @@ impl SettingsView {
                         crate::components::action_button(
                             "retry-shortcut-save-context",
                             crate::components::ActionVariant::Default,
-                            crate::components::ActionSize::Small,
+                            crate::components::ActionSize::Default,
                         )
                         .label("Retry shortcut save")
                         .on_click(cx.listener(
@@ -245,7 +245,12 @@ pub(super) fn render_shortcut_groups(
             );
         }
         if !rows.is_empty() {
-            groups.push(settings_section(section, None, None, cx).children(rows));
+            groups.push(settings_section(
+                section,
+                None,
+                settings_group(cx).children(rows),
+                cx,
+            ));
         }
     }
     groups
@@ -388,13 +393,10 @@ fn render_row(
     let customized = state.is_customized(id);
     let detail_row = recording || conflict.is_some() || notice.is_some();
     let row_selected = selected && !recording && notice.is_none();
-    let mut row = crate::hull_row::HullRow::new(format!("shortcut-row-{}", binding.id.key()))
+    let row = crate::hull_row::HullRow::new(format!("shortcut-row-{}", binding.id.key()))
         .selected(row_selected)
-        .keyboard_focused(keyboard_focus == Some(id))
-        .px(px(spacing::SM))
-        .py(px(spacing::XXS))
-        .gap(px(spacing::MD))
-        .items_center()
+        .keyboard_focused(keyboard_focus == Some(id));
+    let mut row = settings_row_box(row)
         // A detail row keeps its controls level with the label while the lines below it grow.
         .when(detail_row, gpui::Styled::items_start)
         .on_click({
@@ -425,7 +427,7 @@ fn render_row(
                     crate::components::action_button(
                         format!("shortcut-reset-{}", id.key()),
                         crate::components::ActionVariant::Default,
-                        crate::components::ActionSize::Small,
+                        crate::components::ActionSize::Default,
                     )
                     .label("Reset")
                     .on_click(move |_, window, cx| {
@@ -455,8 +457,7 @@ fn render_row(
     if conflict.is_some() {
         controls = controls.child(div().text_color(theme.status_error).child("Conflict"));
     }
-    // The hover fill reaches past the column so the text stays on the column edge.
-    div().mx(px(-spacing::SM)).child(result.child(controls))
+    result.child(controls)
 }
 
 fn render_row_description(row: &ShortcutRow<'_>, cx: &gpui::App) -> impl IntoElement + use<> {
@@ -478,11 +479,11 @@ fn render_row_description(row: &ShortcutRow<'_>, cx: &gpui::App) -> impl IntoEle
         .collect::<Vec<_>>();
     let has_detail = !details.is_empty();
     let status = format!("{}: {}", binding.label, details.join(" "));
-    let context = (binding.context != "Anywhere").then_some(if row.off {
-        "Turn on to open Quick Entry from any app."
-    } else {
-        binding.context
-    });
+    let context = match binding.context {
+        keymap::Context::Implied(_) => None,
+        keymap::Context::Shown(_) if row.off => Some("Turn on to open Quick Entry from any app."),
+        keymap::Context::Shown(text) => Some(text),
+    };
     let help = context
         .map(|context| div().child(context.to_owned()))
         .into_iter()
@@ -590,30 +591,24 @@ fn render_shortcut_button(chip: &ShortcutChip<'_, '_>, cx: &gpui::App) -> gpui::
     action_button(
         format!("shortcut-chip-{}", action.key()),
         ActionVariant::Default,
-        ActionSize::Small,
+        ActionSize::Default,
     )
-    .px(px(spacing::ICON_GAP))
-    .rounded(px(SHORTCUT_FIELD_RADIUS))
-    .compact()
+    .px(px(spacing::XS))
     .tab_stop(chip.focus.chip.is_none())
-    .min_w(px(CONTROL_HEIGHT_SM))
+    .min_w(px(CONTROL_HEIGHT))
     .when(chip.recording, |button| {
-        button
-            .w(px(SHORTCUT_RECORDING_FIELD_WIDTH))
-            .h(px(CONTROL_HEIGHT_SM))
-            .child(
-                div()
-                    .text_size(px(BODY_SIZE))
-                    .line_height(px(crate::theme::BODY_LINE_HEIGHT))
-                    .child("Type shortcut"),
-            )
+        button.w(px(SHORTCUT_RECORDING_FIELD_WIDTH)).child(
+            div()
+                .text_size(px(BODY_SIZE))
+                .line_height(px(crate::theme::BODY_LINE_HEIGHT))
+                .child("Type shortcut"),
+        )
     })
     .when_some(
         chip.keystroke.filter(|_| !chip.recording),
         |button, stroke| {
             button
                 .min_w(px(SHORTCUT_KEY_MIN_WIDTH))
-                .h(px(CONTROL_HEIGHT_SM))
                 .text_color(theme.text)
                 .child(
                     div()
@@ -630,8 +625,9 @@ fn render_shortcut_button(chip: &ShortcutChip<'_, '_>, cx: &gpui::App) -> gpui::
         format!("Recording shortcut for {}", chip.binding.label)
     } else {
         format!(
-            "Change shortcut for {}: {}",
+            "Change shortcut for {}, {}: {}",
             chip.binding.label,
+            chip.binding.section,
             chip.keystroke
                 .map_or_else(|| chip.display.to_owned(), keymap::spoken_chord)
         )

@@ -50,6 +50,8 @@ pub(crate) struct ModelPickerChoice {
     pub label: String,
     /// Safe provider-and-ordinal identity for the configured route, never its route ID.
     pub route_label: Option<String>,
+    /// The model ID only distinguishes otherwise identical model rows.
+    pub model_id: Option<String>,
     pub target: Option<ModelChoiceTarget>,
     pub selected: bool,
     pub disabled: bool,

@@ -794,8 +794,17 @@ impl Write for Log {
     }
 }
 
+impl Log {
+    fn failed_saves(&self) -> usize {
+        String::from_utf8_lossy(&self.0.lock().unwrap())
+            .matches("shell completion wake could not be stored")
+            .count()
+    }
+}
+
 /// An idle seat whose command result could not be saved twice because SQLite stayed locked. The
-/// returned connection still holds the writer lock. Needs a `current_thread` runtime.
+/// returned connection still holds the writer lock, and the log is captured while its guard lives.
+/// Needs a `current_thread` runtime.
 async fn unsaved_shell_result() -> (
     tempfile::TempDir,
     Runtime,
@@ -803,12 +812,13 @@ async fn unsaved_shell_result() -> (
     rusqlite::Connection,
     ProjectId,
     RunId,
+    (Log, tracing::subscriber::DefaultGuard),
 ) {
     // No Runtime change reports the worker's failed completion write, so the test reads the log.
     // `set_default` is thread-local, hence the current_thread flavor.
     let log = Log::default();
     let subscriber = tracing_subscriber::fmt().with_writer(log.clone()).finish();
-    let _subscriber = tracing::subscriber::set_default(subscriber);
+    let guard = tracing::subscriber::set_default(subscriber);
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let (seat, task, run) = (SeatId::new(), TaskId::new(), RunId::new());
@@ -846,15 +856,18 @@ async fn unsaved_shell_result() -> (
     crate::eventually(
         Duration::from_secs(30),
         "the completion write and its one retry must fail under the lock",
-        || {
-            String::from_utf8_lossy(&log.0.lock().unwrap())
-                .matches("shell completion wake could not be stored")
-                .count()
-                == 2
-        },
+        || log.failed_saves() == 2,
     )
     .await;
-    (root, runtime, provider, connection, project, run)
+    (
+        root,
+        runtime,
+        provider,
+        connection,
+        project,
+        run,
+        (log, guard),
+    )
 }
 
 /// Without a later turn or command to retry it, the scheduler's next scan saves the result.
@@ -877,9 +890,14 @@ async fn an_unsaved_shell_result_wakes_its_idle_seat_at_the_next_scheduler_scan(
 /// blocked. Releasing the real SQLite writer lock lets the same Runtime retry its final flush.
 #[tokio::test(flavor = "current_thread")]
 async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
-    let (root, runtime, _provider, connection, project, run) = unsaved_shell_result().await;
+    let (root, runtime, _provider, connection, project, run, (log, _guard)) =
+        unsaved_shell_result().await;
+    // The scheduler, running since the command's turn ended, may be retrying the save as Hull
+    // quits. Put it there: quitting waits for the locked database once, not once per writer.
+    runtime.start_routine_scheduler(None).unwrap();
+    tokio::task::yield_now().await;
     let first = tokio::time::timeout(
-        Duration::from_secs(10),
+        Duration::from_secs(30),
         runtime.shutdown(ShutdownMode::Drain),
     )
     .await
@@ -891,6 +909,7 @@ async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
         ),
         "expected retained output to block shutdown, got {first:?}"
     );
+    assert_eq!(log.failed_saves(), 3, "quitting waits for one refused save");
     assert!(
         connection
             .query_row(

@@ -441,6 +441,7 @@ impl Store {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             validate_project_exists(&transaction, project)?;
+            self.withdraw_about_project(&transaction, project)?;
             // Projects and their seats reference each other; check at commit instead of per row.
             transaction.execute_batch("PRAGMA defer_foreign_keys=ON")?;
             let seats = "SELECT id FROM seats WHERE project_id=?1";

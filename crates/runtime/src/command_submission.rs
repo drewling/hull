@@ -241,6 +241,11 @@ impl Runtime {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&project);
+        // Hull chat may have had a question about one of its seats.
+        drop(self.inner.changes.send(crate::RuntimeChange::Data {
+            project: None,
+            decision: None,
+        }));
         // Hull chat's project tools depend on whether any project is left.
         drop(
             self.inner

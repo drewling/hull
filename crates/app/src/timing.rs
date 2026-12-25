@@ -56,8 +56,8 @@ impl Visit for Milliseconds {
     }
 
     fn record_u64(&mut self, field: &Field, value: u64) {
-        if field.name() == "next_drawable_ms" {
-            self.details.push_str(&format!(" next_drawable_ms={value}"));
+        if let name @ ("next_drawable_ms" | "upload_bytes") = field.name() {
+            self.details.push_str(&format!(" {name}={value}"));
         }
     }
 

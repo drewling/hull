@@ -51,6 +51,7 @@ jobs:
           cargo about generate --locked --config about.toml scripts/macos/about.hbs > "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt"
           # cargo-about covers Cargo crates only; the seat symbols are vendored Lucide SVGs.
           { printf '\n%s\nLucide icons\n' '================================================================================'; cat crates/app/assets/seat/LICENSE; } >> "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt"
+          { printf '\n%s\nWeb search icons\n' '================================================================================'; cat crates/app/assets/search/LICENSE; } >> "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt"
 
       - name: Fetch the CI build for this tag
         env:

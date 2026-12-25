@@ -198,7 +198,11 @@ async fn correction_is_bound_to_automatic_answer_and_stale_retry_cannot_restore_
         super::user_profile::profile_runtime(root.path(), provider.clone()).await;
     assert_eq!(reopened.user_profile().await.unwrap(), recorded);
     reopened
-        .rewrite_user_profile(route, CancellationToken::new())
+        .update_user_profile(
+            Some(route),
+            hull_runtime::ProfileUpdate::WhenStale,
+            CancellationToken::new(),
+        )
         .await
         .unwrap();
     provider.requests(|requests| {

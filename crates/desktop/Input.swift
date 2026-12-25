@@ -59,7 +59,8 @@ extension Desktop {
       let page = try confirmPage(name, args, pid: t.pid, id: t.id, window: t.window)
     {
       let reload = !pressedKeys(args).contains { $0.lowercased() == "w" }
-      try scriptTab(t.pid, showing: page, reload: reload)
+      try scriptTab(t.pid, showing: page, reload ? .reload : .close)
+      if reload { try awaitReload(t.pid, page, in: t.window) }
       return ["ok": true]
     }
     let waitsAfterAction = name != "move_cursor" && args["post_action_wait"] as? String != "none"
@@ -147,6 +148,7 @@ extension Desktop {
           let event = CGEvent(
             mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: .left)
         else { throw ToolError("Cannot create mouse event") }
+        event.flags = []
         try post(event)
       }
       indicate(p, click: true)
@@ -179,6 +181,8 @@ extension Desktop {
           guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down) else {
             throw ToolError("Cannot create text event")
           }
+          // A new event takes whatever the person is holding, and Command would swallow the letter.
+          event.flags = []
           event.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
           event.postToPid(t.pid)
         }
@@ -286,15 +290,27 @@ extension Desktop {
       let eventFlags = try flags(args["modifiers"] as? [String] ?? [])
       // Resolve every key first, so a bad one sends nothing.
       let codes = try pressed.map(keyCode)
-      for (index, code) in codes.enumerated() {
-        // Games read the keyboard once a frame and drop keys sent closer together.
-        if index > 0 { Thread.sleep(forTimeInterval: 0.02) }
+      func tap(_ code: CGKeyCode, _ flags: CGEventFlags) throws {
         for down in [true, false] {
           guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else {
             throw ToolError("Cannot create key event")
           }
-          event.flags = eventFlags
+          event.flags = flags
           event.postToPid(t.pid)
+        }
+      }
+      for (index, code) in codes.enumerated() {
+        // Games read the keyboard once a frame and drop keys sent closer together.
+        if index > 0 { Thread.sleep(forTimeInterval: 0.02) }
+        try tap(code, eventFlags)
+      }
+      // A browser leaves Command-A to its Edit menu, which has no window to act on in the
+      // background. Its fields do take the keys that move to either end, so those select the text.
+      if pressed == ["a"], eventFlags == .maskCommand {
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
+        if leftUnselected(axGet(app, kAXFocusedUIElementAttribute)) {
+          try tap(keyCode("up"), .maskCommand)
+          try tap(keyCode("down"), [.maskCommand, .maskShift])
         }
       }
       return ["ok": true]
@@ -376,6 +392,7 @@ extension Desktop {
           wheel1: direction == "up" || direction == "down" ? delta : 0,
           wheel2: direction == "left" || direction == "right" ? delta : 0, wheel3: 0)
       else { throw ToolError("Cannot create scroll event") }
+      event.flags = []
       event.location = p
       dispatched = ProcessInfo.processInfo.systemUptime
       try post(event)
@@ -384,6 +401,22 @@ extension Desktop {
     }
     throw ToolError("Unsupported input action: \(name)")
   }
+}
+
+/// Whether this is a text field with some of its text not selected.
+private func leftUnselected(_ focused: CFTypeRef?) -> Bool {
+  guard let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return false }
+  let field = unsafeBitCast(focused, to: AXUIElement.self)
+  guard
+    ["AXTextField", "AXTextArea", "AXComboBox"].contains(
+      axGet(field, kAXRoleAttribute) as? String ?? ""),
+    let length = axGet(field, kAXNumberOfCharactersAttribute) as? Int,
+    let value = axGet(field, kAXSelectedTextRangeAttribute),
+    CFGetTypeID(value) == AXValueGetTypeID()
+  else { return false }
+  var selected = CFRange()
+  return AXValueGetValue(unsafeBitCast(value, to: AXValue.self), .cfRange, &selected)
+    && selected.length < length
 }
 
 /// `key` is one key or a run of them.

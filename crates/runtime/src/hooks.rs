@@ -133,6 +133,16 @@ pub struct HookHandler {
 }
 
 impl HookHandler {
+    /// Whether the matcher selects nothing Hull sends for its event, such as a regular expression
+    /// or a Claude Code-only value. Settings says so on the hook: settings files are shared, so it
+    /// is not a fault to report in a turn.
+    #[must_use]
+    pub fn never_runs(&self) -> bool {
+        self.matcher
+            .as_deref()
+            .is_some_and(|matcher| !self.event.accepts_matcher(matcher))
+    }
+
     /// Whether this handler runs for `event` with `subject`: a tool name, a session source or a
     /// compaction trigger, and None for events without one.
     pub(crate) fn matches(&self, event: HookEvent, subject: Option<&str>) -> bool {
@@ -149,9 +159,6 @@ pub enum HookIssue {
     Unreadable,
     InvalidJson,
     NoHooksObject,
-    /// A matcher group selects nothing Hull sends for its event, such as a regular expression or
-    /// a Claude Code-only value. Shown in Settings only, since settings files are shared.
-    UnsupportedMatcher,
     /// One entry was ignored; the text says which and why.
     Entry(&'static str),
 }
@@ -162,7 +169,6 @@ impl HookIssue {
             Self::Unreadable => "could not read hook configuration",
             Self::InvalidJson => "hook configuration is not valid JSON",
             Self::NoHooksObject => "hook configuration must contain a hooks object",
-            Self::UnsupportedMatcher => "unsupported matcher for hook event",
             Self::Entry(message) => message,
         }
     }
@@ -398,13 +404,6 @@ fn append_event_groups(
             MatcherParse::Valid(matcher) => matcher,
             MatcherParse::Invalid => continue,
         };
-        if !matcher
-            .as_deref()
-            .is_none_or(|matcher| event.accepts_matcher(matcher))
-        {
-            push_diagnostic(config, source, HookIssue::UnsupportedMatcher);
-            continue;
-        }
         let Some(handlers) = group.get("hooks").and_then(Value::as_array) else {
             push_diagnostic(
                 config,

@@ -61,12 +61,22 @@ pub(super) fn web_search_rows(
 }
 
 use super::SettingsView;
-use crate::components::{ActionSize, ActionVariant, action_button, settings_page, settings_row};
-use crate::theme::spacing;
+use crate::components::{
+    ActionSize, ActionVariant, action_button, settings_group, settings_page, settings_row_shell,
+    settings_row_text, settings_tile,
+};
+use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
 
 const KEY_INPUT_WIDTH: f32 = 220.0;
 
 impl SettingsView {
+    /// An Add key field left empty closes when its page is left.
+    pub(super) fn close_empty_key_fields(&mut self, cx: &gpui::App) {
+        for row in &mut self.web_search_keys {
+            row.open &= !row.input.read(cx).value().trim().is_empty();
+        }
+    }
+
     pub(super) fn refresh_web_search_status(&mut self, cx: &mut Context<Self>) {
         if self.web_search_loaded || self.web_search_task.is_some() {
             return;
@@ -173,26 +183,42 @@ impl SettingsView {
     }
 
     fn render_web_search(&self, cx: &mut Context<Self>) -> gpui::Div {
-        div().children(self.web_search_keys.iter().enumerate().map(|(index, row)| {
+        let theme = cx.hull_theme();
+        settings_group(cx).children(self.web_search_keys.iter().enumerate().map(|(index, row)| {
             let label = row.provider.label();
             let name = row.provider.name();
             let busy = row.saving || self.runtime_data.is_none();
-            let status = if row.unavailable {
-                Some("Couldn’t read the saved key")
+            let adds = if row.unavailable {
+                "Couldn’t read the saved key"
+            } else if row.provider == hull_runtime::WebSearchProvider::Firecrawl {
+                "Free with a limit. A key raises it."
             } else {
-                row.saved.then_some("Key saved")
+                "Used only with your key."
             };
             let button = |id: String| {
                 action_button(
                     gpui::SharedString::from(id),
                     ActionVariant::Default,
-                    ActionSize::Small,
+                    ActionSize::Default,
                 )
                 .flex_shrink_0()
             };
-            let row_element = settings_row(name, status, cx);
+            let row_element = settings_row_shell()
+                .child(
+                    settings_tile(cx).child(
+                        gpui::svg()
+                            .path(format!("search/{label}.svg"))
+                            .size(px(crate::theme::ICON_SIZE))
+                            .text_color(theme.text),
+                    ),
+                )
+                .child(settings_row_text(name, Some(adds), cx));
             if row.saved {
-                return row_element.child(
+                let saved = div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Key saved");
+                return row_element.child(saved).child(
                     button(format!("remove-web-search-{label}"))
                         .label("Remove")
                         .accessibility_label(format!("Remove {name} key"))
@@ -260,7 +286,7 @@ impl SettingsView {
     pub(super) fn render_tools(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         settings_page(
             "Web search",
-            "Web search tries the model’s own search first, then each key below in order, then Firecrawl’s free tier.",
+            "Works without a key. Add one to use that service when the model can’t search itself.",
             None,
             cx,
         )

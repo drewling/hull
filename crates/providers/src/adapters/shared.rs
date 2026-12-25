@@ -313,9 +313,10 @@ pub(crate) async fn send_upload(
         match select(first, stuck).await {
             Either::Left((response, _)) => return response,
             Either::Right((taken, _)) => tracing::warn!(
+                name: "hull.timing.provider_upload_resent",
                 upload_bytes = total,
                 taken_bytes = taken,
-                after_ms = started_at.elapsed().as_millis() as u64,
+                elapsed_ms = started_at.elapsed().as_millis(),
                 "provider upload stopped moving; sending again on a new connection"
             ),
         }
