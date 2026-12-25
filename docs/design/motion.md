@@ -1,6 +1,6 @@
 # Motion
 
-One token set drives every animation. Tokens live in `vendor/gpui-component/src/theme/motion.rs` (`MotionTokens`, read with `cx.theme().motion_tokens()`) and `crates/app/src/interaction_motion.rs` (panel spring, loader). New animation uses a token; add a token only for a second real caller.
+One token set drives every animation. Tokens live in `theme/motion.rs` of the patched `gpui-component` ([drewling/gpui-kit](https://github.com/drewling/gpui-kit/blob/hull/v1.1.0/crates/component/src/theme/motion.rs); `MotionTokens`, read with `cx.theme().motion_tokens()`) and `crates/app/src/interaction_motion.rs` (panel spring, loader). New animation uses a token; add a token only for a second real caller.
 
 ## Principles (sources below)
 

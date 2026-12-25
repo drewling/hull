@@ -9,14 +9,14 @@ license.workspace = true
 libc.workspace = true
 alacritty_terminal.workspace = true
 percent-encoding = "2"
-# GPUI stays exact: vendor/gpui and vendor/gpui_platform_apple patch this release.
+# GPUI stays exact: the drewling/gpui fork patches this release.
 gpui = "=0.3.0"
 futures-util.workspace = true
 # Holds rendered PDF pages as the BGRA frames gpui draws.
 image.workspace = true
 # Only for the shared offscreen UI-capture build, which needs the platform's renderer readback.
 gpui-platform = { package = "gpui_platform", version = "=0.3.0", optional = true }
-# Exact: vendor/gpui-component and vendor/gpui-base patch this release.
+# Exact: the drewling/gpui-kit fork patches this release.
 # GPUI Kit still calls its official-GPUI engine feature `gpui-pre`.
 gpui-component = { version = "=1.1.0", default-features = false, features = ["gpui-pre"] }
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "component", "assets", "tree-sitter-bash", "tree-sitter-c", "tree-sitter-cmake", "tree-sitter-cpp", "tree-sitter-css", "tree-sitter-diff", "tree-sitter-go", "tree-sitter-graphql", "tree-sitter-html", "tree-sitter-java", "tree-sitter-javascript", "tree-sitter-lua", "tree-sitter-make", "tree-sitter-proto", "tree-sitter-python", "tree-sitter-ruby", "tree-sitter-rust", "tree-sitter-swift", "tree-sitter-toml", "tree-sitter-tsx", "tree-sitter-typescript", "tree-sitter-yaml", "tree-sitter-zig"] }

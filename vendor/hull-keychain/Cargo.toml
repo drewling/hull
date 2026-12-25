@@ -2,11 +2,10 @@
 name = "hull-keychain"
 version = "0.1.0"
 edition = "2024"
+license = "Apache-2.0"
 publish = false
 
-# Reuse the vendored Keychain code without linking GPUI into Runtime or CLI tools.
-[lib]
-path = "../gpui_platform_apple/src/keychain.rs"
+# Its own crate, so Runtime and CLI tools read the Keychain without linking GPUI.
 
 [dependencies]
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFData", "CFDictionary", "CFString", "CFNumber", "CFBase"] }

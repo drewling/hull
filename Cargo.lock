@@ -2744,6 +2744,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.3.0"
+source = "git+https://github.com/drewling/gpui?rev=534546cd975446eb9602f6da4236c75c83719524#534546cd975446eb9602f6da4236c75c83719524"
 dependencies = [
  "accesskit 0.24.1",
  "anyhow",
@@ -2813,6 +2814,7 @@ dependencies = [
 [[package]]
 name = "gpui-base"
 version = "1.1.0"
+source = "git+https://github.com/drewling/gpui-kit?rev=4812282fdc619bf193575c90a13128a307c29373#4812282fdc619bf193575c90a13128a307c29373"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -2856,6 +2858,7 @@ dependencies = [
 [[package]]
 name = "gpui-component"
 version = "1.1.0"
+source = "git+https://github.com/drewling/gpui-kit?rev=4812282fdc619bf193575c90a13128a307c29373#4812282fdc619bf193575c90a13128a307c29373"
 dependencies = [
  "anyhow",
  "core-text",
@@ -3419,6 +3422,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_apple"
 version = "0.3.0"
+source = "git+https://github.com/drewling/gpui?rev=534546cd975446eb9602f6da4236c75c83719524#534546cd975446eb9602f6da4236c75c83719524"
 dependencies = [
  "anyhow",
  "async-task",

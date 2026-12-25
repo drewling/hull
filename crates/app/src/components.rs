@@ -91,19 +91,20 @@ impl DefaultAction {
     }
 }
 
-pub(crate) fn dialog_close_action(
-    label: &'static str,
-    disabled: bool,
-) -> gpui_component::dialog::DialogClose {
-    gpui_component::dialog::DialogClose::new().trigger(move |button| {
-        style_action_button(
-            button.label(label),
-            ActionVariant::Default,
-            ActionSize::Default,
-        )
-        .w(px(DIALOG_SECONDARY_ACTION_WIDTH))
-        .disabled(disabled)
-    })
+pub(crate) fn dialog_close_action(label: &'static str, disabled: bool) -> gpui::Div {
+    // `DialogClose` fills its parent, so this box keeps a lone Done or Cancel its own size and at
+    // the footer's end edge.
+    div().flex_none().child(
+        gpui_component::dialog::DialogClose::new().trigger(move |button| {
+            style_action_button(
+                button.label(label),
+                ActionVariant::Default,
+                ActionSize::Default,
+            )
+            .w(px(DIALOG_SECONDARY_ACTION_WIDTH))
+            .disabled(disabled)
+        }),
+    )
 }
 
 pub(crate) fn welcome_card<T: gpui::Styled + gpui::StatefulInteractiveElement>(

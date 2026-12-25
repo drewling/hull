@@ -13,7 +13,7 @@ The graph and the edge rules are in [RUST.md#layering](RUST.md#layering), enforc
 `scripts/check-deps`. The headless `hull` CLI is the `hull-cli` crate
 (`crates/cli/src/main.rs`). With the app open, the app serves CLI commands on `hull.sock` in the data dir (`crates/cli/src/remote.rs`) and the CLI forwards to it, so both run one `execute` path on one Runtime. Each crate README says what it owns and where to start.
 
-The macOS Runtime reads named project secrets through `vendor/hull-keychain`. Its manifest builds only the vendored Apple Keychain module, keeping GPUI and Metal out of headless tools. Each project has one Keychain item. New project shell commands inherit its values as environment variables. Only the names belong in model context. Literal output masking is a safeguard against accidental echoes. Commands and their children can read, transform or forward values, so only use secrets in trusted projects.
+The macOS Runtime reads named project secrets through `vendor/hull-keychain`, a small crate adapted from GPUI's Apple Keychain module, which keeps GPUI and Metal out of headless tools. Each project has one Keychain item. New project shell commands inherit its values as environment variables. Only the names belong in model context. Literal output masking is a safeguard against accidental echoes. Commands and their children can read, transform or forward values, so only use secrets in trusted projects.
 
 ## One store, one process
 
