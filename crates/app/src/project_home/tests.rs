@@ -111,7 +111,7 @@ fn usage(cost_microusd: u64, responses: u64, priced_responses: u64) -> hull_core
         cost_microusd,
         responses,
         priced_responses,
-        ..hull_core::UsageTotals::empty(hull_core::UsageSubject::Seat(SeatId::new()))
+        ..hull_core::UsageTotals::empty(SeatId::new())
     }
 }
 

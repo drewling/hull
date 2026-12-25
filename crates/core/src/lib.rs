@@ -81,7 +81,7 @@ pub use todo::{
 };
 pub use usage::{
     CacheWriteDetails, CostAmount, CurrencyCode, InvalidCurrencyCode, ResponseUsage, TokenUsage,
-    UsageBy, UsageSubject, UsageTotals,
+    UsageTotals,
 };
 pub use user_profile::{
     ProfileEvidence, ProfileEvidenceSource, USER_PROFILE_MAX_BYTES, USER_PROFILE_MAX_EVIDENCE,

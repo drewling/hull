@@ -504,19 +504,6 @@ impl Runtime {
         .await
     }
 
-    /// Sums the project's recorded usage per seat or per mission.
-    ///
-    /// # Errors
-    /// Returns an error if the Store cannot read usage.
-    pub async fn usage_totals(
-        &self,
-        project: ProjectId,
-        by: hull_core::UsageBy,
-    ) -> Result<Vec<hull_core::UsageTotals>, RuntimeError> {
-        self.store_call(move |store| store.usage_totals(project, by))
-            .await
-    }
-
     /// Reads one run by its exact ID without loading project history.
     ///
     /// # Errors

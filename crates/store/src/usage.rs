@@ -1,8 +1,5 @@
 use super::{Store, StoreError, parse_id, seat_view::timestamp_text};
-use hull_core::{
-    ProjectId, ResponseUsage, RunId, SeatId, Timestamp, TokenUsage, UsageBy, UsageSubject,
-    UsageTotals,
-};
+use hull_core::{ProjectId, ResponseUsage, RunId, SeatId, Timestamp, TokenUsage, UsageTotals};
 use rusqlite::{Connection, OptionalExtension, params};
 
 /// A seat's latest trustworthy context size and the run and route that reported it.
@@ -104,32 +101,16 @@ impl Store {
             .transpose()
         })
     }
-
-    /// Sums the project's recorded usage per seat or per mission.
-    ///
-    /// # Errors
-    /// Returns a database or decoding error.
-    pub fn usage_totals(
-        &self,
-        project: ProjectId,
-        by: UsageBy,
-    ) -> Result<Vec<UsageTotals>, StoreError> {
-        self.with_connection(|connection| usage_totals_in(connection, project, by))
-    }
 }
 
+/// Sums the project's recorded usage per seat.
 pub(crate) fn usage_totals_in(
     connection: &Connection,
     project: ProjectId,
-    by: UsageBy,
 ) -> Result<Vec<UsageTotals>, StoreError> {
-    let column = match by {
-        UsageBy::Seat => "seat_id",
-        UsageBy::Mission => "mission_id",
-    };
-    let mut statement = connection.prepare(&format!(
-        "SELECT {column},SUM(input_tokens),SUM(output_tokens),SUM(cache_read_tokens),SUM(cache_write_tokens),COALESCE(SUM(cost_microusd),0),COUNT(*),COUNT(cost_microusd) FROM usage WHERE project_id=?1 AND {column} IS NOT NULL GROUP BY {column}"
-    ))?;
+    let mut statement = connection.prepare(
+        "SELECT seat_id,SUM(input_tokens),SUM(output_tokens),SUM(cache_read_tokens),SUM(cache_write_tokens),COALESCE(SUM(cost_microusd),0),COUNT(*),COUNT(cost_microusd) FROM usage WHERE project_id=?1 GROUP BY seat_id",
+    )?;
     let rows = statement.query_map(params![project.to_string()], |row| {
         Ok((
             row.get::<_, String>(0)?,
@@ -147,10 +128,6 @@ pub(crate) fn usage_totals_in(
     let mut totals = Vec::new();
     for row in rows {
         let (key, sums) = row?;
-        let subject = match by {
-            UsageBy::Seat => UsageSubject::Seat(parse_id(&key)?),
-            UsageBy::Mission => UsageSubject::Mission(parse_id(&key)?),
-        };
         let [
             input,
             output,
@@ -161,7 +138,7 @@ pub(crate) fn usage_totals_in(
             priced,
         ] = sums.map(from_sql);
         totals.push(UsageTotals {
-            subject,
+            seat: parse_id(&key)?,
             input_tokens: input?,
             output_tokens: output?,
             cache_read_tokens: cache_read?,

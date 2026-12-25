@@ -1,7 +1,7 @@
 use super::{RosterAvailability, SeatRoster};
 use hull_core::{
     AttentionReason, ExecutionState, LastActivity, PodId, ProjectId, SeatAttention, SeatId,
-    SeatView, Timestamp, UsageSubject, UsageTotals, ViewError,
+    SeatView, Timestamp, UsageTotals, ViewError,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -76,7 +76,7 @@ fn realistic_fixture_seats() -> Vec<SeatView> {
                 )
                 .unwrap_or_else(Timestamp::now),
             ),
-            usage: UsageTotals::empty(UsageSubject::Seat(seat)),
+            usage: UsageTotals::empty(seat),
         }
     })
     .collect()

@@ -443,7 +443,7 @@ async fn scheduled_draft_keeps_intent_across_remount_and_clears_with_text(
 }
 
 fn seat_view_with_route(route: Result<Option<String>, ViewError>) -> RuntimeSeatView {
-    use hull_core::{ExecutionState, LastActivity, SeatAttention, UsageSubject, UsageTotals};
+    use hull_core::{ExecutionState, LastActivity, SeatAttention, UsageTotals};
     let seat = hull_core::SeatId::new();
     RuntimeSeatView {
         project: hull_core::ProjectId::new(),
@@ -458,7 +458,7 @@ fn seat_view_with_route(route: Result<Option<String>, ViewError>) -> RuntimeSeat
         background_run: None,
         route_label: route,
         last_activity: LastActivity::Unknown,
-        usage: UsageTotals::empty(UsageSubject::Seat(seat)),
+        usage: UsageTotals::empty(seat),
     }
 }
 

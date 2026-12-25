@@ -68,11 +68,8 @@ async fn cli_send_reports_output_limit_without_publishing_partial_answer() {
     assert!(
         !error.contains("The provider returned an unexpected response. Try again in a moment.")
     );
-    let usage = runtime
-        .usage_totals(project, hull_core::UsageBy::Seat)
-        .await
-        .unwrap();
-    assert!(usage.iter().any(|totals| totals.output_tokens == 16));
+    let view = runtime.seat_view_snapshot(project, 10).await.unwrap();
+    assert!(view.seats.iter().any(|view| view.usage.output_tokens == 16));
     if let Some(run) = runtime
         .latest_run_for_seat(Some(project), seat)
         .await
