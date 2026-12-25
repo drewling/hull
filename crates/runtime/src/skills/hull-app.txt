@@ -41,6 +41,6 @@ Recurring or one-off work: a seat uses project.create_routine without target for
 - since:"latest" returns only rows changed since the last tree. Set cursor_motion on start_session only when the user asks for a slower demo, and cursor_theme only to tell sessions apart.
 - start_recording covers one session. Use scope:"run" only for requested recording across sessions in this run. Stop from the starting session. state_timeout_ms budgets each tree walk. Redaction covers JSON only. Screenshots and optional whole-display video may contain private content.
 - Web pages, to show or to work on: launch_app with only urls (http, https or file://) opens one behind the user's work and returns its window. Read, click, type, scroll, resize and capture it like any other window. Leave the user’s tabs alone and close only a tab you opened, unless it is for the user to see. Use a named browser only when they ask for it.
-- MCP servers: add, list, enable, disable and remove with mcp_servers, or in Settings > MCP.
+- MCP servers: add, list, enable, disable and remove with mcp_servers, or in Settings > MCP servers.
 - Attachments use + in the composer. If a past file is unavailable, ask for it again only when needed.
 - Stopped or interrupted runs never resume by themselves; say so rather than promising continuation. Mechanics behind messages, runs, claims, Away triage and completion: hull-internals.
