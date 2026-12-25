@@ -59,7 +59,8 @@ extension Desktop {
       let page = try confirmPage(name, args, pid: t.pid, id: t.id, window: t.window)
     {
       let reload = !pressedKeys(args).contains { $0.lowercased() == "w" }
-      try scriptTab(t.pid, showing: page, reload: reload)
+      try scriptTab(t.pid, showing: page, reload ? .reload : .close)
+      if reload { try awaitReload(t.pid, page, in: t.window) }
       return ["ok": true]
     }
     let waitsAfterAction = name != "move_cursor" && args["post_action_wait"] as? String != "none"
