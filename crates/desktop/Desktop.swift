@@ -85,6 +85,12 @@ private func mainWindows(_ filter: Fields = [:]) throws -> [Fields] {
   }
 }
 
+/// The app the user is in. AppKit only brings this up to date while the run loop turns.
+private func frontmostPid() -> pid_t? {
+  RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+  return NSWorkspace.shared.frontmostApplication?.processIdentifier
+}
+
 /// The app's front window, once it is new or its title changed since `before`. A page that was
 /// already open changes neither, so the front window also counts after a short wait.
 private func openedWindow(_ pid: Int, since before: [Int: String]) throws -> Fields {
@@ -137,6 +143,7 @@ private func launch(_ args: Fields) throws -> Fields {
   config.activates = false
   config.arguments = args["additional_arguments"] as? [String] ?? []
   config.createsNewApplicationInstance = args["creates_new_application_instance"] as? Bool ?? false
+  let userApp = urls.isEmpty ? nil : frontmostPid()
   let before = try Dictionary(
     uniqueKeysWithValues: (urls.isEmpty ? [] : mainWindows()).compactMap { window in
       (window["window_id"] as? Int).map { ($0, window["title"] as? String ?? "") }
@@ -164,6 +171,16 @@ private func launch(_ args: Fields) throws -> Fields {
   }
   let pid = Int(try result!.get().processIdentifier)
   guard let link = urls.last else { return ["pid": pid] }
+  // A browser brings itself forward a moment after it is sent a link, whatever was asked.
+  if let userApp, userApp != pid_t(pid) {
+    let deadline = Date(timeIntervalSinceNow: 1)
+    while Date() < deadline {
+      guard frontmostPid() == pid_t(pid) else { continue }
+      AXUIElementSetAttributeValue(
+        AXUIElementCreateApplication(userApp), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+      break
+    }
+  }
   let window = try openedWindow(pid, since: before)
   if let id = (window["window_id"] as? Int).map(CGWindowID.init),
     let element = try? axWindow(pid_t(pid), id)

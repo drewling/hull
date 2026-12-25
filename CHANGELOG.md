@@ -18,7 +18,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 - Delivered shows more in place, and Clear takes the date's place so nothing overlaps.
 - The project header shows only what helps.
 - Dictated words appear where typed text goes, without moving the composer.
-- Computer use takes fewer turns, and pages an agent opens stay in the background and out of your tabs.
+- Computer use takes fewer turns. A page an agent opens hands the screen straight back, and closing or reloading it happens behind your work.
 - Routines due while your Mac sleeps wait for it to wake properly.
 
 ### Fixed
