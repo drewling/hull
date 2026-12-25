@@ -128,12 +128,13 @@ struct Page {
       : a.host == b.host && a.port == b.port && a.scheme == b.scheme
   }
 
-  /// Whether a window showing `now` still shows this page. Closing and reloading need the exact
-  /// address where there is no tab to compare, and are refused where there is neither.
+  /// Whether a window showing `now` still shows this page. With no tab before or now, the agent's
+  /// own clicks and redirects may have moved it to another site, so it still takes input. Closing
+  /// and reloading need the exact address there, and are refused where there is neither.
   func shows(_ now: Page, exactly: Bool) -> Bool {
     if let tab { return now.tab.map { CFEqual($0, tab) } == true }
     guard let url, let current = now.url else { return !exactly }
-    if !exactly { return Self.sameSite(current, url) }
+    if !exactly { return now.tab == nil || Self.sameSite(current, url) }
     return Self.sameSite(current, url) && current.query == url.query
       && current.path.trimmingPrefix("/") == url.path.trimmingPrefix("/")
   }
