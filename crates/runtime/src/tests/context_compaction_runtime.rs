@@ -317,12 +317,6 @@ fn compaction_runtime_with_plan(
     observed_requests: Arc<Mutex<Vec<Vec<Message>>>>,
     options: CompactionProviderOptions,
 ) -> (Runtime, Arc<AtomicUsize>) {
-    let schema = serde_json::json!({
-        "type": "object",
-        "properties": {"text": {"type": "string"}},
-        "required": ["text"],
-        "additionalProperties": false
-    });
     let tool_calls = Arc::new(AtomicUsize::new(0));
     // A model with known limits: Hull summarizes ahead only when it knows them.
     let runtime = test_runtime_with_model(
@@ -333,17 +327,27 @@ fn compaction_runtime_with_plan(
             observed_requests,
             options,
         }),
-        vec![ToolRegistration::new(Arc::new(LargeOutputTool {
-            schema: ToolSchema {
-                name: "echo".into(),
-                version: 1,
-                schema_hash: ContentHash::sha256(&serde_json::to_vec(&schema).unwrap()),
-                schema,
-            },
-            calls: tool_calls.clone(),
-        }))],
+        vec![large_output_tool(tool_calls.clone())],
     );
     (runtime, tool_calls)
+}
+
+fn large_output_tool(calls: Arc<AtomicUsize>) -> ToolRegistration {
+    let schema = serde_json::json!({
+        "type": "object",
+        "properties": {"text": {"type": "string"}},
+        "required": ["text"],
+        "additionalProperties": false
+    });
+    ToolRegistration::new(Arc::new(LargeOutputTool {
+        schema: ToolSchema {
+            name: "echo".into(),
+            version: 1,
+            schema_hash: ContentHash::sha256(&serde_json::to_vec(&schema).unwrap()),
+            schema,
+        },
+        calls,
+    }))
 }
 
 async fn generate_with_compaction_fixture(

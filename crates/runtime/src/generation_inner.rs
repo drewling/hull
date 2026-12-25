@@ -376,7 +376,7 @@ impl Runtime {
                         content_bytes = ?model_call::context_sizes(outbound_request.messages()).ok(),
                         "starting automatic compaction"
                     );
-                    let _compaction = self.begin_compaction(project, owner, run, crate::manual_compaction::CompactionEntry::Automatic)?;
+                    let compacting = self.begin_compaction(project, owner, run, crate::manual_compaction::CompactionEntry::Automatic)?;
                     // One already being written is waited for first; if it frees too little,
                     // fails or no longer fits, the next pass writes one from the whole history.
                     let (pending, fresh) = match self.take_pending_summary(summary_seat, &compaction_history, false) {
@@ -406,14 +406,36 @@ impl Runtime {
                         // Nothing to summarize: send it, and let the provider decide.
                         Ok(None) if fresh => break 'prepare_compaction,
                         Err(error) if fresh || cancellation.is_cancelled() => {
-                            let retry_original = matches!(
-                                &error,
-                                RuntimeError::Provider(provider_error)
-                                    if matches!(provider_error.failure_kind(),
-                                        hull_providers::FailureKind::UnsupportedCapability
-                                            | hull_providers::FailureKind::Transient)
-                            );
-                            if retry_original {
+                            let failure = match &error {
+                                RuntimeError::Provider(failure) => Some(failure),
+                                _ => None,
+                            };
+                            let kind = failure.map(ProviderError::failure_kind);
+                            // A refused request cannot go again as it is, so its summary waits
+                            // and retries as any request does.
+                            if context_window_retry_pending
+                                && !cancellation.is_cancelled()
+                                && kind != Some(hull_providers::FailureKind::UnsupportedCapability)
+                                && let Some(failure) = failure
+                            {
+                                // The chat then says what the run waits for.
+                                drop(compacting);
+                                match self.wait_to_retry(run, route.endpoint(), &mut recovery, failure, false, &cancellation).await {
+                                    retry::Waited::Retry => {
+                                        final_landing = final_landing_turn;
+                                        continue 'generation_turns;
+                                    }
+                                    retry::Waited::Stopped => {
+                                        provider_error = Some(RuntimeError::Provider(ProviderError::Cancelled));
+                                        break 'generation_turns;
+                                    }
+                                    retry::Waited::Failed => {}
+                                }
+                            } else if matches!(
+                                kind,
+                                Some(hull_providers::FailureKind::UnsupportedCapability
+                                    | hull_providers::FailureKind::Transient)
+                            ) {
                                 break 'prepare_compaction;
                             }
                             provider_error = Some(error);
