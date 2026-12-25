@@ -7,6 +7,8 @@ const SETTLING_EPSILON: f32 = 0.001;
 pub(crate) const LOADER_ROCK: Duration = Duration::from_millis(2600);
 pub(crate) const LOADER_HOP: Duration = Duration::from_millis(1600);
 pub(crate) const LOADER_PRESS: Duration = Duration::from_millis(1500);
+/// One pass of the shimmer over a running activity label.
+pub(crate) const LABEL_SWEEP: Duration = Duration::from_secs(2);
 
 /// Critically damped, 0.35s perceptual duration: stiffness (2π/0.35)², damping 2·(2π/0.35).
 pub(crate) const SMOOTH: SpringConfig = SpringConfig::new(322.3, 35.9, 1.0);

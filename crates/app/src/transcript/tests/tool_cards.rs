@@ -1,4 +1,6 @@
 use super::*;
+use crate::theme::ActiveHullTheme as _;
+use std::time::Duration;
 
 pub(super) fn mount_tool_history<'a>(
     test_cx: &'a mut gpui::TestAppContext,
@@ -407,4 +409,125 @@ fn a_long_code_block_is_coloured_after_it_first_draws(test_cx: &mut gpui::TestAp
         });
         assert!(coloured, "the background pass fills in the colours");
     });
+}
+
+/// The shimmer marks only the call that is running, and costs no render: once the chat has
+/// drawn, nothing in it asks for another frame.
+#[gpui::test]
+fn a_running_label_shimmers_without_redrawing_the_chat(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let call = |command: &str| {
+        ToolCall::new(
+            ToolCallId::new(),
+            "shell",
+            serde_json::json!({ "command": command }),
+        )
+        .unwrap()
+    };
+    let (done, running) = (call("true"), call("make"));
+    let result = |call: &ToolCall| {
+        Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(
+                call.id(),
+                text_success("done").expect("a success"),
+            ))],
+        )
+    };
+    let finished = result(&running);
+    let mut messages = vec![
+        Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![
+                ContentBlock::ToolCall(done.clone()),
+                ContentBlock::ToolCall(running),
+            ],
+        ),
+        result(&done),
+    ];
+    messages.extend((0..100).map(|line| Message::from_text(Role::User, format!("line {line}"))));
+    let (_executor, view, window) = mount_tool_history(test_cx, root.path(), messages);
+    // Where the settled chat painted a shimmer. A shimmer that redraws never settles.
+    let shimmers = |window: &mut gpui::VisualTestContext| {
+        for frame in 0.. {
+            assert!(frame < 200, "the chat keeps asking for frames");
+            window.executor().advance_clock(Duration::from_millis(16));
+            window.run_until_parked();
+            if window.update(|window, cx| window.simulate_next_frame(cx)) == 0 {
+                break;
+            }
+        }
+        window.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            let mark = gpui::Hsla::from(cx.hull_theme().bg).opacity(1.0 / 255.0);
+            window
+                .painted_quads()
+                .iter()
+                .filter(|quad| quad.background == gpui::Background::from(mark))
+                .map(|quad| quad.bounds.origin.y.0)
+                .collect::<Vec<_>>()
+        })
+    };
+    let show_running = |window: &mut gpui::VisualTestContext| {
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.list.pause_following_tail();
+                view.list.scroll_to(gpui::ListOffset::default());
+                cx.notify();
+            })
+        });
+    };
+    show_running(window);
+    let closed = shimmers(window);
+    assert_eq!(
+        closed.len(),
+        1,
+        "the stretch's row stands for the running call"
+    );
+
+    window.update(|_, cx| view.update(cx, |view, _| view.list.scroll_to_end()));
+    assert_eq!(shimmers(window), [] as [f32; 0], "scrolled away");
+    show_running(window);
+
+    click_label(window, "Show 2 steps");
+    let open = shimmers(window);
+    assert_eq!(open.len(), 1, "not the header as well as the call");
+    assert!(open[0] > closed[0], "the running call, below the header");
+
+    let light = gpui::WindowAppearance::Light;
+    window.update(|_, cx| cx.set_global(crate::theme::Theme::for_appearance(light, true)));
+    assert!(shimmers(window).is_empty(), "still under Increase contrast");
+    window.update(|_, cx| cx.set_global(crate::theme::Theme::for_appearance(light, false)));
+    window.update(|_, cx| cx.set_reduce_motion(true));
+    assert!(shimmers(window).is_empty(), "still under Reduce Motion");
+    window.update(|_, cx| cx.set_reduce_motion(false));
+    assert_eq!(shimmers(window).len(), 1);
+
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let run = view.rows[0].run;
+            view.edit_rows(|rows| {
+                rows.insert(
+                    2,
+                    TranscriptRow {
+                        run,
+                        kind: TranscriptRowKind::Block(TranscriptMessageBlock {
+                            sequence: 103,
+                            message: finished,
+                            committed_at: None,
+                        }),
+                    },
+                )
+            });
+            view.list.reset(view.rows.len());
+            cx.notify();
+        })
+    });
+    show_running(window);
+    assert!(shimmers(window).is_empty(), "a finished row stays still");
 }

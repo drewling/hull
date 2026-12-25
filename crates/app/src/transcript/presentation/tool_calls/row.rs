@@ -1,8 +1,10 @@
 use super::{ToolResult, div, px, tool_call_status};
-use crate::hull_spinner::LoaderMode;
+use crate::hull_spinner::{FRAME_INTERVAL, LoaderMode};
+use crate::interaction_motion::LABEL_SWEEP;
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::*;
 use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use std::time::Duration;
 
 pub(super) fn skill_call_title(
     call: &hull_core::ToolCall,
@@ -46,6 +48,8 @@ pub(in crate::transcript) struct ActivityRow {
     pub preview: Option<String>,
     pub trailing: Option<gpui::AnyElement>,
     pub open: bool,
+    /// What it names is running now, so its label shimmers.
+    pub running: bool,
     pub accessibility_label: String,
     pub tooltip: &'static str,
 }
@@ -93,7 +97,14 @@ impl ActivityRow {
                     .flex()
                     .items_center()
                     .gap(px(crate::theme::spacing::XXS))
-                    .child(div().min_w_0().text_ellipsis().child(label))
+                    .child(
+                        div()
+                            .relative()
+                            .min_w_0()
+                            .text_ellipsis()
+                            .child(label)
+                            .children(self.running.then(label_shimmer)),
+                    )
                     .children(self.preview.map(|preview| {
                         div()
                             .min_w_0()
@@ -137,6 +148,69 @@ impl ActivityRow {
             .px(px(crate::theme::spacing::MD))
             .child(button)
     }
+}
+
+/// How wide the soft band that crosses a running label is.
+const SHIMMER_WIDTH: f32 = 48.0;
+/// The share of the background mixed over the letters in the middle of the band.
+const SHIMMER_STRENGTH: f32 = 0.6;
+
+/// A soft band of the chat's background that crosses a running label: it dims the letters it
+/// passes and cannot be seen between them. The window moves it as it does the loader, so no view
+/// renders again; `ShimmerText` would render the whole chat on every display refresh.
+fn label_shimmer() -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| (),
+        |bounds, (), window, cx| {
+            let theme = cx.hull_theme();
+            if theme.increase_contrast || cx.reduce_motion() {
+                return;
+            }
+            let ground = gpui::Hsla::from(theme.bg);
+            let height = f32::from(bounds.size.height);
+            let svg = format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{SHIMMER_WIDTH}\" height=\"{height}\">\
+                 <linearGradient id=\"band\"><stop offset=\"0\" stop-opacity=\"0\"/>\
+                 <stop offset=\"0.5\"/><stop offset=\"1\" stop-opacity=\"0\"/></linearGradient>\
+                 <rect width=\"{SHIMMER_WIDTH}\" height=\"{height}\" fill=\"url(#band)\"/></svg>"
+            );
+            let scale = window.scale_factor();
+            let travel = f32::from(bounds.size.width) + SHIMMER_WIDTH;
+            // The window's shared clock sets the place, so a changing label never restarts it.
+            let motion = move |elapsed: Duration| {
+                let into = (elapsed.as_nanos() % LABEL_SWEEP.as_nanos()) as u64;
+                let across = Duration::from_nanos(into).div_duration_f32(LABEL_SWEEP);
+                gpui::TransformationMatrix {
+                    translation: [(travel * across - SHIMMER_WIDTH) * scale, 0.0],
+                    ..gpui::TransformationMatrix::unit()
+                }
+            };
+            let band =
+                gpui::Bounds::new(bounds.origin, gpui::size(px(SHIMMER_WIDTH), bounds.size.height));
+            window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+                window.paint_layer(|window| {
+                    // Unseen on its own colour. It gives the layer the whole label's bounds, so a
+                    // tooltip or menu over any of the label draws above the band.
+                    window.paint_quad(gpui::fill(bounds, ground.opacity(1.0 / 255.0)));
+                    if let Err(error) = window.paint_sampled_svg(
+                        band,
+                        "hull-label-shimmer".into(),
+                        svg.as_bytes(),
+                        ground.opacity(SHIMMER_STRENGTH),
+                        FRAME_INTERVAL,
+                        motion,
+                        cx,
+                    ) {
+                        tracing::warn!(%error, "could not paint the label shimmer");
+                    }
+                });
+            });
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 /// The icon leading a call's row. `pending` is how the loader moves while there is no result;
