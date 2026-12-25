@@ -606,6 +606,7 @@ impl Runtime {
             cancellation,
             dispatch_context,
         } = request;
+        let started = std::time::Instant::now();
         let summary_output_limit = limits.summary_output;
         // What the seat read last, it may not have said anything about yet, so those results are
         // shortened only when the summary request would not fit.
@@ -726,6 +727,8 @@ impl Runtime {
                 "\n\n{left_out} older messages did not fit and are not covered here. Use search_chat_history if you need them."
             )
         };
+        // How long the run paused to summarise, for the timing log.
+        tracing::info!(name: "hull.timing.compaction", elapsed_ms = started.elapsed().as_millis());
         Ok((
             Message::new(
                 MessageId::new(),
