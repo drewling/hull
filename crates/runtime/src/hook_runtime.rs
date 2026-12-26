@@ -63,14 +63,16 @@ fn hook_failure_detail(
     let mut detail = format!("{} hook failed ({status})", handler.event.as_str());
     match &result.output {
         Some(output) if output.exit_code == Some(127) && !output.stderr.is_empty() => {
-            detail.push_str("; command not found: ");
-            detail.push_str(&output.stderr);
+            if configured_program(&handler.command).as_deref() == Some(output.stderr.as_str()) {
+                detail.push_str("; command not found: ");
+                detail.push_str(&output.stderr);
+            }
         }
         // Without a shell the program is the whole command.
         None if handler.args.is_some()
             && matches!(outcome, ToolOutcome::Error { code, .. } if code == "process_start_failed") =>
         {
-            if let Some(name) = shown_program(&handler.command) {
+            if let Some(name) = configured_program(&handler.command) {
                 detail.push_str("; could not start: ");
                 detail.push_str(&name);
             }
@@ -85,7 +87,8 @@ fn hook_failure_detail(
 }
 
 /// The program a shell could not find, from the last "not found" line it printed.
-fn missing_command(stderr: &str) -> Option<String> {
+fn missing_command(command: &str, stderr: &str) -> Option<String> {
+    let configured = configured_program(command)?;
     let name = stderr.lines().rev().find_map(|line| {
         [": command not found", ": No such file or directory"]
             .iter()
@@ -95,23 +98,27 @@ fn missing_command(stderr: &str) -> Option<String> {
     })?;
     // Cutting the line can drop the word that marks a secret, so all of stderr must be clean.
     (hooks::redact_sensitive_text(stderr) == stderr)
-        .then(|| shown_program(name))
+        .then(|| (name == configured).then_some(configured))
         .flatten()
 }
 
-/// A program name that is safe to keep in the transcript, or nothing when it could be more.
-fn shown_program(name: &str) -> Option<String> {
-    let plain = !name.contains(|c: char| c.is_whitespace() || c == '=')
-        && hooks::redact_sensitive_text(name) == name;
-    plain.then(|| {
-        name.chars()
-            .filter(|c| {
-                !c.is_control()
-                    && !matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-            })
-            .take(200)
-            .collect()
-    })
+/// The static executable at the start of a configured hook command.
+fn configured_program(command: &str) -> Option<String> {
+    let program = command.split_ascii_whitespace().next()?;
+    let program = program
+        .strip_prefix('\'')
+        .and_then(|program| program.strip_suffix('\''))
+        .or_else(|| {
+            program
+                .strip_prefix('"')
+                .and_then(|program| program.strip_suffix('"'))
+        })
+        .unwrap_or(program);
+    (program.len() <= 200
+        && program
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'.' | b'_' | b'-')))
+    .then_some(program.to_owned())
 }
 
 impl Runtime {
@@ -557,7 +564,7 @@ impl Runtime {
             }
             // Keep only what names the failure; see `hook_failure_detail`.
             output.stderr = match output.exit_code {
-                Some(127) => missing_command(&output.stderr).unwrap_or_default(),
+                Some(127) => missing_command(&handler.command, &output.stderr).unwrap_or_default(),
                 _ => String::new(),
             };
         }
