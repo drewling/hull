@@ -597,13 +597,25 @@ fn briefing_facts(item: &BriefingItem, can_open: bool, cx: &gpui::App) -> impl I
     if let Some(detail) = &item.detail
         && Some(detail) != item.summary.as_ref()
     {
+        // A finished seat's report is Markdown. Its links stay inert: Open leads to the full work.
+        let text = if item.kind == BriefingKind::WorkCompleted {
+            gpui_kit::base::text::TextView::markdown(
+                format!("away-briefing-report-{}", item.id),
+                detail.clone(),
+            )
+            .image_source(crate::transcript::links::suppress_image)
+            .link(|_, _| None)
+            .into_any_element()
+        } else {
+            detail.clone().into_any_element()
+        };
         facts = facts.child(
             div()
                 .w_full()
                 .min_w_0()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
-                .child(detail.clone()),
+                .child(text),
         );
     }
     facts
