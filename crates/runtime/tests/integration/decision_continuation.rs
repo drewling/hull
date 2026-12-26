@@ -2,7 +2,7 @@ use hull_core::CreateWorkInput;
 use hull_core::{
     Actor, BlockedWorkContext, CommandId, DecisionId, DecisionOption, DecisionOptionId,
     DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision,
-    DecisionState, DecisionUrgency, ProjectId, ReviewLink, Scope, SeatId, TaskId, Timestamp,
+    DecisionState, DecisionUrgency, ProjectId, ReviewLink, RunId, Scope, SeatId, TaskId, Timestamp,
 };
 use hull_runtime::{DecisionReadContext, Runtime, RuntimeError};
 use hull_store::{CreateDecisionInput, Store};
@@ -515,4 +515,96 @@ async fn assert_large_scope_denials(
         DecisionReadContext::for_local_user(Vec::new()),
         Err(RuntimeError::InvalidDecisionReadContext)
     ));
+}
+
+/// Two questions in one batch: only the first reaches the Inbox, and the second is held as a
+/// pause, not a failure, so the seat can ask it once after the answer.
+#[tokio::test]
+async fn a_second_question_in_one_batch_is_held_and_can_be_asked_after_the_answer() {
+    use hull_core::{ContentBlock, Message, Role, ToolOutcome};
+    use hull_runtime::{DecisionInboxFilter, testing::*};
+
+    let ask = |call, question: &str| {
+        (
+            call,
+            "project.ask_user",
+            serde_json::json!({"question": question, "options": ["Yes"]}),
+        )
+    };
+    let held = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = held.clone();
+    let provider = std::sync::Arc::new(ScriptedProvider::new(Vec::new()).with_responder(
+        move |call, messages| {
+            if call == 0 {
+                return tool_calls_turn(&[
+                    ask("first", "Change the model?"),
+                    ask("second", "Publish anyway?"),
+                ]);
+            }
+            let held_calls = messages
+                .iter()
+                .flat_map(Message::content)
+                .filter(|block| {
+                    matches!(block, ContentBlock::ToolResult(result)
+                        if matches!(result.outcome(), ToolOutcome::Error { code, .. }
+                            if code == ToolOutcome::AWAITING_USER))
+                })
+                .count();
+            seen.store(held_calls, std::sync::atomic::Ordering::SeqCst);
+            tool_calls_turn(&[ask("again", "Publish anyway?")])
+        },
+    ));
+    let directory = TempDir::new().unwrap();
+    let (routes, providers) =
+        crate::scripted_registry("scripted", "scripted", "scripted", provider.clone());
+    let runtime = Runtime::open_with_providers(directory.path(), routes, providers)
+        .await
+        .unwrap();
+    runtime
+        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
+            default_route: Some("scripted".into()),
+            configured_routes: vec!["scripted".into()],
+            ..hull_runtime::HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    let run = RunId::new();
+    runtime
+        .send_to_seat(hull_runtime::DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: SeatId::HULL_LEAD,
+            message: Message::from_text(Role::User, "Ask me both"),
+            execution: hull_runtime::SeatMessageExecution {
+                run,
+                work: None,
+                route: "scripted".into(),
+                max_output_tokens: None,
+            },
+        })
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap();
+    let context = DecisionReadContext::for_local_user_including_host(vec![]);
+    let open = async || {
+        runtime
+            .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 10)
+            .await
+            .unwrap()
+            .decisions
+    };
+    let first = open().await;
+    assert_eq!(first.len(), 1);
+    runtime.start_routine_scheduler(None).unwrap();
+    let mut answer = manual_answer(&first[0].request);
+    answer.continuation_wake = Some(hull_core::WakeId::new());
+    runtime.answer_decision(answer).await.unwrap();
+    let mut changes = runtime.subscribe_changes();
+    // The answer's turn is owed from the moment the answer is saved.
+    while runtime.has_outstanding_work() {
+        changes.recv().await.unwrap();
+    }
+    assert_eq!(provider.request_count(), 2);
+    assert_eq!(held.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(open().await.len(), 1, "the held question is asked once");
 }

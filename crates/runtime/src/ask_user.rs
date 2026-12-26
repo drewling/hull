@@ -72,7 +72,7 @@ struct AskUserTool {
 pub(super) fn tool_registration() -> Result<ToolRegistration, RuntimeError> {
     let schema_value = json!({
         "type": "object",
-        "description": "Ask the user for a decision or missing fact needed to continue this work. Creates an Inbox question and ends this turn; an answer can resume the work. If you settle it another way, withdraw it with withdraw_question. Options are optional; omit them when the user needs to write a fact. This does not open a reference, deliver externally, or imply an answer.",
+        "description": "Ask the user for a decision or missing fact needed to continue this work. Creates an Inbox question and ends this turn; an answer can resume the work. Ask one question per turn: calls after it in the same batch are not run. If you settle it another way, withdraw it with withdraw_question. Options are optional; omit them when the user needs to write a fact. This does not open a reference, deliver externally, or imply an answer.",
         "properties": {
             "question": {
                 "type": "string",

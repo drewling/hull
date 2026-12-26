@@ -106,8 +106,8 @@ pub(super) async fn run(
                 call,
                 ToolResult::new(call_id,
                     ToolOutcome::Error {
-                        code: "awaiting_user".to_owned(),
-                        message: "This tool call was not dispatched because the run is waiting for the user's answer."
+                        code: ToolOutcome::AWAITING_USER.to_owned(),
+                        message: "Not run: this turn is already waiting for the user's answer. Make this call again after the answer if it is still needed."
                             .to_owned(),
                     },
                 ),
