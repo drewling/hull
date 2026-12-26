@@ -378,35 +378,32 @@ async fn select_model(
 ) -> Result<Value, CliError> {
     let mut arguments = text.split_whitespace();
     let _command = arguments.next();
-    let Some(route_id) = arguments.next() else {
-        return Err(CliError("/model needs one configured route ID".into()));
-    };
-    if arguments.next().is_some() {
+    let (account, model) = (arguments.next(), arguments.next());
+    let Some(account) = account.filter(|_| arguments.next().is_none()) else {
         return Err(CliError(
-            "/model takes exactly one configured route ID".into(),
+            "/model takes an account ID and an optional model ID".into(),
         ));
-    }
+    };
 
     let seat = parse_id::<SeatId>(seat_id, "seat")?;
-    let target = SeatModelRoute::new(route_id).map_err(|error| {
-        CliError(format!(
-            "invalid configured route ID: {error}; no model change was made"
-        ))
-    })?;
+    let invalid = |error| CliError(format!("invalid model: {error}; no model change was made"));
+    let mut target = SeatModelRoute::new(account).map_err(invalid)?;
+    model.unwrap_or_default().clone_into(&mut target.model);
+    target.validate().map_err(invalid)?;
 
     let updated_selection = runtime
         .request_seat_model_change(project, seat, target)
         .await
         .map_err(|error| match error {
             hull_runtime::RuntimeError::SeatModelRouteUnavailable => CliError(format!(
-                "configured route {route_id} was not found or is unavailable; no model change was made"
+                "account {account} was not found or is unavailable; no model change was made"
             )),
             error => CliError(format!("model change failed: {error}")),
         })?;
 
     Ok(json!({
         "seat": seat,
-        "route_id": route_id,
+        "account": account,
         "message": "Model selection saved for the next turn.",
         "selection": updated_selection,
     }))

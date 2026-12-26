@@ -45,10 +45,8 @@ async fn project_command_failure_keeps_draft_then_user_can_send_once(
         .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
             configured_routes: vec![route.clone()],
             route_summaries: vec![hull_runtime::ConfiguredRouteSummary {
-                enabled: true,
                 id: route,
                 provider_id: "fixture".into(),
-                credential_route: None,
                 model: "model".into(),
                 provider_name: "fixture",
                 oauth_provider: None,

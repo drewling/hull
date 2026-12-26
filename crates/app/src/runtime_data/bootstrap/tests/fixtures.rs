@@ -52,10 +52,8 @@ impl ComposerStartFixture {
             request_defaults: Vec::new(),
             configured_routes: vec![route_id.clone()],
             route_summaries: vec![ConfiguredRouteSummary {
-                enabled: true,
                 id: route_id,
                 provider_id: "fixture-provider".into(),
-                credential_route: None,
                 model: "fixture-model".into(),
                 provider_name: "OpenAI",
                 oauth_provider: None,

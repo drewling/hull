@@ -23,12 +23,10 @@ impl SeatView {
         let (route, effort) = picker.effort()?;
         let settings = self.data.current_route_settings().ok()?;
         if settings.provider_config_unavailable
-            || !settings.route_summaries.iter().any(|summary| {
-                summary.id == route
-                    && summary.enabled
-                    && summary.supports_effort
-                    && summary.can_run()
-            })
+            || !settings
+                .route_summaries
+                .iter()
+                .any(|summary| summary.id == route && summary.supports_effort && summary.can_run())
         {
             return None;
         }
@@ -209,7 +207,8 @@ impl SeatView {
         let owner = self.effort_save_owner.clone();
         self.effort_task = Some(cx.spawn_in(window, async move |view, cx| {
             let change = hull_core::SeatModelRoute {
-                route_id: route.as_str().to_owned(),
+                account: route.as_str().to_owned(),
+                model: String::new(),
                 effort: Some(effort.clone().unwrap_or_default()),
                 speed: None,
             };

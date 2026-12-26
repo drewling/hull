@@ -282,7 +282,7 @@ impl Runtime {
             RouteId::from(
                 chosen
                     .as_ref()
-                    .map_or_default(|chosen| chosen.route_id.as_str()),
+                    .map_or_default(|chosen| chosen.account.as_str()),
             )
         });
         let defaults = crate::generation_setup::request_settings(
@@ -293,7 +293,8 @@ impl Runtime {
                 max_output_tokens: input.max_output_tokens,
             },
         );
-        let (mut route, adapter) = self.compaction_route(&route_id)?;
+        let model = chosen.as_ref().map(|chosen| chosen.model.as_str());
+        let (mut route, adapter) = self.compaction_route(&route_id, model)?;
         let effort = match &chosen {
             Some(chosen) if input.effort.is_none() => chosen.effort.clone(),
             _ => defaults.effort,
@@ -363,8 +364,9 @@ impl Runtime {
     fn compaction_route(
         &self,
         route_id: &RouteId,
+        model: Option<&str>,
     ) -> Result<(crate::Route, Arc<dyn Provider>), RuntimeError> {
-        let (route, provider) = self.route_provider_snapshot(route_id)?;
+        let (route, provider) = self.route_provider_snapshot(route_id, model)?;
         let adapter = provider.adapter.clone();
         Ok((route, adapter))
     }

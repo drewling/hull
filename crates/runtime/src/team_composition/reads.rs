@@ -255,7 +255,6 @@ async fn seat_page_outcome(
                 serde_json::json!({
                     "model": choice.model,
                     "source": choice.source(),
-                    "status": if choice.configured { "configured" } else { "catalog_only" },
                     "efforts": choice.efforts,
                     "default_effort": choice.default_effort(preference),
                     "context_window_tokens": choice.context_window_tokens,

@@ -194,7 +194,10 @@ async fn invalid_provider_settings_preserve_saved_model_during_generation() {
         .unwrap();
     assert_eq!(
         selection.selection.current,
-        Some(SeatModelRoute::new("route-b").unwrap())
+        Some(SeatModelRoute {
+            model: "model-b".into(),
+            ..SeatModelRoute::new("route-b").unwrap()
+        })
     );
     assert!(matches!(
         selection.current_route,

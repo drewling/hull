@@ -95,12 +95,13 @@ impl ModelPicker {
                     .selection
                     .as_ref()
                     .and_then(|view| view.selection.current.as_ref())
-                    .map(|route| route.route_id.as_str());
+                    .map(|route| (route.account.as_str(), route.model.as_str()));
                 let ticked = self
-                    .selected_route_id()
-                    .map(hull_runtime::RouteId::as_str)
+                    .selected()
+                    .map(|(account, model)| (account.as_str(), model))
                     .or(saved);
-                choices::choices(settings, ticked, &self.discovered_models)
+                let models: Vec<_> = self.listed_models().collect();
+                choices::choices(settings, ticked, &models)
             }
             _ => Vec::new(),
         };
@@ -144,10 +145,13 @@ impl ModelPicker {
             return Some(("Model selection unavailable".to_owned(), true));
         }
         if let Some(route) = self.signed_out_model_with_alternative() {
+            let model = self
+                .selected()
+                .map_or(route.model.as_str(), |(_, model)| model);
             return Some((
                 format!(
-                    "{} requires sign-in. Choose another configured model.",
-                    crate::model_display::name(&route.model)
+                    "{} requires sign-in. Choose another model.",
+                    crate::model_display::name(model)
                 ),
                 false,
             ));

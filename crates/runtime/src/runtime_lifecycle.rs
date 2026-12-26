@@ -147,13 +147,15 @@ impl Runtime {
             &crate::ProviderRequestDefaults::default(),
         )
         .max_output_tokens;
+        let mut route = route.clone();
+        route.model.clone_from(&reading.model);
         let limits = self
-            .compaction_limits(route, &*provider.adapter, configured_output)
+            .compaction_limits(&route, &*provider.adapter, configured_output)
             .await;
         let reading = (
             reading.run,
             crate::ContextUsageState::Reported(std::sync::Arc::new(crate::ContextUsageSnapshot {
-                route: route.id.clone(),
+                route: route.id,
                 model: reading.model,
                 tokens: reading.tokens,
                 request_output: limits.request_output,

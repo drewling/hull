@@ -538,7 +538,7 @@ impl Runtime {
             }
             Err(error) => return Err(error),
         };
-        let route_id = RouteId::from(route.route_id.as_str());
+        let route_id = RouteId::from(route.account.as_str());
         if !Self::wake_route_ready(&registry, &route_id) {
             return Ok(Err(WakeUnavailableReason::RouteUnavailable));
         }

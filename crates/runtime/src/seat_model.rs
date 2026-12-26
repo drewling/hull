@@ -95,7 +95,6 @@ pub enum SeatModelUnavailableReason {
     /// The seat has chosen no model and no route is signed in.
     NoModel,
     RouteRemoved,
-    RouteDisabled,
     ProviderRegistrationMissing,
 }
 
@@ -139,22 +138,6 @@ impl Runtime {
             return Err(RuntimeError::Provider(ProviderError::Cancelled));
         }
         let registry = self.route_registry_snapshot()?;
-        if registry.host_settings.as_ref().is_some_and(|settings| {
-            settings
-                .route_summaries
-                .iter()
-                .any(|route| route.id == route_id && !route.enabled)
-        }) {
-            return Ok(RouteModels {
-                cached: false,
-                authentication_required: false,
-                refused: false,
-                outcome: RouteModelDiscovery::Failed {
-                    reason: RuntimeError::SeatModelRouteUnavailable.to_string(),
-                    retryable: true,
-                },
-            });
-        }
         let Some(route) = registry.routes.get(&route_id) else {
             return Ok(RouteModels {
                 cached: false,
@@ -294,32 +277,6 @@ impl Runtime {
         Ok(models)
     }
 
-    /// Finds or adds the route for `model` on `source_route`'s credentials and reloads routes.
-    pub(crate) async fn ensure_catalog_route_admitted(
-        &self,
-        data_dir: &std::path::Path,
-        source_route: RouteId,
-        model: String,
-    ) -> Result<RouteId, RuntimeError> {
-        let runtime = self.clone();
-        let data_dir = data_dir.to_path_buf();
-        tokio::task::spawn_blocking(move || {
-            let _guard = runtime
-                .inner
-                .provider_config_writes
-                .lock()
-                .map_err(|_| RuntimeError::SeatModelRouteUnavailable)?;
-            let route = crate::host_config::ensure_catalog_route(&data_dir, &source_route, &model)
-                .map_err(|_| RuntimeError::SeatModelRouteUnavailable)?;
-            runtime
-                .refresh_host_provider_routes_admitted(&data_dir)
-                .map_err(|_| RuntimeError::SeatModelRouteUnavailable)?;
-            Ok::<_, RuntimeError>(route)
-        })
-        .await
-        .map_err(|_| RuntimeError::StoreWorkerFailed)?
-    }
-
     /// The route, effort and speed a seat's next turn sends. A seat with no saved model is saved
     /// to the one it starts on, so connecting another provider later does not switch it.
     pub(crate) async fn resolve_seat_route(
@@ -348,22 +305,18 @@ impl Runtime {
         registry: &RouteRegistry,
         mut route: SeatModelRoute,
     ) -> Result<SeatModelRoute, RuntimeError> {
-        let id = RouteId::from(route.route_id.as_str());
+        let id = RouteId::from(route.account.as_str());
         let summary = registry.host_settings.as_ref().and_then(|settings| {
             settings
                 .route_summaries
                 .iter()
                 .find(|summary| summary.id == id)
         });
-        let source = summary
-            .and_then(|summary| summary.credential_route.clone())
-            .unwrap_or_else(|| id.clone());
-        let model = registry.routes.get(&id).map(|route| route.model.as_str());
         let listed = self
-            .recorded_models(&source)
+            .recorded_models(&id)
             .await?
             .into_iter()
-            .find(|listed| Some(listed.id.as_str()) == model);
+            .find(|listed| listed.id == route.model);
         let takes_effort = summary.is_none_or(|summary| summary.supports_effort);
         route.effort = route.effort.filter(|effort| {
             !effort.is_empty()
@@ -420,7 +373,8 @@ impl Runtime {
     }
 
     /// Changes a seat's model, effort or speed using last-request-wins semantics. What `target`
-    /// leaves `None` stays as the seat has it.
+    /// leaves empty or `None` stays as the seat has it; a new account without a model takes the
+    /// account's own.
     ///
     /// # Errors
     /// Returns an error if authorization fails, the target is
@@ -449,15 +403,13 @@ impl Runtime {
             .load_seat_model(project, seat)
             .await?
             .current
-            .map(|current| pinned(&registry, current))
             .or_else(|| resolve_target_route(&registry, None).ok());
         let mut target = target;
         if let Some(current) = current {
-            // The model's own effort must not turn into the new route's configured one.
-            let effort = current
-                .effort
-                .or_else(|| configured_effort(&registry, &target.route_id).map(|_| String::new()));
-            target.effort = target.effort.or(effort);
+            if target.model.is_empty() && target.account == current.account {
+                target.model = current.model;
+            }
+            target.effort = target.effort.or(current.effort);
             target.speed = target.speed.or(current.speed);
         }
         target.speed = target.speed.filter(|speed| !speed.is_empty());
@@ -486,28 +438,6 @@ impl Runtime {
     }
 }
 
-/// The effort a route is configured with.
-fn configured_effort(registry: &RouteRegistry, route_id: &str) -> Option<String> {
-    registry
-        .host_settings
-        .as_ref()?
-        .request_defaults
-        .iter()
-        .find(|(id, _)| id.as_str() == route_id)?
-        .1
-        .effort
-        .clone()
-}
-
-/// `route` with its configured effort written down. A selection that never chose one runs at that
-/// level, which must not be lost when the seat moves to another route.
-fn pinned(registry: &RouteRegistry, mut route: SeatModelRoute) -> SeatModelRoute {
-    route.effort = route
-        .effort
-        .or_else(|| configured_effort(registry, &route.route_id));
-    route
-}
-
 /// The route a seat with no saved model starts on. Without host settings a Runtime has only the
 /// routes it was built with, so only a single one is unambiguous.
 fn starting_route(registry: &RouteRegistry) -> Option<RouteId> {
@@ -523,23 +453,30 @@ fn starting_route(registry: &RouteRegistry) -> Option<RouteId> {
     }
 }
 
-/// The one rule for which route a saved selection, or none, runs on.
+/// The one rule for which account and model a saved selection, or none, runs on. A seat that
+/// saved none starts at the account's configured effort.
 pub(crate) fn resolve_target_route(
     registry: &RouteRegistry,
     target: Option<&SeatModelRoute>,
 ) -> Result<SeatModelRoute, RuntimeError> {
-    let SeatModelRouteStatus::Configured { route_id, .. } = resolve_target_status(registry, target)
+    let SeatModelRouteStatus::Configured {
+        route_id, model, ..
+    } = resolve_target_status(registry, target)
     else {
         return Err(RuntimeError::SeatModelRouteUnavailable);
     };
-    Ok(pinned(
-        registry,
-        SeatModelRoute {
-            route_id: route_id.as_str().to_owned(),
-            effort: target.and_then(|route| route.effort.clone()),
-            speed: target.and_then(|route| route.speed.clone()),
+    Ok(SeatModelRoute {
+        account: route_id.as_str().to_owned(),
+        model,
+        effort: match target {
+            Some(target) => target.effort.clone(),
+            None => registry.host_settings.as_ref().and_then(|settings| {
+                let mut defaults = settings.request_defaults.iter();
+                defaults.find(|(id, _)| *id == route_id)?.1.effort.clone()
+            }),
         },
-    ))
+        speed: target.and_then(|route| route.speed.clone()),
+    })
 }
 
 pub(crate) fn resolve_target_status(
@@ -561,16 +498,8 @@ pub(crate) fn resolve_target_status(
             }
             None => return unavailable(SeatModelUnavailableReason::NoModel),
         },
-        Some(route) => RouteId::from(route.route_id.as_str()),
+        Some(route) => RouteId::from(route.account.as_str()),
     };
-    if registry.host_settings.as_ref().is_some_and(|settings| {
-        settings
-            .route_summaries
-            .iter()
-            .any(|route| route.id == route_id && !route.enabled)
-    }) {
-        return unavailable(SeatModelUnavailableReason::RouteDisabled);
-    }
     let Some(route) = registry.routes.get(&route_id) else {
         return unavailable(SeatModelUnavailableReason::RouteRemoved);
     };
@@ -581,7 +510,11 @@ pub(crate) fn resolve_target_status(
         route_id,
         provider_id: route.provider.as_str().to_owned(),
         provider_name: provider.name.clone(),
-        model: route.model.clone(),
+        model: target
+            .map(|target| target.model.as_str())
+            .filter(|model| !model.is_empty())
+            .unwrap_or(&route.model)
+            .to_owned(),
         effort: None,
         speed: None,
     }

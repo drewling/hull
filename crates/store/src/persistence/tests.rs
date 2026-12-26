@@ -659,3 +659,104 @@ fn opening_a_baseline_database_keeps_its_data() {
         .unwrap();
     assert_eq!(seats, 1);
 }
+
+#[test]
+fn saved_routes_become_accounts_and_every_seat_keeps_what_it_ran() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("hull.sqlite3");
+    let mut connection = Connection::open(&path).unwrap();
+    connection
+        .execute_batch(include_str!("../baseline_schema.sql"))
+        .unwrap();
+    let transaction = connection.transaction().unwrap();
+    provision_hull_lead(&transaction).unwrap();
+    transaction.commit().unwrap();
+    connection
+        .execute_batch(
+            r#"INSERT INTO projects(id,name,created_at,root) VALUES('p','Project','now','/p');
+            INSERT INTO seats(id,project_id,name,role,created_at,model_route_current_json) VALUES
+              ('off','p','off','worker','now','{"route_id":"off-sol"}'),
+              ('chosen','p','chosen','worker','now','{"route_id":"off-sol","effort":"","speed":"priority"}'),
+              ('base','p','base','worker','now','{"route_id":"openai","effort":"low"}'),
+              ('gone','p','gone','worker','now','{"route_id":"deleted"}'),
+              ('unset','p','unset','worker','now',NULL);
+            INSERT INTO runs(id,project_id,seat_id,state,route_id,model,started_at)
+              VALUES('r',NULL,'off','completed','off-sol','sol','now');"#,
+        )
+        .unwrap();
+    connection
+        .pragma_update(None, "application_id", HULL_APPLICATION_ID)
+        .unwrap();
+    connection
+        .pragma_update(None, "user_version", BASELINE_SCHEMA_VERSION)
+        .unwrap();
+    drop(connection);
+    let routes = directory.path().join("provider-routes.json");
+    let saved = serde_json::json!({
+        "default_route": "astra",
+        "seat_preference": "speed",
+        "routes": [
+            {"id":"openai","provider_id":"o","model":"luna","effort":"medium","auth":"openai_siwc"},
+            {"id":"off-sol","credential_route":"openai","model":"sol","effort":"high","enabled":false},
+            {"id":"astra","credential_route":"openai","model":"astra","effort":"xhigh"},
+            {"id":"local","provider_id":"l","model":"llama","enabled":false}
+        ]
+    });
+    std::fs::write(&routes, saved.to_string()).unwrap();
+
+    drop(Store::open(&path).unwrap());
+
+    let connection = Connection::open(&path).unwrap();
+    let seat = |id: &str| {
+        connection
+            .query_row(
+                "SELECT model_route_current_json FROM seats WHERE id=?1",
+                [id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .unwrap()
+            .map(|json| serde_json::from_str::<hull_core::SeatModelRoute>(&json).unwrap())
+            .map(|route| (route.account, route.model, route.effort, route.speed))
+    };
+    let kept = |account: &str, model: &str, effort: Option<&str>, speed: Option<&str>| {
+        Some((
+            account.to_owned(),
+            model.to_owned(),
+            effort.map(str::to_owned),
+            speed.map(str::to_owned),
+        ))
+    };
+    // A route that was turned off still says which model its seat runs, and at what effort.
+    assert_eq!(seat("off"), kept("openai", "sol", Some("high"), None));
+    assert_eq!(
+        seat("chosen"),
+        kept("openai", "sol", Some(""), Some("priority"))
+    );
+    assert_eq!(seat("base"), kept("openai", "luna", Some("low"), None));
+    assert_eq!(seat("gone"), kept("deleted", "", None, None));
+    assert_eq!(seat("unset"), None);
+    let run: String = connection
+        .query_row("SELECT route_id FROM runs", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(run, "openai");
+
+    // Only accounts stay; a seat with no saved model starts on what the default route ran.
+    let accounts: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&routes).unwrap()).unwrap();
+    assert_eq!(
+        accounts,
+        serde_json::json!({
+            "seat_preference": "speed",
+            "routes": [
+                {"id":"openai","provider_id":"o","model":"astra","effort":"xhigh","auth":"openai_siwc"},
+                {"id":"local","provider_id":"l","model":"llama"}
+            ]
+        })
+    );
+    let before = std::fs::read(directory.path().join(format!(
+        "provider-routes.json.pre-v{}.bak",
+        accounts::VERSION
+    )))
+    .unwrap();
+    assert_eq!(before, saved.to_string().into_bytes());
+}

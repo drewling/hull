@@ -1738,7 +1738,8 @@ async fn messages_wait_for_a_missing_model_and_start_once_one_is_chosen() {
                 Some(ids.project),
                 ids.bravo,
                 hull_core::SeatModelRoute {
-                    route_id: "gone".into(),
+                    account: "gone".into(),
+                    model: String::new(),
                     effort: None,
                     speed: None,
                 },
@@ -1779,7 +1780,8 @@ async fn messages_wait_for_a_missing_model_and_start_once_one_is_chosen() {
             ids.project,
             ids.bravo,
             hull_core::SeatModelRoute {
-                route_id: "scripted-route".into(),
+                account: "scripted-route".into(),
+                model: String::new(),
                 effort: None,
                 speed: None,
             },

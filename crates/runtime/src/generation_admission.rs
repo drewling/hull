@@ -100,13 +100,14 @@ pub(super) async fn prepare(
         hull_providers::RouteId::from(
             chosen
                 .as_ref()
-                .map_or_default(|chosen| chosen.route_id.as_str()),
+                .map_or_default(|chosen| chosen.account.as_str()),
         )
     });
     let requested = input.effort.take();
     let mut routes = generation_setup::prepare_generation_routes(
         route_registry,
         &route_id,
+        chosen.as_ref().map(|chosen| chosen.model.as_str()),
         &crate::ProviderRequestDefaults {
             effort: requested
                 .clone()

@@ -1,9 +1,7 @@
 //! Host-owned provider route configuration loaded from the private Runtime data directory.
 
-mod catalog;
 mod route_config;
 mod runtime_open;
-pub(crate) use catalog::ensure_catalog_route;
 pub(crate) use hull_providers::valid_endpoint;
 use hull_providers::{ProviderKind, RouteAuth, RouteFile, RouteSession, resolve_route};
 pub(crate) use route_config::RouteEditor;
@@ -19,7 +17,6 @@ use hull_providers::{
     },
 };
 use std::{
-    collections::HashMap,
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -142,12 +139,10 @@ pub struct HostProviderRouteSettings {
 }
 
 impl HostProviderRouteSettings {
-    /// The first enabled and signed-in route: what a seat that chose no model starts on.
+    /// The first signed-in account: what a seat that chose no model starts on.
     #[must_use]
     pub fn first_usable_route(&self) -> Option<&ConfiguredRouteSummary> {
-        self.route_summaries
-            .iter()
-            .find(|route| route.enabled && route.can_run())
+        self.route_summaries.iter().find(|route| route.can_run())
     }
 }
 
@@ -159,15 +154,13 @@ impl ConfiguredRouteSummary {
     }
 }
 
-/// Non-secret route details for user-facing model and setup status.
+/// Non-secret details of one saved provider connection.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConfiguredRouteSummary {
     pub id: RouteId,
     pub provider_id: String,
-    /// Base route whose OAuth profile is shared, if this route is an alias.
-    pub credential_route: Option<RouteId>,
+    /// The model a seat that chose none starts on.
     pub model: String,
-    pub enabled: bool,
     pub provider_name: &'static str,
     pub oauth_provider: Option<AuthProvider>,
     /// Whether the configured adapter explicitly accepts requests without a credential.
@@ -290,8 +283,6 @@ pub enum HostProviderConfigError {
     AuthMetadata(#[source] auth::AuthError),
     #[error("Provider settings are invalid.")]
     OAuthSession(#[source] OAuthError),
-    #[error("Models were saved, but provider settings could not be refreshed.")]
-    ModelsSavedRefreshFailed,
     #[error("Provider settings could not be refreshed.")]
     Runtime(#[source] RuntimeError),
 }
@@ -331,46 +322,6 @@ pub struct OAuthRouteProfile {
 pub fn load_host_provider_routes(
     data_dir: &Path,
 ) -> Result<HostProviderRoutes, HostProviderConfigError> {
-    load_host_provider_routes_with_manager_factory(data_dir, OpenAiSiwcSessionManager::new)
-}
-
-pub(super) fn load_host_provider_routes_with_manager_factory(
-    data_dir: &Path,
-    new_siwc_manager: impl Fn(
-        &Path,
-    )
-        -> Result<OpenAiSiwcSessionManager, hull_providers::adapters::OAuthError>,
-) -> Result<HostProviderRoutes, HostProviderConfigError> {
-    let openrouter_credentials: Arc<dyn CredentialSource> =
-        Arc::new(EnvCredentialSource::openrouter());
-    load_host_provider_routes_with_sources(data_dir, new_siwc_manager, &openrouter_credentials)
-}
-
-fn shared_session<T>(
-    sessions: &mut HashMap<CredentialRef, Arc<T>>,
-    credential: CredentialRef,
-    new: impl FnOnce() -> Result<T, OAuthError>,
-) -> Result<Arc<T>, HostProviderConfigError> {
-    if let Some(session) = sessions.get(&credential) {
-        return Ok(Arc::clone(session));
-    }
-    let session = Arc::new(new().map_err(HostProviderConfigError::OAuthSession)?);
-    sessions.insert(credential, Arc::clone(&session));
-    Ok(session)
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "Route validation, adapter selection, and route registration must remain one configuration transaction."
-)]
-fn load_host_provider_routes_with_sources(
-    data_dir: &Path,
-    new_siwc_manager: impl Fn(
-        &Path,
-    )
-        -> Result<OpenAiSiwcSessionManager, hull_providers::adapters::OAuthError>,
-    openrouter_credentials: &Arc<dyn CredentialSource>,
-) -> Result<HostProviderRoutes, HostProviderConfigError> {
     if let Err(error) = drop_copied_defaults(data_dir) {
         // A symlinked, read-only or invalid file still loads, or reports its own error, below.
         tracing::warn!(%error, "provider routes kept their copied defaults");
@@ -384,9 +335,8 @@ fn load_host_provider_routes_with_sources(
     let mut providers = Vec::with_capacity(file.routes.len());
     let mut request_defaults = Vec::with_capacity(file.routes.len());
     let mut route_summaries = Vec::with_capacity(file.routes.len());
-    let mut cached_models = Vec::new();
-    let mut openai_sessions = HashMap::new();
-    let mut anthropic_sessions = HashMap::new();
+    let openrouter_credentials: Arc<dyn CredentialSource> =
+        Arc::new(EnvCredentialSource::openrouter());
     let seat_preference = crate::SeatPreference::from_name(file.seat_preference.as_deref());
     let auto_compact_percent = file
         .auto_compact_percent
@@ -401,12 +351,8 @@ fn load_host_provider_routes_with_sources(
             RouteAuth::ApiKey => None,
         };
         let credential_ref = if let Some(provider) = oauth_provider {
-            auth::route_credential_reference(
-                data_dir,
-                provider,
-                entry.credential_route.as_deref().unwrap_or(&entry.id),
-            )
-            .map_err(HostProviderConfigError::AuthMetadata)?
+            auth::route_credential_reference(data_dir, provider, &entry.id)
+                .map_err(HostProviderConfigError::AuthMetadata)?
         } else if let Some(reference) = entry.credential_ref.as_deref() {
             Some(CredentialRef::from(reference))
         } else if !matches!(entry.provider, ProviderKind::ChatCompletions)
@@ -416,21 +362,17 @@ fn load_host_provider_routes_with_sources(
         } else {
             None
         };
-        // Routes that share a credential share one session, so a token refresh is seen by all.
-        let session = match (auth_mode, credential_ref.clone()) {
-            (RouteAuth::OpenaiSiwc, Some(credential)) => {
-                RouteSession::OpenAi(shared_session(&mut openai_sessions, credential, || {
-                    new_siwc_manager(data_dir)
-                })?)
-            }
-            (RouteAuth::AnthropicSubscriptionOauth, Some(credential)) => RouteSession::Anthropic(
-                shared_session(&mut anthropic_sessions, credential, || {
-                    AnthropicOAuthSessionManager::new(data_dir)
-                })?,
-            ),
+        let oauth = |error| HostProviderConfigError::OAuthSession(error);
+        let session = match (auth_mode, credential_ref.is_some()) {
+            (RouteAuth::OpenaiSiwc, true) => RouteSession::OpenAi(Arc::new(
+                OpenAiSiwcSessionManager::new(data_dir).map_err(oauth)?,
+            )),
+            (RouteAuth::AnthropicSubscriptionOauth, true) => RouteSession::Anthropic(Arc::new(
+                AnthropicOAuthSessionManager::new(data_dir).map_err(oauth)?,
+            )),
             _ => RouteSession::None,
         };
-        let adapter = resolve_route(data_dir, &entry, openrouter_credentials, session)
+        let adapter = resolve_route(data_dir, &entry, &openrouter_credentials, session)
             .map_err(|_| HostProviderConfigError::Invalid)?;
         let has_credential_metadata = credential_ref.is_some();
         let catalog_identity = CatalogIdentity {
@@ -452,26 +394,13 @@ fn load_host_provider_routes_with_sources(
             },
         };
         let effort = entry.effort.clone().filter(|effort| {
-            if !cached_models
-                .iter()
-                .any(|(identity, _)| identity == &catalog_identity)
-            {
-                cached_models.push((
-                    catalog_identity.clone(),
-                    complete_cached_models(data_dir, &catalog_identity),
-                ));
-            }
             hull_providers::adapters::valid_effort(effort)
-                && cached_models
-                    .iter()
-                    .find(|(identity, _)| identity == &catalog_identity)
-                    .and_then(|(_, models)| models.as_ref())
-                    .is_none_or(|models| {
-                        models
-                            .iter()
-                            .find(|model| model.id == entry.model)
-                            .is_some_and(|model| model.supported_efforts.contains(effort))
-                    })
+                && complete_cached_models(data_dir, &catalog_identity).is_none_or(|models| {
+                    models
+                        .iter()
+                        .find(|model| model.id == entry.model)
+                        .is_some_and(|model| model.supported_efforts.contains(effort))
+                })
         });
         catalog_identities.push((route_id.clone(), catalog_identity));
         let route = Route::new(
@@ -494,9 +423,7 @@ fn load_host_provider_routes_with_sources(
         route_summaries.push(ConfiguredRouteSummary {
             id: route_id.clone(),
             provider_id: entry.provider_id.clone(),
-            credential_route: entry.credential_route.as_deref().map(RouteId::from),
             model: entry.model.clone(),
-            enabled: entry.enabled,
             provider_name: match entry.provider {
                 ProviderKind::Openai => "OpenAI",
                 ProviderKind::Anthropic => "Anthropic",
@@ -596,7 +523,6 @@ pub fn configured_oauth_profiles(
     Ok(file
         .routes
         .into_iter()
-        .filter(|route| route.credential_route.is_none())
         .filter_map(
             |route| match (route.provider, route.auth.unwrap_or(RouteAuth::ApiKey)) {
                 (ProviderKind::Openai, RouteAuth::OpenaiSiwc) => Some(OAuthRouteProfile {

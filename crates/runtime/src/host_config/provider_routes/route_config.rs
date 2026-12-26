@@ -51,7 +51,6 @@ fn parse_routes(contents: &[u8]) -> Result<RouteFile, HostProviderConfigError> {
 pub(crate) struct RouteEditor {
     path: PathBuf,
     original: Vec<u8>,
-    pub(crate) file: RouteFile,
     pub(crate) document: serde_json::Value,
 }
 
@@ -61,13 +60,12 @@ impl RouteEditor {
         if fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
             return Err(HostProviderConfigError::Invalid);
         }
-        let (file, original) = read_routes(&path)?.ok_or(HostProviderConfigError::Invalid)?;
+        let (_, original) = read_routes(&path)?.ok_or(HostProviderConfigError::Invalid)?;
         let document =
             serde_json::from_slice(&original).map_err(HostProviderConfigError::InvalidJson)?;
         Ok(Self {
             path,
             original,
-            file,
             document,
         })
     }

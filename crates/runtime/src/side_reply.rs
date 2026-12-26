@@ -192,7 +192,7 @@ impl Runtime {
                 ))
             })
             .await?;
-        let (_, provider) = self.route_provider_snapshot(&route.id)?;
+        let (_, provider) = self.route_provider_snapshot(&route.id, Some(&route.model))?;
         let request = ProviderRequest::new(
             route.clone(),
             vec![

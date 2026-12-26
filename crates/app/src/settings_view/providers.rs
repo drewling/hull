@@ -15,7 +15,6 @@ use gpui_component::{
 };
 
 mod completion;
-mod model_page;
 mod route_management;
 mod rows;
 
@@ -25,7 +24,7 @@ use route_management::RouteManagement;
 use rows::render_connection_list;
 use tokio_util::sync::CancellationToken;
 
-use super::{SettingsEvent, SettingsView};
+use super::SettingsView;
 use crate::{
     components::{
         settings_group, settings_page, settings_row, settings_row_shell, settings_section,
@@ -53,9 +52,6 @@ pub(super) struct ProviderProfiles {
     model_page: Option<hull_runtime::RouteId>,
     /// That page's Back button.
     back_focus: Option<FocusHandle>,
-    /// Saved key and endpoint rows that have been opened, so Back can return to them.
-    route_focus: HashMap<hull_runtime::RouteId, FocusHandle>,
-    model_drafts: HashMap<hull_runtime::RouteId, model_page::ModelPage>,
     feedback_toasts: HashSet<String>,
     /// Shared field for the code pasted while a Claude sign-in waits for the browser.
     pub(super) code_input: Option<gpui::Entity<InputState>>,
@@ -147,8 +143,6 @@ impl ProviderProfiles {
         }
         if !same_host {
             self.model_page = None;
-            self.route_focus.clear();
-            self.model_drafts.clear();
             self.active_actions.clear();
             self.rows.clear();
         }
@@ -419,7 +413,7 @@ impl ProviderProfiles {
             route.credential_mode != hull_runtime::ProviderRouteCredentialMode::Subscription
         });
         if self.data.is_some()
-            && let Some(account) = rows::render_account_page(self, routes, cx)
+            && let Some(account) = rows::render_account_page(self, cx)
         {
             return account;
         }
@@ -528,7 +522,7 @@ impl ProviderProfiles {
         saved: OAuthCredentialObservationState,
         cx: &mut Context<SettingsView>,
     ) {
-        let (Some(data), Some(base)) = (self.data.clone(), self.credential_base(route_id)) else {
+        let Some(data) = self.data.clone() else {
             return;
         };
         let data = crate::runtime_data::RuntimeModelData::new(data, None);
@@ -536,9 +530,10 @@ impl ProviderProfiles {
             return;
         };
         row.status = ProfileStatus::Verifying;
-        let route_id = route_id.clone();
+        let (route_id, account) = (route_id.clone(), route_id.clone());
         row.observation_task = Some(cx.spawn(async move |this, cx| {
-            let answer = crate::model_catalog::live(&data, base, &CancellationToken::new()).await;
+            let answer =
+                crate::model_catalog::live(&data, account, &CancellationToken::new()).await;
             this.update(cx, |view, cx| {
                 if let Some(answer) = answer {
                     view.provider_profiles
@@ -663,8 +658,7 @@ impl ProviderProfiles {
             });
             if credentials_changed {
                 cx.update_window(window_handle, |_, _window, cx| {
-                    this.update(cx, |view, cx| {
-                        view.provider_profiles.credentials_changed(&route_id, cx);
+                    this.update(cx, |_, cx| {
                         cx.emit(super::SettingsEvent::ProviderCredentialsChanged);
                     })
                     .ok();

@@ -140,8 +140,7 @@ fn compaction_refuses_unavailable_seat_model_even_when_another_is_signed_in() {
         let mut replacement = settings.route_summaries[0].clone();
         replacement.id = hull_runtime::RouteId::from("different-default");
         settings.configured_routes = vec![replacement.id.clone()];
-        settings.route_summaries[0].enabled = false;
-        settings.route_summaries.push(replacement);
+        settings.route_summaries = vec![replacement];
         fixture
             .runtime
             .set_initial_host_provider_route_settings(settings)
