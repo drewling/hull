@@ -24,7 +24,6 @@ use gpui::AnyElement;
 
 /// P3-20 shortcut field geometry from the live FigCraft values sheet.
 const SHORTCUT_KEY_MIN_WIDTH: f32 = 34.0;
-const SHORTCUT_RECORDING_FIELD_WIDTH: f32 = 98.0;
 
 struct KeymapFileErrorToast;
 
@@ -597,7 +596,7 @@ fn render_shortcut_button(chip: &ShortcutChip<'_, '_>, cx: &gpui::App) -> gpui::
     .tab_stop(chip.focus.chip.is_none())
     .min_w(px(CONTROL_HEIGHT))
     .when(chip.recording, |button| {
-        button.w(px(SHORTCUT_RECORDING_FIELD_WIDTH)).child(
+        button.child(
             div()
                 .text_size(px(BODY_SIZE))
                 .line_height(px(crate::theme::BODY_LINE_HEIGHT))
