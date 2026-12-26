@@ -157,6 +157,19 @@ async fn invalid_instruction_edits_are_rejected() {
             .await,
         Err(RuntimeError::HullInstructionsTooLarge)
     ));
+    // A file edited outside Hull is read as far as it can be, and a blank one is no edit.
+    let path = data.path().join("prompts/seat.md");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    for (bytes, edited) in [(&b"bad \xff"[..], Some("bad \u{fffd}")), (b" \n", None)] {
+        std::fs::write(&path, bytes).unwrap();
+        let listed = runtime.prompts().await.unwrap();
+        let seat = listed.iter().find(|item| item.path == path).unwrap();
+        assert_eq!(seat.edited.as_deref(), edited);
+        assert_eq!(
+            runtime.prompt_text(seat.id).await.unwrap(),
+            edited.unwrap_or(seat.default)
+        );
+    }
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
 

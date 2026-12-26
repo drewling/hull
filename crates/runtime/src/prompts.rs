@@ -225,9 +225,14 @@ fn read(dir: &Path, id: PromptId) -> Result<Prompt, RuntimeError> {
         Err(error) => return Err(RuntimeError::HullInstructionsIo(error)),
     };
     let revision = ContentHash::sha256(bytes.as_deref().unwrap_or_default());
-    let edited = bytes.map(String::from_utf8).transpose().map_err(|error| {
-        RuntimeError::HullInstructionsIo(std::io::Error::new(ErrorKind::InvalidData, error))
-    })?;
+    // A file edited outside Hull must not stop turns or the list, so bad bytes are replaced and
+    // anything past the budget is left out. A blank file is no edit, as when saving.
+    let edited = bytes
+        .map(|bytes| {
+            let kept = &bytes[..bytes.len().min(MAX_INSTRUCTION_BYTES)];
+            String::from_utf8_lossy(kept).into_owned()
+        })
+        .filter(|text| !text.trim().is_empty());
     Ok(Prompt {
         id,
         title: spec.title,
@@ -292,7 +297,7 @@ impl Runtime {
     /// Every prompt Hull sends, with any saved edit.
     ///
     /// # Errors
-    /// Returns an error when a saved edit is unreadable or not UTF-8.
+    /// Returns an error when a saved edit is unreadable.
     pub async fn prompts(&self) -> Result<Vec<Prompt>, RuntimeError> {
         let dir = self.prompts_dir()?;
         self.blocking_call(move || PromptId::ALL.iter().map(|id| read(&dir, *id)).collect())
@@ -326,7 +331,7 @@ impl Runtime {
     /// The text to send for `id` now: its saved edit, else the shipped text.
     ///
     /// # Errors
-    /// Returns an error when a saved edit is unreadable or not UTF-8.
+    /// Returns an error when a saved edit is unreadable.
     pub async fn prompt_text(&self, id: PromptId) -> Result<String, RuntimeError> {
         let dir = self.global_instructions_dir();
         self.blocking_call(move || text_in(dir.as_deref(), id))
