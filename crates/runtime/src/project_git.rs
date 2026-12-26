@@ -92,24 +92,35 @@ async fn checkout(root: &Path) -> Option<GitCheckout> {
     if branch.is_empty() {
         return None;
     }
-    let unpushed = if git_line(root, &["remote"]).await?.is_empty() {
+    let remotes = git_line(root, &["remote"]).await?;
+    let unpushed = if remotes.is_empty() {
         0
     } else {
         commits(root, &["HEAD", "--not", "--remotes"])
             .await
             .unwrap_or(0)
     };
-    let mut ahead = None;
-    for range in [
-        "origin/HEAD..HEAD",
-        "origin/main..HEAD",
-        "origin/master..HEAD",
-    ] {
-        ahead = commits(root, &[range]).await;
-        if ahead.is_some() {
-            break;
+    let remote = remotes
+        .lines()
+        .find(|remote| *remote == "origin")
+        .or_else(|| {
+            (remotes.lines().count() == 1)
+                .then(|| remotes.lines().next())
+                .flatten()
+        });
+    let ahead = if let Some(remote) = remote {
+        let mut ahead = None;
+        for base in ["HEAD", "main", "master"] {
+            let range = format!("{remote}/{base}..HEAD");
+            ahead = commits(root, &[&range]).await;
+            if ahead.is_some() {
+                break;
+            }
         }
-    }
+        ahead
+    } else {
+        None
+    };
     let status = changes(root, Path::new(".")).await;
     Some(GitCheckout {
         branch,
@@ -479,7 +490,12 @@ mod tests {
         assert_eq!(checkout(repository.path()).await, state("work", 1, true));
         run_git(
             repository.path(),
-            ["update-ref", "refs/remotes/origin/work", "HEAD"],
+            ["remote", "rename", "origin", "upstream"],
+        );
+        assert_eq!(checkout(repository.path()).await, state("work", 1, true));
+        run_git(
+            repository.path(),
+            ["update-ref", "refs/remotes/upstream/work", "HEAD"],
         );
         assert_eq!(checkout(repository.path()).await, state("work", 0, true));
 
