@@ -8,7 +8,7 @@ use gpui_component::{
     Disableable as _,
     input::{InputEvent, TextareaState},
 };
-use hull_runtime::HullInstructions;
+use hull_runtime::{Prompt, PromptId};
 
 use crate::components::{
     ActionSize, ActionVariant, action_button, instructions_error, instructions_textarea,
@@ -25,7 +25,7 @@ pub(super) struct InstructionsView {
     window: gpui::AnyWindowHandle,
     data: Option<RuntimeHostData>,
     editor: Entity<TextareaState>,
-    loaded: Option<HullInstructions>,
+    loaded: Option<Prompt>,
     error: Option<InstructionsError>,
     busy: bool,
     /// What "Reset to default" removed, offered back until the empty editor changes.
@@ -90,7 +90,12 @@ impl InstructionsView {
         self.busy = true;
         let handle = self.window;
         self.task = Some(cx.spawn(async move |this, cx| {
-            let result = data.hull_instructions().await;
+            let result = data.prompts().await.and_then(|prompts| {
+                prompts
+                    .into_iter()
+                    .find(|prompt| prompt.id == PromptId::Instructions)
+                    .ok_or(InstructionsError::Failed)
+            });
             cx.update_window(handle, |_, window, cx| {
                 this.update(cx, |this, cx| this.finish(result, true, window, cx))
                     .ok();
@@ -111,7 +116,9 @@ impl InstructionsView {
         self.error = None;
         let handle = self.window;
         self.task = Some(cx.spawn(async move |this, cx| {
-            let result = data.save_hull_instructions(text, revision).await;
+            let result = data
+                .save_prompt(PromptId::Instructions, text, revision)
+                .await;
             cx.update_window(handle, |_, window, cx| {
                 this.update(cx, |this, cx| this.finish(result, blank, window, cx))
                     .ok();
@@ -123,7 +130,7 @@ impl InstructionsView {
 
     fn finish(
         &mut self,
-        result: Result<HullInstructions, InstructionsError>,
+        result: Result<Prompt, InstructionsError>,
         apply: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -164,7 +171,7 @@ impl InstructionsView {
     fn saved_text(&self) -> &str {
         self.loaded
             .as_ref()
-            .and_then(|loaded| loaded.text.as_deref())
+            .and_then(|loaded| loaded.edited.as_deref())
             .unwrap_or_default()
     }
 }

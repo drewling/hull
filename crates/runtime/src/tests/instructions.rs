@@ -13,6 +13,14 @@ async fn run_once(runtime: &Runtime, project: ProjectId, seat: SeatId) {
         .unwrap();
 }
 
+async fn own_instructions(runtime: &Runtime) -> crate::Prompt {
+    let prompts = runtime.prompts().await.unwrap();
+    prompts
+        .into_iter()
+        .find(|prompt| prompt.id == crate::PromptId::Instructions)
+        .unwrap()
+}
+
 /// System blocks of the most recent provider request, in order.
 fn last_system_blocks(provider: &ScriptedProvider) -> Vec<String> {
     provider.requests(|requests| {
@@ -49,17 +57,21 @@ async fn edited_instructions_reach_the_next_run_and_survive_reopen() {
     let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
     create_project_and_task(&runtime, project, seat, task).await;
 
-    let initial = runtime.hull_instructions().await.unwrap();
-    assert_eq!(initial.text, None);
+    let initial = own_instructions(&runtime).await;
+    assert_eq!(initial.edited, None);
     runtime
         .set_seat_role_prompt(project, seat, Some("ROLE-ALPHA".into()))
         .await
         .unwrap();
     let saved = runtime
-        .save_hull_instructions("GLOBAL-BETA".into(), initial.revision.clone())
+        .save_prompt(
+            crate::PromptId::Instructions,
+            "GLOBAL-BETA".into(),
+            initial.revision.clone(),
+        )
         .await
         .unwrap();
-    assert_eq!(saved.text.as_deref(), Some("GLOBAL-BETA"));
+    assert_eq!(saved.edited.as_deref(), Some("GLOBAL-BETA"));
     run_once(&runtime, project, seat).await;
     let system = last_system_text(&provider);
     assert!(system.contains("ROLE-ALPHA") && system.contains("GLOBAL-BETA"));
@@ -76,11 +88,15 @@ async fn edited_instructions_reach_the_next_run_and_survive_reopen() {
 
     // A stale revision is rejected and leaves the file alone.
     let stale = runtime
-        .save_hull_instructions("LOST".into(), initial.revision)
+        .save_prompt(
+            crate::PromptId::Instructions,
+            "LOST".into(),
+            initial.revision,
+        )
         .await;
     assert!(matches!(stale, Err(RuntimeError::HullInstructionsChanged)));
     assert_eq!(
-        runtime.hull_instructions().await.unwrap().text.as_deref(),
+        own_instructions(&runtime).await.edited.as_deref(),
         Some("GLOBAL-BETA")
     );
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
@@ -98,12 +114,16 @@ async fn edited_instructions_reach_the_next_run_and_survive_reopen() {
         .set_seat_role_prompt(project, seat, None)
         .await
         .unwrap();
-    let current = runtime.hull_instructions().await.unwrap();
+    let current = own_instructions(&runtime).await;
     let cleared = runtime
-        .save_hull_instructions("  \n".into(), current.revision)
+        .save_prompt(
+            crate::PromptId::Instructions,
+            "  \n".into(),
+            current.revision,
+        )
         .await
         .unwrap();
-    assert_eq!(cleared.text, None);
+    assert_eq!(cleared.edited, None);
     assert!(!cleared.path.exists());
     run_once(&runtime, project, seat).await;
     let system = last_system_text(&provider);
@@ -129,10 +149,12 @@ async fn invalid_instruction_edits_are_rejected() {
             .await
             .is_err()
     );
-    let revision = runtime.hull_instructions().await.unwrap().revision;
+    let revision = own_instructions(&runtime).await.revision;
     let oversized = "x".repeat(crate::prompt_context::MAX_INSTRUCTION_BYTES + 1);
     assert!(matches!(
-        runtime.save_hull_instructions(oversized, revision).await,
+        runtime
+            .save_prompt(crate::PromptId::Instructions, oversized, revision)
+            .await,
         Err(RuntimeError::HullInstructionsTooLarge)
     ));
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();

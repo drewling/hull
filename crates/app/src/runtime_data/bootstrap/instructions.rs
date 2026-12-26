@@ -1,8 +1,8 @@
-//! Hull-wide instructions and seat role prompts, read and saved through the Runtime.
+//! Hull's prompts, project instructions and seat role prompts, read and saved through the Runtime.
 
 use super::RuntimeHostData;
 use hull_core::{ContentHash, ProjectId, SeatId};
-use hull_runtime::{HullInstructions, ProjectInstructions, RuntimeError};
+use hull_runtime::{ProjectInstructions, Prompt, PromptId, RuntimeError};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum InstructionsError {
@@ -28,23 +28,22 @@ impl RuntimeHostData {
             })
     }
 
-    pub(crate) async fn hull_instructions(&self) -> Result<HullInstructions, InstructionsError> {
+    pub(crate) async fn prompts(&self) -> Result<Vec<Prompt>, InstructionsError> {
         let runtime = self.runtime.clone();
-        self.instructions_operation(async move { runtime.hull_instructions().await })
+        self.instructions_operation(async move { runtime.prompts().await })
             .await
     }
 
-    /// Blank `text` removes the saved instructions so the default applies.
-    pub(crate) async fn save_hull_instructions(
+    /// Blank `text` removes the saved edit so the shipped text applies.
+    pub(crate) async fn save_prompt(
         &self,
+        id: PromptId,
         text: String,
         expected_revision: ContentHash,
-    ) -> Result<HullInstructions, InstructionsError> {
+    ) -> Result<Prompt, InstructionsError> {
         let runtime = self.runtime.clone();
         self.instructions_operation(async move {
-            runtime
-                .save_hull_instructions(text, expected_revision)
-                .await
+            runtime.save_prompt(id, text, expected_revision).await
         })
         .await
     }
