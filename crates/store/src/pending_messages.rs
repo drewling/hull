@@ -927,7 +927,7 @@ impl Store {
             // The answer now wakes the turn that sent the change, not an earlier, ended one.
             let amended = transaction.execute(
                 "UPDATE tasks SET requester_run=?5 WHERE id=?1 AND project_id=?2 AND owner=?3
-                     AND requester_seat=?4 AND origin_task IS ?6 AND state<>'cancelled'
+                     AND requester_seat=?4 AND origin_task IS ?6 AND state='pending'
                      AND cancellation_revision IS NULL AND blocked_reason IS NULL AND reply_message_id IS NULL AND needs_no_answer=0",
                 params![
                     task.to_string(),
@@ -1657,6 +1657,55 @@ mod tests {
         assert!(store.open_request(task, recipient).unwrap().is_none());
         let settled = "SELECT needs_no_answer AND reply_message_id IS NULL FROM tasks WHERE id=?1";
         assert!(scalar::<bool>(&store, settled, [task.to_string()]));
+    }
+
+    #[test]
+    fn a_completed_request_does_not_absorb_a_late_change() {
+        let (_directory, store) = open_store();
+        let project = add_project(&store);
+        let sender = add_seat(&store, project, "Sender");
+        let recipient = add_seat(&store, project, "Recipient");
+        let request = TaskId::new();
+        let requested = pending(recipient, sender, Some((project, request)), "Do the work");
+        let work = framed_work(&store, &requested);
+        store
+            .insert_pending_message(&requested, Some((&work, None)))
+            .unwrap();
+        let source = TaskId::new();
+        let source_message = pending(sender, recipient, Some((project, source)), "Start a turn");
+        let source_work = framed_work(&store, &source_message);
+        store
+            .insert_pending_message(&source_message, Some((&source_work, None)))
+            .unwrap();
+        let run = begin_run(
+            &store,
+            RunTarget::Project {
+                project,
+                task: source,
+            },
+            sender,
+        );
+        sql(
+            &store,
+            "UPDATE tasks SET state='completed' WHERE id=?1",
+            [request.to_string()],
+        );
+
+        let change = pending(
+            recipient,
+            sender,
+            Some((project, request)),
+            "Also include this",
+        );
+        assert!(!store.amend_request(&change, (run, None), None).unwrap());
+        assert_eq!(
+            scalar::<i64>(
+                &store,
+                "SELECT count(*) FROM pending_messages WHERE id=?1",
+                [change.id.to_string()]
+            ),
+            0
+        );
     }
 
     #[test]
