@@ -752,6 +752,10 @@ impl Store {
                 return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
             }
             let pending = Self::waiting_messages(&transaction, &context)?;
+            if pending.is_empty() {
+                transaction.commit()?;
+                return Ok(Vec::new());
+            }
             // What the turn owes so far, so a joining request can say when its sender now has two.
             let owes = |task| {
                 Ok::<_, StoreError>(
