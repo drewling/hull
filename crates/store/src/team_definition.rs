@@ -280,12 +280,6 @@ fn upsert_seats(
 ) -> Result<(), StoreError> {
     let project = definition.project.to_string();
     for seat in &definition.seats {
-        super::project_work::roster::ensure_unique_seat_icon(
-            transaction,
-            definition.project,
-            seat.icon.as_deref(),
-            seat.id,
-        )?;
         let current_json = seat.model.as_ref().map(serde_json::to_string).transpose()?;
         let changed = transaction.execute(
             "INSERT INTO seats(id,project_id,name,role,created_at,pod_id,model_route_current_json,icon,role_prompt)
