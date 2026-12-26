@@ -82,6 +82,8 @@ pub(crate) struct TranscriptView {
     history_load_state: TranscriptHistoryLoadState,
     // Reloads reuse history_load_state, but must not withdraw an already available composer.
     initial_history: InitialHistory,
+    /// When the first load of this chat began, until it shows, for the timing log.
+    history_started: Option<std::time::Instant>,
     older_run_load_state: OlderRunLoadState,
     /// Runs with saved messages this view has not read yet, oldest change first.
     pending_run_refreshes: Vec<RunId>,
@@ -830,6 +832,7 @@ impl TranscriptView {
             next_older_run_index: 0,
             history_load_state: TranscriptHistoryLoadState::NotLoaded,
             initial_history: InitialHistory::Pending,
+            history_started: None,
             older_run_load_state: OlderRunLoadState::Idle,
             pending_run_refreshes: Vec::new(),
             follow_tail_run: None,

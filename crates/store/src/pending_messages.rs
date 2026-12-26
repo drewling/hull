@@ -1385,19 +1385,28 @@ impl Store {
                  UNION ALL
                  -- A message that joined a turn was not that turn's own task. Only the seat's latest turn can
                  -- have stopped between finishing and answering, so older ones are never answered late.
+                 -- Start from the turns that can owe one, never from every turn's transcript.
                  SELECT run.id,run.project_id,joined.id,run.seat_id
-                 FROM runs run JOIN transcripts ON transcripts.run_id=run.id
-                 JOIN tasks joined ON joined.owner=run.seat_id
-                     AND (json_extract(joined.input_json,'$[0].id')=message_id
-                         -- A result that joined continues the request it was passed on for.
-                         OR EXISTS(SELECT 1 FROM tasks sent JOIN runs source ON source.id=sent.requester_run
-                             LEFT JOIN tasks passed ON passed.id=sent.origin_task
-                             WHERE sent.reply_message_id=message_id AND sent.requester_seat=run.seat_id
-                                 AND joined.id=CASE WHEN passed.owner=run.seat_id THEN passed.id ELSE source.task_id END))
+                 -- CROSS JOIN fixes the order: only a task still owed an answer has its turn read.
+                 FROM runs run
+                 CROSS JOIN tasks joined ON joined.project_id=run.project_id AND joined.owner=run.seat_id
                  LEFT JOIN tasks origin ON origin.id=joined.origin_task
-                 JOIN tasks request ON request.id=CASE
+                 CROSS JOIN tasks request ON request.id=CASE
                      WHEN origin.owner=run.seat_id THEN origin.id ELSE joined.id END
-                 WHERE run.state='completed' AND run.rewound=0
+                 -- The messages that put `joined` in front of a turn, each found by the (run, message) key.
+                 CROSS JOIN transcripts ON transcripts.run_id=run.id AND message_id IN (
+                     SELECT json_extract(joined.input_json,'$[0].id')
+                     -- A result that joined continues the request it was passed on for.
+                     UNION ALL SELECT sent.reply_message_id FROM tasks sent JOIN runs source ON source.id=sent.requester_run
+                         LEFT JOIN tasks passed ON passed.id=sent.origin_task
+                         WHERE sent.requester_seat=run.seat_id
+                             AND joined.id=CASE WHEN passed.owner=run.seat_id THEN passed.id ELSE source.task_id END)
+                 WHERE run.rowid IN (SELECT MAX(rowid) FROM runs GROUP BY seat_id
+                         UNION SELECT read.rowid FROM tasks held
+                             JOIN transcripts input ON input.message_id=json_extract(held.input_json,'$[0].id')
+                             JOIN runs read ON read.id=input.run_id
+                             WHERE held.state='pending')
+                     AND run.state='completed' AND run.rewound=0
                      AND CASE joined.state
                          WHEN 'completed' THEN run.rowid=(SELECT MAX(rowid) FROM runs WHERE seat_id=run.seat_id)
                          -- A request still held for its work has no turn or message of its own, so

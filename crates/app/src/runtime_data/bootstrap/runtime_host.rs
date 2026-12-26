@@ -332,6 +332,7 @@ fn initialize_runtime(
     inherited_environment: Vec<(std::ffi::OsString, std::ffi::OsString)>,
     cancellation: tokio_util::sync::CancellationToken,
 ) -> Result<InitializedRuntime, HostStartupError> {
+    let started = std::time::Instant::now();
     eprintln!("hull: opening data dir");
     fs::create_dir_all(root).map_err(|_| HostStartupIssue::DataDirectoryUnavailable)?;
     let shell_environment = hull_runtime::ShellEnvironmentState::login_shell(
@@ -363,6 +364,7 @@ fn initialize_runtime(
     #[cfg(not(feature = "offscreen-capture"))]
     let opened = open_host()?;
     eprintln!("hull: host runtime opened");
+    tracing::info!(name: "hull.timing.runtime_opened", elapsed_ms = started.elapsed().as_millis(), "runtime opened");
     let runtime = opened.runtime;
     let route_settings = opened.route_settings;
     let project_contexts = Arc::new(ProjectRuntimeContexts::new(
@@ -380,12 +382,14 @@ fn initialize_runtime(
     let pending_runtime = runtime.clone();
     let pending_root = root.to_owned();
     tokio.spawn(async move {
+        let started = std::time::Instant::now();
         if let Err(error) = pending_runtime
             .open_projects_with_pending_messages(&pending_root)
             .await
         {
             tracing::warn!(%error, "saved project messages could not be recovered");
         }
+        tracing::info!(name: "hull.timing.saved_work_found", elapsed_ms = started.elapsed().as_millis(), "saved work found");
     });
     Ok(InitializedRuntime {
         runtime,
