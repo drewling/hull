@@ -594,6 +594,7 @@ fn discover_candidates(
 ) -> (Vec<Candidate>, bool) {
     let mut candidates = Vec::new();
     let mut truncated = false;
+    let mut remaining_entries = MAX_DIRECTORY_ENTRIES;
     for (scope, root) in [
         (CommandScope::Project, project_root),
         (CommandScope::User, user_root),
@@ -616,6 +617,7 @@ fn discover_candidates(
                 &source_label,
                 scope,
                 (usize::from(scope == CommandScope::User) * 2) + folder_priority,
+                &mut remaining_entries,
                 &mut candidates,
                 diagnostics,
             ) {
@@ -636,6 +638,7 @@ fn discover_directory(
     source_label: &str,
     scope: CommandScope,
     priority: usize,
+    remaining_entries: &mut usize,
     candidates: &mut Vec<Candidate>,
     diagnostics: &mut Vec<CommandDiagnostic>,
 ) -> bool {
@@ -657,7 +660,8 @@ fn discover_directory(
     let mut files = Vec::new();
     let mut had_entry_error = false;
     let mut entries = entries;
-    for entry in entries.by_ref().take(MAX_DIRECTORY_ENTRIES) {
+    for entry in entries.by_ref().take(*remaining_entries) {
+        *remaining_entries -= 1;
         match entry {
             Ok(entry) => files.push(entry.path()),
             Err(_) => had_entry_error = true,
@@ -697,6 +701,7 @@ fn discover_directory(
                 source_label,
                 scope,
                 priority,
+                remaining_entries,
                 candidates,
                 diagnostics,
             );

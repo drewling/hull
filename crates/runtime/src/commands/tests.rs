@@ -68,6 +68,32 @@ fn commands_count_arguments_from_zero_and_namespace_subfolders() {
 }
 
 #[test]
+fn nested_command_folders_share_the_discovery_limit() {
+    let temp = tempfile::tempdir().unwrap();
+    let commands = temp.path().join("commands");
+    write(&commands, "nested/one.txt", "not a command");
+    write(&commands, "nested/two.txt", "not a command");
+    let mut remaining_entries = 2;
+    let mut candidates = Vec::new();
+    let mut diagnostics = Vec::new();
+
+    assert!(discover_directory(
+        (&commands, ""),
+        "project commands",
+        CommandScope::Project,
+        0,
+        &mut remaining_entries,
+        &mut candidates,
+        &mut diagnostics,
+    ));
+    assert_eq!(remaining_entries, 0);
+    assert_eq!(
+        diagnostics.last().map(|diagnostic| diagnostic.kind),
+        Some(CommandDiagnosticKind::IncompleteDiscovery)
+    );
+}
+
+#[test]
 fn context_files_leave_inline_at_text_literal_and_expand_paths_with_spaces() {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
