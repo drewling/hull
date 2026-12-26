@@ -2,6 +2,13 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.68 (2026-12-26) — Quiet Wait
+
+### Fixed
+
+- A seat that gets a new message while a background command is still running no longer stops to check on the command. It hears the result once, when the command finishes.
+- When an agent's command request is refused, Hull now says which part to fix, so it gets it right on the next try.
+
 ## v0.1.1-beta.67 (2026-12-26) — Full Report
 
 ### Fixed
