@@ -9,7 +9,7 @@ use gpui_component::{
     button::Button,
     input::{
         Copy, Editor, EditorState, GutterDecoration, LineDecoration, LineDecorationProvider,
-        SelectAll, TextDecoration,
+        SelectAll, TextDecoration, TextDecorationCollection,
     },
     menu::{ContextMenuExt as _, PopupMenu},
     tooltip::Tooltip,
@@ -71,7 +71,8 @@ pub(super) enum FileContent {
     Markdown(gpui::SharedString),
     Source(Entity<EditorState>),
     /// A bounded unified diff, rendered with the same read-only source control as files.
-    GitChanges(Entity<EditorState>, bool),
+    /// The diff, whether it was cut short, and the colouring of its removed lines.
+    GitChanges(Entity<EditorState>, bool, TextDecorationCollection),
     Image(Entity<Arc<Image>>),
     Pdf(PdfPages),
     Unsupported,
@@ -663,7 +664,7 @@ impl FilePreview {
     pub(crate) fn refresh_open_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.refresh_file_directory(window, cx);
         if let Some(path) = self.file_viewer.as_ref().and_then(|viewer| {
-            matches!(viewer.content, FileContent::GitChanges(_, _)).then(|| viewer.path.clone())
+            matches!(viewer.content, FileContent::GitChanges(..)).then(|| viewer.path.clone())
         }) {
             self.reload_git_diff(path, window, cx);
             return;
@@ -868,13 +869,14 @@ impl FilePreview {
                 else {
                     return;
                 };
-                let FileContent::GitChanges(editor, truncated) = &mut viewer.content else {
+                let FileContent::GitChanges(editor, truncated, removed) = &mut viewer.content
+                else {
                     return;
                 };
                 match result {
                     Ok(Some(diff)) => {
                         replace_text(editor, &diff.text, window, cx);
-                        paint_removed_lines(editor, cx);
+                        removed.set(removed_lines(editor, cx), cx);
                         *truncated = diff.truncated;
                         this.stale = None;
                     }
@@ -1261,7 +1263,7 @@ impl FilePreview {
             };
             crate::format::without_control_and_bidi(&folder)
         });
-        if let FileContent::GitChanges(_, truncated) = &viewer.content {
+        if let FileContent::GitChanges(_, truncated, _) = &viewer.content {
             subtitle.push_str(" · Changes");
             if let Some(status) = self
                 .file_tree
@@ -1309,7 +1311,7 @@ impl FilePreview {
             .file_tree
             .as_ref()
             .and_then(|tree| tree.status(&viewer.path));
-        let showing_changes = matches!(viewer.content, FileContent::GitChanges(_, _));
+        let showing_changes = matches!(viewer.content, FileContent::GitChanges(..));
         let open_file_menu =
             (!close_browse && git_status != Some(GitFileStatus::Deleted)).then(|| {
                 let (path, saved_evidence, weak) =
@@ -1604,7 +1606,7 @@ impl FilePreview {
                             .when(
                                 !matches!(
                                     viewer.content,
-                                    FileContent::Source(_) | FileContent::GitChanges(_, _)
+                                    FileContent::Source(_) | FileContent::GitChanges(..)
                                 ),
                                 |body| {
                                     body.overflow_y_scroll().p(px(spacing::LG)).when(
@@ -1634,7 +1636,7 @@ impl FilePreview {
                                 {
                                     let editor = match &viewer.content {
                                         FileContent::Source(editor)
-                                        | FileContent::GitChanges(editor, _) => {
+                                        | FileContent::GitChanges(editor, ..) => {
                                             Some(editor.clone())
                                         }
                                         _ => None,
@@ -1667,7 +1669,7 @@ impl FilePreview {
                     FileContent::Pdf(pages) => {
                         Some(self.render_pdf_pager(pages, cx).into_any_element())
                     }
-                    FileContent::GitChanges(_, _) => self.render_change_pager(viewer, cx),
+                    FileContent::GitChanges(..) => self.render_change_pager(viewer, cx),
                     _ => self.render_text_pager(cx),
                 },
                 ParentElement::child,
@@ -1933,14 +1935,16 @@ impl FilePreview {
                     .child(img(image.clone()).size_full())
                     .into_any_element()
             }
-            FileContent::Source(editor) | FileContent::GitChanges(editor, _) => Editor::new(editor)
-                .readonly(true)
-                .appearance(false)
-                .bordered(false)
-                .text_size(px(META_SIZE))
-                .line_height(px(FILE_VIEWER_SOURCE_LINE_HEIGHT))
-                .size_full()
-                .into_any_element(),
+            FileContent::Source(editor) | FileContent::GitChanges(editor, ..) => {
+                Editor::new(editor)
+                    .readonly(true)
+                    .appearance(false)
+                    .bordered(false)
+                    .text_size(px(META_SIZE))
+                    .line_height(px(FILE_VIEWER_SOURCE_LINE_HEIGHT))
+                    .size_full()
+                    .into_any_element()
+            }
             FileContent::Markdown(text) => {
                 let weak = cx.weak_entity();
                 let base = viewer.path.parent().map(std::path::Path::to_path_buf);
@@ -2308,33 +2312,32 @@ fn git_diff_content(
         FileContent::Source(editor) => {
             // The diff's own line numbers say nothing about the file.
             editor.update(cx, |state, cx| state.set_line_number(false, window, cx));
-            paint_removed_lines(&editor, cx);
-            FileContent::GitChanges(editor, truncated)
+            let lines = removed_lines(&editor, cx);
+            let removed = editor.update(cx, |state, cx| {
+                state.create_decorations_collection(lines, cx)
+            });
+            FileContent::GitChanges(editor, truncated, removed)
         }
         _ => FileContent::Error("The changes could not be shown as text.".into()),
     }
 }
 
 /// The kit's diff grammar colors removed lines as keywords; they should read as removals.
-fn paint_removed_lines(editor: &Entity<EditorState>, cx: &mut Context<FilePreview>) {
+fn removed_lines(editor: &Entity<EditorState>, cx: &gpui::App) -> Vec<TextDecoration> {
     let style = gpui::HighlightStyle {
         color: Some(cx.hull_theme().status_error.into()),
         ..Default::default()
     };
-    editor.update(cx, |state, cx| {
-        let mut end = 0;
-        let removed = state
-            .value()
-            .split_inclusive('\n')
-            .filter_map(|line| {
-                let start = end;
-                end += line.len();
-                line.starts_with('-')
-                    .then(|| TextDecoration::new(start..end, style))
-            })
-            .collect();
-        state.create_decorations_collection(removed, cx);
-    });
+    let mut end = 0;
+    let text = editor.read(cx).value();
+    text.split_inclusive('\n')
+        .filter_map(|line| {
+            let start = end;
+            end += line.len();
+            line.starts_with('-')
+                .then(|| TextDecoration::new(start..end, style))
+        })
+        .collect()
 }
 
 /// The byte range of the cited lines, or `None` when the file ends before them.
