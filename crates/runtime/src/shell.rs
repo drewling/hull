@@ -510,16 +510,16 @@ impl ShellTasks {
 
     /// Commands an earlier turn of this seat left running that will wake it when they exit.
     pub(super) fn waking_commands_before(&self, seat: SeatId, run: RunId) -> Vec<String> {
-        self.live_tasks(|_, owner| owner == seat)
+        self.outstanding_tasks(|_, owner| owner == seat)
             .into_iter()
             .filter(|task| {
                 task.run != run
                     && task
                         .state
                         .lock()
-                        .is_ok_and(|state| state.mode == CommandMode::Waking)
+                        .is_ok_and(|state| state.status == "running")
             })
-            .map(|task| task.command.chars().take(200).collect())
+            .map(|task| task.command.clone())
             .collect()
     }
 

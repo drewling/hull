@@ -783,7 +783,9 @@ pub(crate) fn still_running_reminder(command: &str) -> hull_core::Message {
     // Not a system message: providers move those above the whole conversation.
     hull_core::Message::from_text(
         hull_core::Role::User,
-        format!("Reminder from Hull, not a message from the user. {command:?}: {STARTED_NOTE}"),
+        format!(
+            "Reminder from Hull, not a message from the user. Your earlier command {command:?} is still running. Hull sends its exit code and output once when it exits, so do not read, poll or rerun it for them. Read it only if asked for live output."
+        ),
     )
 }
 

@@ -2357,8 +2357,9 @@ async fn unrelated_requests_reach_a_busy_seat_together_and_each_sender_is_answer
             let last = messages
                 .iter()
                 .rev()
-                .find(|message| message.role() == Role::User)
+                .filter(|message| message.role() == Role::User)
                 .map(|message| side_reply::said(std::slice::from_ref(message)))
+                .find(|said| !said.starts_with("Reminder from Hull"))
                 .unwrap_or_default();
             text_turn(if last.contains("Reply to your message") {
                 "noted"
