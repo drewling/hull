@@ -3505,7 +3505,7 @@ async fn a_request_waits_for_the_command_its_turn_left_running() {
         provider.requests(|requests| {
             let started = format!("{:?}", requests[1].messages);
             assert!(
-                started.contains(crate::PromptId::CommandStarted.shipped()),
+                started.contains(crate::project_shell::STARTED_NOTE),
                 "{started}"
             );
         });

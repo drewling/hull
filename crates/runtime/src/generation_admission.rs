@@ -141,7 +141,7 @@ pub(super) async fn prepare(
     }
     if fresh {
         runtime.end_hook_session(input.owner);
-        let text = runtime.prompt_text(PromptId::FreshStart).await?;
+        let text = "This chat starts fresh with this task. Use search_chat_history if the task refers to earlier messages.".to_owned();
         input.messages.insert(
             0,
             Message::new(

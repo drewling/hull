@@ -1,16 +1,16 @@
-//! What a seat receives: its system blocks in order, read only, then its tools.
+//! What a seat receives: its system blocks in order, each closed until asked for.
 
 use gpui::{Context, IntoElement as _, ParentElement as _, Styled as _, Task, div, prelude::*, px};
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use hull_core::{ProjectId, SeatId};
 use hull_runtime::{PromptContextLayer, PromptContextSnapshot, PromptLayerKind};
 
-use super::{InstructionsView, PICKER_WIDTH};
+use super::{InstructionsView, PICKER_WIDTH, disclosure_row};
 use crate::components::{
-    ActionSize, ActionVariant, DisclosureChevron, action_button, instructions_error, select_trigger,
+    ActionSize, ActionVariant, action_button, instructions_error, select_trigger, settings_group,
 };
 use crate::runtime_data::instructions::SeatChoice;
-use crate::theme::{ActiveHullTheme as _, META_SIZE, SURFACE_RADIUS, spacing};
+use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
 
 #[derive(Default)]
 pub(super) struct SeatBlocks {
@@ -20,7 +20,7 @@ pub(super) struct SeatBlocks {
     pub(super) seat: Option<SeatId>,
     pub(super) snapshot: Option<PromptContextSnapshot>,
     failed: bool,
-    tools_open: bool,
+    open: Option<usize>,
     task: Option<Task<()>>,
 }
 
@@ -86,6 +86,7 @@ impl InstructionsView {
     pub(super) fn choose_seat(&mut self, seat: SeatId, cx: &mut Context<Self>) {
         self.seats.seat = Some(seat);
         self.seats.snapshot = None;
+        self.seats.open = None;
         self.load_seats(cx);
     }
 
@@ -139,13 +140,31 @@ impl InstructionsView {
 
     fn block(&self, index: usize, layer: &PromptContextLayer, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
-        let title = match (layer.prompt, &layer.source) {
-            (Some(id), _) => self
-                .prompt(id)
-                .map_or_else(String::new, |prompt| prompt.title.to_owned()),
+        let title = match (layer.prompt.and_then(|id| self.prompt(id)), &layer.source) {
+            (Some(prompt), _) => prompt.title.to_owned(),
             (None, Some(path)) => path.display().to_string(),
-            (None, None) => "Role".to_owned(),
+            (None, None) => match layer.kind {
+                PromptLayerKind::Skills => "Skills",
+                PromptLayerKind::Environment => "Environment",
+                PromptLayerKind::SeatRole => "Role",
+                _ => "Instructions",
+            }
+            .to_owned(),
         };
+        let open = self.seats.open == Some(index);
+        let words = layer.content.split_whitespace().count();
+        let row = disclosure_row(
+            format!("block-{index}"),
+            &title,
+            None,
+            open,
+            Some(format!("{words} words")),
+            cx,
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.seats.open = (this.seats.open != Some(index)).then_some(index);
+            cx.notify();
+        }));
         let edit = layer.prompt.is_some() || layer.kind == PromptLayerKind::SeatRole;
         let prompt = layer.prompt;
         let header = div()
@@ -153,7 +172,7 @@ impl InstructionsView {
             .flex()
             .items_center()
             .gap(px(spacing::XS))
-            .child(div().flex_1().min_w_0().truncate().child(title.clone()))
+            .child(div().flex_1().min_w_0().child(row))
             .children(edit.then(|| {
                 action_button(
                     ("edit-block", index),
@@ -174,61 +193,17 @@ impl InstructionsView {
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(spacing::XXS))
             .child(header)
-            .child(
-                div()
-                    .w_full()
-                    .p(px(spacing::SM))
-                    .rounded(px(SURFACE_RADIUS))
-                    .border_1()
-                    .border_color(theme.border)
-                    .text_color(theme.text_muted)
-                    .child(layer.content.trim_end().to_owned()),
-            )
-    }
-
-    fn tools(&self, snapshot: &PromptContextSnapshot, cx: &mut Context<Self>) -> gpui::Div {
-        let theme = cx.hull_theme();
-        let open = self.seats.tools_open;
-        let title = format!(
-            "Tools ({})  ·  fixed, Hull reads their calls",
-            snapshot.tools.len()
-        );
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .items_start()
-            .gap(px(spacing::XS))
-            .child(
-                action_button("seat-tools", ActionVariant::Default, ActionSize::Default)
-                    .accessibility_label(title.clone())
-                    .child(DisclosureChevron::new(
-                        "seat-tools-chevron",
-                        open,
-                        META_SIZE,
-                    ))
-                    .child(title)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.seats.tools_open = !this.seats.tools_open;
-                        cx.notify();
-                    })),
-            )
-            .when(open, |list| {
-                list.children(snapshot.tools.iter().map(|tool| {
-                    let description = tool.schema["description"].as_str().unwrap_or_default();
+            .when(open, |block| {
+                block.child(
                     div()
                         .w_full()
-                        .flex()
-                        .flex_col()
-                        .child(tool.name.clone())
-                        .child(
-                            div()
-                                .text_color(theme.text_muted)
-                                .child(description.to_owned()),
-                        )
-                }))
+                        .px(px(spacing::XL))
+                        .pb(px(spacing::XS))
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(layer.content.trim_end().to_owned()),
+                )
             })
     }
 
@@ -265,6 +240,6 @@ impl InstructionsView {
             .enumerate()
             .map(|(index, layer)| self.block(index, layer, cx))
             .collect::<Vec<_>>();
-        body.children(blocks).child(self.tools(snapshot, cx))
+        body.child(settings_group(cx).children(blocks))
     }
 }

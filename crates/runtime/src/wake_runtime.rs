@@ -3,12 +3,16 @@ use super::{
     RuntimeError, StoreError, Timestamp, WakeFailure, WakeId, WakeIntent, WakeState,
     WakeStopReason, wake_scan::decide_wake_retry, workflows,
 };
-use crate::PromptId;
 use crate::runtime_error::RuntimeStoreFailure;
 use crate::tools::messaging::FinalAnswer;
 use hull_core::TaskState;
 use hull_core::{COMMAND_FINISHED, COMMAND_SENDER, ContentBlock, Message, MessageId, Role};
 use tokio_util::task::task_tracker::TaskTrackerToken;
+
+/// The chat recognizes this text, to show the answer it introduces.
+const ANSWERED: &str =
+    "your earlier question for this task. Use this structured response to continue the same work:";
+const CANCELLED_QUESTION: &str = "The following user message records a cancelled ask-user decision. It is not an answer. No answer was supplied, so do not infer one. Reassess whether the task can safely continue; otherwise ask a new question or report what remains blocked. Follow the original task and higher-priority instructions.";
 
 fn answer_context_message(context: &str, away: bool) -> Message {
     let source = if away {
@@ -20,13 +24,13 @@ fn answer_context_message(context: &str, away: bool) -> Message {
         MessageId::new(),
         Role::User,
         vec![ContentBlock::Text {
-            text: format!("{source} {}\n{context}", PromptId::Answered.shipped()),
+            text: format!("{source} {ANSWERED}\n{context}"),
         }],
     )
 }
 
-fn cancellation_context_messages(context: &str, framing: String) -> [Message; 2] {
-    let framing = Message::from_text(Role::System, framing);
+fn cancellation_context_messages(context: &str) -> [Message; 2] {
+    let framing = Message::from_text(Role::System, CANCELLED_QUESTION);
     let data = Message::from_text(
         Role::User,
         format!("Ask-user cancellation metadata (no answer):\n{context}"),
@@ -68,7 +72,7 @@ pub(crate) fn command_result_message(id: MessageId, context: &str) -> Message {
     .with_sender_label(COMMAND_SENDER.to_owned())
 }
 
-fn apply_continuation_context(messages: &mut Vec<Message>, context: &str, cancelled: &str) {
+fn apply_continuation_context(messages: &mut Vec<Message>, context: &str) {
     let data = serde_json::from_str::<serde_json::Value>(context).ok();
     if let Some(data) = data
         .as_ref()
@@ -82,7 +86,7 @@ fn apply_continuation_context(messages: &mut Vec<Message>, context: &str, cancel
         .as_ref()
         .is_some_and(|value| value["kind"] == "cancelled")
     {
-        let [framing, data] = cancellation_context_messages(context, cancelled.to_owned());
+        let [framing, data] = cancellation_context_messages(context);
         messages.insert(0, framing);
         messages.push(data);
     } else {
@@ -164,7 +168,6 @@ fn chat_generation_input(
     input: WakeDispatchInput,
     route_registry: super::RouteRegistry,
     work: Option<(hull_core::Scope, hull_core::TaskId)>,
-    cancelled: &str,
 ) -> Result<crate::generation_payload::GenerateInnerInput, RuntimeError> {
     let context = input
         .wake
@@ -173,7 +176,7 @@ fn chat_generation_input(
             hull_store::RunErrorKind::WakeNotEligible,
         )))?;
     let mut messages = Vec::new();
-    apply_continuation_context(&mut messages, &context, cancelled);
+    apply_continuation_context(&mut messages, &context);
     let seat = match input.wake.target {
         hull_core::WakeTarget::Host { seat, .. }
         | hull_core::WakeTarget::ProjectChat { seat, .. } => seat,
@@ -437,8 +440,7 @@ impl Runtime {
             Err(error) => return Err(error),
         };
         if let Some(context) = input.wake.continuation_context.as_deref() {
-            let cancelled = self.prompt_text(PromptId::CancelledQuestion).await?;
-            apply_continuation_context(&mut messages, context, &cancelled);
+            apply_continuation_context(&mut messages, context);
         }
 
         // The requester is remembered across the Inbox pause, so the resumed run answers it.
@@ -672,7 +674,6 @@ impl Runtime {
             input,
             registry,
             Some((hull_core::Scope::of_project(project), task)),
-            &self.prompt_text(PromptId::CancelledQuestion).await?,
         )?;
         self.generate_wake_dispatch(request, wake, wait_for_completion, operation, None)
             .await
@@ -714,8 +715,7 @@ impl Runtime {
             Ok(registry) => registry,
             Err(reason) => return Ok(WakeDispatchExecution::Finished(unavailable(reason))),
         };
-        let cancelled = self.prompt_text(PromptId::CancelledQuestion).await?;
-        let request = chat_generation_input(input, registry, None, &cancelled)?;
+        let request = chat_generation_input(input, registry, None)?;
         self.generate_wake_dispatch(request, wake, wait_for_completion, operation, None)
             .await
     }
@@ -795,11 +795,7 @@ mod handoff_message_tests {
         let context = r#"{"kind":"cancelled","answer_supplied":false,"safe_next_step":"Do not infer an answer."}"#;
 
         let mut messages = Vec::new();
-        apply_continuation_context(
-            &mut messages,
-            context,
-            PromptId::CancelledQuestion.shipped(),
-        );
+        apply_continuation_context(&mut messages, context);
         let [framing, data] = messages.as_slice() else {
             panic!("expected cancellation framing and metadata");
         };

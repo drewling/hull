@@ -1,4 +1,5 @@
-//! The Instructions page: every prompt Hull sends, edited one at a time, and what a seat receives.
+//! The Instructions page: the prompts a person edits, one row open at a time, and what a seat
+//! receives.
 
 mod seat_blocks;
 
@@ -11,38 +12,66 @@ use gpui::{
 use gpui_component::{
     Disableable as _,
     input::{InputEvent, TextareaState},
-    menu::{DropdownMenu as _, PopupMenuItem},
 };
-use hull_runtime::{Prompt, PromptGroup, PromptId};
+use hull_runtime::{Prompt, PromptId, RetiredEdit};
 
 use crate::components::{
-    ActionSize, ActionVariant, action_button, instructions_error, instructions_textarea,
-    segmented_control, select_trigger, settings_page,
+    ActionSize, ActionVariant, DisclosureChevron, action_button, instructions_error,
+    instructions_textarea, segmented_control, settings_group, settings_page, settings_row_box,
+    settings_row_text,
 };
+use crate::hull_row::HullRow;
 use crate::runtime_data::{RuntimeHostData, instructions::InstructionsError};
 use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
 
 const EDITOR_MIN_HEIGHT: f32 = 150.0;
 /// The window height the editor leaves to the titlebar, page header and the rows around it.
-const EDITOR_PAGE_CHROME: f32 = 397.0;
+const EDITOR_PAGE_CHROME: f32 = 590.0;
+const ALSO_INCLUDED: &str = "Also included: AGENTS.md and CLAUDE.md in each project folder. Add another file with @ and its path, such as @~/.claude/CLAUDE.md.";
 const PICKER_WIDTH: f32 = 280.0;
 const VIEW_SWITCH_WIDTH: f32 = 360.0;
+/// The prompts shown directly; the rest sit under Advanced.
+const MAIN_PROMPTS: [PromptId; 4] = [
+    PromptId::Instructions,
+    PromptId::HullChat,
+    PromptId::ProjectLead,
+    PromptId::Seat,
+];
 
-fn group_title(group: PromptGroup) -> &'static str {
-    match group {
-        PromptGroup::Yours => "Yours",
-        PromptGroup::EveryTurn => "Every turn",
-        PromptGroup::WhenNeeded => "When needed",
-        PromptGroup::Guides => "Guides",
-        PromptGroup::Fixed => "Fixed",
-    }
-}
-
-fn menu_label(prompt: &Prompt) -> String {
-    match prompt.edited {
-        Some(_) => format!("{}  ·  Edited", prompt.title),
-        None => prompt.title.to_owned(),
-    }
+/// A row that opens what is under it, in a Settings group.
+fn disclosure_row(
+    id: impl Into<gpui::SharedString>,
+    title: &str,
+    meta: Option<&str>,
+    open: bool,
+    detail: Option<String>,
+    cx: &gpui::App,
+) -> HullRow {
+    let theme = cx.hull_theme();
+    let id = id.into();
+    let label = match &detail {
+        Some(detail) => format!("{title}, {detail}"),
+        None => title.to_owned(),
+    };
+    settings_row_box(HullRow::new(id.clone()).focusable())
+        .accessibility_label(label)
+        .child(DisclosureChevron::new(
+            gpui::SharedString::from(format!("{id}-chevron")),
+            open,
+            META_SIZE,
+        ))
+        .child(settings_row_text(
+            title.to_owned(),
+            meta.map(str::to_owned),
+            cx,
+        ))
+        .children(detail.map(|detail| {
+            div()
+                .flex_none()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child(detail)
+        }))
 }
 
 pub(super) struct InstructionsView {
@@ -50,7 +79,11 @@ pub(super) struct InstructionsView {
     data: Option<RuntimeHostData>,
     editor: Entity<TextareaState>,
     prompts: Vec<Prompt>,
+    retired: Vec<RetiredEdit>,
+    /// The prompt the editor holds.
     selected: PromptId,
+    open: bool,
+    advanced: bool,
     /// Unsaved text of prompts switched away from.
     drafts: HashMap<PromptId, String>,
     error: Option<InstructionsError>,
@@ -82,7 +115,10 @@ impl InstructionsView {
             data: None,
             editor,
             prompts: Vec::new(),
+            retired: Vec::new(),
             selected: PromptId::Instructions,
+            open: true,
+            advanced: false,
             drafts: HashMap::new(),
             error: None,
             busy: false,
@@ -100,12 +136,18 @@ impl InstructionsView {
             .zip(data.as_ref())
             .is_some_and(|(current, next)| current.same_host(next));
         if same_host {
+            // The notice goes once the files it names are gone.
+            let value = self.editor.read(cx).value();
+            if !self.retired.is_empty() && !self.busy && value.as_ref() == self.saved_text() {
+                self.reload(cx);
+            }
             // Seats and their files may have changed since the page was last open.
             self.load_seats(cx);
             return;
         }
         self.data = data;
         self.prompts.clear();
+        self.retired.clear();
         self.drafts.clear();
         self.error = None;
         self.reset = None;
@@ -132,7 +174,8 @@ impl InstructionsView {
                     this.task = None;
                     match result {
                         Ok(prompts) => {
-                            this.prompts = prompts;
+                            this.prompts = prompts.listed;
+                            this.retired = prompts.retired;
                             this.drafts.remove(&this.selected);
                             this.show_selected(window, cx);
                         }
@@ -173,6 +216,8 @@ impl InstructionsView {
             self.drafts.insert(self.selected, value);
         }
         self.selected = id;
+        self.open = true;
+        self.advanced |= !MAIN_PROMPTS.contains(&id);
         self.error = None;
         self.show_selected(window, cx);
         cx.notify();
@@ -242,158 +287,209 @@ impl InstructionsView {
             && self.editor.read(cx).value().as_ref() == self.saved_text()
     }
 
-    fn picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let label = self.prompt(self.selected).map(menu_label);
-        let label = label.unwrap_or_default();
-        let entries: Vec<_> = PromptGroup::ALL
-            .into_iter()
-            .map(|group| {
-                let prompts = self
-                    .prompts
-                    .iter()
-                    .filter(|prompt| prompt.id.group() == group)
-                    .map(|prompt| (prompt.id, menu_label(prompt)))
-                    .collect::<Vec<_>>();
-                (group_title(group), prompts)
-            })
-            .collect();
-        let (selected, view) = (self.selected, cx.weak_entity());
-        select_trigger("prompt-picker", self.prompts.is_empty(), cx)
-            .label(label.clone())
-            .w(px(PICKER_WIDTH))
-            .accessibility_label(format!("Prompt: {label}"))
-            .disabled(self.prompts.is_empty() || self.busy)
-            .dropdown_menu(move |menu, _, _| {
-                let menu = menu.min_w(px(PICKER_WIDTH)).scrollable(true);
-                entries.iter().fold(menu, |menu, (title, prompts)| {
-                    prompts
-                        .iter()
-                        .fold(menu.label(*title), |menu, (id, label)| {
-                            let (view, id) = (view.clone(), *id);
-                            menu.item(
-                                PopupMenuItem::new(label.clone())
-                                    .checked(id == selected)
-                                    .on_click(move |_, window, cx| {
-                                        view.update(cx, |view, cx| view.select(id, window, cx))
-                                            .ok();
-                                    }),
-                            )
-                        })
-                })
+    fn toggle_prompt(&mut self, id: PromptId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected == id {
+            self.open = !self.open;
+            cx.notify();
+        } else {
+            self.select(id, window, cx);
+        }
+    }
+
+    fn prompt_rows(
+        &self,
+        group: gpui::Div,
+        main: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        self.prompts
+            .iter()
+            .filter(|prompt| MAIN_PROMPTS.contains(&prompt.id) == main)
+            .fold(group, |group, prompt| {
+                let id = prompt.id;
+                let open = self.open && self.selected == id;
+                let row = disclosure_row(
+                    format!("prompt-{id:?}"),
+                    prompt.title,
+                    Some(prompt.sent),
+                    open,
+                    prompt.edited.as_ref().map(|_| "Edited".to_owned()),
+                    cx,
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.toggle_prompt(id, window, cx);
+                }));
+                let editor = open.then(|| self.render_editor(window, cx));
+                let row = div()
+                    .w_full()
+                    .debug_selector(move || format!("prompt-{id:?}"))
+                    .child(row);
+                group.child(row).children(editor)
             })
     }
 
-    fn render_editor(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
-        let theme = cx.hull_theme();
-        let prompt = self.prompt(self.selected);
-        let ready = self.data.is_some() && prompt.is_some();
-        let fixed = prompt.and_then(|prompt| prompt.locked);
-        let unchanged = self.editor.read(cx).value().as_ref() == self.saved_text();
-        let can_undo = self.can_undo(cx);
-        let can_reset = can_undo || prompt.is_some_and(|prompt| prompt.edited.is_some());
-        let height =
-            (f32::from(window.viewport_size().height) - EDITOR_PAGE_CHROME).max(EDITOR_MIN_HEIGHT);
-        let message = self.error.map(|error| match error {
+    fn retired_notice(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let first = self.retired.first()?.path.clone();
+        let names = self
+            .retired
+            .iter()
+            .map(|edit| edit.title)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let edits = if self.retired.len() == 1 {
+            "edit"
+        } else {
+            "edits"
+        };
+        Some(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(spacing::SM))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(META_SIZE))
+                        .text_color(cx.hull_theme().text_muted)
+                        .child(format!(
+                            "Hull no longer uses your {edits} of {names}. Copy what you still want into an instruction below."
+                        )),
+                )
+                .child(
+                    action_button(
+                        "show-retired-edit",
+                        ActionVariant::Default,
+                        ActionSize::Default,
+                    )
+                    .label("Show file")
+                    .on_click(move |_, _, cx| cx.reveal_path(&first)),
+                ),
+        )
+    }
+
+    fn error_line(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let ready = !self.prompts.is_empty();
+        let message = match self.error? {
             InstructionsError::Changed => {
                 "These instructions changed elsewhere. Reload to see them."
             }
             InstructionsError::TooLarge => "Instructions are over 1 MiB.",
             InstructionsError::Failed if !ready => "Couldn’t read the instructions.",
             InstructionsError::Failed => "Couldn’t save the instructions.",
-        });
-        let can_reload = !ready || self.error == Some(InstructionsError::Changed);
-        let note = |text: String| {
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child(text)
         };
-        let picker = div()
-            .flex()
-            .flex_col()
-            .items_start()
-            .gap(px(spacing::XXS))
-            .child(self.picker(cx))
-            .children(prompt.map(|prompt| note(prompt.sent.to_owned())));
+        let can_reload = !ready || self.error == Some(InstructionsError::Changed);
+        let reload = can_reload.then(|| {
+            action_button(
+                "reload-instructions",
+                ActionVariant::Default,
+                ActionSize::Default,
+            )
+            .label("Reload")
+            .disabled(self.busy)
+            .on_click(cx.listener(|this, _, _, cx| this.reload(cx)))
+            .into_any_element()
+        });
+        Some(instructions_error("instructions-error", message, reload, cx).into_any_element())
+    }
+
+    fn render_list(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        let body = div().w_full().flex().flex_col().gap(px(spacing::SM));
+        if self.prompts.is_empty() {
+            return body.children(self.error_line(cx));
+        }
+        let advanced = disclosure_row(
+            "advanced-prompts",
+            "Advanced",
+            None,
+            self.advanced,
+            None,
+            cx,
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.advanced = !this.advanced;
+            cx.notify();
+        }));
+        let main = self.prompt_rows(settings_group(cx), true, window, cx);
+        let rest = settings_group(cx).child(advanced);
+        let rest = if self.advanced {
+            self.prompt_rows(rest, false, window, cx)
+        } else {
+            rest
+        };
+        body.children(self.retired_notice(cx))
+            .child(main)
+            .child(rest)
+    }
+
+    fn render_editor(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = cx.hull_theme();
+        let prompt = self.prompt(self.selected);
+        let ready = self.data.is_some() && prompt.is_some();
+        let unchanged = self.editor.read(cx).value().as_ref() == self.saved_text();
+        let can_undo = self.can_undo(cx);
+        let can_reset = can_undo || prompt.is_some_and(|prompt| prompt.edited.is_some());
+        let height =
+            (f32::from(window.viewport_size().height) - EDITOR_PAGE_CHROME).max(EDITOR_MIN_HEIGHT);
         div()
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(spacing::SM))
-            .child(picker)
+            .gap(px(spacing::XS))
+            .px(px(spacing::XS))
+            .pb(px(spacing::XS))
             .child(instructions_textarea(
                 &self.editor,
                 prompt.map_or("Instructions", |prompt| prompt.title),
-                !ready || self.busy || fixed.is_some(),
+                !ready || self.busy,
                 height,
             ))
-            .when_some(message, |body, message| {
-                let reload = can_reload.then(|| {
-                    action_button(
-                        "reload-instructions",
-                        ActionVariant::Default,
-                        ActionSize::Default,
-                    )
-                    .label("Reload")
-                    .disabled(self.busy)
-                    .on_click(cx.listener(|this, _, _, cx| this.reload(cx)))
-                    .into_any_element()
-                });
-                body.child(instructions_error(
-                    "instructions-error",
-                    message,
-                    reload,
-                    cx,
-                ))
-            })
-            .map(|body| match fixed {
-                Some(reason) => body.child(note(format!("Fixed. {reason}"))),
-                None => body.child(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .gap(px(spacing::XS))
-                        .children(can_reset.then(|| {
-                            action_button(
-                                "use-default-instructions",
-                                ActionVariant::Default,
-                                ActionSize::Default,
-                            )
-                            .label(if can_undo {
-                                "Undo reset"
-                            } else {
-                                "Reset to default"
-                            })
-                            .disabled(!ready || self.busy)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.reset_or_undo(window, cx)),
-                            )
+            .children(self.error_line(cx))
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(px(spacing::XS))
+                    .children(can_reset.then(|| {
+                        action_button(
+                            "use-default-instructions",
+                            ActionVariant::Default,
+                            ActionSize::Default,
+                        )
+                        .label(if can_undo {
+                            "Undo reset"
+                        } else {
+                            "Reset to default"
+                        })
+                        .disabled(!ready || self.busy)
+                        .on_click(cx.listener(|this, _, window, cx| this.reset_or_undo(window, cx)))
+                    }))
+                    .children((ready && !unchanged).then(|| {
+                        action_button(
+                            "save-instructions",
+                            ActionVariant::Primary,
+                            ActionSize::Default,
+                        )
+                        .label("Save")
+                        .disabled(self.busy)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            // Save goes once nothing is left to save; typing carries on.
+                            this.editor
+                                .update(cx, |editor, cx| editor.focus(window, cx));
+                            let text = this.editor.read(cx).value().to_string();
+                            this.save(text, cx);
                         }))
-                        .children((ready && !unchanged).then(|| {
-                            action_button(
-                                "save-instructions",
-                                ActionVariant::Primary,
-                                ActionSize::Default,
-                            )
-                            .label("Save")
-                            .disabled(self.busy)
-                            .on_click(cx.listener(
-                                |this, _, window, cx| {
-                                    // Save goes once nothing is left to save; typing carries on.
-                                    this.editor
-                                        .update(cx, |editor, cx| editor.focus(window, cx));
-                                    let text = this.editor.read(cx).value().to_string();
-                                    this.save(text, cx);
-                                },
-                            ))
-                        })),
-                ),
-            })
+                    })),
+            )
             .when(self.selected == PromptId::Instructions, |body| {
-                body.child(note(
-                    "Also included: AGENTS.md and CLAUDE.md in each project folder. Add another file with @ and its path, such as @~/.claude/CLAUDE.md."
-                        .to_owned(),
-                ))
+                body.child(
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(ALSO_INCLUDED),
+                )
             })
     }
 }
@@ -423,7 +519,7 @@ impl Render for InstructionsView {
             let view = if self.seats.shown {
                 self.render_seat(cx)
             } else {
-                self.render_editor(window, cx)
+                self.render_list(window, cx)
             };
             div()
                 .w_full()
@@ -433,13 +529,7 @@ impl Render for InstructionsView {
                 .child(tabs)
                 .child(view)
         };
-        settings_page(
-            "Instructions",
-            "Everything Hull tells its agents.",
-            None,
-            cx,
-        )
-        .child(body)
+        settings_page("Instructions", "What Hull tells its agents.", None, cx).child(body)
     }
 }
 

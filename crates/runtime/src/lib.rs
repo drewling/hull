@@ -24,7 +24,7 @@ mod hook_runtime;
 mod hooks;
 pub mod host_config;
 mod prompts;
-pub use prompts::{Prompt, PromptGroup, PromptId};
+pub use prompts::{Prompt, PromptId, Prompts, RetiredEdit};
 mod file_claims;
 mod manual_compaction;
 mod message_helpers;

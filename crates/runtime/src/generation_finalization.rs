@@ -135,10 +135,7 @@ pub(super) async fn missing_answer(
     if !unanswered {
         return Ok(None);
     }
-    runtime
-        .prompt_text(crate::PromptId::EmptyAnswer)
-        .await
-        .map(Some)
+    Ok(Some("Your last response was empty, and someone is still waiting for your answer. Reply now with the result, or with what is done and what you are still waiting for. An empty reply ends this work as failed.".to_owned()))
 }
 
 #[cfg(test)]
