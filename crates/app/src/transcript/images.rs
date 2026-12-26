@@ -388,6 +388,8 @@ fn thumbnail_button(
             img(ImageSource::Render(image.clone()))
                 .debug_selector(move || id.to_string())
                 .size_full()
+                // Clipping is rectangular, so the image rounds itself inside the 1px border.
+                .rounded(px(crate::theme::SURFACE_RADIUS - 1.))
                 .object_fit(ObjectFit::Cover),
         )
         .on_click(move |_, window, cx| {
