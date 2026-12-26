@@ -1,3 +1,4 @@
+use std::os::unix::fs::PermissionsExt;
 use std::{
     io::{Read, Write},
     net::TcpListener,
@@ -74,8 +75,6 @@ async fn scripted_runtime(
     project: ProjectId,
     provider: Arc<ScriptedProvider>,
 ) -> Runtime {
-    let project_root = root.join("project");
-    std::fs::create_dir_all(&project_root).unwrap();
     let environment = hull_runtime::capture_login_shell_environment(
         std::path::Path::new("/bin/sh"),
         vec![("HOME".into(), root.as_os_str().to_owned())],
@@ -83,6 +82,17 @@ async fn scripted_runtime(
     )
     .await
     .unwrap();
+    scripted_runtime_with(root, project, provider, environment.into()).await
+}
+
+async fn scripted_runtime_with(
+    root: &std::path::Path,
+    project: ProjectId,
+    provider: Arc<ScriptedProvider>,
+    environment: hull_runtime::ShellEnvironmentState,
+) -> Runtime {
+    let project_root = root.join("project");
+    std::fs::create_dir_all(&project_root).unwrap();
     let (routes, providers) =
         crate::scripted_registry("scripted", "scripted", "scripted", provider);
     let runtime = Runtime::open_with_tools(
@@ -90,7 +100,7 @@ async fn scripted_runtime(
         routes,
         providers,
         vec![ToolRegistration::project_shell(project)],
-        Some(environment),
+        environment,
     )
     .await
     .unwrap();
@@ -592,6 +602,7 @@ fn message_text(message: &Message) -> String {
                         _ => None,
                     })
                 }
+                hull_core::ToolOutcome::Error { message, .. } => Some(message.as_str()),
                 _ => None,
             },
             _ => None,
@@ -1212,6 +1223,88 @@ async fn a_stopped_seat_is_not_woken_by_commands_that_exit_later() {
     assert!(!runtime.has_running_commands());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     assert_eq!(provider.request_count(), 3, "no wake follows the stop");
+}
+
+/// A login shell that failed at startup is captured again by the next thing that needs it, once
+/// for everyone waiting, and a command that could not start says why.
+#[tokio::test]
+async fn a_failed_login_shell_capture_heals_on_the_next_demand() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let (seat, task) = (SeatId::new(), TaskId::new());
+    let shell = root.path().join("login-shell");
+    std::fs::write(
+        &shell,
+        "#!/bin/sh\necho x >> \"$HOME/attempts\"\n[ -f \"$HOME/repaired\" ] || exit 1\nshift 3\nexec /bin/sh -c \"$1\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let attempts = {
+        let log = root.path().join("attempts");
+        move || std::fs::read_to_string(&log).map_or(0, |log| log.lines().count())
+    };
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let (recorded, repaired) = (seen.clone(), root.path().join("repaired"));
+    let provider = Arc::new(ScriptedProvider::new(Vec::new()).with_responder(
+        move |call, messages| {
+            recorded
+                .lock()
+                .unwrap()
+                .push(messages.last().map(message_text).unwrap_or_default());
+            if call == 1 {
+                std::fs::write(&repaired, "").unwrap();
+            }
+            match call {
+                0 | 1 => tool_turn(
+                    "shell",
+                    "shell",
+                    json!({"project_id":project,"command":"echo healed"}),
+                ),
+                _ => text_turn("Done"),
+            }
+        },
+    ));
+    let environment = hull_runtime::ShellEnvironmentState::login_shell(
+        shell,
+        vec![("HOME".into(), root.path().as_os_str().to_owned())],
+        tokio_util::sync::CancellationToken::new(),
+    );
+    let runtime = scripted_runtime_with(root.path(), project, provider.clone(), environment).await;
+    runtime
+        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
+            configured_routes: vec![RouteId::from("scripted")],
+            ..hull_runtime::HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    create_project_shell_seat(&runtime, project, seat, task).await;
+    let cancellation = tokio_util::sync::CancellationToken::new();
+
+    let (first, second) = tokio::join!(
+        runtime.shell_environment(&cancellation),
+        runtime.shell_environment(&cancellation)
+    );
+    assert!(first.is_err() && second.is_err());
+    assert_eq!(
+        attempts(),
+        1,
+        "callers share one capture and nothing retries it"
+    );
+
+    submit_project_shell_run(&runtime, project, seat, task, RunId::new())
+        .await
+        .wait_for_completion()
+        .await
+        .unwrap();
+    let seen = seen.lock().unwrap().clone();
+    assert!(
+        seen[1].contains("No process was started")
+            && seen[1].contains("shell exited unsuccessfully"),
+        "{}",
+        seen[1]
+    );
+    assert!(seen[2].contains("healed"), "{}", seen[2]);
+    assert_eq!(attempts(), 3);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]

@@ -399,7 +399,8 @@ fn tool_group_summary(
 ) -> String {
     let (mut commands, mut read, mut images, mut edited, mut other) = (0, 0, 0, 0, 0);
     for (call, result) in calls {
-        if is_withheld(*result) {
+        // The outcomes beside the summary already count a call that never ran.
+        if is_withheld(*result) || result.is_some_and(never_started) {
             continue;
         }
         // A call that showed the agent images counts as those images.
@@ -583,6 +584,7 @@ fn shell_call_title(
         (Some(result), _) if matches!(result.outcome(), hull_core::ToolOutcome::Cancelled) => {
             format!("Stopped {summary}")
         }
+        (Some(result), _) if never_started(result) => format!("Didn't run {summary}"),
         (Some(_), _) if action == "start" => format!("Started {summary}"),
         (Some(_), _) => format!("Ran {summary}"),
     })
@@ -1006,6 +1008,21 @@ fn is_failure_or_denied(result: Option<&ToolResult>) -> bool {
 }
 
 /// Held back because the turn was already waiting on the user.
+/// A command Hull or a hook refused before any process existed.
+fn never_started(result: &ToolResult) -> bool {
+    match result.outcome() {
+        hull_core::ToolOutcome::Denied { .. } => true,
+        hull_core::ToolOutcome::Error { code, .. } => matches!(
+            code.as_str(),
+            "shell_environment_unavailable"
+                | "project_secrets_unavailable"
+                | "project_root_unavailable"
+                | "shell_wake_unavailable"
+        ),
+        _ => false,
+    }
+}
+
 fn is_withheld(result: Option<&ToolResult>) -> bool {
     matches!(
         result.map(ToolResult::outcome),
@@ -1608,6 +1625,25 @@ mod collapsed_success_display_tests {
                 false
             ),
             ""
+        );
+
+        // A command refused before any process existed never reads as one that ran.
+        let command = ToolCall::new(
+            hull_core::ToolCallId::new(),
+            "shell",
+            serde_json::json!({"command":"pwd"}),
+        )
+        .unwrap();
+        let refused = ToolResult::new(
+            command.id(),
+            ToolOutcome::Error {
+                code: "shell_environment_unavailable".into(),
+                message: "No process was started".into(),
+            },
+        );
+        assert_eq!(
+            super::tool_call_title(&command, Some(&refused), None),
+            "Didn't run pwd"
         );
     }
 }

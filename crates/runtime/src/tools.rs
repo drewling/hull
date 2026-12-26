@@ -747,20 +747,10 @@ impl RuntimeTool for BoundedProcessTool {
                     "The registered process root has changed or is unavailable; no tool was run.",
                 ));
             }
-            let Some(environment) = context
-                .runtime
-                .inner
-                .shell_environment
-                .wait_for_capture(&cancellation)
-                .await
-            else {
-                if cancellation.is_cancelled() {
-                    return Ok(ToolOutcome::Cancelled);
-                }
-                return Ok(tool_error(
-                    "shell_environment_unavailable",
-                    "Login shell environment is unavailable; command was not started.",
-                ));
+            let environment = match context.runtime.shell_environment(&cancellation).await {
+                Ok(environment) => environment,
+                Err(_) if cancellation.is_cancelled() => return Ok(ToolOutcome::Cancelled),
+                Err(error) => return Ok(crate::project_shell::shell_not_started(&error)),
             };
             Ok(crate::bounded_process::run_bounded_process(
                 crate::bounded_process::ProcessRunConfig {

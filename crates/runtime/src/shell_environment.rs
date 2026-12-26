@@ -43,14 +43,59 @@ impl ShellEnvironment {
 
 /// The latest successfully captured login-shell environment.
 ///
-/// Runtime starts without guessing an environment. A later successful capture replaces the
-/// missing value so every shell-backed feature observes the same environment.
+/// Runtime starts without guessing an environment. While it is missing, the next thing that needs
+/// it starts one capture, which every caller shares, so a failed startup heals on fresh demand.
 #[derive(Clone)]
 pub struct ShellEnvironmentState(Arc<ShellEnvironmentStateInner>);
 
 struct ShellEnvironmentStateInner {
     current: RwLock<Option<ShellEnvironment>>,
-    capture_complete: tokio::sync::watch::Sender<bool>,
+    /// Absent when the caller supplies the environment itself, so there is nothing to capture.
+    login_shell: Option<LoginShell>,
+    capture: tokio::sync::watch::Sender<Capture>,
+}
+
+struct LoginShell {
+    path: PathBuf,
+    inherited: Vec<(OsString, OsString)>,
+    /// Ends the capture when its host shuts down, never just because one caller gave up.
+    cancellation: CancellationToken,
+}
+
+#[derive(Clone, Copy)]
+enum Capture {
+    Running,
+    /// Why the last capture produced nothing.
+    Failed(&'static str),
+    Idle,
+}
+
+impl ShellEnvironmentState {
+    fn new(environment: Option<ShellEnvironment>, login_shell: Option<LoginShell>) -> Self {
+        let (capture, _) = tokio::sync::watch::channel(Capture::Idle);
+        Self(Arc::new(ShellEnvironmentStateInner {
+            current: RwLock::new(environment),
+            login_shell,
+            capture,
+        }))
+    }
+
+    /// An environment still to be captured from this login shell.
+    #[must_use]
+    pub fn login_shell(
+        path: PathBuf,
+        inherited: Vec<(OsString, OsString)>,
+        cancellation: CancellationToken,
+    ) -> Self {
+        Self::new(
+            None,
+            Some(LoginShell {
+                path,
+                inherited,
+                cancellation,
+            }),
+        )
+    }
 }
 
 impl Default for ShellEnvironmentState {
@@ -61,11 +106,7 @@ impl Default for ShellEnvironmentState {
 
 impl From<Option<ShellEnvironment>> for ShellEnvironmentState {
     fn from(environment: Option<ShellEnvironment>) -> Self {
-        let (capture_complete, _) = tokio::sync::watch::channel(true);
-        Self(Arc::new(ShellEnvironmentStateInner {
-            current: RwLock::new(environment),
-            capture_complete,
-        }))
+        Self::new(environment, None)
     }
 }
 
@@ -101,48 +142,112 @@ impl ShellEnvironmentState {
         false
     }
 
-    /// Marks a bounded login-shell capture as in progress.
-    pub fn capture_started(&self) {
-        self.0.capture_complete.send_replace(false);
-    }
-
-    /// Marks the current login-shell capture as finished, whether it succeeded or failed.
-    pub fn capture_finished(&self) {
-        self.0.capture_complete.send_replace(true);
-    }
-
     /// Whether a login-shell capture is currently in progress.
     #[must_use]
     pub fn capture_pending(&self) -> bool {
-        !*self.0.capture_complete.borrow()
+        matches!(*self.0.capture.borrow(), Capture::Running)
     }
 
-    /// Waits for an in-progress login-shell capture without creating one, then returns the
-    /// captured environment.
+    /// Ends any capture in progress and waits for its processes to be gone.
+    pub(crate) async fn stop_capture(&self) {
+        if let Some(login_shell) = &self.0.login_shell {
+            login_shell.cancellation.cancel();
+            self.captured().await;
+        }
+    }
+
+    async fn captured(&self) -> Capture {
+        let mut capture = self.0.capture.subscribe();
+        // The sender lives in `self`, so the channel cannot close while this waits.
+        capture
+            .wait_for(|capture| !matches!(capture, Capture::Running))
+            .await
+            .map_or(Capture::Idle, |capture| *capture)
+    }
+}
+
+impl crate::Runtime {
+    /// Starts capturing the login shell unless a capture is already running or there is no
+    /// login shell to capture. Call it from within the Tokio runtime.
+    pub fn capture_shell_environment(&self) {
+        let state = &self.inner.shell_environment;
+        let Some(login_shell) = &state.0.login_shell else {
+            return;
+        };
+        if login_shell.cancellation.is_cancelled()
+            || !state.0.capture.send_if_modified(|capture| {
+                let idle = !matches!(capture, Capture::Running);
+                *capture = Capture::Running;
+                idle
+            })
+        {
+            return;
+        }
+        let (path, inherited, cancellation) = (
+            login_shell.path.clone(),
+            login_shell.inherited.clone(),
+            login_shell.cancellation.clone(),
+        );
+        let runtime = self.clone();
+        // A capture that is dropped or panics must not leave its callers waiting.
+        let finished = DropGuard::new(state.clone(), |state| {
+            state.0.capture.send_if_modified(|capture| {
+                let running = matches!(capture, Capture::Running);
+                if running {
+                    *capture = Capture::Failed("the capture stopped");
+                }
+                running
+            });
+        });
+        tokio::spawn(async move {
+            let next = match capture_login_shell_environment(&path, inherited, cancellation).await {
+                Ok(environment) => {
+                    runtime.replace_shell_environment(environment);
+                    Capture::Idle
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "login shell environment is unavailable");
+                    Capture::Failed(match error {
+                        RuntimeError::LoginShellEnvironment(reason) => reason,
+                        _ => "the capture failed",
+                    })
+                }
+            };
+            finished.0.capture.send_replace(next);
+        });
+    }
+
+    /// The login-shell environment, capturing it first when it is missing. Callers share one
+    /// bounded capture, and a failure is not retried until something asks again. Cancelling ends
+    /// only this caller's wait.
     ///
-    /// Returns `None` when no environment is available or the caller is cancelled first.
-    pub async fn wait_for_capture(
+    /// # Errors
+    /// Returns why there is no environment, so the caller starts no process.
+    pub async fn shell_environment(
         &self,
         cancellation: &CancellationToken,
-    ) -> Option<ShellEnvironment> {
-        let mut complete = self.0.capture_complete.subscribe();
-        loop {
-            if cancellation.is_cancelled() {
-                return None;
-            }
-            if *complete.borrow_and_update() {
-                return self.current();
-            }
-            tokio::select! {
-                biased;
-                () = cancellation.cancelled() => return None,
-                changed = complete.changed() => {
-                    if changed.is_err() {
-                        return self.current();
-                    }
-                }
-            }
+    ) -> Result<ShellEnvironment, RuntimeError> {
+        let state = &self.inner.shell_environment;
+        // A running capture may be replacing a repaired environment, so wait for it too.
+        if !state.capture_pending()
+            && let Some(environment) = state.current()
+        {
+            return Ok(environment);
         }
+        self.capture_shell_environment();
+        let capture = tokio::select! {
+            biased;
+            () = cancellation.cancelled() => {
+                return Err(RuntimeError::LoginShellEnvironment("cancelled"));
+            }
+            capture = state.captured() => capture,
+        };
+        state
+            .current()
+            .ok_or(RuntimeError::LoginShellEnvironment(match capture {
+                Capture::Failed(reason) => reason,
+                Capture::Running | Capture::Idle => "not configured",
+            }))
     }
 }
 

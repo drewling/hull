@@ -145,20 +145,10 @@ impl Runtime {
                         message: "project root could not be resolved".into(),
                     };
                 };
-                let Some(environment) = self
-                    .inner
-                    .shell_environment
-                    .wait_for_capture(&cancellation)
-                    .await
-                else {
-                    if cancellation.is_cancelled() {
-                        return ToolOutcome::Cancelled;
-                    }
-                    return ToolOutcome::Error {
-                        code: "shell_environment_unavailable".into(),
-                        message: "Login shell environment is unavailable; command was not started."
-                            .into(),
-                    };
+                let environment = match self.shell_environment(&cancellation).await {
+                    Ok(environment) => environment,
+                    Err(_) if cancellation.is_cancelled() => return ToolOutcome::Cancelled,
+                    Err(error) => return shell_not_started(&error),
                 };
                 let mut environment = environment.values;
                 let secrets = match project.filter(|project| context.project() == Some(*project)) {
@@ -792,6 +782,16 @@ impl Runtime {
         }
         saved_all
     }
+}
+
+/// Why no command ran when the login shell could not be captured.
+pub(crate) fn shell_not_started(error: &super::RuntimeError) -> ToolOutcome {
+    tool_error(
+        "shell_environment_unavailable",
+        format!(
+            "No process was started: {error}. A later command tries the login shell again; if it keeps failing, tell the user."
+        ),
+    )
 }
 
 pub(super) fn validate_project_shell_arguments(

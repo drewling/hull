@@ -54,7 +54,7 @@ pub(super) async fn list_retained_worktrees(
             "Hull has no data folder to inspect its worktrees.",
         );
     };
-    let (git, root) = match seat_git(runtime, project, &context.run).await {
+    let (git, root) = match seat_git(runtime, project, &context.run, &cancellation).await {
         Ok(git) => git,
         Err(outcome) => return outcome,
     };
@@ -266,7 +266,7 @@ pub(super) async fn create_seat(
         .await;
     if let Err(error) = created {
         if let Some(Some(worktree)) = &checkout
-            && let Ok((git, root)) = seat_git(runtime, project, context).await
+            && let Ok((git, root)) = seat_git(runtime, project, context, &cancellation).await
         {
             let removed = git.remove_worktree(&root, worktree, &cancellation).await;
             tracing::warn!(%removed, "seat creation failed after its worktree was created");
@@ -322,13 +322,12 @@ async fn seat_git<'a>(
     runtime: &'a Runtime,
     project: ProjectId,
     context: &'a RunContext,
+    cancellation: &CancellationToken,
 ) -> Result<(Git<'a>, std::path::PathBuf), ToolOutcome> {
-    let Some(environment) = runtime.inner.shell_environment.current() else {
-        return Err(tool_error(
-            "shell_environment_unavailable",
-            "Login shell environment is unavailable, so Git cannot run.",
-        ));
-    };
+    let environment = runtime
+        .shell_environment(cancellation)
+        .await
+        .map_err(|error| crate::project_shell::shell_not_started(&error))?;
     let root = runtime
         .store_call(move |store| store.project_root(project))
         .await
@@ -356,7 +355,7 @@ async fn seat_worktree(
             "Hull has no data folder to hold the seat's worktree.",
         ));
     };
-    let (git, root) = seat_git(runtime, project, context).await?;
+    let (git, root) = seat_git(runtime, project, context, cancellation).await?;
     git.create_worktree(&root, data_dir, (project, seat.0, seat.1), cancellation)
         .await
         .map_err(|error| {
@@ -849,7 +848,7 @@ pub(super) async fn remove_seat(
             ));
         }
     };
-    let cleanup = match seat_git(runtime, project, context).await {
+    let cleanup = match seat_git(runtime, project, context, &cancellation).await {
         Ok((git, root)) => git.remove_worktree(&root, &worktree, &cancellation).await,
         Err(_) => format!(
             "Its worktree at {} was kept because Git could not run.",

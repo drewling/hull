@@ -110,7 +110,6 @@ pub struct RuntimeHostData {
     project_contexts: Arc<ProjectRuntimeContexts>,
     executor: Handle,
     tracker: Arc<ReadTracker>,
-    shell_capture: runtime_host::ShellEnvironmentCapture,
     route_settings: HostProviderRouteSettings,
     composer_attachments: ComposerAttachments,
     composer_drafts: ComposerDrafts,
@@ -305,21 +304,22 @@ impl RuntimeHostData {
             .map_err(|error| error.to_string())
     }
 
-    /// Waits for the bounded login-shell capture before a user-requested Terminal launch, and
-    /// returns the login shell's variables, which a Terminal starts with like an agent's shell does.
+    /// The login shell's variables, which a Terminal starts with like an agent's shell does,
+    /// capturing them first when startup could not.
     pub(crate) async fn terminal_environment_after_capture(
         &self,
     ) -> Result<std::collections::HashMap<String, String>, String> {
-        let state = &self.shell_capture.state;
-        if !state.capture_pending() && state.current().is_none() {
-            self.shell_capture.start(&self.executor, &self.runtime);
-        }
-        let environment = state
-            .wait_for_capture(&tokio_util::sync::CancellationToken::new())
+        let runtime = self.runtime.clone();
+        let environment = self
+            .executor
+            .spawn(async move {
+                runtime
+                    .shell_environment(&tokio_util::sync::CancellationToken::new())
+                    .await
+            })
             .await
-            .ok_or(
-                "your login shell environment is unavailable. Repair it, then retry opening Terminal.",
-            )?;
+            .map_err(|error| error.to_string())?
+            .map_err(|error| format!("{error}. Repair it, then retry opening Terminal."))?;
         Ok(environment
             .values()
             .iter()
@@ -329,7 +329,8 @@ impl RuntimeHostData {
 
     /// Retries the login-shell capture after the user repaired the shell configuration.
     pub(crate) fn retry_shell_environment(&self) {
-        self.shell_capture.start(&self.executor, &self.runtime);
+        let _enter = self.executor.enter();
+        self.runtime.capture_shell_environment();
     }
 
     pub(crate) async fn seat_working_directory(
@@ -500,7 +501,7 @@ impl RuntimeHostData {
 
     /// The home folder from the login shell, where save and open panels start.
     pub(crate) fn user_root(&self) -> Option<PathBuf> {
-        self.shell_capture.state.user_root()
+        self.runtime.shell_environment_state().user_root()
     }
 
     pub(crate) fn data_dir(&self) -> Option<&std::path::Path> {
