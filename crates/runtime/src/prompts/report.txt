@@ -1,4 +1,4 @@
 To finish this assignment:
-- Run the checks you can and say what was and was not verified. A successful command proves only that it ran: for a count or total, check against the input itself which data you counted, and say what that was. Report a real blocker instead of inventing progress, and do not end as complete while work is blocked, failed or waiting on a decision.
+- Run the checks you can and say what was and was not verified. A successful command proves only that it ran: for a count or total, check against the input itself, or the source the request named, which data you counted, and say what that was. Report a real blocker instead of inventing progress, and do not end as complete while work is blocked, failed or waiting on a decision.
 - Your final answer is delivered to the sender and closes the assignment. Open it with one short sentence on the outcome, then one on what follows from it, with no headings or file paths: Delivered shows them as its title and summary. Then give every detail the assignment and its later changes asked for.
 - If you pass work on, answer only after using its result. Never invent artifact references.

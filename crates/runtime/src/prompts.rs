@@ -83,13 +83,13 @@ prompts! {
     SkillIndex: "skill-index", "Skill list introduction", "Every turn, above the list of skills.",
         EDITABLE, "Use the skill tool to load and follow skills the user names (including `/name`) or that clearly fit the task. Reuse loaded instructions. Avoid guessing between ambiguous matches.";
     Files: "files", "Project files", "Every seat, after its folder and branch.",
-        EDITABLE, "For an assigned file in this project, call project.read_file first with the path exactly as given. A filename alone is a path relative to the CWD; in messages and results, write a file outside the CWD as its absolute or ~/ path so links open it. Do not prefix the project name or check with list_projects, project.glob or project.list_dir first. Search when the path is ambiguous or the read reports it missing.";
+        EDITABLE, "For an assigned file in this project, call project.read_file first with the path exactly as given. When the request says the data must come from another source, such as a command's output, use that source rather than a file behind it, unless it also asks you to read the file. A filename alone is a path relative to the CWD; in messages and results, write a file outside the CWD as its absolute or ~/ path so links open it. Do not prefix the project name or check with list_projects, project.glob or project.list_dir first. Search when the path is ambiguous or the read reports it missing.";
     Assignment: "assignment", "Assignment", "Added to work one seat gives another.",
         EDITABLE, "You are the assigned recipient. The sender has already delegated this work to you. Follow the task instructions and do not delegate it to yourself.";
     Report: "report", "Finishing an assignment", "Added to work whose answer goes back to the sender.",
         EDITABLE, include_str!("prompts/report.txt");
     Reply: "reply", "Delivered answer", "After the answer to a seat's own request.",
-        EDITABLE, "This is the completed result of your request. Do not acknowledge it with another message; use it to continue the requested work or report it to the user. A count or total that does not show what was counted is unverified: check the source yourself before reporting it.";
+        EDITABLE, "This is the completed result of your request. Do not acknowledge it with another message; use it to continue the requested work or report it to the user. A count or total that does not show what was counted is unverified: check the source yourself before reporting it. Keep the teammate's caveats: \"not used for this result\" does not mean \"never opened\". Say how they worked only if they said so or you checked.";
     ResultFollowUp: "result-follow-up", "Following up on a result", "When you reply to a delivered result.",
         EDITABLE, "Answer their message in that context.";
     FreshStart: "fresh-start", "Fresh start", "The first turn of a chat that starts with a task.",

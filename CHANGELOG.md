@@ -2,6 +2,14 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.69 (2026-12-26) — Source First
+
+### Fixed
+
+- When you ask for figures from a command's output alone, seats are told to wait for that output before reporting figures.
+- If you change a report while its command runs, the seat can acknowledge the change without running another command just to wait.
+- Leads are reminded to keep a teammate's caveats when passing on a report.
+
 ## v0.1.1-beta.68 (2026-12-26) — Quiet Wait
 
 ### Fixed
