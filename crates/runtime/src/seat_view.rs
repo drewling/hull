@@ -351,10 +351,7 @@ impl Runtime {
 
     fn fill_background_runs(&self, project: ProjectId, seats: &mut [hull_core::SeatView]) {
         for seat in seats {
-            seat.background_run = self
-                .inner
-                .shell_tasks
-                .outstanding_run(|scope, owner| scope == Some(project) && owner == seat.seat);
+            seat.background_run = self.background_run(Some(project), seat.seat);
         }
     }
 }

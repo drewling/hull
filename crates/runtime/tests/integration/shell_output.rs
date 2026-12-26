@@ -1150,7 +1150,12 @@ async fn a_stopped_seat_is_not_woken_by_commands_that_exit_later() {
                     "shell",
                     json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"while [ ! -f go ]; do sleep 0.02; done; touch exited"}),
                 ),
-                1 => {
+                1 => tool_turn(
+                    "shell",
+                    "shell",
+                    json!({"project_id":project,"action":"start","command":"echo $$ > server; exec /bin/sleep 30"}),
+                ),
+                2 => {
                     tool_turn(
                         "shell",
                         "shell",
@@ -1174,7 +1179,7 @@ async fn a_stopped_seat_is_not_woken_by_commands_that_exit_later() {
     crate::eventually(
         Duration::from_secs(30),
         "the seat must be running sleep",
-        || provider.request_count() == 2,
+        || provider.request_count() == 3,
     )
     .await;
     runtime.cancel(run).await.unwrap();
@@ -1185,8 +1190,28 @@ async fn a_stopped_seat_is_not_woken_by_commands_that_exit_later() {
     })
     .await;
     tokio::time::sleep(Duration::from_millis(300)).await;
+    // The server outlives the stopped turn and stopping the idle seat's work, and is not
+    // unfinished work: only stopping it ends it.
+    runtime.stop_seat(project, seat).await.unwrap();
+    let server = std::fs::read_to_string(root.path().join("project/server")).unwrap();
+    let alive = || {
+        std::process::Command::new("/bin/kill")
+            .args(["-0", server.trim()])
+            .status()
+            .unwrap()
+            .success()
+    };
+    assert!(alive(), "the server must still be up");
+    assert_eq!(runtime.background_run(Some(project), seat), Some(run));
+    assert!(runtime.has_running_commands() && !runtime.has_outstanding_work());
+    runtime
+        .stop_background_commands(Some(project), seat)
+        .await
+        .unwrap();
+    assert!(!alive(), "stopping the commands must end the server");
+    assert!(!runtime.has_running_commands());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    assert_eq!(provider.request_count(), 2, "no wake follows the stop");
+    assert_eq!(provider.request_count(), 3, "no wake follows the stop");
 }
 
 #[tokio::test]
@@ -1461,24 +1486,17 @@ async fn a_message_or_two_minutes_moves_a_foreground_command_to_the_background()
         assert!(activity.results.is_empty());
         if stop {
             runtime.cancel(run).await.unwrap();
-            assert!(
-                runtime
-                    .shell_activity(Some(project), run)
-                    .await
-                    .unwrap()
-                    .running
-                    .is_empty()
-            );
+            // It keeps running, and its call still shows that, though nothing waits for it.
+            let activity = runtime.shell_activity(Some(project), run).await.unwrap();
+            assert_eq!(activity.running.len(), 1);
+            assert!(!runtime.has_outstanding_work() && runtime.has_running_commands());
+            runtime.shutdown(ShutdownMode::Drain).await.unwrap();
             let pid = std::fs::read_to_string(&pid_file).unwrap();
             let alive = std::process::Command::new("/bin/kill")
                 .args(["-0", pid.trim()])
                 .output()
                 .unwrap();
-            assert!(
-                !alive.status.success(),
-                "stopping the run stops the command"
-            );
-            runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+            assert!(!alive.status.success(), "quitting stops the command");
             assert_eq!(
                 provider.request_count(),
                 2,

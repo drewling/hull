@@ -13,12 +13,19 @@ const FOREGROUND_LIMIT: std::time::Duration = std::time::Duration::from_secs(120
 /// How long a foreground command may still finish once a message is waiting for its seat.
 const MOVE_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 const MOVED_NOTE: &str = "A message is waiting for you, so this command moved to the background and is still running. Handle the message, then end your turn. Hull will send the exit code and output once. Do not rerun, poll or read for completion.";
-const LIMIT_NOTE: &str = "This command ran for two minutes, so it moved to the background and is still running. Go on with other work, or end your turn. Hull will send the exit code and output once. Do not rerun, poll or read for completion. If it has already done its work and will not exit, such as a server, cancel it.";
+const LIMIT_NOTE: &str = "This command ran for two minutes, so it moved to the background and is still running. Go on with other work, or end your turn. Hull will send the exit code and output once. Do not rerun, poll or read for completion. If it has already done its work and will not exit, cancel it. A server the user wants up belongs in action start: cancel this one and start it again.";
 
 enum ForegroundWait {
     Finished(ToolOutcome),
     /// It runs on in the background and wakes the seat when it exits. Carries what to tell the model.
     Moved(&'static str),
+}
+
+/// Whether stopping a seat's turns also stops the commands it left running.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Commands {
+    Keep,
+    Stop,
 }
 
 /// Background commands from one run. A saved batch supersedes its individual reservations.
@@ -93,6 +100,13 @@ impl Runtime {
             Ok(activity)
         })
         .await
+        .map(|mut activity| {
+            // A command that wakes nobody is known only to this process.
+            activity
+                .running
+                .extend(self.inner.shell_tasks.running_from(run));
+            activity
+        })
     }
 
     #[expect(
@@ -210,7 +224,11 @@ impl Runtime {
                     (context.run, call.id()),
                     output,
                     command,
-                    wake,
+                    match (action, wake) {
+                        (_, true) => shell::CommandMode::Waking,
+                        ("start", false) => shell::CommandMode::Background,
+                        _ => shell::CommandMode::Foreground,
+                    },
                     redactions,
                 ) else {
                     return ToolOutcome::Error {
@@ -275,6 +293,9 @@ impl Runtime {
                                 worker_context.owner,
                             )
                             .await;
+                    } else {
+                        // A command that outlived its turn no longer has anything to stop.
+                        runtime.announce_commands_changed(worker_context.project());
                     }
                 });
                 if manager.attach(&id, join).await.is_err() {
@@ -526,6 +547,58 @@ impl Runtime {
             handle.cancellation.cancel();
         }
         finished.await.map(ForegroundWait::Finished)
+    }
+
+    fn announce_commands_changed(&self, project: Option<hull_core::ProjectId>) {
+        drop(self.inner.changes.send(crate::RuntimeChange::Data {
+            project,
+            decision: None,
+        }));
+    }
+
+    /// The run that started a command of this seat that the user can still stop.
+    #[must_use]
+    pub fn background_run(
+        &self,
+        project: Option<hull_core::ProjectId>,
+        seat: hull_core::SeatId,
+    ) -> Option<hull_core::RunId> {
+        self.inner
+            .shell_tasks
+            .live_run(|scope, owner| scope == project && owner == seat)
+    }
+
+    /// Whether quitting now would stop a command, including a server nothing waits for.
+    #[must_use]
+    pub fn has_running_commands(&self) -> bool {
+        self.inner.shell_tasks.live_run(|_, _| true).is_some()
+    }
+
+    /// Stops the commands a seat left running, so nothing of its keeps going.
+    ///
+    /// # Errors
+    /// Returns an error if the stop cannot be recorded.
+    pub async fn stop_background_commands(
+        &self,
+        project: Option<hull_core::ProjectId>,
+        seat: hull_core::SeatId,
+    ) -> Result<(), crate::RuntimeError> {
+        if let Some(project) = project {
+            self.stop_project_seats(project, Some(seat), Commands::Stop)
+                .await?;
+        } else {
+            let stopped = self
+                .inner
+                .shell_tasks
+                .stop_scope(|scope, owner| scope.is_none() && owner == seat)
+                .await;
+            for id in stopped {
+                self.store_call(move |store| store.stop_shell_completion_wake(&id))
+                    .await?;
+            }
+        }
+        self.announce_commands_changed(project);
+        Ok(())
     }
 
     /// What a running `shell` call has printed so far and how long it has run, or `None` when

@@ -230,7 +230,7 @@ impl SeatView {
 
     /// Asks the seat to carry on after a failed run, leaving any draft in the composer alone.
     pub(super) fn continue_failed_run(&mut self, cx: &mut Context<Self>) {
-        if self.composer_sending || self.stoppable_run().is_some() {
+        if self.composer_sending || self.active_run().is_some() {
             return;
         }
         if let Some(blocker) = self.send_blocker(cx) {

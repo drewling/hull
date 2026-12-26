@@ -2591,7 +2591,7 @@ async fn deleting_a_mission_stops_the_commands_its_finished_runs_left() {
                 (run, hull_core::ToolCallId::new()),
                 tempfile::tempfile().unwrap(),
                 "sleep 300",
-                true,
+                crate::shell::CommandMode::Waking,
                 Vec::new(),
             )
             .unwrap();
@@ -4217,11 +4217,11 @@ async fn a_request_waits_for_the_command_its_turn_left_running() {
             runtime.stop_seat(ids.project, ids.alpha).await.unwrap();
             assert!(
                 runtime
-                    .background_run(ids.project, Some(ids.bravo))
+                    .background_run(Some(ids.project), ids.bravo)
                     .is_some()
             );
             runtime.stop_project(ids.project).await.unwrap();
-            assert!(runtime.background_run(ids.project, None).is_none());
+            assert!(!runtime.has_running_commands());
             assert!(runtime.working_seats().is_empty());
             std::fs::write(root.path().join("go"), "").unwrap();
             runtime

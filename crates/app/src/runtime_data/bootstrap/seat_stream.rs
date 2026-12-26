@@ -26,6 +26,20 @@ impl RuntimeHostData {
             .map_err(ProjectLoadError::from)
     }
 
+    /// Stops the commands a seat or Hull chat left running.
+    pub async fn stop_background_commands(
+        &self,
+        project: Option<hull_core::ProjectId>,
+        seat: hull_core::SeatId,
+    ) -> Result<(), ProjectLoadError> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move { runtime.stop_background_commands(project, seat).await })
+            .await
+            .map_err(super::map_join_error)?
+            .map_err(ProjectLoadError::from)
+    }
+
     /// Stops one project seat and drops the messages waiting for it.
     pub async fn stop_seat(
         &self,

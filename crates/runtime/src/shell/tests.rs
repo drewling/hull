@@ -18,7 +18,7 @@ fn start_task(
             (run, hull_core::ToolCallId::new()),
             tempfile::tempfile().unwrap(),
             "test command",
-            false,
+            CommandMode::Foreground,
             Vec::new(),
         )
         .expect("register background task")
@@ -37,7 +37,7 @@ fn source_read_settles_a_completion_already_claimed_for_persistence() {
             (run, hull_core::ToolCallId::new()),
             tempfile::tempfile().unwrap(),
             "test command",
-            true,
+            CommandMode::Waking,
             Vec::new(),
         )
         .unwrap();
@@ -67,7 +67,7 @@ async fn start_racing_wake(tasks: &Arc<ShellTasks>, owner: SeatId, run: RunId) -
             (run, ToolCallId::new()),
             tempfile::tempfile().unwrap(),
             "test command",
-            true,
+            CommandMode::Waking,
             Vec::new(),
         )
         .unwrap();
@@ -223,7 +223,7 @@ fn secret_output_is_redacted_across_streaming_chunks() {
             (run, hull_core::ToolCallId::new()),
             tempfile::tempfile().unwrap(),
             "printf token-value",
-            false,
+            CommandMode::Foreground,
             vec!["token".into(), "token-value".into()],
         )
         .unwrap();
@@ -435,45 +435,47 @@ async fn cancelling_a_reader_waits_for_its_started_spool_write() {
 }
 
 #[tokio::test]
-async fn finishing_a_run_cancels_and_removes_its_background_handles() {
+async fn a_run_ends_only_the_command_it_waits_for_and_a_project_stop_ends_the_rest() {
     let tasks = ShellTasks::default();
     let project = Some(ProjectId::new());
     let owner = owner();
     let run = RunId::new();
-    let handle = start_task(&tasks, project, owner, run);
+    let foreground = start_task(&tasks, project, owner, run);
+    let [server, waking] = [CommandMode::Background, CommandMode::Waking].map(|mode| {
+        tasks
+            .start(
+                project,
+                (project, owner),
+                (run, ToolCallId::new()),
+                tempfile::tempfile().unwrap(),
+                "test command",
+                mode,
+                Vec::new(),
+            )
+            .unwrap()
+    });
 
-    tasks.finish_run(run, false).await;
+    tasks.finish_run(run).await;
+    tasks.run_ended(run, true);
 
-    assert!(handle.cancellation.is_cancelled());
+    assert!(foreground.cancellation.is_cancelled());
     assert!(matches!(
-        tasks.read(&handle.id, project, owner, run, 0, MAX_READ_BYTES),
+        tasks.read(&foreground.id, project, owner, run, 0, MAX_READ_BYTES),
         Err(ShellTaskAccessError::Missing)
     ));
-}
+    // A stopped turn leaves both running for a later turn to reach, and neither wakes anyone.
+    assert!(!server.cancellation.is_cancelled() && !waking.cancellation.is_cancelled());
+    let later = RunId::new();
+    assert!(tasks.read(&server.id, project, owner, later, 0, 1).is_ok());
+    assert!(!tasks.owes_results());
+    assert_eq!(tasks.running_from(run).len(), 2);
 
-#[tokio::test]
-async fn stopping_a_project_only_cancels_outstanding_waking_commands() {
-    let tasks = ShellTasks::default();
-    let project = Some(ProjectId::new());
-    let owner = owner();
-    let foreground = start_task(&tasks, project, owner, RunId::new());
-    let waking = tasks
-        .start(
-            project,
-            (project, owner),
-            (RunId::new(), ToolCallId::new()),
-            tempfile::tempfile().unwrap(),
-            "test command",
-            true,
-            Vec::new(),
-        )
-        .unwrap();
-    tasks
-        .stop_wakes(|scope, seat| scope == project && seat == owner)
+    let stopped = tasks
+        .stop_scope(|scope, seat| scope == project && seat == owner)
         .await;
 
-    assert!(!foreground.cancellation.is_cancelled());
-    assert!(waking.cancellation.is_cancelled());
+    assert_eq!(stopped.len(), 2);
+    assert!(server.cancellation.is_cancelled() && waking.cancellation.is_cancelled());
 }
 
 #[test]
@@ -487,7 +489,7 @@ fn live_output_shows_the_latest_output_of_the_running_call() {
             (run, call),
             tempfile::tempfile().unwrap(),
             "test command",
-            false,
+            CommandMode::Foreground,
             Vec::new(),
         )
         .expect("register task");
@@ -534,7 +536,7 @@ async fn a_failed_shell_wake_save_stays_claimable_by_one_retry_owner() {
                 (run, ToolCallId::new()),
                 tempfile::tempfile().unwrap(),
                 "true",
-                true,
+                CommandMode::Waking,
                 vec![],
             )
             .unwrap();
@@ -561,12 +563,12 @@ async fn a_failed_shell_wake_save_stays_claimable_by_one_retry_owner() {
     assert!(tasks.take_completions_for(owner).is_empty());
     tasks.finish_delivery(&claims[0].id, true);
     tasks.finish_delivery(&claims[1].id, false);
-    assert_eq!(tasks.outstanding_run(|_, _| true), Some(claims[1].run));
+    assert_eq!(tasks.live_run(|_, _| true), Some(claims[1].run));
     // A failed durable write leaves the completion available for the next store attempt.
     let retry = tasks.take_completions_for(owner);
     assert_eq!(retry.len(), 1);
     assert_eq!(retry[0].id, claims[1].id);
-    let stop = tasks.stop_wakes(|_, seat| seat == owner);
+    let stop = tasks.stop_scope(|_, seat| seat == owner);
     tokio::pin!(stop);
     assert!(futures_util::poll!(&mut stop).is_pending());
     tasks.finish_delivery(&retry[0].id, false);
@@ -587,7 +589,7 @@ fn an_unannounced_wake_survives_retention_when_another_command_finishes() {
                 (run, ToolCallId::new()),
                 tempfile::tempfile().unwrap(),
                 "true",
-                true,
+                CommandMode::Waking,
                 vec![],
             )
             .unwrap();

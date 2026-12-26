@@ -825,7 +825,7 @@ pub(super) async fn remove_seat(
     let questions = match runtime
         .store_change_with_team_definition(project, Some(project), None, move |store| {
             store.remove_seat_for_run_owner(project, seat, run, owner, || {
-                host.background_run(project, Some(seat)).is_some()
+                host.background_run(Some(project), seat).is_some()
             })
         })
         .await
@@ -1028,7 +1028,7 @@ fn team_failure(error: RuntimeError, fallback: &str) -> ToolOutcome {
             hull_store::TeamErrorKind::SeatRunning,
         ))) => tool_error(
             "seat_running",
-            "Wait for the seat and its background commands to finish or stop the seat before removing it.",
+            "Wait for the seat and its background commands to finish, or stop them in its chat, before removing it.",
         ),
         RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::Team(
             hull_store::TeamErrorKind::LeadSeatRemoval,

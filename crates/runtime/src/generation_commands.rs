@@ -318,7 +318,7 @@ impl Runtime {
                 notification.change.state,
                 Some(hull_core::RunState::Cancelled | hull_core::RunState::Interrupted)
             );
-            runtime.inner.shell_tasks.finish_run(run, stopped).await;
+            runtime.inner.shell_tasks.finish_run(run).await;
             // Store already stopped a stopped run's shell wakes when it recorded the run's end.
             let had_wakes = runtime.inner.shell_tasks.run_ended(run, stopped);
             // Completion wakes are admitted only after this run releases the seat. Dropping the

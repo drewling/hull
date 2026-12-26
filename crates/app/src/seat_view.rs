@@ -102,6 +102,8 @@ pub(crate) fn composer_config(show_model_chip: bool) -> ComposerConfig {
 enum StopKind {
     Stop,
     Interrupt,
+    /// Ends the commands left running after their turn.
+    Commands,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -335,23 +337,38 @@ impl SeatView {
         }
     }
 
-    fn stoppable_run(&self) -> Option<RunId> {
-        self.active_run()
-            .or_else(|| self.seat().and_then(|seat| seat.background_run))
+    /// The run that started commands still running once no turn is.
+    fn command_run(&self) -> Option<RunId> {
+        if self.active_run().is_some() {
+            return None;
+        }
+        self.data
+            .runtime
+            .background_run(self.target.project, self.target.seat)
     }
 
-    /// Stops the seat's current run; false when nothing is running.
+    /// Stops the seat's current run; false when no turn is running. Commands it started keep
+    /// running, so Esc never takes a server down.
     pub(crate) fn stop_active_run(&mut self, cx: &mut Context<Self>) -> bool {
         if self.data.runtime.compaction(self.target.seat)
             == Some(hull_runtime::CompactionKind::Manual)
         {
             return self.data.runtime.cancel_compaction(self.target.seat);
         }
-        let Some(run) = self.stoppable_run() else {
+        let Some(run) = self.active_run() else {
             return false;
         };
         self.stop_run(self.target, run, StopKind::Stop, cx);
         true
+    }
+
+    /// The composer's Stop: the turn, or once there is none, the commands left running.
+    pub(crate) fn stop_from_composer(&mut self, cx: &mut Context<Self>) {
+        if !self.stop_active_run(cx)
+            && let Some(run) = self.command_run()
+        {
+            self.stop_run(self.target, run, StopKind::Commands, cx);
+        }
     }
 
     /// Interrupts the current turn so the seat reads its next queued message. Unlike Stop, this
@@ -395,6 +412,9 @@ impl SeatView {
             // Stopping a project seat also drops its waiting messages so it stays stopped. The
             // Hull lead keeps them: they carry Away answers that only their exact hook may claim.
             let result = match (target.project, kind) {
+                (project, StopKind::Commands) => {
+                    data.stop_background_commands(project, target.seat).await
+                }
                 (Some(project), StopKind::Stop) => data.stop_seat(project, target.seat).await,
                 _ => data.cancel_run(run).await,
             };
@@ -410,7 +430,7 @@ impl SeatView {
                         target,
                         run,
                         match kind {
-                            StopKind::Stop => {
+                            StopKind::Stop | StopKind::Commands => {
                                 "Could not confirm the stop. Check the seat status and try again."
                             }
                             StopKind::Interrupt => {
@@ -419,6 +439,9 @@ impl SeatView {
                         }
                         .into(),
                     ));
+                } else if matches!(kind, StopKind::Commands) {
+                    // No turn ends to clear this.
+                    this.stop_requested_for = None;
                 }
                 cx.notify();
             })
@@ -1104,6 +1127,8 @@ impl SeatView {
                             }
                             Some(RuntimeChange::Data { project, .. }) => {
                                 if project == target.project {
+                                    // A command may have stopped, which changes the composer.
+                                    cx.notify();
                                     view.transcript.update(cx, |transcript, cx| {
                                         transcript.refresh_shell_activity(cx)
                                     });

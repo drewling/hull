@@ -605,9 +605,7 @@ pub(in crate::transcript) fn background_shell_task(
     call: &hull_core::ToolCall,
     result: &ToolResult,
 ) -> Option<String> {
-    if shell_command_action(call)? == "start" && call.arguments()["wake_on_exit"] != true {
-        return None;
-    }
+    shell_command_action(call)?;
     let hull_core::ToolOutcome::Success { content } = result.outcome() else {
         return None;
     };

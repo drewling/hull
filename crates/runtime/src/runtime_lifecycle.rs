@@ -25,12 +25,7 @@ impl Runtime {
     #[must_use]
     pub fn has_outstanding_work(&self) -> bool {
         // In the order work moves: a command, its saved result, then the turn that reads it.
-        if self
-            .inner
-            .shell_tasks
-            .outstanding_run(|_, _| true)
-            .is_some()
-        {
+        if self.inner.shell_tasks.owes_results() {
             return true;
         }
         // Held across the signal, so no turn can start or end between the two reads.
@@ -51,14 +46,6 @@ impl Runtime {
                 .map_or(true, |queues| {
                     queues.values().any(|queue| !queue.messages.is_empty())
                 })
-    }
-
-    /// The originating run of a background command still stoppable in this project.
-    #[must_use]
-    pub(crate) fn background_run(&self, project: ProjectId, seat: Option<SeatId>) -> Option<RunId> {
-        self.inner.shell_tasks.outstanding_run(|scope, owner| {
-            scope == Some(project) && seat.is_none_or(|id| id == owner)
-        })
     }
 
     /// The distinct seats working on a turn or background command, each with its project (`None` for Hull chat).

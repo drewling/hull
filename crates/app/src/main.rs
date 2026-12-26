@@ -573,7 +573,10 @@ fn quit(_: &Quit, cx: &mut App) {
 
 fn has_outstanding_work(cx: &App) -> bool {
     cx.try_global::<shell::RuntimeHostGlobal>()
-        .is_some_and(|host| host.0.data().runtime.has_outstanding_work())
+        .is_some_and(|host| {
+            let runtime = &host.0.data().runtime;
+            runtime.has_outstanding_work() || runtime.has_running_commands()
+        })
 }
 
 fn begin_graceful_quit(cx: &mut App) {

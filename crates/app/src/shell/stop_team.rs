@@ -8,7 +8,8 @@ use crate::view_model::{AppSeatStatus, app_seat_status_for_view};
 struct StopTeamToast;
 
 /// Tooltip for every Stop team control.
-pub(crate) const STOP_TEAM_TOOLTIP: &str = "Stop every seat and drop waiting messages";
+pub(crate) const STOP_TEAM_TOOLTIP: &str =
+    "Stop every seat and its commands, and drop waiting messages";
 
 impl AppShell {
     pub(crate) fn stop_team_state(&self) -> StopTeamState {
