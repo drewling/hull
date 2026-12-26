@@ -291,3 +291,57 @@ async fn output_limit_after_auto_skill_recovers_without_running_partial_call() {
     assert!(transcript.iter().flat_map(Message::content).any(|block| matches!(block, ContentBlock::Text { text } if text == "Skill loaded; work remains.")));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+/// A seat asked "u good" reported ten-day-old work as its current state.
+#[tokio::test]
+async fn a_chat_resumed_days_later_is_told_how_old_its_history_is() {
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        text_turn("The build is failing."),
+        text_turn("still here"),
+        text_turn("yes"),
+    ]));
+    let runtime = test_runtime_with_hooks_and_tools(
+        root.path(),
+        root.path(),
+        root.path(),
+        provider.clone(),
+        Vec::new(),
+    )
+    .await;
+    let ask = async |text: &str| {
+        let turn = runtime
+            .send_to_seat(crate::DeliverSeatMessageInput {
+                steer_busy: false,
+                seat: runtime.hull_seat_id(),
+                message: Message::from_text(Role::User, text),
+                execution: crate::SeatMessageExecution {
+                    run: RunId::new(),
+                    work: None,
+                    max_output_tokens: Some(64),
+                },
+            })
+            .await
+            .unwrap();
+        turn.admitted.await.unwrap().unwrap();
+        turn.completion.await.unwrap().unwrap();
+    };
+    ask("check the build").await;
+    rusqlite::Connection::open(root.path().join("store.sqlite"))
+        .unwrap()
+        .execute("UPDATE runs SET ended_at='2026-01-01T12:00:00Z'", [])
+        .unwrap();
+    ask("u good").await;
+    ask("sure?").await;
+
+    provider.requests(|requests| {
+        let notes = |index: usize| {
+            requests[index]
+                .messages
+                .iter()
+                .filter(|message| format!("{:?}", message.content()).contains("Note from Hull"))
+                .count()
+        };
+        assert_eq!([notes(0), notes(1), notes(2)], [0, 1, 0]);
+    });
+}

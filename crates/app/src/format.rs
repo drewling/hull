@@ -62,6 +62,19 @@ fn age_label_at(at: Timestamp, now: Timestamp, timezone: &TimeZone) -> String {
     short_date_at(at, now, timezone)
 }
 
+/// The day a date break names: `Today`, `Yesterday`, else its short date.
+pub(crate) fn day_label(at: Timestamp, now: Timestamp, timezone: &TimeZone) -> String {
+    let day = at.as_utc().to_zoned_datetime(timezone.clone()).date();
+    let today = now.as_utc().to_zoned_datetime(timezone.clone()).date();
+    if day >= today {
+        "Today".to_owned()
+    } else if today.yesterday().is_ok_and(|yesterday| day == yesterday) {
+        "Yesterday".to_owned()
+    } else {
+        short_date_at(at, now, timezone)
+    }
+}
+
 fn short_date_at(at: Timestamp, now: Timestamp, timezone: &TimeZone) -> String {
     let local = at.as_utc().to_zoned_datetime(timezone.clone());
     let format = if local.year() == now.as_utc().to_zoned_datetime(timezone.clone()).year() {

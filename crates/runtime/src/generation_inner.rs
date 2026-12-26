@@ -48,6 +48,7 @@ impl Runtime {
                 .is_some_and(|message| message.user_message.is_none());
         let mut activation = *super::generation_admission::prepare(self, input, active_run).await?;
         let mut prompt_layers = Vec::new();
+        let mut age_note = None;
         let prompt = async {
             if activation.cancellation.is_cancelled() {
                 return Err(RuntimeError::Provider(ProviderError::Cancelled));
@@ -58,6 +59,19 @@ impl Runtime {
             };
             activation.prior_chat_history =
                 self.load_generation_chat_history(project, seat).await?;
+            // A cleared or fresh chat has no old history to date.
+            if !activation.prior_chat_history.is_empty() {
+                age_note = self
+                    .store_call(move |store| store.last_turn_ended_at(project, seat))
+                    .await?
+                    .and_then(|last| {
+                        context::age_note(
+                            last,
+                            hull_core::Timestamp::now(),
+                            &jiff::tz::TimeZone::system(),
+                        )
+                    });
+            }
             prompt_layers =
                 prompt_context::prepare_generation_instructions(self, &mut activation).await?;
             setup::prepare(self, &mut activation).await
@@ -136,19 +150,20 @@ impl Runtime {
                     history: mut compaction_history,
                     mut current_transcript_ids,
                     mut last_anchor,
-                    reminder,
+                    unsaved,
                 } = context::prepare_route_context(
                     &prompt_messages,
                     &prior_chat_history,
                     &messages,
                     &transcript_history,
+                    age_note,
                 );
                 let mut compaction_hooks = hook_runtime::AutomaticCompactionHooks::default();
                 drop((transcript_history, prior_chat_history, prompt_messages));
                 let mut plan_reminders = crate::todo::PlanReminders::new(self, project, owner);
                 let summary_seat = (project, owner);
                 // Kept in model history but never saved, so no summary may end on one.
-                let mut unsaved: std::collections::HashSet<_> = reminder.into_iter().collect();
+                let mut unsaved: std::collections::HashSet<_> = unsaved.into_iter().collect();
                 // Cleared by each summary until the context is small again, so one that frees
                 // too little is not redone at every step.
                 let mut summarize_early = true;
