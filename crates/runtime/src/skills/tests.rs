@@ -255,3 +255,11 @@ fn linked_skill_folders_load_once_and_without_frontmatter() {
         ]
     );
 }
+
+#[test]
+fn a_built_in_guide_is_not_a_template() {
+    let skill = SkillRegistry::discover(None, None)
+        .load("hull-app")
+        .unwrap();
+    assert_eq!(skill.expanded("typed words", None), skill.body);
+}

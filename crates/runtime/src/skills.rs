@@ -158,15 +158,17 @@ pub struct LoadedSkill {
 
 impl LoadedSkill {
     /// The body with `arguments` and Claude Code's folder variables filled in.
+    /// Built-in guides are not templates: their `$0` and `$NAME` are shell.
     pub(crate) fn expanded(&self, arguments: &str, project_root: Option<&Path>) -> String {
+        if self.metadata.scope == SkillScope::BuiltIn {
+            return self.body.clone();
+        }
         let mut body = crate::commands::expand_arguments(&self.body, arguments);
-        if self.metadata.scope != SkillScope::BuiltIn {
-            if let Some(folder) = self.metadata.source.parent() {
-                body = body.replace("${CLAUDE_SKILL_DIR}", &folder.to_string_lossy());
-            }
-            if let Some(root) = project_root {
-                body = body.replace("${CLAUDE_PROJECT_DIR}", &root.to_string_lossy());
-            }
+        if let Some(folder) = self.metadata.source.parent() {
+            body = body.replace("${CLAUDE_SKILL_DIR}", &folder.to_string_lossy());
+        }
+        if let Some(root) = project_root {
+            body = body.replace("${CLAUDE_PROJECT_DIR}", &root.to_string_lossy());
         }
         body
     }
