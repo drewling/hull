@@ -5,22 +5,24 @@ Primary action: Enter on a row opens it in the main area (Up/Down move between r
 ## Layout
 
 ```text
-Hull
+o o o  [|]  [folder] Project      v
+[H] Hull chat
 Inbox                                11
-PROJECTS
-v Hull                                4   [...]
+Projects
+[open]   Recent project               4   [...]
     Lead
     Build
     Builder   Fix sidebar focus
-    Scout 2 (duplicate, made by Ou...
     Review
   * Reviewer  Review the project PR
-> Other project
+
+[folder] Other project
+---------------------------------------
 I'm away                          [switch]
 Briefing
 Settings
 ```
-A single 38px title row holds traffic lights, sidebar toggle and the project switcher (project name chip from 960px, mark and chevron only below); the switcher never moves into the rail or overlay; sidebar fill and divider start below it, with page headers in the content. The sidebar is either expanded or collapsed to the 48px rail, at every width, and never hides entirely. Drag the expanded edge from 220px to 360px while leaving 480px for content; double-click resets; the width is kept for the session while collapsed. Display only: agents manage pods, seats and missions, so there are no New or manage buttons and no row dragging. Missions are Active work rows on Project Home. Routines is in the project "..." menu and the palette; Learned is in the palette.
+The sidebar is one full-height surface: its top 38px hold the window controls, sidebar toggle and project switcher, which fills the rest of that row (folder icon, name, chevron) and never crosses the sidebar edge. The content column has no divider under its title strip. Collapsed, the 48px rail starts below the title strip, which is then content background with the toggle and switcher in it. Every row is 28px with a 2px gap (30px pitch) from Hull chat to Settings; an open project's seats are followed by 8px more before the next project. There are two left edges: icons and the Projects header, then labels, seat icons and pod names. Drag the expanded edge from 220px to 360px while leaving 480px for content; double-click resets; the width is kept for the session while collapsed. Display only: agents manage pods, seats and missions, so there are no New or manage buttons and no row dragging. Missions are Active work rows on Project Home. Routines is in the project "..." menu and the palette; Learned is in the palette.
 
 ## States
 | State | What shows |
@@ -29,10 +31,13 @@ A single 38px title row holds traffic lights, sidebar toggle and the project swi
 | Briefing | When a previous Away interval is available, Briefing is a separate footer row; on load failure it says Retry. The collapsed rail shows the briefing icon. |
 | Highlight | Hover, pressed and selected rows in the sidebar and Settings sidebar are a translucent tint, so the blur shows through: black 4% / 7.5% in light, white 5.5% / 12.5% in dark (`Theme::sidebar_tints`). Over the solid surface (compact overlay) they land on the solid hover and selected colours. Increase contrast and Reduce transparency use the solid colours. Buttons on a row add no grey of their own. Lists on solid backgrounds, popups and the title row stay solid. |
 | Trailing edge | Every count, dot and the Away switch ends 10px inside its row; an icon button's glyph ("...", close briefing, add project) ends there too. Selecting or hovering a row moves nothing: "..." sits to the left of a project row's count, dot or "Archived", and takes the edge only when the row has none. |
+| Footer | A hairline separates it from the project list. The Away switch is 28×16. |
 | Text | Every row is body size (13px), project names included; counts and task text are meta size. |
 | Row tooltips | Seat and rail rows open their tooltip to the right of the row, never over the rows below. A wide seat row's tooltip says only its status and how long ago it was active ("Working", "Idle, 2h", "Not started"); a rail row, which shows only the icon, gives name and status. |
-| Seat row | One 30px line: seat role, then the current task in muted text when there is one. A dot only when Runtime confirms working. Every row's hover and selected fill is rounded (6px) and inset 8px from the sidebar edges, with 8px above the first row; seat rows use 26px left padding so indentation never accumulates; the same in light and dark. |
-| Pods | Seats without a pod first, then each pod's name as a quiet 24px label (11px faint text aligned with the seat icons) above its seats. Labels are display only: no count, not focusable, and Up/Down move between seats. Long seat names truncate with an ellipsis and keep the icon's width. |
+| Project order | Most recent message from you first; a new project starts at the top, archived ones stay last. Seats and pods keep their order. |
+| Open project | The open-folder icon in muted text; closed projects show a faint closed folder. |
+| Seat row | One 28px line: seat role, then the current task in muted text when there is one. A dot only when Runtime confirms working. Every row's hover and selected fill is rounded (6px) and inset 8px from the sidebar edges, with 8px above the first row; seat icons line up under project names so indentation never accumulates; the same in light and dark. |
+| Pods | Seats without a pod first, then each pod's name as a quiet 24px label (11px faint text aligned with the seat icons, the same style as Projects) above its seats. Labels are display only: no count, not focusable, and Up/Down move between seats. Long seat names truncate with an ellipsis and keep the icon's width. |
 | Unread reply | A seat with a reply to the user that they have not seen shows the Hull row's 6px accent dot at the trailing end of its row, and top-right of its rail button. A closed project holding one shows the same dot before its trailing actions; an open project shows it on the seat only. Teammate-to-teammate replies never mark. Opening the chat with Hull in front clears it; it survives a restart. While the seat (or closed project) is working, the working dot shows instead. The row's accessibility label adds “Unread reply”. The Inbox keeps its number, so a dot is never a count. |
 | New seat | A seat added while the window is open grows from 0 to its row height and fades in over 180ms on the enter easing (theme motion tokens); rows below slide down with it. Seats listed on launch, on a project switch or when returning to a project appear at once, and with Reduce Motion the new row appears at once. |
 | Empty seats | Show “No seats yet” under the open project only after its roster loads empty. Collapsed folders show the same bottom-right dot as seat icons while any team member runs. Include “Working” in the accessible name and keep the label in place. Expanded projects use only the seat dots. See [Sidebar footer](../previews/sidebar-footer-briefing-light.png). |
