@@ -8,7 +8,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 - A seat now remembers just its account and model. Each model appears once per account in the picker, which no longer asks your provider again for every model you have used. Your seats keep the model, effort and speed they had.
 - Settings > Instructions shows your instructions and the Hull chat, lead and seat prompts straight away. Everything else is under Advanced, and the tools list is gone.
-- Hull's own prompts are much shorter. If you had edited one that was removed, the page shows you where your text is.
+- Hull now has 14 editable instructions and guides. If you edited a prompt that Hull no longer uses, Settings shows you where to find your text.
 - Effort, speed and Quick Entry's Send to now use the same menu as everything else, and a long menu fades at its edges instead of slicing a row.
 - Typing `/model` now takes an account and a model.
 - Importing a setup no longer adds API-key connections. It lists them for you to sign in to.
