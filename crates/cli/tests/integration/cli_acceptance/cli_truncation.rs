@@ -44,6 +44,8 @@ async fn cli_send_reports_output_limit_without_publishing_partial_answer() {
         "cli-test-route".into(),
         "--max-output-tokens".into(),
         "16".into(),
+        "--effort".into(),
+        "medium".into(),
         "hi".into(),
         "--json".into(),
     ])
@@ -57,10 +59,10 @@ async fn cli_send_reports_output_limit_without_publishing_partial_answer() {
     .await
     .unwrap_err()
     .to_string();
-    assert_eq!(
-        provider.requests(|requests| requests[0].max_output_tokens),
-        Some(16)
-    );
+    provider.requests(|requests| {
+        assert_eq!(requests[0].max_output_tokens, Some(16));
+        assert_eq!(requests[0].effort.as_deref(), Some("medium"));
+    });
     assert!(error.contains("was created with the full request saved"));
     assert!(error.contains(
         "execution failed: provider operation failed: The response reached its 16-token limit. Increase the output limit or ask for a shorter response."

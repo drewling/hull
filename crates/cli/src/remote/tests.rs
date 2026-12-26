@@ -8,6 +8,34 @@ fn words(args: &[&str]) -> Vec<String> {
     args.iter().map(|word| (*word).to_owned()).collect()
 }
 
+async fn start_app(
+    data_dir: &Path,
+    runtime: &Runtime,
+) -> (
+    CancellationToken,
+    tokio::task::JoinHandle<std::io::Result<()>>,
+) {
+    let contexts = Arc::new(ProjectRuntimeContexts::new(
+        Some(data_dir.to_path_buf()),
+        runtime.clone(),
+    ));
+    let stop = CancellationToken::new();
+    let server = tokio::spawn(serve_cli(
+        runtime.clone(),
+        contexts,
+        data_dir.to_path_buf(),
+        stop.clone(),
+    ));
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !socket_path(data_dir).exists() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    (stop, server)
+}
+
 #[tokio::test]
 async fn commands_run_in_the_open_app_and_fall_back_when_it_is_closed() {
     let directory = tempfile::tempdir().unwrap();
@@ -26,24 +54,7 @@ async fn commands_run_in_the_open_app_and_fall_back_when_it_is_closed() {
         None
     );
 
-    let contexts = Arc::new(ProjectRuntimeContexts::new(
-        Some(data_dir.clone()),
-        runtime.clone(),
-    ));
-    let stop = CancellationToken::new();
-    let server = tokio::spawn(serve_cli(
-        runtime.clone(),
-        contexts,
-        data_dir.clone(),
-        stop.clone(),
-    ));
-    tokio::time::timeout(Duration::from_secs(10), async {
-        while !socket_path(&data_dir).exists() {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
+    let (stop, server) = start_app(&data_dir, &runtime).await;
 
     let seat_count = runtime
         .seat_view_snapshot(project, 10)
@@ -118,24 +129,7 @@ async fn a_request_finishes_after_its_client_disconnects() {
         .create_seat(project, seat, "Builder".into(), "implementer".into())
         .await
         .unwrap();
-    let contexts = Arc::new(ProjectRuntimeContexts::new(
-        Some(data_dir.clone()),
-        runtime.clone(),
-    ));
-    let stop = CancellationToken::new();
-    let server = tokio::spawn(serve_cli(
-        runtime.clone(),
-        contexts,
-        data_dir.clone(),
-        stop.clone(),
-    ));
-    tokio::time::timeout(Duration::from_secs(10), async {
-        while !socket_path(&data_dir).exists() {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
+    let (stop, server) = start_app(&data_dir, &runtime).await;
 
     let mut stream = UnixStream::connect(socket_path(&data_dir)).await.unwrap();
     let mut request = serde_json::to_vec(&Request {
