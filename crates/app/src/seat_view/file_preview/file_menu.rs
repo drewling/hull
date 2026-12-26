@@ -183,6 +183,12 @@ impl FilePreview {
 
     /// Shows what is on disk after an action on `path`, which may have removed the open file.
     fn file_changed_on_disk(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        // All changes stays open and reads Git again.
+        if self.showing_changes() {
+            self.refresh_changes(cx);
+            self.refresh_folder_of(path, window, cx);
+            return;
+        }
         let gone = self.file_viewer.as_ref().is_some_and(|viewer| {
             viewer.path.starts_with(path)
                 && !matches!(viewer.content, FileContent::Browse)

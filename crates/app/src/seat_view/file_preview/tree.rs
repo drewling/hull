@@ -162,10 +162,17 @@ impl FileTree {
         self.reindex();
     }
 
-    /// Where `path` sits among the changed files, in list order, and how many there are.
-    pub(super) fn change_position(&self, path: &std::path::Path) -> (Option<usize>, usize) {
-        let index = self.statuses.keys().position(|changed| changed == path);
-        (index, self.statuses.len())
+    /// The changed files, in the order the Changes list shows them.
+    pub(super) fn changed_paths(&self) -> impl Iterator<Item = &PathBuf> {
+        self.statuses.keys()
+    }
+
+    pub(super) fn root(&self) -> &std::path::Path {
+        &self.root
+    }
+
+    pub(super) fn changes_only(&self) -> bool {
+        self.changes_only
     }
 
     pub(super) fn status(&self, path: &std::path::Path) -> Option<GitFileStatus> {
@@ -424,8 +431,9 @@ impl FilePreview {
             .as_ref()
             .is_some_and(|tree| !tree.changes_only)
         {
-            self.toggle_changes_only(cx);
+            self.toggle_changes_only(window, cx);
         } else {
+            self.show_known_changes(window, cx);
             self.refresh_changes(cx);
         }
     }
@@ -675,7 +683,7 @@ impl FilePreview {
     }
 
     /// Reads every project folder's Git changes again, so the list shows the checkout as it is now.
-    fn refresh_changes(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn refresh_changes(&mut self, cx: &mut Context<Self>) {
         let (Some(folders), Some(tree)) = (&self.project_folders, &mut self.file_tree) else {
             return;
         };
@@ -700,36 +708,45 @@ impl FilePreview {
                 }
             });
             futures_util::future::join_all(reads).await;
-            this.update(cx, |this, cx| {
-                // A commit can clear a diff without touching the watched file.
-                if let Some(tree) = &mut this.file_tree
-                    && tree.changes_error.is_none()
-                    && let Some(viewer) = &mut this.file_viewer
-                    && matches!(viewer.content, FileContent::GitChanges(..))
-                    && tree.status(&viewer.path).is_none()
-                {
-                    tree.visible = true;
-                    viewer.path.clone_from(&tree.root);
-                    viewer.content = FileContent::Browse;
-                    this.clear_open_file_state();
-                }
-                if let Some(tree) = &mut this.file_tree {
-                    // Removing the task drops it, so it comes last.
-                    tree.changes_task = None;
-                    cx.notify();
-                }
-            })
-            .ok();
+            let Some(preview) = this.upgrade() else {
+                return;
+            };
+            cx.update(|cx| {
+                cx.with_window(preview.entity_id(), |window, cx| {
+                    preview.update(cx, |this, cx| {
+                        let Some(tree) = &mut this.file_tree else {
+                            return;
+                        };
+                        // A commit can clear a diff without touching a watched file.
+                        match tree.changes_error.clone() {
+                            None => this.changes_settled(window, cx),
+                            Some(error) if this.showing_changes() => {
+                                this.stale = Some(
+                                    format!("Couldn’t refresh; showing the last version. {error}")
+                                        .into(),
+                                );
+                            }
+                            Some(_) => {}
+                        }
+                        if let Some(tree) = &mut this.file_tree {
+                            // Removing the task drops it, so it comes last.
+                            tree.changes_task = None;
+                            cx.notify();
+                        }
+                    })
+                });
+            });
         }));
     }
 
     /// An agent wrote something in the project: reads the shown folders and their Git status
     /// again. Changes that arrive while one is waiting share it.
     pub(crate) fn project_files_changed(&mut self, cx: &mut Context<Self>) {
+        let showing_changes = self.showing_changes();
         let Some(tree) = &mut self.file_tree else {
             return;
         };
-        if !tree.visible || tree.agent_refresh.is_some() {
+        if tree.agent_refresh.is_some() || (!tree.visible && !showing_changes) {
             return;
         }
         let data = self.data.clone();
@@ -778,38 +795,35 @@ impl FilePreview {
         }));
     }
 
-    pub(super) fn toggle_changes_only(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn showing_changes(&self) -> bool {
+        self.file_viewer
+            .as_ref()
+            .is_some_and(|viewer| matches!(viewer.content, FileContent::GitChanges(..)))
+    }
+
+    /// Shows all changes at once when Git has already named some; otherwise the next status
+    /// read does.
+    fn show_known_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let known = self
+            .file_tree
+            .as_ref()
+            .is_some_and(|tree| tree.changed_paths().next().is_some());
+        if known && !self.showing_changes() {
+            self.show_changes(None, window, cx);
+        }
+    }
+
+    pub(super) fn toggle_changes_only(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tree) = &mut self.file_tree else {
             return;
         };
         tree.changes_only = !tree.changes_only;
         tree.reindex();
         if tree.changes_only {
+            self.show_known_changes(window, cx);
             self.refresh_changes(cx);
         }
         cx.notify();
-    }
-
-    /// Opens the diff of the next (`1`) or previous (`-1`) changed file, keeping the tree and its
-    /// scroll in place so the user never loses where they were.
-    pub(super) fn step_change(
-        &mut self,
-        delta: isize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (Some(tree), Some(viewer)) = (&self.file_tree, &self.file_viewer) else {
-            return;
-        };
-        let (index, _) = tree.change_position(&viewer.path);
-        let target = index.map_or(0, |index| index.saturating_add_signed(delta));
-        let Some(path) = tree.statuses.keys().nth(target).cloned() else {
-            return;
-        };
-        if tree.changes_only {
-            tree.scroll.scroll_to_item(target, ScrollStrategy::Nearest);
-        }
-        self.request_git_diff(path, window, cx);
     }
 
     fn navigate_file_tree(
@@ -897,7 +911,7 @@ impl FilePreview {
         let status = tree.status(&path);
         let status_marker = status.map(git_status);
         let selected = self.file_viewer.as_ref().is_some_and(|viewer| {
-            viewer.path == path && !matches!(viewer.content, FileContent::Browse)
+            !is_directory && viewer.path == path && !matches!(viewer.content, FileContent::Browse)
         });
         let clicked = path.clone();
         let expanded = tree.expanded.contains(&path);
@@ -1035,7 +1049,7 @@ impl FilePreview {
                         } else if tree.changes_only
                             || tree.status(&clicked) == Some(GitFileStatus::Deleted)
                         {
-                            this.request_git_diff(clicked.clone(), window, cx);
+                            this.show_changes(Some(clicked.clone()), window, cx);
                         } else {
                             this.request_file(clicked.clone(), None, None, window, cx);
                         }
@@ -1113,9 +1127,9 @@ impl FilePreview {
                             format!("Show only changed files ({count})")
                         })
                         .selected(tree.changes_only)
-                        .on_click(cx.listener(|this, _, _, cx| {
+                        .on_click(cx.listener(|this, _, window, cx| {
                             if this.active {
-                                this.toggle_changes_only(cx);
+                                this.toggle_changes_only(window, cx);
                             }
                         }))
                     }),
@@ -1369,6 +1383,7 @@ mod tests {
 
         let made = folder.join("notes/made-by-agent.md");
         std::fs::write(&made, "hello").unwrap();
+        std::fs::write(folder.join("second.md"), "world").unwrap();
         preview.update(window, |preview, cx| preview.project_files_changed(cx));
         window
             .executor()
@@ -1387,27 +1402,37 @@ mod tests {
             .await;
         window.update(|window, cx| {
             preview.update(cx, |preview, cx| {
-                preview.request_git_diff(made.clone(), window, cx)
+                preview.show_changes(Some(made.clone()), window, cx)
             })
         });
         window
-            .real_condition_for(&preview, wait, "untracked diff", |preview, _| {
-                matches!(
-                    preview.file_viewer.as_ref().unwrap().content,
-                    FileContent::GitChanges(..)
-                )
+            .real_condition_for(&preview, wait, "both files in one diff", |preview, cx| {
+                let viewer = preview.file_viewer.as_ref().unwrap();
+                let FileContent::GitChanges(editor, ..) = &viewer.content else {
+                    return false;
+                };
+                let text = editor.read(cx).value();
+                preview.picked_change().as_ref() == Some(&made)
+                    && text.contains("made-by-agent.md · Untracked\n@@")
+                    && text.contains("second.md · Untracked\n@@")
             })
             .await;
         // Change Git status without triggering a write to the watched file.
-        std::fs::write(folder.join(".git/info/exclude"), "notes/made-by-agent.md\n").unwrap();
+        std::fs::write(folder.join(".git/info/exclude"), "*.md\n").unwrap();
         preview.update(window, |preview, cx| preview.refresh_changes(cx));
         window
-            .real_condition_for(&preview, wait, "clean diff cleared", |preview, _| {
-                matches!(
-                    preview.file_viewer.as_ref().unwrap().content,
-                    FileContent::Browse
-                )
-            })
+            .real_condition_for(
+                &preview,
+                wait,
+                "clean diffs cleared",
+                |preview, cx| match &preview.file_viewer.as_ref().unwrap().content {
+                    FileContent::GitChanges(editor, ..) => {
+                        preview.picked_change().is_none()
+                            && !editor.read(cx).value().contains(".md")
+                    }
+                    content => matches!(content, FileContent::Browse),
+                },
+            )
             .await;
         executor
             .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))

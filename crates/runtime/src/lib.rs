@@ -85,7 +85,7 @@ use message_helpers::{
 mod read_admission;
 mod request_images;
 mod runtime_read;
-pub use project_git::{GitCheckout, GitFileChange, GitFileDiff, GitFileStatus};
+pub use project_git::{GitCheckout, GitDiffs, GitFileChange, GitFileDiff, GitFileStatus};
 pub use pull_request::{PullRequest, PullRequestChecks, PullRequestReview, PullRequestState};
 pub use read_admission::{
     MAX_ACTIVE_READS, ReadAdmission, ReadExecutionError, ReadGuard, ReadTracker,
