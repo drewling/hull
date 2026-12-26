@@ -70,7 +70,6 @@ pub(super) enum FileContent {
     Loading,
     Markdown(gpui::SharedString),
     Source(Entity<EditorState>),
-    /// A bounded unified diff, rendered with the same read-only source control as files.
     /// The diff, whether it was cut short, and the colouring of its removed lines.
     GitChanges(Entity<EditorState>, bool, TextDecorationCollection),
     Image(Entity<Arc<Image>>),

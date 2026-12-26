@@ -641,6 +641,14 @@ impl FilePreview {
                 }
             });
             futures_util::future::join_all(reads).await;
+            this.update(cx, |this, cx| {
+                if let Some(tree) = &mut this.file_tree {
+                    // Removing the task drops it, so it comes last.
+                    tree.changes_task = None;
+                    cx.notify();
+                }
+            })
+            .ok();
         }));
     }
 
@@ -1144,7 +1152,13 @@ impl FilePreview {
                         )),
                     ),
             );
-        } else if tree.changes_only && tree.statuses.is_empty() {
+        } else if tree.changes_only
+            && tree.statuses.is_empty()
+            // An empty list means a clean checkout only once Git has answered.
+            && self.project_folders.is_some()
+            && tree.changes_task.is_none()
+            && !tree.loading()
+        {
             list = list.child(
                 div()
                     .id("project-file-tree-clean")

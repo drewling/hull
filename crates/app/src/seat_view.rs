@@ -248,6 +248,7 @@ pub(crate) struct SeatView {
     /// Uncommitted files in the seat's checkout, looked up with the pull request.
     uncommitted: usize,
     pull_request_task: Option<Task<()>>,
+    uncommitted_task: Option<Task<()>>,
     active: bool,
 }
 
@@ -831,6 +832,7 @@ impl SeatView {
             pull_request: None,
             uncommitted: 0,
             pull_request_task: None,
+            uncommitted_task: None,
             active: true,
         };
         #[cfg(feature = "offscreen-capture")]
@@ -877,7 +879,7 @@ impl SeatView {
         }
         view.observe_run_changes(window, cx);
         view.refresh_run_state(cx);
-        view.refresh_pull_request(cx);
+        view.refresh_checkout(cx);
         view
     }
 
@@ -1043,7 +1045,7 @@ impl SeatView {
         self.provider_recovery = recovery;
         self.refresh_run_state(cx);
         if target_changed || host_changed {
-            self.refresh_pull_request(cx);
+            self.refresh_checkout(cx);
         }
         cx.notify();
         Ok(())
@@ -1144,6 +1146,7 @@ impl SeatView {
                                     view.file_preview.update(cx, |preview, cx| {
                                         preview.refresh_project_folders(cx)
                                     });
+                                    view.look_up_uncommitted(cx);
                                 }
                                 return;
                             }
@@ -1161,6 +1164,11 @@ impl SeatView {
                                     view.file_preview.update(cx, |preview, cx| {
                                         preview.project_files_changed(cx)
                                     });
+                                    // A finished turn may have changed a shared checkout.
+                                    if change.state.is_some_and(|state| state != RunState::Running)
+                                    {
+                                        view.look_up_uncommitted(cx);
+                                    }
                                 }
                                 if change.project != target.project || change.owner != target.seat {
                                     return;
@@ -1206,7 +1214,7 @@ impl SeatView {
             return;
         }
         self.active = active;
-        self.refresh_pull_request(cx);
+        self.refresh_checkout(cx);
         // A welcome left behind while hidden is not a first send.
         self.was_welcome &= active;
         self.composer_glide = None;

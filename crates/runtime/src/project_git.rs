@@ -80,9 +80,12 @@ async fn changes(root: &Path, target: &Path) -> Result<Vec<GitFileChange>, Runti
             "Cannot preview Git changes with custom filters",
         )));
     }
+    let excludes = user_excludes().await;
     let (bytes, truncated) = git(
         root,
         &[
+            "-c",
+            &excludes,
             "status",
             "--porcelain=v1",
             "-z",
@@ -99,6 +102,32 @@ async fn changes(root: &Path, target: &Path) -> Result<Vec<GitFileChange>, Runti
         )));
     }
     parse_status(&bytes, Path::new(prefix.trim_suffix('\n')))
+}
+
+/// The `core.excludesFile` setting for the user's own ignore file, so their ignored files are not
+/// listed as changes. The global configuration stays off for every other call because it can run
+/// commands; reading one path from it cannot.
+async fn user_excludes() -> String {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    let configured = Command::new("/usr/bin/git")
+        .args(["config", "--global", "--includes", "--type=path", "--get"])
+        .arg("core.excludesFile")
+        .env_clear()
+        .env("HOME", &home)
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .await
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| String::from_utf8(output.stdout).ok());
+    let path = configured.map_or_else(
+        || home.join(".config/git/ignore").display().to_string(),
+        |path| path.trim_end_matches('\n').to_owned(),
+    );
+    format!("core.excludesFile={path}")
 }
 
 async fn git_file_diff(root: &Path, path: &Path) -> Result<Option<GitFileDiff>, RuntimeError> {
