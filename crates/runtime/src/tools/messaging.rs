@@ -55,6 +55,9 @@ struct SendMessageArguments {
     updates: Option<TaskId>,
 }
 
+/// Keeps a recipient from handing the same work back to itself.
+const ASSIGNMENT: &str = "You are the assigned recipient. The sender has already delegated this work to you. Follow the task instructions and do not delegate it to yourself.";
+
 /// The request a turn's message or command is for, when it is not the turn's own.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Serves {
@@ -631,9 +634,7 @@ impl Runtime {
         let work = if let Some((project, task)) = message.work.filter(|_| creates_work) {
             let outcome = message.text.clone();
             message.text.push_str("\n\n");
-            message
-                .text
-                .push_str(self.prompt_text(PromptId::Assignment).await?.trim_end());
+            message.text.push_str(ASSIGNMENT);
             // How to report comes with the assignment, so no reply is spent fetching it.
             if !matches!(settles, Settle::OneWay | Settle::Interrupt(Answer::OneWay)) {
                 message.text.push_str("\n\n");
@@ -1401,8 +1402,8 @@ mod reply_tests {
         let request = || (TaskId::new(), "count".to_owned());
         let shipped = PromptId::Reply.shipped();
         let one = reply_text(&[request()], "nine", shipped);
-        assert!(one.contains("result of your request. Do not"), "{one}");
+        assert!(one.contains("result of your request. Use"), "{one}");
         let two = reply_text(&[request(), request()], "nine", shipped);
-        assert!(two.contains("result of your requests. Do not"), "{two}");
+        assert!(two.contains("result of your requests. Use"), "{two}");
     }
 }

@@ -56,8 +56,6 @@ pub struct PromptContextLayer {
 pub struct PromptContextSnapshot {
     /// New-turn system prompt projection. Conversation history and tool-schema payloads are separate.
     pub layers: Vec<PromptContextLayer>,
-    /// The tools offered with it. Hull reads their calls, so they are fixed.
-    pub tools: Vec<hull_core::ToolSchema>,
     pub combined_prompt: String,
     pub diagnostics: Vec<String>,
     /// Display metadata only. The role is not promoted to a new system instruction.
@@ -81,7 +79,7 @@ struct LoadedText {
 
 impl Runtime {
     /// What `seat` receives on a fresh turn, without contacting a provider: its system blocks in
-    /// order and its tools. `project` is `None` for Hull chat.
+    /// order. `project` is `None` for Hull chat.
     ///
     /// # Errors
     /// Returns an error when the project or seat cannot be authorized, or a pinned instruction
@@ -140,10 +138,8 @@ impl Runtime {
             .join("\n\n");
         let mut diagnostics = instructions.diagnostics;
         diagnostics.extend(instructions.warnings);
-        let tools = crate::generation_inner::tool_schemas(self, project).await?;
         Ok(PromptContextSnapshot {
             layers,
-            tools,
             combined_prompt,
             diagnostics,
             seat_role_metadata,
@@ -162,29 +158,19 @@ impl Runtime {
                 let data_dir = self.global_instructions_dir();
                 let mut instructions =
                     load_prompt_instructions(None, None, data_dir.as_deref(), None).await?;
-                let skills = self.skill_layer(None).await?;
+                let skills = self.skill_layer(None).await;
                 instructions.layers = ordered_layers(instructions.layers, skills, None);
                 Ok(instructions)
             }
         }
     }
 
-    async fn skill_layer(
-        &self,
-        project: Option<ProjectId>,
-    ) -> Result<Option<PromptContextLayer>, RuntimeError> {
-        let Some(index) = self
+    async fn skill_layer(&self, project: Option<ProjectId>) -> Option<PromptContextLayer> {
+        let index = self
             .skill_model_index(project)
             .await
-            .filter(|value| !value.is_empty())
-        else {
-            return Ok(None);
-        };
-        let introduction = self.prompt_text(PromptId::SkillIndex).await?;
-        let index = index.replacen(PromptId::SkillIndex.shipped(), introduction.trim_end(), 1);
-        Ok(Some(
-            layer(PromptLayerKind::Skills, None, index, false).listed(PromptId::SkillIndex),
-        ))
+            .filter(|value| !value.is_empty())?;
+        Some(layer(PromptLayerKind::Skills, None, index, false))
     }
 
     async fn project_instruction_layers(
@@ -208,11 +194,10 @@ impl Runtime {
             seat_source.as_ref(),
         )
         .await?;
-        let files = self.prompt_text(PromptId::Files).await?;
-        let environment = environment_layer(&folders, &working_directory, &project_root, &files);
+        let environment = environment_layer(&folders, &working_directory, &project_root);
         instructions.layers = ordered_layers(
             instructions.layers,
-            self.skill_layer(Some(project)).await?,
+            self.skill_layer(Some(project)).await,
             Some(environment.await),
         );
         Ok(instructions)
@@ -278,9 +263,12 @@ fn ordered_layers(
     ordered.extend(skills);
     ordered.append(&mut rest);
     if let Some(environment) = environment {
-        ordered.push(
-            layer(PromptLayerKind::Environment, None, environment, false).listed(PromptId::Files),
-        );
+        ordered.push(layer(
+            PromptLayerKind::Environment,
+            None,
+            environment,
+            false,
+        ));
     }
     ordered
 }
@@ -697,7 +685,6 @@ async fn environment_layer(
     folders: &ProjectFolders,
     working_directory: &Path,
     project_root: &Path,
-    files: &str,
 ) -> String {
     let branch = if folders.root() == project_root {
         "Branch: unavailable (branch discovery is not configured)".to_owned()
@@ -720,8 +707,6 @@ async fn environment_layer(
         std::env::consts::OS,
         working_directory.display()
     );
-    text.push('\n');
-    text.push_str(files.trim_end());
     if folders.is_multiple() {
         text.push_str("\nProject folders (a relative path that starts with a folder name means that folder; write paths that way in messages so links open the right file):");
         for folder in folders.folders() {

@@ -2,38 +2,6 @@ use super::*;
 use crate::{ShutdownMode, Store};
 
 #[tokio::test]
-async fn model_save_reports_refresh_failure_after_persisting_the_selection() {
-    let directory = tempfile::tempdir().unwrap();
-    let data_dir = directory.path();
-    let path = crate::host_provider_routes_path(data_dir);
-    let auth_path = data_dir.join("provider-auth.json");
-    let base = hull_providers::RouteId::from("base");
-    let original = br#"{"default_route":"base","routes":[{"id":"base","provider_id":"openai-primary","provider":"openai","endpoint":"https://api.openai.com/v1","model":"model-a","effort":"high","auth":"openai_siwc"}]}"#;
-    std::fs::write(&path, original).unwrap();
-    let runtime = new_runtime(data_dir);
-    std::fs::write(&auth_path, b"{").unwrap();
-
-    assert!(matches!(
-        runtime.save_provider_models(data_dir, &base, &["model-a".into(), "model-b".into()]),
-        Err(HostProviderConfigError::ModelsSavedRefreshFailed)
-    ));
-    let saved = std::fs::read(&path).unwrap();
-    let document: serde_json::Value = serde_json::from_slice(&saved).unwrap();
-    assert_eq!(document["routes"][0]["effort"], "high");
-    assert!(document["routes"][1].get("effort").is_none());
-    std::fs::remove_file(&auth_path).unwrap();
-    let settings = runtime.refresh_host_provider_routes(data_dir).unwrap();
-    assert!(
-        settings
-            .route_summaries
-            .iter()
-            .any(|route| route.model == "model-b" && route.enabled)
-    );
-    assert_eq!(std::fs::read(&path).unwrap(), saved);
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
 async fn retry_provider_save_preserves_concurrent_changes_without_duplicate_routes() {
     let directory = tempfile::tempdir().unwrap();
     let data_dir = directory.path();
@@ -243,7 +211,8 @@ async fn a_seats_effort_and_speed_are_its_own_and_survive_a_model_change() {
                         effort: Option<&str>,
                         speed: Option<&str>| {
         let target = hull_core::SeatModelRoute {
-            route_id: route.into(),
+            account: route.into(),
+            model: String::new(),
             effort: effort.map(str::to_owned),
             speed: speed.map(str::to_owned),
         };
@@ -253,7 +222,7 @@ async fn a_seats_effort_and_speed_are_its_own_and_survive_a_model_change() {
             .unwrap()
             .current
             .unwrap();
-        (saved.route_id, saved.effort, saved.speed)
+        (saved.account, saved.effort, saved.speed)
     };
     let own = |route: &str, effort: &str, speed: Option<&str>| {
         (
@@ -271,7 +240,7 @@ async fn a_seats_effort_and_speed_are_its_own_and_survive_a_model_change() {
         change(None, hull, "a", Some("medium"), Some("priority")).await,
         own("a", "medium", Some("priority"))
     );
-    // Another model keeps both, whatever its route was configured with.
+    // Another account keeps both, whatever that account was configured with.
     assert_eq!(
         change(None, hull, "b", None, None).await,
         own("b", "medium", Some("priority"))

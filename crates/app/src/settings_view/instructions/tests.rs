@@ -14,7 +14,7 @@ fn text(window: &mut VisualTestContext, view: &Entity<InstructionsView>) -> Stri
 }
 
 #[gpui::test]
-async fn a_prompt_is_picked_edited_reset_and_seen_by_a_seat(cx: &mut gpui::TestAppContext) {
+async fn a_prompt_row_is_opened_edited_reset_and_seen_by_a_seat(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     let (_root, runtime, executor, data) =
@@ -36,16 +36,21 @@ async fn a_prompt_is_picked_edited_reset_and_seen_by_a_seat(cx: &mut gpui::TestA
         .await;
     let shipped = PromptId::Seat.shipped();
 
+    let open = |window: &mut VisualTestContext, row: &'static str| {
+        window.run_until_parked();
+        let row = window.debug_bounds(row).expect("the row is drawn");
+        window.simulate_click(row.center(), gpui::Modifiers::default());
+    };
+    open(window, "prompt-Seat");
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.select(PromptId::Seat, window, cx);
             view.editor.update(cx, |editor, cx| {
                 editor.set_value("Unsaved seat draft.", window, cx)
             });
-            view.select(PromptId::Instructions, window, cx);
-            view.select(PromptId::Seat, window, cx);
         });
     });
+    open(window, "prompt-Instructions");
+    open(window, "prompt-Seat");
     assert_eq!(text(window, &view), "Unsaved seat draft.");
 
     view.update(window, |view, cx| {
@@ -53,8 +58,7 @@ async fn a_prompt_is_picked_edited_reset_and_seen_by_a_seat(cx: &mut gpui::TestA
     });
     saved(window, &view).await;
     view.read_with(window, |view, _| {
-        let prompt = view.prompt(PromptId::Seat).unwrap();
-        assert_eq!(menu_label(prompt), "Seats  ·  Edited");
+        assert!(view.prompt(PromptId::Seat).unwrap().edited.is_some());
     });
 
     view.update(window, |view, cx| {

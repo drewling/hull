@@ -42,10 +42,11 @@ pub async fn open_project_free_host_runtime(
     // background until the blocking task returns, under the Store's existing coordinator lock.
     let (store, host_routes, provider_config_unavailable, mcp) =
         tokio::task::spawn_blocking(move || {
-            eprintln!("hull: reading host routes");
-            let (routes, config_unavailable) = load_routes_for_startup(&config_data_dir);
+            // Opening the Store first lets its migration read the routes file as it was saved.
             eprintln!("hull: opening host store");
             let store = Store::open(store_path).map_err(OpenHostRuntimeError::from_store_open)?;
+            eprintln!("hull: reading host routes");
+            let (routes, config_unavailable) = load_routes_for_startup(&config_data_dir);
             eprintln!("hull: reading host MCP registry");
             let mcp = crate::project_mcp_config::host_mcp_servers(
                 &config_data_dir,

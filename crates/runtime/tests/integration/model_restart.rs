@@ -57,13 +57,10 @@ async fn host_lead_keeps_its_model_for_the_running_turn_and_uses_the_new_one_aft
     let runtime = open_runtime(root.path(), provider).await;
     let seat = runtime.hull_seat_id();
     let selection = runtime
-        .request_seat_model_change(None, seat, SeatModelRoute::new("route-a").unwrap())
+        .request_seat_model_change(None, seat, on("route-a"))
         .await
         .unwrap();
-    assert_eq!(
-        selection.current,
-        Some(SeatModelRoute::new("route-a").unwrap())
-    );
+    assert_eq!(selection.current, Some(on("route-a")));
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
             configured_routes: vec![RouteId::from("route-a"), RouteId::from("route-b")],
@@ -86,7 +83,7 @@ async fn host_lead_keeps_its_model_for_the_running_turn_and_uses_the_new_one_aft
             .route_id,
         "route-a"
     );
-    let target = SeatModelRoute::new("route-b").unwrap();
+    let target = on("route-b");
     let changed = runtime
         .request_seat_model_change(None, seat, target.clone())
         .await
@@ -204,7 +201,7 @@ async fn unselected_seat_keeps_the_model_it_started_on() {
     generate_catalog_turn(&runtime, (project, seat, task), RunId::new(), "hello")
         .await
         .unwrap();
-    let selected = Some(SeatModelRoute::new("route-b").unwrap());
+    let selected = Some(on("route-b"));
     assert_eq!(
         runtime
             .seat_model_selection(project, seat)
@@ -329,4 +326,12 @@ async fn generate_catalog_turn(
             None,
         )
         .await
+}
+
+/// An account's choice as saved: on the account's own model, here named like the account.
+fn on(account: &str) -> SeatModelRoute {
+    SeatModelRoute {
+        model: account.into(),
+        ..SeatModelRoute::new(account).unwrap()
+    }
 }

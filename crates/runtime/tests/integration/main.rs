@@ -64,9 +64,7 @@ pub(crate) fn signed_in(id: &str) -> hull_runtime::ConfiguredRouteSummary {
     hull_runtime::ConfiguredRouteSummary {
         id: hull_providers::RouteId::from(id),
         provider_id: "scripted".into(),
-        credential_route: None,
         model: id.into(),
-        enabled: true,
         provider_name: "Scripted",
         oauth_provider: None,
         allows_keyless: true,

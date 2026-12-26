@@ -75,13 +75,11 @@ pub(super) fn route_json(route: Option<&SeatModelRoute>) -> Result<Option<String
 }
 
 pub(super) fn validate_route(route: &SeatModelRoute) -> Result<(), StoreError> {
-    SeatModelRoute::new(route.route_id.clone())
-        .map(|_| ())
-        .map_err(|_| {
-            StoreError::Team(crate::TeamErrorKind::InvalidSeatInput(
-                crate::SeatInputKind::ModelRoute,
-            ))
-        })
+    route.validate().map_err(|_| {
+        StoreError::Team(crate::TeamErrorKind::InvalidSeatInput(
+            crate::SeatInputKind::ModelRoute,
+        ))
+    })
 }
 
 pub(super) fn persist_route(
@@ -93,7 +91,8 @@ pub(super) fn persist_route(
     let changed = connection.execute(
         "UPDATE seats SET
             context_reading_after=CASE WHEN model_route_current_json IS NOT NULL
-                    AND json_extract(model_route_current_json,'$.route_id') IS NOT json_extract(?3,'$.route_id')
+                    AND (json_extract(model_route_current_json,'$.account') IS NOT json_extract(?3,'$.account')
+                    OR json_extract(model_route_current_json,'$.model') IS NOT json_extract(?3,'$.model'))
                 THEN (SELECT COALESCE(MAX(id),0) FROM usage)
                 ELSE context_reading_after END,
             model_route_current_json=?3 WHERE project_id IS ?1 AND id=?2",

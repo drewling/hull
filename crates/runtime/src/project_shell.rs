@@ -12,9 +12,24 @@ use std::sync::{PoisonError, atomic::Ordering};
 const FOREGROUND_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
 /// How long a foreground command may still finish once a message is waiting for its seat.
 const MOVE_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
-const MOVED_NOTE: &str = crate::PromptId::CommandWaiting.shipped();
-const LIMIT_NOTE: &str = crate::PromptId::CommandSlow.shipped();
-const STARTED_NOTE: &str = crate::PromptId::CommandStarted.shipped();
+/// What a command still running tells the model, after why it moved.
+macro_rules! running_command_note {
+    ($opening:literal) => {
+        concat!($opening, " Until it exits, do not get its result another way or report provisional figures from it unless asked for live output. Write no progress note before your final reply, and say there once that it is pending. Hull will send the exit code and output once. Do not rerun, poll or read for completion. Its exit wakes you by itself, so end your turn once nothing else needs doing: never start a sleep or other command to wait.")
+    };
+}
+const MOVED_NOTE: &str = running_command_note!(
+    "A message is waiting for you, so this command moved to the background and is still running. Handle the message, then end your turn."
+);
+const LIMIT_NOTE: &str = concat!(
+    running_command_note!(
+        "This command ran for two minutes, so it moved to the background and is still running. Go on with other work, or end your turn."
+    ),
+    " If it has already done its work and will not exit, cancel it. A server the user wants up belongs in action start: cancel this one and start it again."
+);
+pub(crate) const STARTED_NOTE: &str = running_command_note!(
+    "This command is still running in the background. Go on with other work, or end your turn."
+);
 
 enum ForegroundWait {
     Finished(ToolOutcome),

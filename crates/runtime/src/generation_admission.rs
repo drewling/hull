@@ -100,13 +100,14 @@ pub(super) async fn prepare(
         hull_providers::RouteId::from(
             chosen
                 .as_ref()
-                .map_or_default(|chosen| chosen.route_id.as_str()),
+                .map_or_default(|chosen| chosen.account.as_str()),
         )
     });
     let requested = input.effort.take();
     let mut routes = generation_setup::prepare_generation_routes(
         route_registry,
         &route_id,
+        chosen.as_ref().map(|chosen| chosen.model.as_str()),
         &crate::ProviderRequestDefaults {
             effort: requested
                 .clone()
@@ -141,7 +142,7 @@ pub(super) async fn prepare(
     }
     if fresh {
         runtime.end_hook_session(input.owner);
-        let text = runtime.prompt_text(PromptId::FreshStart).await?;
+        let text = "This chat starts fresh with this task. Use search_chat_history if the task refers to earlier messages.".to_owned();
         input.messages.insert(
             0,
             Message::new(

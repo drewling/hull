@@ -2,7 +2,9 @@
 
 use super::RuntimeHostData;
 use hull_core::{ContentHash, ProjectId, SeatId};
-use hull_runtime::{ProjectInstructions, Prompt, PromptContextSnapshot, PromptId, RuntimeError};
+use hull_runtime::{
+    ProjectInstructions, Prompt, PromptContextSnapshot, PromptId, Prompts, RuntimeError,
+};
 
 /// A seat whose prompt can be inspected; `project` is `None` for Hull chat.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -38,7 +40,7 @@ impl RuntimeHostData {
             })
     }
 
-    pub(crate) async fn prompts(&self) -> Result<Vec<Prompt>, InstructionsError> {
+    pub(crate) async fn prompts(&self) -> Result<Prompts, InstructionsError> {
         let runtime = self.runtime.clone();
         self.instructions_operation(async move { runtime.prompts().await })
             .await

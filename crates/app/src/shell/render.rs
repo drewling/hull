@@ -204,14 +204,6 @@ impl Render for AppShell {
             },
         ))
         .on_action(cx.listener(
-            |this, action: &crate::seat_view::OpenProviderModelSettings, window, cx| {
-                this.open_settings(window, cx);
-                if let Some(view) = &this.settings_view {
-                    view.update(cx, |view, cx| view.open_provider_model(action, window, cx));
-                }
-            },
-        ))
-        .on_action(cx.listener(
             |this, _: &crate::seat_view::OpenSkillsSettings, window, cx| {
                 this.open_settings(window, cx);
                 if let Some(view) = &this.settings_view {

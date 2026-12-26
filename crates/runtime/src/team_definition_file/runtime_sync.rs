@@ -352,32 +352,6 @@ impl Runtime {
             .await
     }
 
-    /// Audit comments for the file: the model each saved route resolves to now. Effort belongs to
-    /// the seat, and several seats share a route.
-    fn team_file_model_notes(
-        &self,
-        definition: &ProjectTeamDefinition,
-    ) -> std::collections::BTreeMap<String, String> {
-        let registry = self.route_registry_snapshot().ok();
-        definition
-            .seats
-            .iter()
-            .filter_map(|seat| seat.model.as_ref())
-            .map(|route| {
-                let note = match registry
-                    .as_ref()
-                    .map(|registry| crate::seat_model::resolve_target_status(registry, Some(route)))
-                {
-                    Some(crate::SeatModelRouteStatus::Configured { model, .. }) => {
-                        format!("model at export: {model}")
-                    }
-                    _ => "model at export: unresolved".to_owned(),
-                };
-                (route.route_id.clone(), note)
-            })
-            .collect()
-    }
-
     async fn write_team_definition_file(
         &self,
         project: ProjectId,
@@ -385,18 +359,12 @@ impl Runtime {
         definition: ProjectTeamDefinition,
         expected_hash: Option<ContentHash>,
     ) -> Result<ContentHash, ProjectTeamFileWriteError> {
-        let model_notes = self.team_file_model_notes(&definition);
         let path = bound_root.path().join(TEAM_DEFINITION_FILE_PATH);
         let hash = tokio::task::spawn_blocking(move || {
             if bound_root.verify_current().is_err() {
                 return Err(ProjectTeamFileWriteError::Conflict);
             }
-            let hash = write_project_team_file(
-                &bound_root,
-                &definition,
-                &model_notes,
-                expected_hash.as_ref(),
-            )?;
+            let hash = write_project_team_file(&bound_root, &definition, expected_hash.as_ref())?;
             if bound_root.verify_current().is_err() {
                 return Err(ProjectTeamFileWriteError::Conflict);
             }

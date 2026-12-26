@@ -393,6 +393,8 @@ async fn failing_hook_never_exposes_command_or_stderr_credentials() {
     assert!(!shown.contains("fixture-argument-value"));
     assert!(!shown.contains("fixture-bearer-value"));
     assert!(!shown.contains("fixture-unmarked-value"));
+    // One row per failed handler, not an audit line and a diagnostic.
+    assert_eq!(shown.matches("hook failed").count(), 4, "{shown}");
     assert_eq!(provider.request_count(), 1);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
@@ -978,7 +980,7 @@ async fn stop_continuation_is_not_admitted_after_cancellation_during_the_hook() 
         message.role() == Role::HookNote
             && message.content().iter().any(|block| {
                 matches!(block, ContentBlock::Text { text }
-                    if text.starts_with("Stop:") && text.contains("cancelled"))
+                    if text.contains("Stop hook failed (cancelled)"))
             })
     }));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();

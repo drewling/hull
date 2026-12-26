@@ -164,15 +164,14 @@ async fn setup_moves_to_another_mac_without_credentials_and_with_commands_off() 
     runtime.apply_setup_import(plan, choices).await.unwrap();
 
     let routes = read_json(&second.path().join("provider-routes.json"));
-    let imported_route = routes["routes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|route| route["id"] == "work-key")
-        .unwrap();
-    assert_eq!(imported_route["enabled"], false);
-    assert!(imported_route.get("credential_ref").is_none());
-    assert!(imported_route.get("api_key_env").is_none());
+    // The API-key account is left to be added here, so no key of this Mac's reaches its endpoint.
+    assert!(
+        routes["routes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|route| route["id"] != "work-key")
+    );
     assert_eq!(
         read_json(&second.path().join("keymap.json"))["open_palette"],
         "cmd-shift-p"
@@ -203,11 +202,12 @@ async fn setup_moves_to_another_mac_without_credentials_and_with_commands_off() 
 
     // Importing again finds everything in place.
     let again = runtime.plan_setup_import(exported).await.unwrap();
+    // The API-key account is still not offered.
     assert!(
         again
             .providers
             .iter()
-            .any(|item| item.name == "claude-sonnet-5-5" && item.change == SetupChange::Replace)
+            .all(|item| item.name != "claude-sonnet-5-5")
     );
     assert!(
         again

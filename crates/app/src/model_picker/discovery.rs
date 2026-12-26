@@ -1,3 +1,4 @@
+use futures_util::{StreamExt as _, stream::FuturesUnordered};
 use gpui::Context;
 use hull_runtime::{
     HostProviderRouteSettings, RouteId, RouteModelDiscovery, RouteModels, SeatModelSelectionView,
@@ -8,7 +9,7 @@ use super::{DiscoveredModel, ModelPicker};
 use crate::model_catalog;
 
 impl ModelPicker {
-    /// Reloads the seat's saved choice and, when asked, the models of every connected route.
+    /// Reloads the seat's saved choice and, when asked, the models of every signed-in account.
     /// Callers ask for models on a user action: opening the menu, retrying, or a sign-in change.
     pub(super) fn reload_selection(&mut self, discover_models: bool, cx: &mut Context<Self>) {
         self.cancel_reload();
@@ -26,17 +27,21 @@ impl ModelPicker {
         }
         let settings = self.data.current_route_settings();
         self.settings = settings.as_ref().ok().cloned();
-        let routes = settings
+        let accounts = settings
             .as_ref()
             .ok()
-            .filter(|_| discover_models)
-            .map(connected_routes)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|route| !self.discovered_models.iter().any(|m| &m.route_id == route))
-            .collect::<Vec<_>>();
+            .map(connected_accounts)
+            .unwrap_or_default();
+        let mut ask = accounts.clone();
+        ask.retain(|account| {
+            discover_models
+                && !self
+                    .discovered_models
+                    .iter()
+                    .any(|m| &m.route_id == account)
+        });
         let cancellation = CancellationToken::new();
-        if !routes.is_empty() {
+        if !ask.is_empty() {
             self.discovery_cancellation = Some(cancellation.clone());
         }
         self.sync_open_menu(cx);
@@ -51,38 +56,39 @@ impl ModelPicker {
             if !loaded {
                 return;
             }
-            let source = this
-                .read_with(cx, |this, _| this.selected_source_route())
-                .ok()
-                .flatten();
-            // A missing or unreadable record only leaves the effort control hidden; opening the
-            // menu asks the provider and reports its failure.
-            if let Some(source) = source
-                && let Ok(Some(RouteModels {
+            // A missing or unreadable record only leaves that account's list to the provider.
+            for account in accounts {
+                if let Ok(Some(RouteModels {
                     outcome: RouteModelDiscovery::Complete { models },
                     ..
-                })) = data.cached_route_models(source.clone()).await
-            {
-                this.update(cx, |this, cx| {
-                    this.recorded_models = models
-                        .into_iter()
-                        .map(|model| DiscoveredModel {
-                            route_id: source.clone(),
-                            model,
-                        })
-                        .collect();
-                    cx.notify();
-                })
-                .ok();
+                })) = data.cached_route_models(account.clone()).await
+                {
+                    this.update(cx, |this, cx| {
+                        replace_models(&mut this.recorded_models, &account, models);
+                        this.sync_open_menu(cx);
+                        cx.notify();
+                    })
+                    .ok();
+                }
             }
-            // Each route shows its models as it answers; a failed route reports the provider's
-            // message and lists nothing.
-            for route in routes {
-                let Some(listing) = model_catalog::live(&data, route.clone(), &cancellation).await
-                else {
+            // One request for each account, all at once; a failed one reports the provider's
+            // message and keeps its recorded list.
+            let mut listings: FuturesUnordered<_> = ask
+                .into_iter()
+                .map(|account| {
+                    let (data, cancellation) = (&data, &cancellation);
+                    async move {
+                        let listing =
+                            model_catalog::live(data, account.clone(), cancellation).await;
+                        (account, listing)
+                    }
+                })
+                .collect();
+            while let Some((account, listing)) = listings.next().await {
+                let Some(listing) = listing else {
                     return;
                 };
-                this.update(cx, |this, cx| this.apply_listing(route, listing, cx))
+                this.update(cx, |this, cx| this.apply_listing(account, listing, cx))
                     .ok();
             }
             this.update(cx, |this, cx| {
@@ -115,14 +121,7 @@ impl ModelPicker {
             Err(error) => {
                 self.discovery_problem.get_or_insert(error.message);
             }
-            Ok(models) => {
-                self.discovered_models.retain(|m| m.route_id != route);
-                self.discovered_models
-                    .extend(models.into_iter().map(|model| DiscoveredModel {
-                        route_id: route.clone(),
-                        model,
-                    }));
-            }
+            Ok(models) => replace_models(&mut self.discovered_models, &route, models),
         }
         self.sync_open_menu(cx);
         cx.notify();
@@ -152,13 +151,24 @@ impl ModelPicker {
     }
 }
 
-/// Routes worth asking: API-key routes and signed-in sign-in routes, sign-in routes first.
-fn connected_routes(settings: &HostProviderRouteSettings) -> Vec<RouteId> {
-    let mut routes: Vec<_> = settings
+fn replace_models(
+    list: &mut Vec<DiscoveredModel>,
+    account: &RouteId,
+    models: Vec<hull_runtime::ProviderModel>,
+) {
+    list.retain(|found| &found.route_id != account);
+    list.extend(models.into_iter().map(|model| DiscoveredModel {
+        route_id: account.clone(),
+        model,
+    }));
+}
+
+/// Accounts worth asking: saved keys and endpoints, and signed-in sign-ins.
+fn connected_accounts(settings: &HostProviderRouteSettings) -> Vec<RouteId> {
+    settings
         .route_summaries
         .iter()
         .filter(|route| route.oauth_provider.is_none() || route.has_credential_metadata)
-        .collect();
-    routes.sort_by_key(|route| route.oauth_provider.is_none());
-    routes.into_iter().map(|route| route.id.clone()).collect()
+        .map(|route| route.id.clone())
+        .collect()
 }

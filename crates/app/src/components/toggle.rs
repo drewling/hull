@@ -1,9 +1,6 @@
 use gpui::{App, ElementId, Window, div, prelude::*, px};
-use gpui_component::{ActiveTheme as _, Icon};
-use gpui_kit::{
-    assets::IconName,
-    base::{Checkbox, CheckboxState, Switch, spring},
-};
+use gpui_component::ActiveTheme as _;
+use gpui_kit::base::{Switch, spring};
 
 use crate::theme::ActiveHullTheme as _;
 
@@ -14,68 +11,6 @@ struct ToggleSize(f32, f32, f32);
 const TOGGLE: ToggleSize = ToggleSize(36.0, 20.0, 16.0);
 /// For a sidebar row, where the full switch outweighs everything around it.
 const COMPACT_TOGGLE: ToggleSize = ToggleSize(28.0, 16.0, 12.0);
-const CHECKBOX_MARK_SIZE: f32 = 18.0;
-
-pub(crate) fn checkbox(
-    id: impl Into<ElementId>,
-    state: CheckboxState,
-    disabled: bool,
-    cx: &App,
-) -> Checkbox {
-    let theme = cx.hull_theme();
-    let marked = state != CheckboxState::Unchecked;
-    Checkbox::new(id)
-        .state(state)
-        .disabled(disabled)
-        .size(px(crate::theme::CONTROL_HEIGHT_SM))
-        .rounded(px(crate::theme::CONTROL_RADIUS))
-        .border_2()
-        .border_color(gpui::transparent_black())
-        .when(!disabled, |checkbox| {
-            checkbox
-                .hover(move |style| style.bg(theme.hover))
-                .active(move |style| style.bg(theme.selected))
-                .focus_visible(move |style| style.border_color(theme.focus))
-        })
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(
-            div()
-                .size(px(CHECKBOX_MARK_SIZE))
-                .rounded(px(crate::theme::spacing::XXS))
-                .border_1()
-                .border_color(if marked && !disabled {
-                    theme.accent
-                } else {
-                    theme.border_strong
-                })
-                .bg(if disabled {
-                    theme.disabled_surface
-                } else if marked {
-                    theme.accent
-                } else {
-                    theme.bg
-                })
-                .flex()
-                .items_center()
-                .justify_center()
-                .when(marked, |indicator| {
-                    indicator.child(
-                        Icon::new(if state == CheckboxState::Indeterminate {
-                            IconName::Minus
-                        } else {
-                            IconName::Check
-                        })
-                        .text_color(if disabled {
-                            theme.text_muted
-                        } else {
-                            theme.on_accent
-                        }),
-                    )
-                }),
-        )
-}
 
 pub(crate) fn toggle(id: impl Into<ElementId>, checked: bool, disabled: bool, cx: &App) -> Switch {
     sized_toggle(id.into(), TOGGLE, checked, disabled, cx)

@@ -26,10 +26,10 @@ pub(crate) struct UnreadReplies {
 const DEADLINE: std::time::Duration = std::time::Duration::from_secs(60);
 const RECENT_MESSAGES: usize = 12;
 /// Added for the turn only, after the message and its answer.
-const ANSWERED: &str = PromptId::QuickReplySent.shipped();
+const ANSWERED: &str = "Reminder from Hull, not a message from the user: you already sent the reply above while you were working. Do not repeat it. If the message asks for a change, or your reply left something to do or to answer, do that now.";
 /// Starts a turn of its own for the same. The turn that ended may already have done what was asked
 /// without reading the message, which only the model can tell, and then nothing is left to say.
-const FOLLOW_UP: &str = PromptId::QuickReplyFollowUp.shipped();
+const FOLLOW_UP: &str = "Reminder from Hull, not a message from the user: you already sent the reply above while you were working, and that turn has ended. Do not repeat or confirm it. If the message asks for a change that is not done yet, or your reply left something to do or to answer, do that now. If nothing is left, end your turn without writing any text.";
 /// Whether Hull wrote this to start the follow-up turn; the chat does not show it.
 #[must_use]
 pub fn is_side_reply_follow_up(message: &Message) -> bool {
@@ -192,7 +192,7 @@ impl Runtime {
                 ))
             })
             .await?;
-        let (_, provider) = self.route_provider_snapshot(&route.id)?;
+        let (_, provider) = self.route_provider_snapshot(&route.id, Some(&route.model))?;
         let request = ProviderRequest::new(
             route.clone(),
             vec![

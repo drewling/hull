@@ -257,10 +257,6 @@ shot|recording)
       echo 'Startup failure requires an unconfigured scratch provider' >&2
       exit 2
     fi
-    if [[ ${HULL_CAPTURE_SIWC_SETTINGS:-} == 1 ]] && [[ ${HULL_CAPTURE_CONFIGURED_MODEL:-} != siwc-catalog ]]; then
-      echo 'SIWC Settings capture requires the synthetic SIWC catalog fixture' >&2
-      exit 2
-    fi
     if (( ${#FIXTURES[@]} > 1 )); then
       echo "capture fixtures are mutually exclusive; choose one of: ${FIXTURES[*]}" >&2
       exit 2
@@ -442,7 +438,7 @@ PYTHON
 import sqlite3, sys
 with sqlite3.connect(sys.argv[1]) as db:
     db.execute("UPDATE seats SET model_route_current_json = ? WHERE name = 'Builder'",
-               ('{"route_id":"fixture-1"}',))
+               ('{"account":"fixture-1","model":"gpt-5.1"}',))
     db.execute("""CREATE TRIGGER capture_model_save_failure
         BEFORE UPDATE OF model_route_current_json ON seats
         WHEN OLD.name = 'Builder'
@@ -573,11 +569,7 @@ PYTHON
       printf '%s\n' '{"default_route":"capture","routes":[{"id":"capture","provider_id":"first","provider":"chat_completions","preset":"lmstudio","model":"claude-haiku-4-5"},{"id":"second","provider_id":"second","provider":"chat_completions","preset":"lmstudio","model":"gpt-5-1"}]}' > "$DATA/provider-routes.json"
     elif [[ ${HULL_CAPTURE_CONFIGURED_MODEL:-} == siwc-catalog ]]; then
       # Metadata is synthetic and names no saved session; model discovery rejects SIWC before credential lookup.
-      if [[ ${HULL_CAPTURE_SIWC_SETTINGS:-} == 1 ]]; then
-        printf '%s\n' '{"default_route":"capture-siwc","routes":[{"id":"capture-siwc","provider_id":"capture-siwc","provider":"openai","auth":"openai_siwc","endpoint":"https://api.openai.com/v1","model":"gpt-5-2"},{"id":"capture-siwc-51","provider_id":"capture-siwc-51","provider":"openai","auth":"openai_siwc","endpoint":"https://api.openai.com/v1","model":"gpt-5-1","credential_route":"capture-siwc"},{"id":"capture-siwc-52-mini","provider_id":"capture-siwc-52-mini","provider":"openai","auth":"openai_siwc","endpoint":"https://api.openai.com/v1","model":"gpt-5-2-mini","credential_route":"capture-siwc"}]}' > "$DATA/provider-routes.json"
-      else
-        printf '%s\n' '{"default_route":"capture-siwc","routes":[{"id":"capture-siwc","provider_id":"capture-siwc","provider":"openai","auth":"openai_siwc","endpoint":"https://api.openai.com/v1","model":"gpt-5-1"}]}' > "$DATA/provider-routes.json"
-      fi
+      printf '%s\n' '{"default_route":"capture-siwc","routes":[{"id":"capture-siwc","provider_id":"capture-siwc","provider":"openai","auth":"openai_siwc","endpoint":"https://api.openai.com/v1","model":"gpt-5-1"}]}' > "$DATA/provider-routes.json"
       printf '%s\n' '{"version":1,"profiles":{"capture-siwc":{"provider":"openai","credential_ref":"capture-missing-session"}}}' > "$DATA/provider-auth.json"
     elif [[ ${HULL_CAPTURE_CONFIGURED_MODEL:-} == discovery-error ]]; then
       # Reserve a valid loopback port without listening, so discovery gets a local connection error.
@@ -654,9 +646,6 @@ PYTHON
   fi
   if [[ ${HULL_CAPTURE_VIEWER:-} == loading ]]; then
     ENV_ARGS+=("HULL_CAPTURE_VIEWER=loading")
-  fi
-  if [[ ${HULL_CAPTURE_SIWC_SETTINGS:-} == 1 ]]; then
-    ENV_ARGS+=("HULL_CAPTURE_SIWC_SETTINGS=1")
   fi
   if [[ ${HULL_CAPTURE_PROJECT_PICKER_ERROR:-} == 1 ]]; then
     [[ $MODE == shot && ${HULL_CAPTURE_EMPTY_HULL:-} == 1 ]] || {

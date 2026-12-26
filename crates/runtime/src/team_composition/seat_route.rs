@@ -4,7 +4,6 @@ use crate::tools::tool_error;
 use crate::{ProjectId, Runtime, RuntimeError, SeatId, ToolOutcome};
 use hull_core::SeatModelRoute;
 use hull_providers::RouteId;
-use std::collections::HashMap;
 use tokio_util::sync::CancellationToken;
 
 /// How much reasoning Hull gives a new seat when its creator names no effort. Saved as
@@ -53,10 +52,6 @@ pub(crate) struct ModelChoice {
     source_route: RouteId,
     /// Effort levels the provider catalog lists for this model; none means no override is offered.
     pub(crate) efforts: Vec<String>,
-    /// A signed-in route already runs this model; otherwise it is only listed by the catalog.
-    pub(crate) configured: bool,
-    /// The configured route's saved effort takes precedence over the new-seat preference.
-    saved_effort: Option<String>,
     pub(crate) context_window_tokens: Option<u32>,
     pub(crate) max_output_tokens: Option<u32>,
     pub(crate) accepts_images: Option<bool>,
@@ -69,9 +64,7 @@ impl ModelChoice {
 
     /// The effort a seat gets on this model when its creator names none.
     pub(crate) fn default_effort(&self, preference: SeatPreference) -> Option<String> {
-        self.saved_effort
-            .clone()
-            .or_else(|| preference.effort(&self.efforts))
+        preference.effort(&self.efforts)
     }
 }
 
@@ -93,108 +86,60 @@ impl Runtime {
         )
     }
 
-    /// Models a seat can use: each signed-in configured route's model and the last recorded
-    /// catalog of each base route, first route first.
+    /// Models a seat can use: each signed-in account's own model and its last recorded catalog,
+    /// first account first. `current` adds its model when that list does not have it.
     async fn seat_model_choices(
         &self,
         registry: &crate::RouteRegistry,
+        current: Option<&SeatModelRoute>,
     ) -> Result<Vec<ModelChoice>, RuntimeError> {
         let Some(settings) = registry.host_settings.as_ref() else {
             return Ok(Vec::new());
         };
         let mut choices: Vec<ModelChoice> = Vec::new();
-        let mut catalogs = HashMap::new();
-        for route in &settings.route_summaries {
-            if !signed_in_and_resolvable(registry, route) {
+        for account in &settings.route_summaries {
+            if !signed_in_and_resolvable(registry, account) {
                 continue;
             }
-            let source_route = route.credential_route.clone().unwrap_or(route.id.clone());
-            if !catalogs.contains_key(&source_route) {
-                catalogs.insert(
-                    source_route.clone(),
-                    self.recorded_models(&source_route).await?,
-                );
-            }
-            let recorded = &catalogs[&source_route];
-            let mut models: Vec<(&hull_providers::ProviderModel, bool)> =
-                if route.credential_route.is_none() {
-                    recorded
-                        .iter()
-                        .filter(|model| model.id != route.model)
-                        .map(|model| (model, false))
-                        .collect()
-                } else {
-                    Vec::new()
-                };
-            if let Some(own) = recorded.iter().find(|model| model.id == route.model) {
-                models.insert(0, (own, true));
-            }
-            let own_listed = models.first().is_some_and(|(_, configured)| *configured);
-            let unlisted;
-            if !own_listed {
-                unlisted = hull_providers::ProviderModel {
-                    speeds: Vec::new(),
-                    accepts_images: None,
-                    id: route.model.clone(),
-                    display_name: None,
-                    context_window_tokens: None,
-                    max_output_tokens: None,
-                    pricing: None,
-                    supported_efforts: Vec::new(),
-                };
-                models.insert(0, (&unlisted, true));
-            }
-            for (model, configured) in models {
-                if let Some(existing) = choices
-                    .iter_mut()
-                    .find(|choice| choice.model == model.id && choice.source_route == source_route)
+            let recorded = self.recorded_models(&account.id).await?;
+            let in_use = current
+                .filter(|current| current.account == account.id.as_str())
+                .map(|current| current.model.as_str())
+                .filter(|model| !model.is_empty());
+            let models = std::iter::once(account.model.as_str())
+                .chain(in_use)
+                .chain(recorded.iter().map(|model| model.id.as_str()));
+            for id in models {
+                if choices
+                    .iter()
+                    .any(|choice| choice.model == id && choice.source_route == account.id)
                 {
-                    existing.configured |= configured;
-                    if existing.context_window_tokens.is_none() {
-                        existing.context_window_tokens = model.context_window_tokens;
-                    }
-                    if existing.max_output_tokens.is_none() {
-                        existing.max_output_tokens = model.max_output_tokens;
-                    }
-                    if existing.accepts_images.is_none() {
-                        existing.accepts_images = model.accepts_images;
-                    }
-                    if configured {
-                        existing.saved_effort =
-                            saved_effort_for(settings, registry, &source_route, &model.id);
-                    }
-                } else {
-                    choices.push(ModelChoice {
-                        model: model.id.clone(),
-                        source_route: source_route.clone(),
-                        efforts: if route.supports_effort {
-                            model.supported_efforts.clone()
-                        } else {
-                            Vec::new()
-                        },
-                        configured,
-                        saved_effort: configured
-                            .then(|| saved_effort_for(settings, registry, &source_route, &model.id))
-                            .flatten(),
-                        context_window_tokens: model.context_window_tokens,
-                        max_output_tokens: model.max_output_tokens,
-                        accepts_images: model.accepts_images,
-                    });
+                    continue;
                 }
+                let listed = recorded.iter().find(|model| model.id == id);
+                choices.push(ModelChoice {
+                    model: id.to_owned(),
+                    source_route: account.id.clone(),
+                    efforts: listed
+                        .filter(|_| account.supports_effort)
+                        .map(|model| model.supported_efforts.clone())
+                        .unwrap_or_default(),
+                    context_window_tokens: listed.and_then(|model| model.context_window_tokens),
+                    max_output_tokens: listed.and_then(|model| model.max_output_tokens),
+                    accepts_images: listed.and_then(|model| model.accepts_images),
+                });
             }
         }
-        // Models a signed-in route already runs lead; the sort keeps route order within each group.
-        choices.sort_by_key(|choice| !choice.configured);
         Ok(choices)
     }
 
     /// Models a seat can be created with, with source and effort levels, for agents choosing one.
     pub(crate) async fn seat_model_options(&self) -> Result<Vec<ModelChoice>, RuntimeError> {
         let registry = self.route_registry_snapshot()?;
-        self.seat_model_choices(&registry).await
+        self.seat_model_choices(&registry, None).await
     }
 
-    /// Refreshes one eligible base route's provider catalog for an explicit staffing request.
+    /// Refreshes one signed-in account's provider catalog for an explicit staffing request.
     pub(crate) async fn refresh_seat_model_source(
         &self,
         source: RouteId,
@@ -202,11 +147,10 @@ impl Runtime {
     ) -> Result<crate::RouteModels, RuntimeError> {
         let registry = self.route_registry_snapshot()?;
         let eligible = registry.host_settings.as_ref().is_some_and(|settings| {
-            settings.route_summaries.iter().any(|route| {
-                route.id == source
-                    && route.credential_route.is_none()
-                    && signed_in_and_resolvable(&registry, route)
-            })
+            settings
+                .route_summaries
+                .iter()
+                .any(|route| route.id == source && signed_in_and_resolvable(&registry, route))
         });
         if !eligible {
             return Err(RuntimeError::SeatModelRouteUnavailable);
@@ -226,7 +170,7 @@ impl Runtime {
         Ok(result)
     }
 
-    /// The route a new seat starts on. The creator must name a model when there is a choice, so a
+    /// The account and model a new seat starts on. The creator must name a model when there is a choice, so a
     /// seat never silently copies its creator's; an omitted effort follows the saved preference.
     pub(super) async fn new_seat_route(
         &self,
@@ -248,10 +192,10 @@ impl Runtime {
             settings
                 .route_summaries
                 .iter()
-                .find(|route| route.id.as_str() == current.route_id)
+                .find(|route| route.id.as_str() == current.account)
         });
         let choices = self
-            .seat_model_choices(&registry)
+            .seat_model_choices(&registry, creator_route.as_ref())
             .await
             .map_err(unavailable)?;
         let names = || {
@@ -281,17 +225,17 @@ impl Runtime {
                 ..route
             }));
         }
+        let creator_model = creator_route
+            .as_ref()
+            .map(|route| route.model.clone())
+            .filter(|model| !model.is_empty());
         let source = match (source.as_deref(), model.as_ref()) {
-            (None, None) => creator_summary.map(|route| {
-                route
-                    .credential_route
-                    .as_ref()
-                    .unwrap_or(&route.id)
-                    .as_str()
-            }),
+            (None, None) => creator_summary.map(|route| route.id.as_str()),
             (source, _) => source,
         };
-        let Some(model) = model.or_else(|| creator_summary.map(|route| route.model.clone())) else {
+        let Some(model) = model.or_else(|| {
+            creator_summary.map(|route| creator_model.unwrap_or_else(|| route.model.clone()))
+        }) else {
             return Err(tool_error(
                 "seat_model_required",
                 format!("choose a model for the new seat from: {}", names()),
@@ -348,96 +292,21 @@ impl Runtime {
                 .unwrap_or_default();
             choice.default_effort(preference)
         });
-        let usable = |route: &&crate::ConfiguredRouteSummary| {
-            signed_in_and_resolvable(&registry, route)
-                && route.model == model
-                && route.credential_route.as_ref().unwrap_or(&route.id) == &choice.source_route
-        };
-        let existing = creator_summary
-            .filter(usable)
-            .or_else(|| settings.route_summaries.iter().find(usable))
-            .map(|route| route.id.clone());
-        let route = match existing {
-            Some(route) => route,
-            None => {
-                let data_dir = self
-                    .inner
-                    .data_dir
-                    .clone()
-                    .ok_or_else(|| unavailable(RuntimeError::SeatModelRouteUnavailable))?;
-                self.ensure_catalog_route_admitted(&data_dir, choice.source_route.clone(), model)
-                    .await
-                    .map_err(unavailable)?
-            }
-        };
         Ok(Some(SeatModelRoute {
-            route_id: route.as_str().to_owned(),
+            account: choice.source().to_owned(),
+            model,
             effort: Some(effort.unwrap_or_default()),
             speed: None,
         }))
     }
 }
 
-/// An effort only when every route for this model on this account agrees on it.
-fn saved_effort_for(
-    settings: &crate::HostProviderRouteSettings,
-    registry: &crate::RouteRegistry,
-    source: &RouteId,
-    model: &str,
-) -> Option<String> {
-    let mut efforts = settings
-        .route_summaries
-        .iter()
-        .filter(|route| {
-            signed_in_and_resolvable(registry, route)
-                && route.model == model
-                && route.credential_route.as_ref().unwrap_or(&route.id) == source
-        })
-        .map(|route| {
-            settings
-                .request_defaults
-                .iter()
-                .find(|(id, _)| id == &route.id)
-                .and_then(|(_, defaults)| defaults.effort.clone())
-        });
-    let first = efforts.next()?;
-    efforts
-        .all(|candidate| candidate == first)
-        .then_some(first)
-        .flatten()
-}
-
 fn signed_in_and_resolvable(
     registry: &crate::RouteRegistry,
-    route: &crate::ConfiguredRouteSummary,
+    account: &crate::ConfiguredRouteSummary,
 ) -> bool {
-    let target = SeatModelRoute {
-        route_id: route.id.as_str().to_owned(),
-        effort: None,
-        speed: None,
-    };
-    route.can_run() && crate::seat_model::resolve_target_route(registry, Some(&target)).is_ok()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn configured_model_keeps_its_saved_effort() {
-        let choice = ModelChoice {
-            model: "model".into(),
-            source_route: RouteId::from("route"),
-            efforts: vec!["low".into(), "medium".into(), "high".into()],
-            configured: true,
-            saved_effort: Some("high".into()),
-            context_window_tokens: None,
-            max_output_tokens: None,
-            accepts_images: None,
-        };
-        assert_eq!(
-            choice.default_effort(SeatPreference::Balanced).as_deref(),
-            Some("high")
-        );
-    }
+    account.can_run()
+        && SeatModelRoute::new(account.id.as_str()).is_ok_and(|target| {
+            crate::seat_model::resolve_target_route(registry, Some(&target)).is_ok()
+        })
 }

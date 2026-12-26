@@ -240,9 +240,7 @@ async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
             configured_routes: vec![RouteId::from("team-route")],
             route_summaries: vec![hull_runtime::ConfiguredRouteSummary {
                 id: RouteId::from("team-route"),
-                enabled: true,
                 provider_id: "team-provider".into(),
-                credential_route: None,
                 model: "claude-haiku-5-5".into(),
                 provider_name: "Anthropic",
                 oauth_provider: None,

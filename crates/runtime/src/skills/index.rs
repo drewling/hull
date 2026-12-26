@@ -62,8 +62,9 @@ impl SkillRegistry {
     /// with the skill tool.
     #[must_use]
     pub fn model_index(&self) -> String {
+        const INTRODUCTION: &str = "Use the skill tool to load and follow skills the user names (including `/name`) or that clearly fit the task. Reuse loaded instructions. Avoid guessing between ambiguous matches.";
         const NOTICE: &str = "More skills are available on demand. Search with skill query before searching files for unfamiliar procedures or references.\n";
-        let mut index = format!("{}\n", crate::PromptId::SkillIndex.shipped());
+        let mut index = format!("{INTRODUCTION}\n");
         let mut builtins_end = index.len();
         for entry in self.model_entries() {
             let line = format!("- {}: {}\n", entry.name, entry.description);

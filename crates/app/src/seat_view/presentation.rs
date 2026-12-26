@@ -451,7 +451,8 @@ impl SeatView {
                 if let Some(picker) = &self.model_picker {
                     let target = crate::composer_pill::ModelChoiceTarget::Configured(
                         hull_core::SeatModelRoute {
-                            route_id: route.as_str().to_owned(),
+                            account: route.as_str().to_owned(),
+                            model: String::new(),
                             effort: None,
                             speed: Some(speed.clone().unwrap_or_default()),
                         },

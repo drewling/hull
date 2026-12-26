@@ -120,6 +120,13 @@ fn shown_program(program: &str) -> Option<&str> {
     .then_some(program)
 }
 
+/// A handler's transcript rows, what its process did and what that decides.
+type HandlerRun<Output> = (
+    Vec<Message>,
+    hooks::HookResult,
+    Result<Output, &'static str>,
+);
+
 impl Runtime {
     /// The seat's chat was cleared, so its next turn runs `SessionStart` as `clear`.
     pub(crate) fn end_hook_session(&self, seat: hull_core::SeatId) {
@@ -318,7 +325,7 @@ impl Runtime {
                 if !tool_hook_applies(handler, &call, &tool, &folder, &folders, paths) {
                     continue;
                 }
-                let (_, outcome, decision) = self
+                let (_, _, decision) = self
                     .execute_hook_handler(
                         HookExecutionSpec {
                             paths,
@@ -365,17 +372,7 @@ impl Runtime {
                             .with_provider_reasoning(call.provider_reasoning().to_vec());
                     }
                     // As in Claude Code, only a block stops the call; a failing hook is shown.
-                    Err(reason) => {
-                        self.report_hook_error(
-                            context,
-                            attempt,
-                            handler,
-                            &outcome,
-                            reason,
-                            &mut Vec::new(),
-                        )
-                        .await?;
-                    }
+                    Err(_) => {}
                 }
             }
         }
@@ -423,24 +420,6 @@ impl Runtime {
         paths.cwd().to_path_buf()
     }
 
-    /// A failed hook is shown in the chat and decides nothing.
-    async fn report_hook_error(
-        &self,
-        context: &RunContext,
-        attempt: AttemptId,
-        handler: &hooks::HookHandler,
-        outcome: &hooks::HookResult,
-        reason: &str,
-        visible_messages: &mut Vec<Message>,
-    ) -> Result<(), RuntimeError> {
-        let failure = hook_failure_detail(handler, outcome, reason);
-        let message = hook_diagnostic_message(&handler.source.to_string(), &failure);
-        self.persist_transcript(context.run, attempt, message.clone())
-            .await?;
-        visible_messages.push(message);
-        Ok(())
-    }
-
     #[tracing::instrument(
         name = "runtime.hook",
         skip_all,
@@ -457,9 +436,9 @@ impl Runtime {
         spec: HookExecutionSpec<'_>,
         cancellation: CancellationToken,
         before_redaction: F,
-    ) -> Result<(Vec<Message>, hooks::HookResult, Output), RuntimeError>
+    ) -> Result<HandlerRun<Output>, RuntimeError>
     where
-        F: FnOnce(&hooks::HookResult) -> Output + Send,
+        F: FnOnce(&hooks::HookResult) -> Result<Output, &'static str> + Send,
         Output: Send,
     {
         let HookExecutionSpec {
@@ -582,15 +561,24 @@ impl Runtime {
         {
             return Ok((vec![invocation.note], outcome, parsed_output));
         }
-        let detail = if matches!(&outcome.outcome, ToolOutcome::Success { .. }) {
-            "completed".to_owned()
-        } else {
-            hook_failure_detail(handler, &outcome, "hook process did not exit successfully")
+        // One row per invocation: the failure names its source, anything else is the audit line.
+        let result = match &parsed_output {
+            Err(reason) => hook_diagnostic_message(
+                &handler.source.to_string(),
+                &hook_failure_detail(handler, &outcome, reason),
+            ),
+            Ok(_) => {
+                let detail = if matches!(&outcome.outcome, ToolOutcome::Success { .. }) {
+                    "completed".to_owned()
+                } else {
+                    hook_failure_detail(handler, &outcome, "hook process did not exit successfully")
+                };
+                Message::from_text(
+                    Role::HookNote,
+                    format!("{}: {detail}", handler.event.as_str()),
+                )
+            }
         };
-        let result = Message::from_text(
-            Role::HookNote,
-            format!("{}: {detail}", handler.event.as_str()),
-        );
         self.persist_transcript(context.run, attempt, result.clone())
             .await?;
         Ok((vec![invocation.note, result], outcome, parsed_output))

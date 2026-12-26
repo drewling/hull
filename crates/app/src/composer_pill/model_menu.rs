@@ -318,16 +318,6 @@ impl ModelMenu {
                 self.dismiss_to_return_focus(window, cx);
                 window.dispatch_action(Box::new(crate::seat_view::OpenProviderSettings), cx);
             }
-            ModelChoiceTarget::ManageDiscovered { route, model } => {
-                self.dismiss_to_return_focus(window, cx);
-                window.dispatch_action(
-                    Box::new(crate::seat_view::OpenProviderModelSettings {
-                        route: route.clone(),
-                        model: model.clone(),
-                    }),
-                    cx,
-                );
-            }
             ModelChoiceTarget::Refresh => {
                 if let Some(handler) = &self.handler {
                     handler(&target, window, cx);
@@ -422,13 +412,7 @@ impl ModelMenu {
                 )
             })
             .when(
-                matches!(
-                    choice.target,
-                    Some(
-                        ModelChoiceTarget::OpenSettings
-                            | ModelChoiceTarget::ManageDiscovered { .. }
-                    )
-                ),
+                choice.target == Some(ModelChoiceTarget::OpenSettings),
                 |row| {
                     row.child(
                         Icon::new(IconName::ChevronRight)

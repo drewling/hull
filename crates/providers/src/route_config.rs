@@ -1,7 +1,7 @@
 use crate::ProviderEffort;
 use serde::Deserialize;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     time::{Duration, Instant},
 };
 use url::Url;
@@ -41,6 +41,8 @@ impl RouteFile {
     }
 
     fn prepare_inner(&mut self, allow_loopback: bool) -> Result<(), crate::ProviderError> {
+        // Older Hull saved a route per model beside its account; only the accounts are read.
+        self.routes.retain(|route| route.credential_route.is_none());
         for route in &mut self.routes {
             route.apply_preset()?;
         }
@@ -64,7 +66,7 @@ impl RouteFile {
 
         let mut route_ids = HashSet::new();
         let mut provider_ids = HashSet::new();
-        let mut credential_refs: HashMap<&str, Vec<&RouteEntry>> = HashMap::new();
+        let mut credential_refs = HashSet::new();
         for route in &self.routes {
             if !valid_token(&route.id)
                 || !valid_token(&route.provider_id)
@@ -84,12 +86,7 @@ impl RouteFile {
             let credential_ref_valid = match (route.credential_ref.as_deref(), auth) {
                 (None, _) => true,
                 (Some(reference), RouteAuth::ApiKey) => {
-                    if valid_token(reference) {
-                        credential_refs.entry(reference).or_default().push(route);
-                        true
-                    } else {
-                        false
-                    }
+                    valid_token(reference) && credential_refs.insert(reference)
                 }
                 (Some(_), _) => false,
             };
@@ -117,58 +114,6 @@ impl RouteFile {
             }
         }
 
-        self.validate_shared_credential_references(&credential_refs)?;
-        self.validate_credential_routes()?;
-        Ok(())
-    }
-
-    fn validate_shared_credential_references(
-        &self,
-        groups: &HashMap<&str, Vec<&RouteEntry>>,
-    ) -> Result<(), crate::ProviderError> {
-        for routes in groups.values().filter(|routes| routes.len() > 1) {
-            let mut sources = routes
-                .iter()
-                .copied()
-                .filter(|route| route.credential_route.is_none());
-            let Some(source) = sources.next() else {
-                return Err(crate::ProviderError::InvalidRequest);
-            };
-            if sources.next().is_some()
-                || routes.iter().any(|route| {
-                    route.id != source.id
-                        && route.credential_route.as_deref() != Some(source.id.as_str())
-                })
-            {
-                return Err(crate::ProviderError::InvalidRequest);
-            }
-        }
-        Ok(())
-    }
-
-    fn validate_credential_routes(&self) -> Result<(), crate::ProviderError> {
-        for route in &self.routes {
-            if let Some(credential_route) = &route.credential_route {
-                let Some(source) = self
-                    .routes
-                    .iter()
-                    .find(|source| &source.id == credential_route)
-                else {
-                    return Err(crate::ProviderError::InvalidRequest);
-                };
-                if source.id == route.id
-                    || source.credential_route.is_some()
-                    || source.provider != route.provider
-                    || source.endpoint != route.endpoint
-                    || source.api_key_env != route.api_key_env
-                    || source.credential_ref != route.credential_ref
-                    || source.auth.unwrap_or(RouteAuth::ApiKey)
-                        != route.auth.unwrap_or(RouteAuth::ApiKey)
-                {
-                    return Err(crate::ProviderError::InvalidRequest);
-                }
-            }
-        }
         Ok(())
     }
 }
@@ -180,16 +125,14 @@ pub struct RouteEntry {
     /// Opaque credential file account reference for user-managed API keys.
     #[serde(default)]
     pub credential_ref: Option<String>,
-    /// Shares the credential profile of another route with the same provider and auth kind.
+    /// Set on the per-model routes an older Hull saved, which are not read.
     #[serde(default)]
-    pub credential_route: Option<String>,
+    credential_route: Option<String>,
     pub provider: ProviderKind,
     #[serde(default)]
     pub endpoint: String,
+    /// The model a seat that chose none starts on.
     pub model: String,
-    /// Disabled models remain addressable by existing seat selections.
-    #[serde(default = "default_enabled")]
-    pub enabled: bool,
     /// A `chat_completions` route may name a preset that fills `endpoint` and `api_key_env`.
     preset: Option<String>,
     /// Environment variable holding a `chat_completions` route's key; none means no key.
@@ -243,10 +186,6 @@ fn valid_key_env(route: &RouteEntry) -> bool {
                 .bytes()
                 .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
     })
-}
-
-fn default_enabled() -> bool {
-    true
 }
 
 fn default_connect_timeout_seconds() -> u64 {

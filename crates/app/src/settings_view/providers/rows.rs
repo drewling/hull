@@ -6,8 +6,7 @@ use super::{
 };
 use crate::{
     components::{
-        back_button, settings_group, settings_row_box, settings_row_shell, settings_row_text,
-        settings_tile,
+        back_button, settings_row_box, settings_row_shell, settings_row_text, settings_tile,
     },
     hull_row::HullRow,
     settings_view::SettingsView,
@@ -113,10 +112,8 @@ pub(super) fn render_profile_row(
     // Only a saved account has a page of its own.
     let content = if is_saved {
         let route = row.option.route_id.clone();
-        let mut open = HullRow::new(format!("{row_id}-models")).accessibility_label(format!(
-            "Manage {} models",
-            provider_label(row.option.provider)
-        ));
+        let mut open = HullRow::new(format!("{row_id}-models"))
+            .accessibility_label(format!("Manage {}", provider_label(row.option.provider)));
         open = match &row_focus {
             Some(focus) => open.track_focus(focus),
             None => open.focusable(),
@@ -235,36 +232,21 @@ fn saved_route_names(route: &ProviderRouteSummary) -> (&str, &'static str) {
     (title, mode)
 }
 
-pub(super) fn render_saved_route_row(
+fn render_saved_route_row(
     index: usize,
     route: &ProviderRouteSummary,
-    focus: Option<&FocusHandle>,
     cx: &mut Context<SettingsView>,
 ) -> gpui::AnyElement {
-    let row_id = format!("settings-provider-route-{index}");
     let (title, mode) = saved_route_names(route);
-    let label = format!(
-        "Manage {} models; {mode}; {}",
-        route.display_name,
-        crate::model_display::name(&route.model_id),
-    );
-    let route_id = route.route_id.clone();
-    let mut open = HullRow::new(format!("{row_id}-models")).accessibility_label(label);
-    open = match focus {
-        Some(focus) => open.track_focus(focus),
-        None => open.focusable(),
-    };
-    settings_row_box(open)
+    settings_row_shell()
+        .id(format!("settings-provider-route-{index}"))
+        .flex_nowrap()
         .child(provider_tile(route.provider_name, cx))
         .child(settings_row_text(
             div().min_w_0().truncate().child(title.to_owned()),
             Some(mode.to_string()),
             cx,
         ))
-        .child(Icon::new(IconName::ChevronRight).size(px(crate::theme::ICON_SIZE_SM)))
-        .on_click(cx.listener(move |view, _, window, cx| {
-            view.open_provider_account(route_id.clone(), window, cx);
-        }))
         .into_any_element()
 }
 
@@ -396,7 +378,7 @@ fn render_disconnect(
     .accessibility_label(format!("Disconnect {provider}"))
     .tooltip("Removes saved credentials for this provider from this Mac")
     .on_click(cx.listener(move |this, _, window, cx| {
-        this.provider_profiles.model_page = None;
+        this.provider_profiles.account_page = None;
         window.focus(&restore_focus, cx);
         let parent_focus = this.focus.clone();
         let context = provider_action_context(this, restore_focus.clone(), parent_focus);
@@ -560,29 +542,6 @@ pub(super) fn status_presentation(status: ProfileStatus) -> String {
     .to_owned()
 }
 
-/// Saved keys and endpoints, without those that only reuse another connection's credentials.
-fn saved_routes<'a>(
-    profiles: &ProviderProfiles,
-    routes: &'a [ProviderRouteSummary],
-) -> impl Iterator<Item = &'a ProviderRouteSummary> {
-    let settings = profiles
-        .data
-        .as_ref()
-        .and_then(|data| data.current_route_settings().ok());
-    routes
-        .iter()
-        .filter(|route| route.credential_mode != ProviderRouteCredentialMode::Subscription)
-        .filter(move |route| {
-            settings.as_ref().is_none_or(|settings| {
-                settings
-                    .route_summaries
-                    .iter()
-                    .find(|summary| summary.id == route.route_id)
-                    .is_none_or(|summary| summary.credential_route.is_none())
-            })
-        })
-}
-
 /// The rows of "Connected".
 pub(super) fn render_connection_list(
     profiles: &ProviderProfiles,
@@ -605,68 +564,56 @@ pub(super) fn render_connection_list(
         })
         .collect::<Vec<_>>();
     rows.extend(
-        saved_routes(profiles, routes)
+        routes
+            .iter()
+            .filter(|route| route.credential_mode != ProviderRouteCredentialMode::Subscription)
             .enumerate()
             .map(|(index, route)| {
-                let focus = profiles.route_focus.get(&route.route_id);
-                let header = render_saved_route_row(index, route, focus, cx);
+                let header = render_saved_route_row(index, route, cx);
                 provider_row_reveal(&route.route_id, header, &profiles.scroll, window, cx)
             }),
     );
     rows
 }
 
-/// One account's own page: its models, then Disconnect. None when the account has gone.
+/// One sign-in's own page: its status, then Disconnect. None when the account has gone.
 pub(super) fn render_account_page(
     profiles: &ProviderProfiles,
-    routes: &[ProviderRouteSummary],
     cx: &mut Context<SettingsView>,
 ) -> Option<gpui::AnyElement> {
-    let account = profiles.model_page.as_ref()?;
-    let models = profiles.model_drafts.get(account)?;
-    let (title, mode, status, disconnect) = if let Some((index, row)) = profiles
+    let account = profiles.account_page.as_ref()?;
+    let (index, row) = profiles
         .rows
         .iter()
         .enumerate()
-        .find(|(_, row)| &row.option.route_id == account)
-    {
-        let status = (row.busy || !has_saved_session(row.status)).then(|| {
-            let row_id = format!("settings-provider-profile-{index}");
-            let line = h_flex()
-                .w_full()
-                .gap(px(spacing::XS))
-                .child(render_profile_status_line(row, cx))
-                .children(render_profile_action(
-                    index,
-                    &row_id,
-                    row,
-                    &row.action_focus,
-                    cx,
-                ));
-            div()
-                .w_full()
-                .child(line)
-                .when(waits_for_code(row), |column| {
-                    column.child(render_code_paste(index, &row_id, row, cx))
-                })
-        });
-        (
-            provider_label(row.option.provider).to_owned(),
-            "Subscription",
-            status,
-            render_disconnect(index, row, cx),
-        )
-    } else {
-        let route = saved_routes(profiles, routes).find(|route| &route.route_id == account)?;
-        let (title, mode) = saved_route_names(route);
-        (title.to_owned(), mode, None, None)
-    };
+        .find(|(_, row)| &row.option.route_id == account)?;
+    let status = (row.busy || !has_saved_session(row.status)).then(|| {
+        let row_id = format!("settings-provider-profile-{index}");
+        let line = h_flex()
+            .w_full()
+            .gap(px(spacing::XS))
+            .child(render_profile_status_line(row, cx))
+            .children(render_profile_action(
+                index,
+                &row_id,
+                row,
+                &row.action_focus,
+                cx,
+            ));
+        div()
+            .w_full()
+            .child(line)
+            .when(waits_for_code(row), |column| {
+                column.child(render_code_paste(index, &row_id, row, cx))
+            })
+    });
+    let title = provider_label(row.option.provider).to_owned();
+    let disconnect = render_disconnect(index, row, cx);
     let back = back_button("provider-account-back", "Providers")
         .when_some(profiles.back_focus.as_ref(), |button, focus| {
             button.track_focus(focus)
         })
         .on_click(cx.listener(|view, _, window, cx| view.close_provider_account(window, cx)));
-    let list = models.render(&profiles.scroll, settings_group(cx), cx);
     Some(
         div()
             .w_full()
@@ -675,8 +622,9 @@ pub(super) fn render_account_page(
             .items_start()
             .gap(px(spacing::LG))
             .child(back)
-            .child(crate::components::settings_page(title, mode, None, cx).children(status))
-            .child(list)
+            .child(
+                crate::components::settings_page(title, "Subscription", None, cx).children(status),
+            )
             .children(disconnect)
             .into_any_element(),
     )
@@ -702,4 +650,37 @@ fn provider_row_reveal(
     )
     .child(header)
     .into_any_element()
+}
+
+impl SettingsView {
+    /// Shows one account's page in place of the list, with its Back button focused.
+    fn open_provider_account(
+        &mut self,
+        route: RouteId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let profiles = &mut self.provider_profiles;
+        profiles.account_page = Some(route);
+        let back = profiles
+            .back_focus
+            .get_or_insert_with(|| cx.focus_handle().tab_stop(true));
+        back.focus(window, cx);
+        self.scroll.set_offset(gpui::Point::default());
+        cx.notify();
+    }
+
+    /// Back to the list, with focus on the row that was opened.
+    fn close_provider_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let profiles = &mut self.provider_profiles;
+        if let Some(account) = profiles.account_page.take()
+            && let Some(row) = profiles
+                .rows
+                .iter()
+                .find(|row| row.option.route_id == account)
+        {
+            row.action_focus.focus(window, cx);
+        }
+        cx.notify();
+    }
 }

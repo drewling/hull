@@ -651,7 +651,7 @@ pub(super) use request::request_body;
 use request::system_instructions;
 
 /// ChatGPT sign-in refuses a request with no instructions.
-pub const CHATGPT_FALLBACK_INSTRUCTIONS: &str = "You are a helpful assistant.";
+const CHATGPT_FALLBACK_INSTRUCTIONS: &str = "You are a helpful assistant.";
 
 /// ChatGPT sign-in rejects (HTTP 400) a request whose `instructions` exceed this many characters.
 /// Measured live: about 1.04 MB of ASCII is refused, the same bytes of Cyrillic are accepted.

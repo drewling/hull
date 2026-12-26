@@ -9,18 +9,12 @@ use tempfile::TempDir;
 fn team_definition_file_round_trips_authored_data_and_omits_runtime_secrets() {
     let root = tempfile::tempdir().expect("project root");
     let definition = definition();
-    let notes = std::collections::BTreeMap::from([(
-        "route-a".to_owned(),
-        "model at export: big, effort high".to_owned(),
-    )]);
-    write_project_team_file(&bound_root(root.path()), &definition, &notes, None)
-        .expect("write team file");
+    write_project_team_file(&bound_root(root.path()), &definition, None).expect("write team file");
 
     let path = root.path().join(TEAM_DEFINITION_FILE_PATH);
     let text = fs::read_to_string(&path).expect("read written file");
     assert!(text.contains("goal = \"Ship the project\""));
-    // The audit comment is written beside the route and never read back.
-    assert!(text.contains("# model at export: big, effort high\nmodel_route = \"route-a\"\n"));
+    assert!(text.contains("account = \"route-a\"\nmodel = \"big\"\n"));
     assert!(text.contains("icon = \"terminal\""));
     assert!(text.contains("role_prompt = \"Build carefully.\""));
     assert!(!text.contains("credential"));
@@ -63,7 +57,6 @@ fn missing_and_invalid_team_files_are_reported_without_replacing_invalid_bytes()
         write_project_team_file(
             &bound_root(root.path()),
             &definition(),
-            &Default::default(),
             invalid.expected_hash.as_ref()
         ),
         Err(ProjectTeamFileWriteError::InvalidFile)
@@ -78,13 +71,7 @@ fn missing_and_invalid_team_files_are_reported_without_replacing_invalid_bytes()
 fn team_file_writer_rejects_a_stale_read_without_overwriting_external_edits() {
     let root = tempfile::tempdir().expect("project root");
     let definition = definition();
-    write_project_team_file(
-        &bound_root(root.path()),
-        &definition,
-        &Default::default(),
-        None,
-    )
-    .expect("initial write");
+    write_project_team_file(&bound_root(root.path()), &definition, None).expect("initial write");
     let stale = read_project_team_file(&bound_root(root.path()));
     let path = root.path().join(TEAM_DEFINITION_FILE_PATH);
     fs::write(
@@ -99,7 +86,6 @@ fn team_file_writer_rejects_a_stale_read_without_overwriting_external_edits() {
         write_project_team_file(
             &bound_root(root.path()),
             &definition,
-            &Default::default(),
             stale.expected_hash.as_ref()
         ),
         Err(ProjectTeamFileWriteError::Conflict)
@@ -132,7 +118,7 @@ fn team_file_reader_and_writer_reject_a_replaced_project_root() {
         read_project_team_file(&bound).status,
         ProjectTeamFileStatus::Unavailable(_)
     ));
-    assert!(write_project_team_file(&bound, &definition(), &Default::default(), None).is_err());
+    assert!(write_project_team_file(&bound, &definition(), None).is_err());
     assert_eq!(
         fs::read_to_string(replacement).expect("replacement file bytes"),
         "replacement bytes"
@@ -155,15 +141,7 @@ fn team_file_reader_and_writer_do_not_follow_a_symlink() {
     let read = read_project_team_file(&bound_root(root.path()));
     assert!(matches!(read.status, ProjectTeamFileStatus::Unavailable(_)));
     assert!(read.expected_hash.is_none());
-    assert!(
-        write_project_team_file(
-            &bound_root(root.path()),
-            &definition(),
-            &Default::default(),
-            None
-        )
-        .is_err()
-    );
+    assert!(write_project_team_file(&bound_root(root.path()), &definition(), None).is_err());
     assert_eq!(
         fs::read_to_string(outside_file).expect("outside bytes"),
         "outside data"
@@ -395,7 +373,10 @@ fn definition() -> ProjectTeamDefinition {
                 role: "implementer".to_owned(),
                 icon: Some("terminal".to_owned()),
                 role_prompt: Some("Build carefully.".to_owned()),
-                model: Some(SeatModelRoute::new("route-a").expect("valid route")),
+                model: Some(SeatModelRoute {
+                    model: "big".into(),
+                    ..SeatModelRoute::new("route-a").expect("valid account")
+                }),
                 pod: Some(pod),
             },
         ],

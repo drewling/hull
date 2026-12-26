@@ -36,7 +36,7 @@ if args[0] == "-p":
         route = config["routes"][0]
         auth = json.loads((data / "provider-auth.json").read_text())
         if (config["default_route"] != "cheap" or route["id"] != "cheap"
-                or route["effort"] != "low" or route["max_output_tokens"] != 2048
+                or route["model"] != "gpt-6-luna" or route["effort"] != "low" or route["max_output_tokens"] != 2048
                 or not auth["profiles"].get("cheap")
                 or str(data).startswith(str(Path(os.environ["HOME"])) )):
             sys.exit("real-smoke scratch route/auth limits were not applied")
@@ -109,7 +109,7 @@ else:
     home_data.mkdir(parents=True)
     (home_data / "provider-routes.json").write_text(json.dumps({"default_route": "other", "routes": [{
         "id": "cheap", "provider_id": "openai-siwc", "provider": "openai",
-        "endpoint": "https://api.openai.com/v1", "model": "gpt-6-luna",
+        "endpoint": "https://api.openai.com/v1", "model": "gpt-6-astra",
         "auth": "openai_siwc", "effort": "high", "max_output_tokens": 8192,
     }]}))
     (home_data / "provider-auth.json").write_text(
@@ -176,12 +176,12 @@ else:
     assert "marker_missing; provider receipt unknown; not retried" in result.stderr
     assert "MODEL-DETAIL-SENTINEL" not in result.stdout + result.stderr
     bad_route_config = json.loads((home_data / "provider-routes.json").read_text())
-    bad_route_config["routes"][0]["model"] = "gpt-6-astra"
+    bad_route_config["routes"][0]["auth"] = "api_key"
     (home_data / "provider-routes.json").write_text(json.dumps(bad_route_config))
     result = subprocess.run(
         ["bash", str(repository / "scripts/smoke.sh"), "--real-model", str(binary)],
         cwd=repository, env=real_environment, capture_output=True, text=True,
     )
-    assert result.returncode == 2 and "cheapest OAuth model" in result.stderr
+    assert result.returncode == 2 and "configured OAuth account" in result.stderr
     assert calls.read_text().count("HULL-P4-03-SMOKE-OK") == 1
 print("PASS smoke script: feature suite, bounded opt-in real mode, scratch auth, CI/secret guards")

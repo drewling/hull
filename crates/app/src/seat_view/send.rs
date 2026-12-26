@@ -24,10 +24,10 @@ pub(crate) struct ResultFollowUp {
 
 impl ResultFollowUp {
     /// What the seat reads before the user's words, so it answers about this result.
-    pub(crate) fn instruction(&self, guidance: &str) -> String {
+    pub(crate) fn instruction(&self) -> String {
         format!(
             "The user is following up on the result you delivered for task {} (\"{}\"). \
-             The start of that result:\n\n{}\n\n{guidance}",
+             The start of that result:\n\n{}",
             self.task, self.title, self.preview
         )
     }

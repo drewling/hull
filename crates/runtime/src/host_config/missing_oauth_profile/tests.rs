@@ -1,5 +1,5 @@
 use super::super::host_provider_routes_path;
-use super::super::provider_routes::load_host_provider_routes_with_manager_factory;
+use super::super::provider_routes::load_host_provider_routes;
 use hull_providers::{ProviderError, ProviderRequest};
 use serde_json::json;
 use std::fs;
@@ -36,10 +36,7 @@ async fn missing_oauth_metadata_fails_before_credentials_or_network() {
             r#"{"version":1,"profiles":{}}"#,
         )
         .unwrap();
-        let routes = load_host_provider_routes_with_manager_factory(directory.path(), |_| {
-            panic!("missing metadata must not initialize credential manager")
-        })
-        .unwrap();
+        let routes = load_host_provider_routes(directory.path()).unwrap();
         let request = || ProviderRequest::new(routes.routes[0].clone(), vec![], vec![], None);
         let adapter = &routes.providers[0].adapter;
         assert!(!routes.route_summaries[0].has_credential_metadata);
@@ -50,6 +47,16 @@ async fn missing_oauth_metadata_fails_before_credentials_or_network() {
             .unwrap();
         assert!(matches!(error, ProviderError::MissingOAuthProfile));
         assert!(!error.to_string().contains("expired"));
+        // A seat runs its own model on the account and still gets the sign-in error.
+        let mut own_model = routes.routes[0].clone();
+        own_model.model = "another-model".into();
+        let request_for_it = ProviderRequest::new(own_model, vec![], vec![], None);
+        assert!(matches!(
+            adapter
+                .stream(request_for_it, CancellationToken::new())
+                .await,
+            Err(ProviderError::MissingOAuthProfile)
+        ));
         let mut other_route = routes.routes[0].clone();
         other_route.id = hull_providers::RouteId::from("other");
         let mismatched = ProviderRequest::new(other_route, vec![], vec![], None);
@@ -82,9 +89,7 @@ fn unreadable_or_invalid_metadata_is_not_a_missing_profile() {
             fs::remove_file(&path).unwrap();
             fs::create_dir(&path).unwrap();
         }
-        let result = load_host_provider_routes_with_manager_factory(directory.path(), |_| {
-            panic!("invalid metadata must not initialize credentials")
-        });
+        let result = load_host_provider_routes(directory.path());
         let error = result.err().unwrap();
         assert!(matches!(
             error,

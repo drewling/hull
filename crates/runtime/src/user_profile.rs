@@ -125,7 +125,7 @@ impl Runtime {
         let saved = self.load_seat_model(None, self.hull_seat_id()).await?;
         let chosen = crate::seat_model::resolve_target_route(&registry, saved.current.as_ref())?;
         let chosen = self.sent(&registry, chosen).await?;
-        let route = RouteId::from(chosen.route_id.as_str());
+        let route = RouteId::from(chosen.account.as_str());
         // A route that cannot run yet is not an attempt: signing in does not change the profile.
         let signed_out = registry.host_settings.as_ref().is_some_and(|settings| {
             settings
@@ -158,8 +158,8 @@ impl Runtime {
         cancellation: CancellationToken,
         snapshot: UserProfileSnapshot,
     ) -> Result<(), RuntimeError> {
-        let route_id = RouteId::from(chosen.route_id.as_str());
-        let (mut route, provider) = self.route_provider_snapshot(&route_id)?;
+        let route_id = RouteId::from(chosen.account.as_str());
+        let (mut route, provider) = self.route_provider_snapshot(&route_id, Some(&chosen.model))?;
         route.service_tier = chosen.speed;
         let data = serde_json::json!({ "profile": &snapshot.text, "evidence": &snapshot.evidence })
             .to_string();

@@ -1,36 +1,26 @@
 use super::*;
 use hull_runtime::RouteId;
 
-fn catalog_models(models: impl IntoIterator<Item = (RouteId, String)>) -> Vec<DiscoveredModel> {
-    models
-        .into_iter()
-        .map(|(route_id, id)| DiscoveredModel {
-            route_id,
-            model: hull_runtime::ProviderModel {
-                speeds: Vec::new(),
-                accepts_images: None,
-                supported_efforts: Vec::new(),
-                id,
-                display_name: None,
-                context_window_tokens: None,
-                max_output_tokens: None,
-                pricing: None,
-            },
-        })
-        .collect()
+fn listed(account: &RouteId, id: &str) -> DiscoveredModel {
+    DiscoveredModel {
+        route_id: account.clone(),
+        model: hull_runtime::ProviderModel {
+            speeds: Vec::new(),
+            accepts_images: None,
+            supported_efforts: Vec::new(),
+            id: id.to_owned(),
+            display_name: None,
+            context_window_tokens: None,
+            max_output_tokens: None,
+            pricing: None,
+        },
+    }
 }
 
-fn configured_summary(
-    id: RouteId,
-    provider_id: &str,
-    credential_route: Option<RouteId>,
-    model: &str,
-) -> ConfiguredRouteSummary {
+fn account(id: &RouteId, model: &str) -> ConfiguredRouteSummary {
     ConfiguredRouteSummary {
-        id,
-        enabled: true,
-        provider_id: provider_id.to_owned(),
-        credential_route,
+        id: id.clone(),
+        provider_id: id.as_str().to_owned(),
         model: model.to_owned(),
         provider_name: "OpenAI-compatible",
         oauth_provider: None,
@@ -40,75 +30,66 @@ fn configured_summary(
     }
 }
 
+fn rows(shown: &[ModelPickerChoice]) -> Vec<(&str, &str, &str, bool, bool)> {
+    shown
+        .iter()
+        .map(|choice| {
+            let Some(ModelChoiceTarget::Configured(route)) = &choice.target else {
+                panic!("every row picks a model");
+            };
+            (
+                route.account.as_str(),
+                route.model.as_str(),
+                choice.route_label.as_deref().expect("account"),
+                choice.selected,
+                choice.disabled,
+            )
+        })
+        .collect()
+}
+
 #[test]
-fn duplicate_models_use_safe_route_labels_without_changing_route_targets() {
+fn every_account_offers_each_model_it_lists_once() {
     let first = RouteId::from("019a1b2c-0000-7000-8000-000000000001");
     let second = RouteId::from("019a1b2c-0000-7000-8000-000000000002");
+    let mut out = account(&RouteId::from("out"), "signed-out-model");
+    out.oauth_provider = Some(hull_runtime::auth::AuthProvider::OpenAi);
+    out.has_credential_metadata = false;
     let settings = HostProviderRouteSettings {
-        route_summaries: vec![
-            configured_summary(first.clone(), "first-provider", None, "shared-model"),
-            configured_summary(second.clone(), "second-provider", None, "shared-model"),
-        ],
+        route_summaries: vec![account(&first, "astra"), account(&second, "astra"), out],
         ..HostProviderRouteSettings::default()
     };
+    let lists = [listed(&first, "astra"), listed(&first, "luna")];
+    let lists: Vec<_> = lists.iter().collect();
 
-    let shown = choices(&settings, None, &[]);
+    // The second account has no list yet, so it offers its starting model. The seat's model is
+    // listed even though its account's list no longer has it.
+    let shown = choices(&settings, Some((first.as_str(), "retired")), &lists);
 
-    assert_eq!(shown.len(), 2);
-    assert_eq!(shown[0].route_label.as_deref(), Some("OpenAI-compatible 1"));
-    assert_eq!(shown[1].route_label.as_deref(), Some("OpenAI-compatible 2"));
-    assert_eq!(shown[0].model_id.as_deref(), Some("shared-model"));
-    assert_eq!(shown[1].model_id.as_deref(), Some("shared-model"));
-    assert!(matches!(
-        &shown[0].target,
-        Some(ModelChoiceTarget::Configured(route))
-            if route.route_id == first.as_str()
-    ));
-    assert!(matches!(
-        &shown[1].target,
-        Some(ModelChoiceTarget::Configured(route))
-            if route.route_id == second.as_str()
-    ));
+    let (a, b) = ("OpenAI-compatible 1", "OpenAI-compatible 2");
+    assert_eq!(
+        rows(&shown),
+        [
+            (first.as_str(), "retired", a, true, false),
+            (first.as_str(), "astra", a, false, false),
+            (first.as_str(), "luna", a, false, false),
+            (second.as_str(), "astra", b, false, false),
+        ]
+    );
+    assert_eq!(shown[0].heading.as_deref(), Some("OpenAI-compatible"));
     assert!(
         shown
             .iter()
             .all(|choice| !choice.label.contains("019a1b2c"))
     );
-    assert_eq!(shown[0].heading.as_deref(), Some("OpenAI-compatible"));
-    assert_eq!(shown[1].heading, None);
 
-    assert_ne!(shown[0].route_label, shown[1].route_label);
-}
-
-#[test]
-fn only_models_enabled_in_settings_are_offered() {
-    let base = RouteId::from("base");
-    let mut unchecked = configured_summary(
-        RouteId::from("unchecked"),
-        "unchecked",
-        Some(base.clone()),
-        "unchecked-model",
+    // A signed-out account shows only the seat's model, which cannot be chosen.
+    let shown = choices(&settings, Some(("out", "signed-out-model")), &[]);
+    assert_eq!(
+        rows(&shown).last(),
+        Some(&("out", "signed-out-model", "OpenAI-compatible 3", true, true))
     );
-    unchecked.enabled = false;
-    let settings = HostProviderRouteSettings {
-        route_summaries: vec![
-            configured_summary(base.clone(), "base", None, "checked-model"),
-            unchecked,
-        ],
-        ..HostProviderRouteSettings::default()
-    };
-    let mut discovered = catalog_models([
-        (base.clone(), "checked-model".to_owned()),
-        (base.clone(), "unchecked-model".to_owned()),
-        (base, "never-checked-model".to_owned()),
-    ]);
-    // The composer has no model list, so a provider's own spelling must not rename the model here.
-    discovered[0].model.display_name = Some("Checked-Model".to_owned());
 
-    let shown = choices(&settings, None, &discovered);
-
-    let labels: Vec<_> = shown.iter().map(|choice| choice.label.as_str()).collect();
-    assert_eq!(labels, ["Checked Model"]);
     for (id, name) in [
         ("claude-haiku-4-5-20251001", "Claude Haiku 4.5"),
         ("claude-sonnet-4-5", "Claude Sonnet 4.5"),
@@ -119,55 +100,4 @@ fn only_models_enabled_in_settings_are_offered() {
     ] {
         assert_eq!(crate::model_display::name(id), name, "{id}");
     }
-    assert!(matches!(
-        &shown[0].target,
-        Some(ModelChoiceTarget::Configured(route)) if route.route_id == "base"
-    ));
-}
-
-#[test]
-fn a_model_saved_at_several_efforts_is_listed_once_for_each_account() {
-    let route = |id: &str, account: Option<&str>, model: &str| {
-        configured_summary(RouteId::from(id), id, account.map(RouteId::from), model)
-    };
-    let settings = HostProviderRouteSettings {
-        route_summaries: vec![
-            route("first", None, "astra"),
-            route("astra-high", Some("first"), "astra"),
-            route("luna-low", Some("first"), "luna"),
-            route("luna-high", Some("first"), "luna"),
-            route("terra-medium", Some("first"), "terra"),
-            route("terra-low", Some("first"), "terra"),
-            route("second", None, "astra"),
-        ],
-        ..HostProviderRouteSettings::default()
-    };
-
-    // The seat is on the second saved copy of its model: that copy is the ticked row, so picking
-    // it again changes nothing.
-    let shown = choices(&settings, Some("astra-high"), &[]);
-
-    let rows: Vec<_> = shown
-        .iter()
-        .map(|choice| {
-            let Some(ModelChoiceTarget::Configured(route)) = &choice.target else {
-                panic!("every row picks a saved route");
-            };
-            (
-                route.route_id.as_str(),
-                choice.route_label.as_deref().expect("account"),
-                choice.selected,
-            )
-        })
-        .collect();
-    assert_eq!(
-        rows,
-        [
-            ("astra-high", "OpenAI-compatible 1", true),
-            // Effort belongs to the seat, so any other model takes its first saved copy.
-            ("luna-low", "OpenAI-compatible 1", false),
-            ("terra-medium", "OpenAI-compatible 1", false),
-            ("second", "OpenAI-compatible 2", false),
-        ]
-    );
 }

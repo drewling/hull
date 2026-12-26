@@ -40,8 +40,8 @@ pub(crate) struct ModelPicker {
     selection: Option<SeatModelSelectionView>,
     settings: Option<HostProviderRouteSettings>,
     discovered_models: Vec<DiscoveredModel>,
-    /// The selected route's last recorded catalog, read without asking the provider, so its
-    /// effort levels are known before the menu is opened.
+    /// Each account's last recorded catalog, read without asking the provider, so the menu lists
+    /// models at once and their effort levels are known before it is opened.
     recorded_models: Vec<DiscoveredModel>,
     discovery_cancellation: Option<CancellationToken>,
     /// First provider message from the last model load; the menu offers a refresh while set.
@@ -188,7 +188,7 @@ impl ModelPicker {
                 }
                 return;
             }
-            ModelChoiceTarget::OpenSettings | ModelChoiceTarget::ManageDiscovered { .. } => return,
+            ModelChoiceTarget::OpenSettings => return,
             _ => {}
         }
         if (self.loading && self.retry_choice.as_ref() != Some(&target)) || self.saving {
@@ -246,8 +246,9 @@ impl ModelPicker {
                 // Only a speed change targets the route the seat is already on with a new speed.
                 let message = match &retry_choice {
                     ModelChoiceTarget::Configured(target)
-                        if self.selected_route_id().map(hull_runtime::RouteId::as_str)
-                            == Some(target.route_id.as_str()) =>
+                        if target.model.is_empty()
+                            && self.selected_route_id().map(hull_runtime::RouteId::as_str)
+                                == Some(target.account.as_str()) =>
                     {
                         "Couldn’t change speed."
                     }
@@ -318,23 +319,6 @@ impl ModelPicker {
         }
     }
 
-    /// The route whose provider catalog describes the selected route's model.
-    fn selected_source_route(&self) -> Option<hull_runtime::RouteId> {
-        let route = self.selected_route_id()?;
-        let summary = self
-            .settings
-            .as_ref()?
-            .route_summaries
-            .iter()
-            .find(|summary| &summary.id == route)?;
-        Some(
-            summary
-                .credential_route
-                .clone()
-                .unwrap_or(summary.id.clone()),
-        )
-    }
-
     pub(crate) fn context_usage(
         &self,
         usage: &hull_runtime::ContextUsageState,
@@ -362,22 +346,32 @@ impl ModelPicker {
 
     /// The selected model entry shared by catalog-backed composer values.
     fn selected_model(&self) -> Option<&hull_runtime::ProviderModel> {
-        let (Some(source), Some(route)) = (self.selected_source_route(), self.selected_route_id())
-        else {
-            return None;
-        };
-        let model = self
-            .settings
-            .as_ref()?
-            .route_summaries
-            .iter()
-            .find(|summary| &summary.id == route)
-            .map(|summary| &summary.model)?;
-        self.discovered_models
-            .iter()
-            .chain(&self.recorded_models)
-            .find(|found| found.route_id == source && &found.model.id == model)
+        let (route, model) = self.selected()?;
+        self.listed_models()
+            .find(|found| found.route_id == *route && found.model.id == model)
             .map(|found| &found.model)
+    }
+
+    /// The account and model the seat's next turn uses.
+    fn selected(&self) -> Option<(&hull_runtime::RouteId, &str)> {
+        match &self.selection.as_ref()?.current_route {
+            SeatModelRouteStatus::Configured {
+                route_id, model, ..
+            } => Some((route_id, model)),
+            _ => None,
+        }
+    }
+
+    /// Each account's models: the live list once it has answered, else its recorded one.
+    fn listed_models(&self) -> impl Iterator<Item = &DiscoveredModel> {
+        let recorded = self.recorded_models.iter().filter(|recorded| {
+            let account = &recorded.route_id;
+            !self
+                .discovered_models
+                .iter()
+                .any(|live| live.route_id == *account)
+        });
+        self.discovered_models.iter().chain(recorded)
     }
 
     /// Effort levels the provider catalog lists for the selected route's model.
@@ -433,9 +427,7 @@ impl ModelPicker {
             .route_summaries
             .iter()
             .any(|route| {
-                &route.id != route_id
-                    && route.enabled
-                    && (route.has_credential_metadata || route.allows_keyless)
+                &route.id != route_id && (route.has_credential_metadata || route.allows_keyless)
             })
             .then_some(signed_out)
     }
@@ -452,9 +444,7 @@ async fn save_model_choice(
 ) -> Result<SeatModelSelection, ()> {
     let result = match target {
         ModelChoiceTarget::Configured(target) => data.request_seat_model_change(seat, target).await,
-        ModelChoiceTarget::OpenSettings
-        | ModelChoiceTarget::ManageDiscovered { .. }
-        | ModelChoiceTarget::Refresh => {
+        ModelChoiceTarget::OpenSettings | ModelChoiceTarget::Refresh => {
             return Err(());
         }
     };

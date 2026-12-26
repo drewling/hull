@@ -36,19 +36,13 @@ pub async fn run_pipe_prompt(
     let settings = super::load_host_routes(data_dir).await?.settings();
     // Checked before the seat is made, so a Hull with nothing signed in gains no seat.
     if settings.first_usable_route().is_none() {
-        return Err(CliError(
-            settings
-                .route_summaries
-                .iter()
-                .find(|route| route.enabled)
-                .map_or_else(
-                    || {
-                        "No provider route is configured. Add one in Settings > Providers, then retry."
-                            .into()
-                    },
-                    |route| format!("Sign in to {} to start work.", route.provider_name),
-                ),
-        ));
+        return Err(CliError(settings.route_summaries.first().map_or_else(
+            || {
+                "No provider route is configured. Add one in Settings > Providers, then retry."
+                    .into()
+            },
+            |route| format!("Sign in to {} to start work.", route.provider_name),
+        )));
     }
     let seat = runtime
         .ensure_native_seat_for_start(hull_runtime::EnsureNativeSeatForStart {

@@ -66,9 +66,7 @@ pub(crate) fn failed_image_runtime(
         route_summaries: vec![ConfiguredRouteSummary {
             id: route,
             provider_id: provider.as_str().to_owned(),
-            credential_route: None,
             model: "scripted-model".into(),
-            enabled: true,
             provider_name: "OpenAI-compatible",
             oauth_provider: None,
             allows_keyless: true,

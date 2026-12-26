@@ -23,14 +23,10 @@ impl RuntimeHostData {
         if settings.first_usable_route().is_some() {
             return Ok(());
         }
-        Err(settings
-            .route_summaries
-            .iter()
-            .find(|route| route.enabled)
-            .map_or_else(
-                || "No model is set up. Add a provider in Settings.".to_owned(),
-                |route| connect_reason(route.provider_name),
-            ))
+        Err(settings.route_summaries.first().map_or_else(
+            || "No model is set up. Add a provider in Settings.".to_owned(),
+            |route| connect_reason(route.provider_name),
+        ))
     }
 
     /// Refuses a route that is not signed in, naming what to connect.
@@ -63,9 +59,7 @@ mod tests {
         let mut settings = HostProviderRouteSettings {
             route_summaries: vec![ConfiguredRouteSummary {
                 id: route.clone(),
-                enabled: true,
                 provider_id: "test".into(),
-                credential_route: None,
                 model: "model".into(),
                 provider_name: "Provider",
                 oauth_provider: None,

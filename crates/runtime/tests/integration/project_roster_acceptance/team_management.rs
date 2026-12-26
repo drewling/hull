@@ -85,9 +85,7 @@ async fn team_fixture(
                 .map(|(id, model)| hull_runtime::ConfiguredRouteSummary {
                     id: RouteId::from(*id),
                     provider_id: "primary".into(),
-                    credential_route: None,
                     model: (*model).into(),
-                    enabled: true,
                     provider_name: "OpenAI",
                     oauth_provider: None,
                     allows_keyless: false,

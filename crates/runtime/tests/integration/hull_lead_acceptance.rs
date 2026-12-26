@@ -1028,7 +1028,7 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
 
     lead_provider.requests(|requests| {
         let guidance = format!("{:?}", requests[0].messages);
-        assert!(guidance.contains("goes back to whoever sent you the message automatically"));
+        assert!(guidance.contains("Your final answer is delivered to the sender"));
         let first = user_texts(&requests[0].messages);
         assert_eq!(
             first

@@ -56,7 +56,7 @@ fn availability(kind: CommandKind, name: &str, has_seat: bool) -> (&'static str,
         ),
         (CommandKind::BuiltIn, "model", true) => (
             "operation",
-            "Changes this seat's model using one configured route ID",
+            "Changes this seat's model: /model <account> [model]",
         ),
         (CommandKind::BuiltIn, _, _) => (
             "unavailable",

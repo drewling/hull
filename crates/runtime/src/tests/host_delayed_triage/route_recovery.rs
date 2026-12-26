@@ -50,9 +50,7 @@ fn set_triage_route(runtime: &Runtime, enabled: bool) {
                 .then(|| crate::ConfiguredRouteSummary {
                     id: RouteId::from("hull-route"),
                     provider_id: "scripted".into(),
-                    credential_route: None,
                     model: "scripted".into(),
-                    enabled: true,
                     provider_name: "Scripted",
                     oauth_provider: None,
                     allows_keyless: true,

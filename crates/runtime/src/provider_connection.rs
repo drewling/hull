@@ -68,7 +68,7 @@ impl HostProviderRouteSettings {
         }
         let Some(route) = self
             .first_usable_route()
-            .or_else(|| self.route_summaries.iter().find(|route| route.enabled))
+            .or_else(|| self.route_summaries.first())
         else {
             return ProviderRecoveryStatus::NoRoute;
         };
@@ -76,10 +76,7 @@ impl HostProviderRouteSettings {
             && !route.has_credential_metadata
         {
             return ProviderRecoveryStatus::CredentialsMissing {
-                route_id: route
-                    .credential_route
-                    .clone()
-                    .unwrap_or_else(|| route.id.clone()),
+                route_id: route.id.clone(),
                 provider,
                 provider_name: route.provider_name,
             };
