@@ -113,19 +113,16 @@ private func mainWindows(_ filter: Fields = [:]) throws -> [Fields] {
   }
 }
 
-/// The app the user is in. AppKit only brings this up to date while the run loop turns.
-private func frontmostPid() -> pid_t? {
-  RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
-  return NSWorkspace.shared.frontmostApplication?.processIdentifier
-}
-
 /// The window server's own front process, which changes as soon as an app takes it. AppKit reports
 /// that only once the new window is up, and asking the user's app to come back waits on its main
 /// thread, so both go to the window server.
-enum FrontProcess {
+private enum FrontProcess {
   private typealias Read = @convention(c) (UnsafeMutableRawPointer) -> Int32
   private typealias Take = @convention(c) (UnsafeMutableRawPointer, UInt32, UInt32) -> Int32
   private typealias Find = @convention(c) (pid_t, UnsafeMutableRawPointer) -> Int32
+  private typealias Name = @convention(c) (
+    UnsafeMutableRawPointer, UnsafeMutablePointer<pid_t>
+  ) -> Int32
   private static let skyLight = dlopen(
     "/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_NOW)
   private static let read = unsafeBitCast(dlsym(skyLight, "_SLPSGetFrontProcess")!, to: Read.self)
@@ -133,11 +130,13 @@ enum FrontProcess {
     dlsym(skyLight, "_SLPSSetFrontProcessWithOptions")!, to: Take.self)
   private static let find = unsafeBitCast(
     dlsym(UnsafeMutableRawPointer(bitPattern: -2), "GetProcessForPID")!, to: Find.self)
+  private static let name = unsafeBitCast(
+    dlsym(UnsafeMutableRawPointer(bitPattern: -2), "GetProcessPID")!, to: Name.self)
 
-  static func isHeld(by pid: pid_t) -> Bool {
+  static func holder() -> pid_t? {
     var front: UInt64 = 0
-    var process: UInt64 = 0
-    return read(&front) == 0 && find(pid, &process) == 0 && front == process
+    var pid: pid_t = 0
+    return read(&front) == 0 && name(&front, &pid) == 0 ? pid : nil
   }
 
   static func give(to pid: pid_t, window: CGWindowID) {
@@ -147,48 +146,33 @@ enum FrontProcess {
   }
 }
 
-/// A browser brings itself forward a moment after it is sent a link or asked for a window, whatever
-/// else it was asked. So it is put back behind the user's app at once, until it has left it alone
-/// for a while or the user goes elsewhere.
-func keepInFront(_ userApp: pid_t, of browser: pid_t) {
-  // Being the front app does not raise a window the browser has put above the user's.
-  let window = focusedWindow(of: userApp)
-  let number = window.flatMap(windowID) ?? 0
-  let now = { ProcessInfo.processInfo.systemUptime }
-  var deadline = now() + 1
-  while now() < deadline {
-    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.001))
-    let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
-    guard front == userApp || front == browser else { return }
-    guard FrontProcess.isHeld(by: browser) else { continue }
-    deadline = min(deadline, now() + 0.3)
-    FrontProcess.give(to: userApp, window: number)
-    if let window { AXUIElementPerformAction(window, kAXRaiseAction as CFString) }
-  }
-}
-
-/// Keeps the user's app in front while a click runs in a browser behind it, and for a moment after,
-/// because the browser asks for the front late and may ask again.
+/// A browser brings itself forward when it is sent a link or clicked on a button such as Aside's
+/// Open as tab, whatever else it was asked. While this is held, and for a moment after, the front
+/// goes back to whichever app the user was last in. Take it before asking the browser, so it is
+/// there however soon the browser asks.
 final class FrontHold {
   private let timer: DispatchSourceTimer
 
-  init?(over browser: pid_t) {
-    guard let user = frontmostPid(), user != browser else { return nil }
+  init?(_ user: pid_t? = FrontProcess.holder(), over browser: pid_t) {
+    guard let user, user != browser else { return nil }
+    // Being the front app does not raise a window the browser has put above the user's.
     let window = focusedWindow(of: user)
     let number = window.flatMap(windowID) ?? 0
+    var last = user
     timer = DispatchSource.makeTimerSource(queue: .global(qos: .userInteractive))
-    timer.schedule(deadline: .now(), repeating: .milliseconds(2))
+    timer.schedule(deadline: .now(), repeating: .milliseconds(1))
     timer.setEventHandler {
-      guard FrontProcess.isHeld(by: browser) else { return }
-      FrontProcess.give(to: user, window: number)
-      if let window { AXUIElementPerformAction(window, kAXRaiseAction as CFString) }
+      guard let front = FrontProcess.holder() else { return }
+      guard front == browser else { return last = front }
+      FrontProcess.give(to: last, window: last == user ? number : 0)
+      if last == user, let window { AXUIElementPerformAction(window, kAXRaiseAction as CFString) }
     }
     timer.resume()
   }
 
   func release() {
     let timer = timer
-    DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) { timer.cancel() }
+    DispatchQueue.global().asyncAfter(deadline: .now() + 1) { timer.cancel() }
   }
 }
 
@@ -250,7 +234,12 @@ private func launch(_ args: Fields) throws -> Fields {
   guard let url else { throw ToolError("Application not found. Check list_apps.") }
   let config = NSWorkspace.OpenConfiguration()
   config.activates = false
-  let userApp = urls.isEmpty ? nil : frontmostPid()
+  // A browser that is already running can ask for the front before the open reports back.
+  let userApp = urls.isEmpty ? nil : FrontProcess.holder()
+  var hold = Bundle(url: url)?.bundleIdentifier
+    .flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first }
+    .flatMap { FrontHold(userApp, over: $0.processIdentifier) }
+  defer { hold?.release() }
   let before = try Dictionary(
     uniqueKeysWithValues: (urls.isEmpty ? [] : windows([:])).compactMap { window in
       (window["window_id"] as? Int).map { ($0, window["title"] as? String ?? "") }
@@ -278,7 +267,7 @@ private func launch(_ args: Fields) throws -> Fields {
   }
   let pid = Int(try result!.get().processIdentifier)
   guard let link = urls.last else { return ["pid": pid] }
-  if let userApp, userApp != pid_t(pid) { keepInFront(userApp, of: pid_t(pid)) }
+  if hold == nil { hold = FrontHold(userApp, over: pid_t(pid)) }
   let window = try openedWindow(pid, since: before)
   if let id = (window["window_id"] as? Int).map(CGWindowID.init),
     let element = try? axWindow(pid_t(pid), id)
@@ -416,9 +405,9 @@ func awaitReload(_ pid: pid_t, _ page: URL, in window: AXUIElement) throws {
   let deadline = ProcessInfo.processInfo.systemUptime + 0.5
   while Page(window).url == nil {
     guard ProcessInfo.processInfo.systemUptime < deadline else {
-      let userApp = frontmostPid()
+      let hold = FrontHold(over: pid)
+      defer { hold?.release() }
       try scriptTab(pid, showing: page, .load)
-      if let userApp, userApp != pid { keepInFront(userApp, of: pid) }
       return
     }
     RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
