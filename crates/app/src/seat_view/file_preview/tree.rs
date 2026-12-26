@@ -52,6 +52,8 @@ pub(super) struct FileTree {
     changes_only: bool,
     changes_error: Option<String>,
     changes_task: Option<Task<()>>,
+    /// Another status read was asked for while one was running.
+    changes_again: bool,
     agent_refresh: Option<Task<()>>,
     row_focus: BTreeMap<PathBuf, FocusHandle>,
     /// The flattened visible rows: path, is directory, depth. Rebuilt by `reindex`.
@@ -410,6 +412,7 @@ impl FilePreview {
             changes_only: false,
             changes_error: None,
             changes_task: None,
+            changes_again: false,
             agent_refresh: None,
             row_focus: BTreeMap::new(),
             rows: Rc::default(),
@@ -423,19 +426,29 @@ impl FilePreview {
         self.load_project_tree(cx);
     }
 
-    /// Opens Project files on the Changes list.
+    /// Opens Project files on the Changes list, with all the changes beside it.
     pub(crate) fn open_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_project_files(window, cx);
-        if self
-            .file_tree
-            .as_ref()
-            .is_some_and(|tree| !tree.changes_only)
-        {
-            self.toggle_changes_only(window, cx);
-        } else {
-            self.show_known_changes(window, cx);
-            self.refresh_changes(cx);
+        let Some(tree) = &mut self.file_tree else {
+            return;
+        };
+        if !tree.changes_only {
+            tree.changes_only = true;
+            tree.reindex();
+            cx.notify();
         }
+        if !self.showing_changes() {
+            let known = self
+                .file_tree
+                .as_ref()
+                .is_some_and(|tree| tree.changed_paths().next().is_some());
+            if known {
+                self.show_changes(None, window, cx);
+            } else {
+                self.await_changes(window, cx);
+            }
+        }
+        self.refresh_changes(cx);
     }
 
     /// Reloads the open tree when a project folder was added or removed.
@@ -466,6 +479,8 @@ impl FilePreview {
         tree.expanded.clear();
         tree.entries.clear();
         tree.statuses.clear();
+        tree.changes_task = None;
+        tree.changes_again = false;
         tree.changes_error = None;
         tree.row_focus.clear();
         tree.reads.clear();
@@ -506,7 +521,15 @@ impl FilePreview {
                             // Git can be slow in a large repository; the files do not wait.
                             this.refresh_changes(cx);
                         }
-                        Err(_) => tree.error = Some(Rc::new(PathBuf::new())),
+                        Err(_) => {
+                            tree.error = Some(Rc::new(PathBuf::new()));
+                            // No status read will follow to end the wait.
+                            if let Some(viewer) = &mut this.file_viewer
+                                && matches!(viewer.content, FileContent::LoadingChanges)
+                            {
+                                viewer.content = FileContent::Browse;
+                            }
+                        }
                     }
                     cx.notify();
                 }
@@ -687,6 +710,10 @@ impl FilePreview {
         let (Some(folders), Some(tree)) = (&self.project_folders, &mut self.file_tree) else {
             return;
         };
+        if tree.changes_task.is_some() {
+            tree.changes_again = true;
+            return;
+        }
         tree.changes_error = None;
         let roots: Vec<PathBuf> = folders
             .folders()
@@ -714,7 +741,7 @@ impl FilePreview {
             cx.update(|cx| {
                 cx.with_window(preview.entity_id(), |window, cx| {
                     preview.update(cx, |this, cx| {
-                        let Some(tree) = &mut this.file_tree else {
+                        let Some(tree) = &this.file_tree else {
                             return;
                         };
                         // A commit can clear a diff without touching a watched file.
@@ -726,14 +753,28 @@ impl FilePreview {
                                         .into(),
                                 );
                             }
-                            Some(_) => {}
-                        }
-                        if let Some(tree) = &mut this.file_tree {
-                            // Removing the task drops it, so it comes last.
-                            tree.changes_task = None;
-                            cx.notify();
+                            Some(error) => {
+                                if let Some(viewer) = &mut this.file_viewer
+                                    && matches!(viewer.content, FileContent::LoadingChanges)
+                                    && this.file_viewer_task.is_none()
+                                {
+                                    viewer.content = FileContent::ChangesError(error.into());
+                                }
+                            }
                         }
                     })
+                });
+                preview.update(cx, |this, cx| {
+                    let Some(tree) = &mut this.file_tree else {
+                        return;
+                    };
+                    cx.notify();
+                    let again = std::mem::take(&mut tree.changes_again);
+                    // Removing the task drops it, so it comes last but for the next read.
+                    tree.changes_task = None;
+                    if again {
+                        this.refresh_changes(cx);
+                    }
                 });
             });
         }));
@@ -1313,6 +1354,7 @@ mod tests {
             changes_only: false,
             changes_error: None,
             changes_task: None,
+            changes_again: false,
             agent_refresh: None,
             row_focus: BTreeMap::new(),
             rows: Rc::default(),
@@ -1384,6 +1426,8 @@ mod tests {
         let made = folder.join("notes/made-by-agent.md");
         std::fs::write(&made, "hello").unwrap();
         std::fs::write(folder.join("second.md"), "world").unwrap();
+        // Finder's folder icon file: a name that costs only its own diff.
+        std::fs::write(folder.join("Icon\r"), "").unwrap();
         preview.update(window, |preview, cx| preview.project_files_changed(cx));
         window
             .executor()
@@ -1415,6 +1459,7 @@ mod tests {
                 preview.picked_change().as_ref() == Some(&made)
                     && text.contains("made-by-agent.md · Untracked\n@@")
                     && text.contains("second.md · Untracked\n@@")
+                    && text.contains("Couldn’t show this diff. Invalid file path")
             })
             .await;
         // Change Git status without triggering a write to the watched file.

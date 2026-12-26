@@ -20,9 +20,33 @@ pub(in crate::seat_view) struct ChangesRead {
     files: Vec<(PathBuf, usize)>,
     /// How many changed files come before the first one shown.
     first: usize,
+    /// Where the read stopped, and how many changed files there were then.
+    end: usize,
+    total: usize,
 }
 
 impl ChangesRead {
+    /// Whether the file at `index` in the list lies beyond what was read.
+    fn outside(&self, index: usize) -> bool {
+        index < self.first || (self.end < self.total && index >= self.end)
+    }
+
+    /// The file on screen with `line` at the top, and how far into it that is.
+    fn file_at(&self, line: usize) -> Option<(&Path, usize)> {
+        let (path, heading) = self.files.iter().rev().find(|(_, at)| *at <= line)?;
+        Some((path, line - heading))
+    }
+
+    /// The line `down` lines into `path`, short of the file after it.
+    fn line_in(&self, path: &Path, down: usize) -> Option<usize> {
+        let index = self.files.iter().position(|(shown, _)| shown == path)?;
+        let line = self.files[index].1 + down;
+        Some(match self.files.get(index + 1) {
+            Some((_, next)) => line.min(next - 1),
+            None => line,
+        })
+    }
+
     fn line_of(&self, path: &Path) -> Option<usize> {
         self.files
             .iter()
@@ -31,7 +55,7 @@ impl ChangesRead {
     }
 }
 
-/// The diffs from `first` on, moved down to start at `wanted` when one read does not reach it.
+/// The diffs from `first` on, moved down to start at `wanted` when that read stops short of it.
 async fn read_changes(
     data: &RuntimeHostData,
     files: &[(PathBuf, PathBuf)],
@@ -85,25 +109,62 @@ impl FilePreview {
         })
     }
 
-    /// Shows all changes, scrolled to `pick` when one file was asked for.
+    /// Shows all changes because the user asked, scrolled to `pick` when they chose a file.
     pub(super) fn show_changes(
         &mut self,
         pick: Option<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let mut from = 0;
         if let Some(path) = &pick
             && let Some(viewer) = &mut self.file_viewer
             && let FileContent::GitChanges(editor, read, _) = &viewer.content
-            && let Some(line) = read.line_of(path)
         {
-            scroll_to_line(editor, line, cx);
-            viewer.path.clone_from(path);
-            self.watch_open_file(path, window, cx);
-            self.focus_file_preview(window, cx);
-            cx.notify();
-            return;
+            if let Some(line) = read.line_of(path) {
+                scroll_to_line(editor, line, cx);
+                viewer.path.clone_from(path);
+                self.watch_open_file(path, window, cx);
+                self.focus_file_preview(window, cx);
+                cx.notify();
+                return;
+            }
+            let index = self
+                .file_tree
+                .as_ref()
+                .and_then(|tree| tree.changed_paths().position(|changed| changed == path));
+            from = index.filter(|index| read.outside(*index)).unwrap_or(0);
         }
+        self.load_changes(pick, from, window, cx);
+        self.focus_file_preview(window, cx);
+    }
+
+    /// Holds the loading view until a Git status read says what there is to show.
+    pub(super) fn await_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tree) = &self.file_tree else {
+            return;
+        };
+        let root = tree.root().to_path_buf();
+        self.file_request_task = None;
+        self.clear_open_file_state();
+        self.file_viewer = Some(FileViewer {
+            path: root,
+            saved_evidence: false,
+            lines: None,
+            content: FileContent::LoadingChanges,
+        });
+        self.focus_file_preview(window, cx);
+        cx.notify();
+    }
+
+    /// Reads the changes from `from` on, leaving focus where it is.
+    fn load_changes(
+        &mut self,
+        pick: Option<PathBuf>,
+        from: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let files = self.changed_files();
         let Some(tree) = &self.file_tree else {
             return;
@@ -120,13 +181,12 @@ impl FilePreview {
         if let Some(path) = &pick {
             self.watch_open_file(path, window, cx);
         }
-        self.focus_file_preview(window, cx);
         let data = self.data.clone();
         self.file_viewer_task = Some(cx.spawn_in(window, async move |this, cx| {
             let wanted = pick
                 .as_ref()
                 .and_then(|pick| files.iter().position(|(_, path)| path == pick));
-            let result = read_changes(&data, &files, 0, wanted).await;
+            let result = read_changes(&data, &files, from, wanted).await;
             this.update_in(cx, |this, window, cx| {
                 if !this.file_viewer.as_ref().is_some_and(|viewer| {
                     viewer.path == shown && matches!(viewer.content, FileContent::LoadingChanges)
@@ -134,13 +194,17 @@ impl FilePreview {
                     return;
                 }
                 let content = match result {
-                    Ok((_, diffs)) if diffs.files.is_empty() => {
-                        FileContent::Error("No uncommitted changes were found.".into())
+                    // Cleared since the status was read.
+                    Ok((0, diffs)) if diffs.files.is_empty() && diffs.read >= files.len() => {
+                        if let Some(tree) = &mut this.file_tree {
+                            tree.visible = true;
+                        }
+                        FileContent::Browse
                     }
                     Ok((first, diffs)) => {
                         this.changes_content(first, files.len(), diffs, window, cx)
                     }
-                    Err(reason) => FileContent::Error(reason.into()),
+                    Err(reason) => FileContent::ChangesError(reason.into()),
                 };
                 if let FileContent::GitChanges(editor, read, _) = &content
                     && let Some(line) = pick.as_ref().and_then(|pick| read.line_of(pick))
@@ -162,6 +226,11 @@ impl FilePreview {
 
     /// Reads the shown diffs again, keeping them on screen until the new ones arrive.
     fn reload_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Replacing a read in flight would let steady writes keep it from ever landing.
+        if self.reload_task.is_some() {
+            self.changes_reload_queued = true;
+            return;
+        }
         let Some(FileContent::GitChanges(_, read, _)) =
             self.file_viewer.as_ref().map(|viewer| &viewer.content)
         else {
@@ -187,10 +256,21 @@ impl FilePreview {
                         let Some(FileContent::GitChanges(editor, read, decorations)) =
                             this.file_viewer.as_mut().map(|viewer| &mut viewer.content)
                         else {
+                            this.reload_task = None;
                             return;
                         };
+                        let offset = editor.read(cx).scroll_offset();
+                        let lines = -f32::from(offset.y) / FILE_VIEWER_SOURCE_LINE_HEIGHT;
+                        let top = read.file_at(lines.max(0.) as usize);
+                        let kept = top.and_then(|(path, down)| new.line_in(path, down));
                         replace_text(editor, &document.text, window, cx);
                         decorations.set(document.decorations, cx);
+                        if let Some(line) = kept {
+                            let y = -(line as f32 + lines.fract()) * FILE_VIEWER_SOURCE_LINE_HEIGHT;
+                            editor.update(cx, |state, cx| {
+                                state.set_scroll_offset(gpui::point(offset.x, px(y)), cx);
+                            });
+                        }
                         *read = new;
                         this.stale = None;
                     }
@@ -199,6 +279,11 @@ impl FilePreview {
                             format!("Couldn’t refresh; showing the last version. {reason}").into(),
                         );
                     }
+                }
+                // Removing the task drops it, so it comes last.
+                this.reload_task = None;
+                if std::mem::take(&mut this.changes_reload_queued) {
+                    this.reload_changes(window, cx);
                 }
                 cx.notify();
             })
@@ -216,6 +301,15 @@ impl FilePreview {
             return;
         };
         match viewer.content {
+            // Still waiting for this status: nothing has been read yet.
+            FileContent::LoadingChanges if self.file_viewer_task.is_none() && clean => {
+                tree.visible = true;
+                viewer.content = FileContent::Browse;
+            }
+            FileContent::LoadingChanges if self.file_viewer_task.is_none() => {
+                self.load_changes(None, 0, window, cx);
+            }
+            FileContent::LoadingChanges => self.refresh_after_initial_load = true,
             FileContent::GitChanges(..) if clean => {
                 tree.visible = true;
                 viewer.path = tree.root().to_path_buf();
@@ -230,7 +324,7 @@ impl FilePreview {
                 self.reload_changes(window, cx);
             }
             FileContent::Browse if tree.changes_only() && !clean => {
-                self.show_changes(None, window, cx);
+                self.load_changes(None, 0, window, cx);
             }
             _ => {}
         }
@@ -245,8 +339,9 @@ impl FilePreview {
         cx: &mut Context<Self>,
     ) -> FileContent {
         let (document, read) = self.changes_document(first, total, diffs, cx);
+        // No extension, so no grammar: it stops colouring partway through a long diff.
         let content = file_content(
-            Path::new("changes.diff"),
+            Path::new("changes"),
             document.text.into_bytes(),
             1,
             None,
@@ -277,11 +372,16 @@ impl FilePreview {
             font_weight: Some(gpui::FontWeight::SEMIBOLD),
             ..Default::default()
         };
-        // The kit's diff grammar colors removed lines as keywords; they should read as removals.
-        let removed = HighlightStyle {
-            color: Some(cx.hull_theme().status_error.into()),
+        let theme = cx.hull_theme();
+        let color = |color: gpui::Rgba| HighlightStyle {
+            color: Some(color.into()),
             ..Default::default()
         };
+        let (added, removed, hunk) = (
+            color(theme.status_running),
+            color(theme.status_error),
+            color(theme.text_muted),
+        );
         let mut document = Document::default();
         let mut files = Vec::with_capacity(diffs.files.len());
         if first > 0 {
@@ -313,12 +413,26 @@ impl FilePreview {
                 name.push_str(" (truncated)");
             }
             document.line(&name, Some(heading));
+            // Git calls a file text when the NUL comes late, but the viewer cannot hold one.
+            let diff = diff.and_then(|diff| {
+                if diff.text.contains('\0') {
+                    Err("It has binary content.".to_owned())
+                } else {
+                    Ok(diff)
+                }
+            });
             match diff {
                 Ok(diff) => {
                     let text = diff.text.strip_suffix('\n').unwrap_or(&diff.text);
                     for line in text.split('\n') {
                         let line = line.strip_suffix('\r').unwrap_or(line);
-                        document.line(line, line.starts_with('-').then_some(removed));
+                        let style = match line.as_bytes().first() {
+                            Some(b'+') => Some(added),
+                            Some(b'-') => Some(removed),
+                            Some(b'@') => Some(hunk),
+                            _ => None,
+                        };
+                        document.line(line, style);
                     }
                 }
                 Err(reason) => {
@@ -338,7 +452,13 @@ impl FilePreview {
             document.line("", None);
             document.line(&more, None);
         }
-        (document, ChangesRead { files, first })
+        let read = ChangesRead {
+            files,
+            first,
+            end: first + diffs.read,
+            total,
+        };
+        (document, read)
     }
 
     /// The file picked from all changes, when there is one on disk to open.

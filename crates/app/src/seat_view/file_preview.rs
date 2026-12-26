@@ -73,6 +73,8 @@ pub(super) enum FileContent {
     Markdown(gpui::SharedString),
     Source(Entity<EditorState>),
     LoadingChanges,
+    /// Why all changes could not be read.
+    ChangesError(Arc<str>),
     /// Every changed file's diff, where each begins, and the styling of its lines.
     GitChanges(Entity<EditorState>, ChangesRead, TextDecorationCollection),
     Image(Entity<Arc<Image>>),
@@ -180,6 +182,8 @@ pub(crate) struct FilePreview {
     /// A folder event arrived while the first read was still in flight.
     refresh_after_initial_load: bool,
     reload_task: Option<Task<()>>,
+    /// Git changed while all changes was being read again.
+    changes_reload_queued: bool,
     /// Why the open file could not be re-read, while its last readable version stays drawn.
     stale: Option<Arc<str>>,
     /// Observes the open file's folder for its saves; dropped with the viewer.
@@ -329,6 +333,7 @@ impl FilePreview {
             text_identity: None,
             refresh_after_initial_load: false,
             reload_task: None,
+            changes_reload_queued: false,
             stale: None,
             file_watch: None,
             file_tree: None,
@@ -387,6 +392,7 @@ impl FilePreview {
     fn clear_open_file_state(&mut self) {
         self.file_viewer_task = None;
         self.reload_task = None;
+        self.changes_reload_queued = false;
         self.loaded = None;
         self.text_page = None;
         self.text_pages.clear();
@@ -661,7 +667,14 @@ impl FilePreview {
     pub(crate) fn refresh_open_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.refresh_file_directory(window, cx);
         if self.showing_changes() {
-            self.refresh_changes(cx);
+            // With the Changes list on, the folder refresh above has already asked Git.
+            if !self
+                .file_tree
+                .as_ref()
+                .is_some_and(|tree| tree.changes_only())
+            {
+                self.refresh_changes(cx);
+            }
             return;
         }
         if let Some(identity) = self.text_identity.clone()
@@ -1167,7 +1180,9 @@ impl FilePreview {
     fn file_viewer_subtitle(&self, viewer: &FileViewer) -> String {
         match viewer.content {
             FileContent::Browse => return "Project files".to_owned(),
-            FileContent::LoadingChanges | FileContent::GitChanges(..) => {
+            FileContent::LoadingChanges
+            | FileContent::ChangesError(_)
+            | FileContent::GitChanges(..) => {
                 let count = self
                     .file_tree
                     .as_ref()
@@ -1223,7 +1238,9 @@ impl FilePreview {
         let tree_visible = self.file_browser_visible();
         let all_changes = matches!(
             viewer.content,
-            FileContent::LoadingChanges | FileContent::GitChanges(..)
+            FileContent::LoadingChanges
+                | FileContent::ChangesError(_)
+                | FileContent::GitChanges(..)
         );
         let title = if all_changes {
             "All changes".to_owned()
@@ -1579,6 +1596,7 @@ impl FilePreview {
                                         | FileContent::Unsupported
                                         | FileContent::Loading
                                         | FileContent::LoadingChanges
+                                        | FileContent::ChangesError(_)
                                         | FileContent::Error(_)
                                         | FileContent::ResolutionError(_)
                                 ),
@@ -1626,7 +1644,9 @@ impl FilePreview {
                     FileContent::Pdf(pages) => {
                         Some(self.render_pdf_pager(pages, cx).into_any_element())
                     }
-                    FileContent::LoadingChanges | FileContent::GitChanges(..) => None,
+                    FileContent::LoadingChanges
+                    | FileContent::ChangesError(_)
+                    | FileContent::GitChanges(..) => None,
                     _ => self.render_text_pager(cx),
                 },
                 ParentElement::child,
@@ -1678,6 +1698,21 @@ impl FilePreview {
                     .test_support()
                     .into_any_element()
             }
+            FileContent::ChangesError(failure) => file_viewer_error(
+                "Couldn’t read the changes.",
+                Some(failure),
+                crate::components::action_button(
+                    "retry-changes",
+                    crate::components::ActionVariant::Default,
+                    crate::components::ActionSize::Default,
+                )
+                .on_click(cx.listener(|this, _, window, cx| {
+                    if this.active {
+                        this.open_changes(window, cx);
+                    }
+                })),
+                theme,
+            ),
             FileContent::Error(failure) | FileContent::ResolutionError(failure) => {
                 file_viewer_error(
                     "Couldn’t open this file.",
@@ -1721,13 +1756,6 @@ impl FilePreview {
                                     content: FileContent::Error(live),
                                     ..
                                 }) if !resolve && Arc::ptr_eq(live, &failure) => {
-                                    // All changes with no file picked is retried as a whole.
-                                    if this.file_tree.as_ref().is_some_and(|tree| {
-                                        tree.changes_only() && tree.root() == path
-                                    }) {
-                                        this.show_changes(None, window, cx);
-                                        return;
-                                    }
                                     this.open_confirmed_file(
                                         path.clone(),
                                         lines.clone(),

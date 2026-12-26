@@ -1,6 +1,7 @@
 //! Read-only Git projections for project file viewers.
 
 use crate::bounded_process::{read_limited, terminate_process_group};
+use futures_util::stream::{self, StreamExt as _};
 use std::{
     collections::BTreeMap,
     io,
@@ -17,6 +18,7 @@ use hull_core::{ProjectId, SeatId};
 const OUTPUT_LIMIT: usize = 1024 * 1024;
 /// How much one review reads before leaving the rest for a later one.
 const REVIEW_FILES: usize = 100;
+const PARALLEL_DIFFS: usize = 8;
 const EXCLUDES_QUERY: &[&str] = &[
     "config",
     "--includes",
@@ -206,16 +208,8 @@ async fn changes(root: &Path, target: &Path) -> Result<Vec<GitFileChange>, Runti
 
 async fn git_diffs(files: &[(PathBuf, PathBuf)]) -> Result<GitDiffs, RuntimeError> {
     let mut statuses = BTreeMap::new();
-    let mut diffs = GitDiffs {
-        files: Vec::new(),
-        read: 0,
-    };
-    let mut bytes = 0;
+    let mut wanted = Vec::new();
     for (root, path) in files.iter().take(REVIEW_FILES) {
-        if bytes >= OUTPUT_LIMIT {
-            break;
-        }
-        diffs.read += 1;
         let relative = path.strip_prefix(root).map_err(|_| invalid_path())?;
         if relative.as_os_str().is_empty()
             || !relative
@@ -227,12 +221,28 @@ async fn git_diffs(files: &[(PathBuf, PathBuf)]) -> Result<GitDiffs, RuntimeErro
         if !statuses.contains_key(root) {
             statuses.insert(root, changes(root, Path::new(".")).await?);
         }
-        let Some(change) = statuses[root].iter().find(|item| item.path == relative) else {
-            continue;
-        };
-        let diff = file_diff(root, change).await.map_err(|err| err.to_string());
-        bytes += diff.as_ref().map_or(0, |diff| diff.text.len());
-        diffs.files.push((path.clone(), diff));
+        let change = statuses[root].iter().find(|item| item.path == relative);
+        wanted.push((root.clone(), path.clone(), change.cloned()));
+    }
+    let mut reads = stream::iter(wanted.into_iter().map(|(root, path, change)| async move {
+        let change = change?;
+        let diff = file_diff(&root, &change).await;
+        Some((path, diff.map_err(|err| err.to_string())))
+    }))
+    .buffered(PARALLEL_DIFFS);
+    let mut diffs = GitDiffs {
+        files: Vec::new(),
+        read: 0,
+    };
+    let mut bytes = 0;
+    while bytes < OUTPUT_LIMIT
+        && let Some(read) = reads.next().await
+    {
+        diffs.read += 1;
+        if let Some((path, diff)) = read {
+            bytes += diff.as_ref().map_or(0, |diff| diff.text.len());
+            diffs.files.push((path, diff));
+        }
     }
     Ok(diffs)
 }
