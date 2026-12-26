@@ -120,6 +120,13 @@ fn shown_program(program: &str) -> Option<&str> {
     .then_some(program)
 }
 
+/// A handler's transcript rows, what its process did and what that decides.
+type HandlerRun<Output> = (
+    Vec<Message>,
+    hooks::HookResult,
+    Result<Output, &'static str>,
+);
+
 impl Runtime {
     /// The seat's chat was cleared, so its next turn runs `SessionStart` as `clear`.
     pub(crate) fn end_hook_session(&self, seat: hull_core::SeatId) {
@@ -429,14 +436,7 @@ impl Runtime {
         spec: HookExecutionSpec<'_>,
         cancellation: CancellationToken,
         before_redaction: F,
-    ) -> Result<
-        (
-            Vec<Message>,
-            hooks::HookResult,
-            Result<Output, &'static str>,
-        ),
-        RuntimeError,
-    >
+    ) -> Result<HandlerRun<Output>, RuntimeError>
     where
         F: FnOnce(&hooks::HookResult) -> Result<Output, &'static str> + Send,
         Output: Send,

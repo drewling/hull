@@ -312,9 +312,8 @@ impl Runtime {
                 )
                 .await?;
             transcript.extend(messages);
-            match context_result {
-                Ok(text) => texts.extend(text),
-                Err(_) => {}
+            if let Ok(text) = context_result {
+                texts.extend(text);
             }
         }
         for text in &texts {
