@@ -60,6 +60,7 @@ fn commands_count_arguments_from_zero_and_namespace_subfolders() {
     assert!(!expanded.contains("argument-hint"));
     // A stray quote is text, and arguments nothing takes follow the body.
     assert!(layer("/plain why doesn't it").contains("Review.\n\nARGUMENTS: why doesn't it"));
+    assert!(layer("/plain ask @someone").ends_with("ARGUMENTS: ask @someone\n</hull-command>"));
     // Only the user may run this skill, so typing it carries the body.
     let ship = layer("/ship now");
     assert!(ship.contains("Ship now from "), "{ship}");

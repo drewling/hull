@@ -99,7 +99,9 @@ pub(super) fn read_frontmatter(
                 .map(|line| line.trim_start_matches('#').trim())
                 .find(|line| !line.is_empty())
                 .unwrap_or_default()
-                .to_owned(),
+                .chars()
+                .take(160)
+                .collect(),
         );
     }
     Ok((frontmatter, definition_hash))

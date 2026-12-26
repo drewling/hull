@@ -444,9 +444,14 @@ impl CommandRegistry {
             read_project_file(&canonical_source)?
         };
         let body = split_frontmatter(&content).map_or(content.as_str(), |(_, body)| body);
-        let expanded = expand_arguments(body, typed_arguments(invocation));
-        let expanded = context_files::expand_context_files(&expanded, project_root)?;
-        Ok(labeled_layer(invocation, &expanded))
+        let typed = typed_arguments(invocation);
+        let (body, used) = fill_arguments(body, typed);
+        // Only the command's own text names files: an `@word` typed after it is just a word.
+        let expanded = context_files::expand_context_files(&body, project_root)?;
+        Ok(labeled_layer(
+            invocation,
+            &append_unused_arguments(expanded, used, typed),
+        ))
     }
 }
 
@@ -513,6 +518,20 @@ pub fn parse_clear_command(text: &str) -> Result<bool, CommandError> {
 /// `$ARGUMENTS[0]`, … are its words counted from zero, and `\$` keeps one literal. A placeholder
 /// with no word stays as written; arguments that nothing takes follow the body.
 pub(crate) fn expand_arguments(body: &str, typed: &str) -> String {
+    let (expanded, used) = fill_arguments(body, typed);
+    append_unused_arguments(expanded, used, typed)
+}
+
+fn append_unused_arguments(body: String, used: bool, typed: &str) -> String {
+    if used || typed.is_empty() {
+        body
+    } else {
+        format!("{}\n\nARGUMENTS: {typed}", body.trim_end())
+    }
+}
+
+/// The body with its placeholders filled, and whether any took what was typed.
+fn fill_arguments(body: &str, typed: &str) -> (String, bool) {
     let words = split_arguments(typed);
     let mut expanded = String::with_capacity(body.len());
     let mut used = false;
@@ -565,10 +584,7 @@ pub(crate) fn expand_arguments(body: &str, typed: &str) -> String {
         }
     }
     expanded.push_str(rest);
-    if !used && !typed.is_empty() {
-        expanded = format!("{}\n\nARGUMENTS: {typed}", expanded.trim_end());
-    }
-    expanded
+    (expanded, used)
 }
 
 fn discover_candidates(
