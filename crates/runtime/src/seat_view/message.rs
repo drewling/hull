@@ -80,20 +80,25 @@ impl Runtime {
             .filter(|_| input.message.sender_label().is_none());
         let handle = self.send_saved_message(input, None).await?;
         if let Some(project) = project {
-            match self
-                .store_call(move |store| store.move_project_to_top(project))
-                .await
-            {
-                Ok(true) => drop(self.inner.changes.send(crate::RuntimeChange::Data {
-                    project: None,
-                    decision: None,
-                })),
-                Ok(false) => {}
-                // The message is already on its way, so only the order is stale.
-                Err(error) => tracing::warn!(%error, "could not move the project to the top"),
-            }
+            self.note_user_message(project).await;
         }
         Ok(handle)
+    }
+
+    /// Records that the user sent this project a message, refreshing project-list order.
+    pub(crate) async fn note_user_message(&self, project: ProjectId) {
+        match self
+            .store_call(move |store| store.move_project_to_top(project))
+            .await
+        {
+            Ok(true) => drop(self.inner.changes.send(crate::RuntimeChange::Data {
+                project: None,
+                decision: None,
+            })),
+            Ok(false) => {}
+            // The message is already on its way, so only the order is stale.
+            Err(error) => tracing::warn!(%error, "could not move the project to the top"),
+        }
     }
 
     pub(crate) async fn send_saved_message(

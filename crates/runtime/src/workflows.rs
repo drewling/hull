@@ -50,7 +50,9 @@ impl Runtime {
         self.store_change(Some(project), None, move |store| {
             store.create_user_requested_work(input)
         })
-        .await
+        .await?;
+        self.note_user_message(project).await;
+        Ok(())
     }
 
     /// Blocks pending work with the reason its owner cannot continue, shown wherever the work is.

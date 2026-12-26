@@ -73,8 +73,15 @@ async fn hull_chat_adds_a_folder_once_before_any_project_exists() {
     // Newest first.
     assert_eq!(projects[1].name, "garden");
     let project = projects[1].id;
+    let second_project = projects[0].id;
     let lead = runtime
         .project_lead_designation(project)
+        .await
+        .unwrap()
+        .seat
+        .unwrap();
+    let second_lead = runtime
+        .project_lead_designation(second_project)
         .await
         .unwrap()
         .seat
@@ -105,6 +112,22 @@ async fn hull_chat_adds_a_folder_once_before_any_project_exists() {
     let reopened = open_runtime(root.path(), &provider).await;
     let listed = reopened.list_projects(0, 10).await.unwrap().projects;
     assert_eq!(listed[0].id, project);
+    reopened
+        .create_user_requested_work(CreateWorkInput {
+            task: TaskId::new(),
+            scope: Scope::new(second_project, None, None).unwrap(),
+            title: "Tend orchard".into(),
+            outcome: "Tend orchard".into(),
+            done_condition: None,
+            owner: second_lead,
+            input: vec![Message::from_text(Role::User, "Tend orchard")],
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        reopened.list_projects(0, 10).await.unwrap().projects[0].id,
+        second_project
+    );
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 
     provider.requests(|requests| {
