@@ -424,6 +424,20 @@ async fn dispatch_due_wake(
         }
         Ok(crate::WakeDispatchStart::Unavailable { wake, reason }) => {
             tracing::debug!(?project, %wake, ?reason, "scheduled wake remains pending until prerequisites are available");
+            // A wake can fall due with nothing written, so open views would not otherwise read
+            // that its seat's model is unavailable.
+            if project.is_some()
+                && matches!(
+                    reason,
+                    crate::WakeUnavailableReason::RouteUnavailable
+                        | crate::WakeUnavailableReason::ProviderSettingsUnavailable
+                )
+            {
+                drop(runtime.inner.changes.send(crate::RuntimeChange::Data {
+                    project,
+                    decision: None,
+                }));
+            }
             Ok(None)
         }
         Ok(crate::WakeDispatchStart::Stopped { .. }) => Ok(None),
