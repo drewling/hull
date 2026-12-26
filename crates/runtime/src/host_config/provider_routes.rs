@@ -537,9 +537,6 @@ fn load_host_provider_routes_with_sources(
 /// Older Hull copied its timeouts into every route it wrote, and seeded sign-in routes with an
 /// 8192-token output cap no one chose. Removes those copies so a route keeps only values someone
 /// set; the defaults live in `hull_providers`.
-///
-/// It also had a default model, named by `default_route`. That route moves to the front, so seats
-/// that chose no model still start on it. The key stays for a Hull that needs it.
 fn drop_copied_defaults(data_dir: &Path) -> Result<(), HostProviderConfigError> {
     let path = host_provider_routes_path(data_dir);
     // A missing file has nothing to clean, and a read-only one is the user's to keep.
@@ -549,17 +546,7 @@ fn drop_copied_defaults(data_dir: &Path) -> Result<(), HostProviderConfigError> 
         _ => {}
     }
     let mut editor = RouteEditor::open(data_dir)?;
-    let default = editor.document["default_route"].as_str().map(str::to_owned);
-    let routes = editor.routes_mut()?;
     let mut changed = false;
-    if let Some(index @ 1..) = default.and_then(|default| {
-        routes
-            .iter()
-            .position(|route| route["id"] == default.as_str())
-    }) {
-        routes[..=index].rotate_right(1);
-        changed = true;
-    }
     for route in editor
         .routes_mut()?
         .iter_mut()

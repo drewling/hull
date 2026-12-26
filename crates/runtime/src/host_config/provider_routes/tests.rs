@@ -633,7 +633,8 @@ fn shared_oauth_route_uses_base_profile_and_follows_its_sign_out() {
     let routes = load_host_provider_routes(directory.path()).unwrap();
     assert_eq!(routes.route_summaries.len(), 2);
     // Loading drops the old seed's cap and copied default timeouts from the file; values the user
-    // chose stay. The route an older Hull called the default moves to the front.
+    // chose stay. The route an older Hull called the default is read first; the file keeps its
+    // order.
     let caps: Vec<_> = routes
         .request_defaults
         .iter()
@@ -643,7 +644,7 @@ fn shared_oauth_route_uses_base_profile_and_follows_its_sign_out() {
     let saved: serde_json::Value =
         serde_json::from_slice(&fs::read(host_provider_routes_path(directory.path())).unwrap())
             .unwrap();
-    let main = saved["routes"][0].as_object().unwrap();
+    let main = saved["routes"][1].as_object().unwrap();
     for field in [
         "max_output_tokens",
         "connect_timeout_seconds",
@@ -651,11 +652,11 @@ fn shared_oauth_route_uses_base_profile_and_follows_its_sign_out() {
     ] {
         assert!(!main.contains_key(field), "{field}");
     }
-    assert_eq!(saved["routes"][1]["max_output_tokens"], 32768);
-    assert_eq!(saved["routes"][1]["connect_timeout_seconds"], 30);
-    assert!(saved["routes"][1]["stream_idle_timeout_seconds"].is_null());
+    assert_eq!(saved["routes"][0]["max_output_tokens"], 32768);
+    assert_eq!(saved["routes"][0]["connect_timeout_seconds"], 30);
+    assert!(saved["routes"][0]["stream_idle_timeout_seconds"].is_null());
     assert!(
-        saved["routes"][1]
+        saved["routes"][0]
             .as_object()
             .unwrap()
             .contains_key("stream_idle_timeout_seconds")
