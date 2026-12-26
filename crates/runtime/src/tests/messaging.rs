@@ -2357,8 +2357,9 @@ async fn unrelated_requests_reach_a_busy_seat_together_and_each_sender_is_answer
             let last = messages
                 .iter()
                 .rev()
-                .find(|message| message.role() == Role::User)
+                .filter(|message| message.role() == Role::User)
                 .map(|message| side_reply::said(std::slice::from_ref(message)))
+                .find(|said| !said.starts_with("Reminder from Hull"))
                 .unwrap_or_default();
             text_turn(if last.contains("Reply to your message") {
                 "noted"
@@ -3419,6 +3420,17 @@ async fn a_command_for_a_request_that_joined(stopped_later: bool) {
             && state().await == hull_core::TaskState::Completed
     })
     .await;
+    if stopped_later {
+        // The turn that got a message while the command ran was told not to read for it.
+        provider.requests(|requests| {
+            let later = requests
+                .iter()
+                .map(|request| format!("{:?}", request.messages))
+                .find(|later| later.contains("stop that"))
+                .unwrap();
+            assert!(later.contains("Reminder from Hull"), "{later}");
+        });
+    }
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     let answer = if stopped_later {
         "the count was stopped"

@@ -63,7 +63,7 @@ impl PlanWatch {
     }
 }
 
-/// A run's saved-plan reminders. Each is added at the end of the request and then left as it is,
+/// A run's reminders, mostly of its saved plan. Each is added at the end of the request and then left as it is,
 /// so a plan save never changes text the provider has cached.
 pub(super) struct PlanReminders {
     watch: PlanWatch,
@@ -71,6 +71,8 @@ pub(super) struct PlanReminders {
     added: Vec<(Message, MessageId)>,
     /// The chat was summarized, which may have taken the agent's last view of its plan.
     summarized: bool,
+    /// How many of the first reminders are not about the plan, so a summary keeps them.
+    standing: usize,
 }
 
 impl PlanReminders {
@@ -83,7 +85,14 @@ impl PlanReminders {
             watch: PlanWatch::new(runtime, project, seat),
             added: Vec::new(),
             summarized: false,
+            standing: 0,
         }
+    }
+
+    /// Adds a reminder for this turn that is not about the plan.
+    pub(super) fn add(&mut self, reminder: Message) {
+        self.added.push((reminder, MessageId::new()));
+        self.standing += 1;
     }
 
     pub(super) fn added(&self) -> &[(Message, MessageId)] {
@@ -114,7 +123,10 @@ impl PlanReminders {
         {
             Ok(nudge) => {
                 if std::mem::take(&mut self.summarized) {
-                    self.added.clear();
+                    self.added.truncate(self.standing);
+                    for (_, after) in &mut self.added {
+                        *after = MessageId::new();
+                    }
                 }
                 // No message has this ID, so it goes at the end.
                 self.added

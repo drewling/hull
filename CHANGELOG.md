@@ -2,6 +2,13 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.68 (2026-12-26) — Quiet Wait
+
+### Fixed
+
+- When you send a follow-up while a background command is running, Hull reminds the agent that the result will arrive automatically.
+- When a shell request combines fields that belong to different actions, Hull now says which field to remove and which action accepts it.
+
 ## v0.1.1-beta.67 (2026-12-26) — Full Report
 
 ### Fixed

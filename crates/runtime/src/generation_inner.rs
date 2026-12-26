@@ -165,6 +165,10 @@ impl Runtime {
                 let mut compaction_hooks = hook_runtime::AutomaticCompactionHooks::default();
                 drop((transcript_history, prior_chat_history, prompt_messages));
                 let mut plan_reminders = crate::todo::PlanReminders::new(self, project, owner);
+                // A new message must not send the seat back to read a result that will arrive.
+                for command in self.inner.shell_tasks.waking_commands_before(owner, run) {
+                    plan_reminders.add(crate::project_shell::still_running_reminder(&command));
+                }
                 let summary_seat = (project, owner);
                 // Kept in model history but never saved, so no summary may end on one.
                 let mut unsaved: std::collections::HashSet<_> = unsaved.into_iter().collect();
