@@ -67,7 +67,7 @@ const PROVIDER: Option<&str> = Some("The provider refuses requests without it.")
 
 macro_rules! running_command_note {
     ($opening:literal) => {
-        concat!($opening, " Until it exits, do not get its result another way or report provisional figures from it unless asked for live output. Write no progress note before your final reply, and say there once that it is pending. Hull will send the exit code and output once. Do not rerun, poll or read for completion.")
+        concat!($opening, " Until it exits, do not get its result another way or report provisional figures from it unless asked for live output. Write no progress note before your final reply, and say there once that it is pending. Hull will send the exit code and output once. Do not rerun, poll or read for completion. Its exit wakes you by itself, so end your turn once nothing else needs doing: never start a sleep or other command to wait.")
     };
 }
 

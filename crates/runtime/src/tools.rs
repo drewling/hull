@@ -1747,7 +1747,7 @@ pub(crate) fn project_shell_schema() -> hull_core::ToolSchema {
                 "command": {"type": "string"},
                 "wake_on_exit": {
                     "type": "boolean",
-                    "description": "With start only: when the command exits, send you its task_id and exit status once: at your next step while this turn is still running, else in a new turn. Leave it off for a server. cancel also cancels the wake, unless another turn's request waits for the command. Start `sleep N` with it as a timer."
+                    "description": "With start only: when the command exits, send you its task_id and exit status once: at your next step while this turn is still running, else in a new turn. Leave it off for a server. cancel also cancels the wake, unless another turn's request waits for the command. Start `sleep N` with it only as a timer of its own, never to wait for another command."
                 },
                 "on_behalf_of": {
                     "type": "string",
