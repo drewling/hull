@@ -59,7 +59,6 @@ impl DecisionsView {
             div()
                 .id(format!("inbox-row-reveal-{id}"))
                 .w_full()
-                .px(px(spacing::MD))
                 .debug_selector(|| "inbox-waiting-row".to_owned())
                 .on_prepaint(move |bounds, window, _| {
                     if !selected || !reveal.replace(false) {
@@ -195,7 +194,6 @@ impl DecisionsView {
                 .flex_1()
                 .overflow_y_scroll()
                 .track_scroll(&self.list_scroll)
-                .pt(px(spacing::MD))
                 .children(rows);
             list = list.child(scroll_list);
         }
