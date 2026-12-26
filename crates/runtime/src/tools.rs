@@ -747,20 +747,10 @@ impl RuntimeTool for BoundedProcessTool {
                     "The registered process root has changed or is unavailable; no tool was run.",
                 ));
             }
-            let Some(environment) = context
-                .runtime
-                .inner
-                .shell_environment
-                .wait_for_capture(&cancellation)
-                .await
-            else {
-                if cancellation.is_cancelled() {
-                    return Ok(ToolOutcome::Cancelled);
-                }
-                return Ok(tool_error(
-                    "shell_environment_unavailable",
-                    "Login shell environment is unavailable; command was not started.",
-                ));
+            let environment = match context.runtime.shell_environment(&cancellation).await {
+                Ok(environment) => environment,
+                Err(_) if cancellation.is_cancelled() => return Ok(ToolOutcome::Cancelled),
+                Err(error) => return Ok(crate::project_shell::shell_not_started(&error)),
             };
             Ok(crate::bounded_process::run_bounded_process(
                 crate::bounded_process::ProcessRunConfig {
@@ -1748,12 +1738,12 @@ pub(crate) fn project_shell_schema() -> hull_core::ToolSchema {
                 "action": {
                     "type": "string",
                     "enum": ["run", "start", "read", "cancel"],
-                    "description": "run waits for a quick command. For long work use start with wake_on_exit true. start returns a task_id immediately. A message, or two minutes, moves run to the background. In either waking case do other work or end the turn. Hull sends the exit code and output once. Never poll or rerun. Use action read only for requested live output or missing bytes. Output over 64 KB returns its start and end. For has_more, pass next_offset as after_offset. Use action cancel to stop. Output expires with the run unless waking. Storage errors mean incomplete output. After shell exit, remaining children stop and the result returns within 5 seconds."
+                    "description": "run waits for a quick command. For long work or a server use start: it returns a task_id at once and keeps running after your turn ends, until it exits or is cancelled. Never use launchctl, nohup or & to keep one alive. A message, or two minutes, moves run to the background. When waking (that, or wake_on_exit) do other work or end the turn; Hull sends the exit code and output once. Never poll or rerun. Use action read only for requested live output or missing bytes. Output over 64 KB returns its start and end. For has_more, pass next_offset as after_offset. Use action cancel to stop. Storage errors mean incomplete output. After shell exit, remaining children stop and the result returns within 5 seconds."
                 },
                 "command": {"type": "string"},
                 "wake_on_exit": {
                     "type": "boolean",
-                    "description": "With start only: keep the command running after this run ends and, when it exits, send you its task_id and exit status once: at your next step while this turn is still running, else in a new turn. Output stays readable with read for an hour. cancel also cancels the wake, unless another turn's request waits for the command. Start `sleep N` with it as a timer."
+                    "description": "With start only: when the command exits, send you its task_id and exit status once: at your next step while this turn is still running, else in a new turn. Leave it off for a server. cancel also cancels the wake, unless another turn's request waits for the command. Start `sleep N` with it as a timer."
                 },
                 "on_behalf_of": {
                     "type": "string",

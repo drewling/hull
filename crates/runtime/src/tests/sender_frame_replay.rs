@@ -1,3 +1,4 @@
+use super::gate;
 use crate::testing::{ScriptedProvider, run_starts, text_turn};
 use crate::{
     HostProviderRouteSettings, ProviderRegistration, Runtime, RuntimeError, RuntimeStoreErrorKind,
@@ -41,22 +42,71 @@ async fn open_sender_runtime(
     runtime
 }
 
+fn pending_message(
+    seat: SeatId,
+    from_seat: SeatId,
+    work: Option<(ProjectId, hull_core::TaskId)>,
+    text: &str,
+) -> hull_store::PendingMessage {
+    hull_store::PendingMessage {
+        id: MessageId::new(),
+        seat,
+        work,
+        from_seat,
+        text: text.into(),
+        display_text: None,
+        created_at: hull_core::Timestamp::now(),
+        user_message: None,
+    }
+}
+
+fn work_input(
+    project: ProjectId,
+    task: hull_core::TaskId,
+    owner: SeatId,
+    input: Message,
+) -> hull_core::CreateWorkInput {
+    hull_core::CreateWorkInput {
+        task,
+        scope: hull_core::Scope::of_project(project),
+        title: "do work".into(),
+        outcome: "do work".into(),
+        done_condition: Some("Done".into()),
+        owner,
+        input: vec![input],
+    }
+}
+
+/// Opens the saved messages and waits for the gated turn that `owner` starts for them.
+async fn admit_pending(
+    runtime: &Runtime,
+    root: &std::path::Path,
+    owner: SeatId,
+    started: &tokio::sync::Notify,
+) -> RunId {
+    let mut admitted = run_starts(runtime);
+    runtime
+        .open_projects_with_pending_messages(root)
+        .await
+        .unwrap();
+    let event = tokio::time::timeout(std::time::Duration::from_secs(5), admitted.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(event.owner, owner);
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    event.run
+}
+
 async fn seed_legacy_pending(
     runtime: &Runtime,
     (project, lead): (ProjectId, SeatId),
     sender: SeatId,
     task: hull_core::TaskId,
 ) -> (Message, hull_store::PendingMessage) {
-    let pending = hull_store::PendingMessage {
-        id: MessageId::new(),
-        seat: lead,
-        work: Some((project, task)),
-        from_seat: sender,
-        text: "do work".into(),
-        display_text: None,
-        created_at: hull_core::Timestamp::now(),
-        user_message: None,
-    };
+    let pending = pending_message(lead, sender, Some((project, task)), "do work");
     let old_frame = Message::new(
         pending.id,
         Role::User,
@@ -67,15 +117,7 @@ async fn seed_legacy_pending(
     )
     .with_sender_label("Sender\n\u{7}Injected".into());
     runtime
-        .create_work(hull_core::CreateWorkInput {
-            task,
-            scope: hull_core::Scope::of_project(project),
-            title: "do work".into(),
-            outcome: "do work".into(),
-            done_condition: Some("Done".into()),
-            owner: lead,
-            input: vec![old_frame.clone()],
-        })
+        .create_work(work_input(project, task, lead, old_frame.clone()))
         .await
         .unwrap();
     // Simulate an already-committed old pending row without asking today's enqueue path to validate old framing.
@@ -85,39 +127,6 @@ async fn seed_legacy_pending(
         .await
         .unwrap();
     (old_frame, pending)
-}
-
-async fn start_pinned_delivery(
-    runtime: &Runtime,
-    root: &std::path::Path,
-    target: (ProjectId, SeatId),
-    started: &tokio::sync::Notify,
-) {
-    let mut admitted = run_starts(runtime);
-    runtime
-        .open_projects_with_pending_messages(root)
-        .await
-        .unwrap();
-    let event = tokio::time::timeout(std::time::Duration::from_secs(5), admitted.recv())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(event.owner, target.1);
-    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
-        .await
-        .unwrap();
-    assert!(
-        runtime
-            .store_call(move |store| store.pending_messages(Some(target.0)))
-            .await
-            .unwrap()
-            .is_empty()
-    );
-    runtime
-        .open_projects_with_pending_messages(root)
-        .await
-        .unwrap();
-    assert!(admitted.try_recv().is_err());
 }
 
 async fn assert_replay_rejected(
@@ -178,8 +187,7 @@ async fn create_lead(runtime: &Runtime, root: &Path, project: ProjectId) -> (Pro
 #[tokio::test]
 async fn pending_message_delivers_its_original_sender_label_after_rename() {
     let root = tempfile::tempdir().unwrap();
-    let started = Arc::new(tokio::sync::Notify::new());
-    let release = Arc::new(tokio::sync::Notify::new());
+    let (started, release) = gate();
     let lead_provider = Arc::new(
         ScriptedProvider::new(vec![text_turn("handled")])
             .with_gate(started.clone(), release.clone()),
@@ -192,16 +200,7 @@ async fn pending_message_delivers_its_original_sender_label_after_rename() {
         .await
         .unwrap();
     let task = hull_core::TaskId::new();
-    let pending = hull_store::PendingMessage {
-        id: MessageId::new(),
-        seat: lead,
-        work: Some((project, task)),
-        from_seat: sender,
-        text: "do work".into(),
-        display_text: None,
-        created_at: hull_core::Timestamp::now(),
-        user_message: None,
-    };
+    let pending = pending_message(lead, sender, Some((project, task)), "do work");
     let framed = Message::new(
         pending.id,
         Role::User,
@@ -210,15 +209,7 @@ async fn pending_message_delivers_its_original_sender_label_after_rename() {
         }],
     )
     .with_sender_label("Garden / Sender".into());
-    let work = hull_core::CreateWorkInput {
-        task,
-        scope: hull_core::Scope::of_project(project),
-        title: "do work".into(),
-        outcome: "do work".into(),
-        done_condition: Some("Done".into()),
-        owner: lead,
-        input: vec![framed.clone()],
-    };
+    let work = work_input(project, task, lead, framed.clone());
     runtime
         .store_call(move |store| {
             store.insert_pending_message(&pending, Some((&work, None)))?;
@@ -231,19 +222,7 @@ async fn pending_message_delivers_its_original_sender_label_after_rename() {
         })
         .await
         .unwrap();
-    let mut admitted = run_starts(&runtime);
-    runtime
-        .open_projects_with_pending_messages(root.path())
-        .await
-        .unwrap();
-    let event = tokio::time::timeout(std::time::Duration::from_secs(5), admitted.recv())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(event.owner, lead);
-    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
-        .await
-        .unwrap();
+    let run = admit_pending(&runtime, root.path(), lead, &started).await;
     assert!(
         runtime
             .store_call(move |store| store.pending_messages(Some(project)))
@@ -253,7 +232,7 @@ async fn pending_message_delivers_its_original_sender_label_after_rename() {
     );
     assert_eq!(
         runtime
-            .store_call(move |store| store.transcripts_for_run(event.run))
+            .store_call(move |store| store.transcripts_for_run(run))
             .await
             .unwrap()
             .iter()
@@ -287,16 +266,7 @@ async fn a_removed_sender_is_named_once_after_reopen() {
         .create_seat(project, sender, "Sender".into(), "worker".into())
         .await
         .unwrap();
-    let pending = hull_store::PendingMessage {
-        id: MessageId::new(),
-        seat: runtime.hull_seat_id(),
-        work: None,
-        from_seat: sender,
-        text: "finished".into(),
-        display_text: None,
-        created_at: hull_core::Timestamp::now(),
-        user_message: None,
-    };
+    let pending = pending_message(runtime.hull_seat_id(), sender, None, "finished");
     runtime
         .store_call(move |store| {
             store.insert_pending_message(&pending, None)?;
@@ -326,8 +296,7 @@ async fn a_removed_sender_is_named_once_after_reopen() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
 
-    let started = Arc::new(tokio::sync::Notify::new());
-    let release = Arc::new(tokio::sync::Notify::new());
+    let (started, release) = gate();
     let provider = Arc::new(
         ScriptedProvider::new(vec![text_turn("handled")])
             .with_gate(started.clone(), release.clone()),
@@ -342,19 +311,7 @@ async fn a_removed_sender_is_named_once_after_reopen() {
         )
         .await
         .unwrap();
-    let mut admitted = run_starts(&reopened);
-    reopened
-        .open_projects_with_pending_messages(root.path())
-        .await
-        .unwrap();
-    let event = tokio::time::timeout(std::time::Duration::from_secs(5), admitted.recv())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(event.owner, reopened.hull_seat_id());
-    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
-        .await
-        .unwrap();
+    admit_pending(&reopened, root.path(), reopened.hull_seat_id(), &started).await;
     assert!(
         reopened
             .store_call(|store| store.pending_messages(None))
@@ -377,8 +334,7 @@ async fn a_removed_sender_is_named_once_after_reopen() {
 #[tokio::test]
 async fn previously_pinned_sender_frame_survives_reopen_and_is_not_replayed() {
     let root = tempfile::tempdir().unwrap();
-    let started = Arc::new(tokio::sync::Notify::new());
-    let release = Arc::new(tokio::sync::Notify::new());
+    let (started, release) = gate();
     let provider = Arc::new(
         ScriptedProvider::new(vec![text_turn("handled")])
             .with_gate(started.clone(), release.clone()),
@@ -399,7 +355,21 @@ async fn previously_pinned_sender_frame_survives_reopen_and_is_not_replayed() {
     let (frame, pending) = seed_legacy_pending(&runtime, (project, lead), sender, task).await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     let runtime = open_sender_runtime(root.path(), provider.clone(), vec![]).await;
-    start_pinned_delivery(&runtime, root.path(), (project, lead), &started).await;
+    admit_pending(&runtime, root.path(), lead, &started).await;
+    assert!(
+        runtime
+            .store_call(move |store| store.pending_messages(Some(project)))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    // Opening the projects again starts nothing more.
+    let mut admitted = run_starts(&runtime);
+    runtime
+        .open_projects_with_pending_messages(root.path())
+        .await
+        .unwrap();
+    assert!(admitted.try_recv().is_err());
     assert_replay_rejected(&runtime, pending, frame.clone()).await;
     assert_eq!(provider.request_count(), 1);
     assert_eq!(
@@ -423,32 +393,21 @@ async fn project_message_without_a_valid_saved_input_never_starts_a_turn() {
     let mut queued = Vec::new();
     for saved_input in [None, Some(MessageId::new())] {
         let task = hull_core::TaskId::new();
-        let pending = hull_store::PendingMessage {
-            id: MessageId::new(),
-            seat: lead,
-            work: Some((project, task)),
-            from_seat: runtime.hull_seat_id(),
-            text: "do work".into(),
-            display_text: None,
-            created_at: hull_core::Timestamp::now(),
-            user_message: None,
-        };
+        let from = runtime.hull_seat_id();
+        let pending = pending_message(lead, from, Some((project, task)), "do work");
         runtime
-            .create_work(hull_core::CreateWorkInput {
+            .create_work(work_input(
+                project,
                 task,
-                scope: hull_core::Scope::of_project(project),
-                title: "do work".into(),
-                outcome: "do work".into(),
-                done_condition: Some("Done".into()),
-                owner: lead,
-                input: vec![Message::new(
+                lead,
+                Message::new(
                     saved_input.unwrap_or_else(MessageId::new),
                     Role::User,
                     vec![ContentBlock::Text {
                         text: "wrong".into(),
                     }],
-                )],
-            })
+                ),
+            ))
             .await
             .unwrap();
         let row = pending.clone();

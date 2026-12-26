@@ -1,4 +1,5 @@
 use super::RunHandle;
+use crate::project_shell::Commands;
 use crate::{RunAdmitted, Runtime, RuntimeError};
 use hull_core::{ContentBlock, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId};
 use std::{collections::VecDeque, sync::Arc};
@@ -73,7 +74,31 @@ impl Runtime {
         &self,
         input: DeliverSeatMessageInput,
     ) -> Result<RunHandle, RuntimeError> {
-        self.send_saved_message(input, None).await
+        // Hull's own follow-ups carry a sender; only the user's message reorders the projects.
+        let project = input
+            .project()
+            .filter(|_| input.message.sender_label().is_none());
+        let handle = self.send_saved_message(input, None).await?;
+        if let Some(project) = project {
+            self.note_user_message(project).await;
+        }
+        Ok(handle)
+    }
+
+    /// Records that the user sent this project a message, refreshing project-list order.
+    pub(crate) async fn note_user_message(&self, project: ProjectId) {
+        match self
+            .store_call(move |store| store.move_project_to_top(project))
+            .await
+        {
+            Ok(true) => drop(self.inner.changes.send(crate::RuntimeChange::Data {
+                project: None,
+                decision: None,
+            })),
+            Ok(false) => {}
+            // The message is already on its way, so only the order is stale.
+            Err(error) => tracing::warn!(%error, "could not move the project to the top"),
+        }
     }
 
     pub(crate) async fn send_saved_message(
@@ -489,16 +514,18 @@ impl Runtime {
     /// # Errors
     /// Returns an error if Runtime is shutting down or a cancellation cannot be persisted.
     pub async fn stop_project(&self, project: ProjectId) -> Result<(), RuntimeError> {
-        self.stop_project_seats(project, None).await
+        self.stop_project_seats(project, None, Commands::Stop).await
     }
 
     /// Stops one project seat the way [`Runtime::stop_project`] stops a team, so its next waiting
-    /// message does not start in place of the cancelled run.
+    /// message does not start in place of the cancelled run. Commands it left running, such as a
+    /// server, keep running without waking it.
     ///
     /// # Errors
     /// Returns an error if Runtime is shutting down or a cancellation cannot be persisted.
     pub async fn stop_seat(&self, project: ProjectId, seat: SeatId) -> Result<(), RuntimeError> {
-        self.stop_project_seats(project, Some(seat)).await
+        self.stop_project_seats(project, Some(seat), Commands::Keep)
+            .await
     }
 
     /// The user's delete: stops the mission's runs and waiting messages, removes it, then tells
@@ -597,10 +624,11 @@ impl Runtime {
         }
     }
 
-    async fn stop_project_seats(
+    pub(crate) async fn stop_project_seats(
         &self,
         project: ProjectId,
         seat: Option<SeatId>,
+        commands: Commands,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let matches = |run_project: Option<ProjectId>, owner: SeatId| {
@@ -612,7 +640,10 @@ impl Runtime {
         let mut stopped_tasks = Vec::new();
         self.discard_side_replies(|(run_project, owner)| matches(run_project, owner));
         loop {
-            self.inner.shell_tasks.stop_wakes(matches).await;
+            match commands {
+                Commands::Keep => self.inner.shell_tasks.silence(matches).await,
+                Commands::Stop => drop(self.inner.shell_tasks.stop_scope(matches).await),
+            }
             let tasks = std::mem::take(&mut stopped_tasks);
             let stopped = self
                 .store_change(Some(project), None, move |store| {

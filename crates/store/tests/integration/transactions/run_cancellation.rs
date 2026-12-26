@@ -1,58 +1,52 @@
-use super::*;
+use crate::{open_store, seat, start_work, team};
+use hull_core::{
+    Actor, AwayBriefingInput, AwayIntervalId, AwayPolicyRevision, BriefingKind, PresenceMode,
+    RunId, RunState, SetPresenceInput,
+};
+use hull_store::StoreError;
 
 #[test]
 fn cancelling_a_running_run_ends_it_once() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let project = create_project(&store, directory.path());
-    let owner = SeatId::new();
-    let (_, _, new_run) = create_run(&store, project, owner);
-    let run = new_run.id;
-    store.begin_run(&new_run).unwrap();
+    let (_directory, store, project, owner) = team();
+    let (_, run) = start_work(&store, project, owner);
 
     assert!(matches!(
-        store.finish_run(run, hull_core::RunState::Cancelled, SeatId::new(), None),
+        store.finish_run(run, RunState::Cancelled, hull_core::SeatId::new(), None),
         Err(StoreError::Work(hull_store::WorkErrorKind::WrongOwner))
     ));
     assert!(matches!(
-        store.finish_run(RunId::new(), hull_core::RunState::Cancelled, owner, None),
+        store.finish_run(RunId::new(), RunState::Cancelled, owner, None),
         Err(StoreError::Run(hull_store::RunErrorKind::NotFound))
     ));
     store
-        .finish_run(run, hull_core::RunState::Cancelled, owner, None)
+        .finish_run(run, RunState::Cancelled, owner, None)
         .unwrap();
     let record = store.run_record(Some(project), run).unwrap().unwrap();
-    assert_eq!(record.state, hull_core::RunState::Cancelled);
+    assert_eq!(record.state, RunState::Cancelled);
     assert!(matches!(
-        store.finish_run(run, hull_core::RunState::Cancelled, owner, None),
+        store.finish_run(run, RunState::Cancelled, owner, None),
         Err(StoreError::Run(hull_store::RunErrorKind::InvalidTransition))
     ));
 }
 
 #[test]
 fn away_briefing_bounds_run_activity_to_the_interval_after_reopen() {
-    use hull_core::{
-        Actor, AwayBriefingInput, AwayIntervalId, AwayPolicyRevision, BriefingKind, PresenceMode,
-        RunState::Failed, SetPresenceInput,
+    let (directory, store, project, owner) = team();
+    let foreign_project = crate::create_project(&store, directory.path());
+    let foreign_owner = seat(&store, foreign_project, "Foreign");
+    let fail = |project, owner| {
+        let (_, run) = start_work(&store, project, owner);
+        store
+            .finish_run(run, RunState::Failed, owner, None)
+            .unwrap();
+        run
     };
-    let directory = TempDir::new().unwrap();
-    let path = directory.path().join("activity.sqlite3");
-    let store = Store::open(&path).unwrap();
-    let project = create_project(&store, directory.path());
-    let foreign_project = create_project(&store, directory.path());
-    let owner = SeatId::new();
-    let foreign_owner = SeatId::new();
-    let (_, _, before) = create_run(&store, project, owner);
-    store.begin_run(&before).unwrap();
-    store.finish_run(before.id, Failed, owner, None).unwrap();
+    let before = fail(project, owner);
     let interval = AwayIntervalId::new();
     for (revision, mode) in [(1, PresenceMode::Away), (2, PresenceMode::Present)] {
         if mode == PresenceMode::Present {
-            for (scope, seat) in [(project, owner), (foreign_project, foreign_owner)] {
-                let (_, _, run) = create_run(&store, scope, seat);
-                store.begin_run(&run).unwrap();
-                store.finish_run(run.id, Failed, seat, None).unwrap();
-            }
+            fail(project, owner);
+            fail(foreign_project, foreign_owner);
         }
         store
             .set_presence(SetPresenceInput {
@@ -63,9 +57,7 @@ fn away_briefing_bounds_run_activity_to_the_interval_after_reopen() {
             })
             .unwrap();
     }
-    let (_, _, after) = create_run(&store, project, owner);
-    store.begin_run(&after).unwrap();
-    store.finish_run(after.id, Failed, owner, None).unwrap();
+    let after = fail(project, owner);
     let input = AwayBriefingInput {
         interval,
         authorized_projects: vec![project],
@@ -78,12 +70,11 @@ fn away_briefing_bounds_run_activity_to_the_interval_after_reopen() {
         .filter(|item| item.kind == BriefingKind::Failure)
         .collect();
     assert_eq!(failures.len(), 1);
-    assert_ne!(failures[0].run, Some(before.id));
-    assert_ne!(failures[0].run, Some(after.id));
+    assert_ne!(failures[0].run, Some(before));
+    assert_ne!(failures[0].run, Some(after));
     let source = failures[0].seat.as_ref().expect("recorded run owner");
     assert_eq!(source.id, owner);
     assert!(!source.assigned);
     drop(store);
-    let reopened = Store::open(&path).unwrap();
-    assert_eq!(reopened.away_briefing(input).unwrap(), first);
+    assert_eq!(open_store(&directory).away_briefing(input).unwrap(), first);
 }

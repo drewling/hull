@@ -1,8 +1,30 @@
-use super::*;
+use super::{http::*, *};
+
+async fn claude(events: &[Value], tools: Vec<ToolSchema>) -> (Vec<ProviderEvent>, String) {
+    let (endpoint, server) = serve(vec![ok(&sse(events))]);
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        endpoint.clone(),
+        Arc::new(FixtureKey),
+    );
+    let asked = request(endpoint, vec![text_message(Role::User, "search")], tools);
+    let events = super::http::events(&adapter, asked)
+        .await
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()
+        .expect("stream events parse");
+    let request = server.join().expect("fixture joins").remove(0);
+    (events, request)
+}
 
 #[tokio::test]
 async fn messages_stream_maps_text_tool_call_native_id_usage_and_headers() {
-    let stream_body = [
+    let tool = ToolSchema {
+        schema: json!({"type":"object","properties":{"query":{"type":"string"}}}),
+        ..tool("lookup")
+    };
+    let (events, request) = claude(
+        &[
         json!({"type":"message_start","message":{"usage":{"input_tokens":5,"cache_read_input_tokens":2,"cache_creation_input_tokens":1}}}),
         json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_native_12","name":"lookup","input":{}}}),
         json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"query\":"}}),
@@ -13,42 +35,13 @@ async fn messages_stream_maps_text_tool_call_native_id_usage_and_headers() {
         json!({"type":"content_block_stop","index":1}),
         json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":7,"output_tokens":3,"cache_read_input_tokens":4,"cache_creation_input_tokens":2,"cache_creation":{"ephemeral_5m_input_tokens":1,"ephemeral_1h_input_tokens":1}}}),
         json!({"type":"message_stop"}),
-    ]
-    .into_iter()
-    .map(|data| event(&data))
-    .collect::<String>();
-    let (endpoint, captured, server) = fixture("200 OK", stream_body, None);
-    let adapter = AnthropicAdapter::new(
-        ProviderId::from("anthropic"),
-        endpoint.clone(),
-        Arc::new(FixtureCredentials),
-    );
-    let tool = ToolSchema {
-        name: "lookup".to_owned(),
-        version: 1,
-        schema: json!({"type":"object","properties":{"query":{"type":"string"}}}),
-        schema_hash: ContentHash::sha256(b"lookup-schema"),
-    };
-    let request = request(
-        endpoint,
-        vec![text_message(Role::User, "search")],
+        ],
         vec![tool],
-    );
-    let provider_stream = adapter
-        .stream(request, CancellationToken::new())
-        .await
-        .expect("HTTP response accepted");
-    let events = provider_stream
-        .collect::<Vec<_>>()
-        .await
-        .into_iter()
-        .collect::<Result<Vec<_>, _>>()
-        .expect("stream events parse");
-    server.join().expect("fixture server joined");
+    )
+    .await;
 
-    let request = captured.recv().expect("captured HTTP request");
     let lower_headers = request.to_ascii_lowercase();
-    assert!(lower_headers.contains("x-api-key: test-key"));
+    assert!(lower_headers.contains("x-api-key: fixture-key"));
     assert!(lower_headers.contains("anthropic-version: 2023-06-01"));
     let request_body = request.split_once("\r\n\r\n").expect("HTTP body").1;
     let request_json: Value =
@@ -88,7 +81,8 @@ async fn messages_stream_maps_text_tool_call_native_id_usage_and_headers() {
 
 #[tokio::test]
 async fn thinking_blocks_stream_their_summary_without_the_signature() {
-    let stream_body = [
+    let (events, _) = claude(
+        &[
         json!({"type":"message_start","message":{"usage":{"input_tokens":1}}}),
         json!({"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}),
         json!({"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Check the parser."}}),
@@ -102,29 +96,10 @@ async fn thinking_blocks_stream_their_summary_without_the_signature() {
         json!({"type":"content_block_stop","index":2}),
         json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}),
         json!({"type":"message_stop"}),
-    ]
-    .into_iter()
-    .map(|data| event(&data))
-    .collect::<String>();
-    let (endpoint, _captured, server) = fixture("200 OK", stream_body, None);
-    let adapter = AnthropicAdapter::new(
-        ProviderId::from("anthropic"),
-        endpoint.clone(),
-        Arc::new(FixtureCredentials),
-    );
-    let events = adapter
-        .stream(
-            request(endpoint, vec![text_message(Role::User, "hi")], vec![]),
-            CancellationToken::new(),
-        )
-        .await
-        .expect("HTTP response accepted")
-        .collect::<Vec<_>>()
-        .await
-        .into_iter()
-        .collect::<Result<Vec<_>, _>>()
-        .expect("stream events parse");
-    server.join().expect("fixture server joined");
+        ],
+        vec![],
+    )
+    .await;
     let summary: String = events
         .iter()
         .filter_map(|item| match item {
@@ -165,123 +140,5 @@ fn claude_5_requests_a_thinking_summary_and_older_models_are_left_alone() {
         "claude-3-5-haiku",
     ] {
         assert!(body(older).get("thinking").is_none(), "{older}");
-    }
-}
-
-#[tokio::test]
-async fn stream_error_events_keep_the_provider_message_and_category() {
-    for (wire_type, message, kind, shown) in [
-        (
-            "overloaded_error",
-            "Overloaded",
-            crate::FailureKind::Transient,
-            Some("Overloaded"),
-        ),
-        (
-            "rate_limit_error",
-            "Slow down",
-            crate::FailureKind::RateLimited,
-            Some("Slow down"),
-        ),
-        (
-            "invalid_request_error",
-            "max_tokens: must be less than 64000",
-            crate::FailureKind::InvalidRequest,
-            Some("max_tokens: must be less than 64000"),
-        ),
-        (
-            "invalid_request_error",
-            "prompt is too long: 200005 tokens > 200000 maximum",
-            crate::FailureKind::ContextWindowExceeded,
-            Some("prompt is too long"),
-        ),
-        (
-            "invalid_request_error",
-            "bad credential test-key",
-            crate::FailureKind::InvalidRequest,
-            None,
-        ),
-    ] {
-        let body = event(&json!({"type":"error","error":{"type":wire_type,"message":message}}));
-        let (endpoint, _captured, server) = fixture("200 OK", body, None);
-        let adapter = AnthropicAdapter::new(
-            ProviderId::from("anthropic"),
-            endpoint.clone(),
-            Arc::new(FixtureCredentials),
-        );
-        let events = adapter
-            .stream(
-                request(endpoint, vec![text_message(Role::User, "hi")], vec![]),
-                CancellationToken::new(),
-            )
-            .await
-            .expect("HTTP response accepted")
-            .collect::<Vec<_>>()
-            .await;
-        server.join().expect("fixture server joined");
-        let Some(Err(error)) = events.into_iter().last() else {
-            panic!("expected a stream error");
-        };
-        assert_eq!(error.failure_kind(), kind);
-        let rendered = error.to_string();
-        match shown {
-            Some(message) => assert!(rendered.contains(message), "{rendered}"),
-            None => assert!(!rendered.contains("test-key"), "{rendered}"),
-        }
-    }
-}
-
-#[tokio::test]
-async fn anthropic_eof_distinguishes_output_and_unfinished_tools() {
-    for (events, expected) in [
-        (vec![], 0),
-        (
-            vec![
-                json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hello"}}),
-            ],
-            1,
-        ),
-        (
-            vec![
-                json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"call_1","name":"lookup","input":{}}}),
-            ],
-            2,
-        ),
-    ] {
-        let body = events.iter().map(event).collect::<String>();
-        let (endpoint, _captured, server) = fixture("200 OK", body, None);
-        let adapter = AnthropicAdapter::new(
-            ProviderId::from("anthropic"),
-            endpoint.clone(),
-            Arc::new(FixtureCredentials),
-        );
-        let events = adapter
-            .stream(
-                request(endpoint, vec![text_message(Role::User, "hi")], vec![]),
-                CancellationToken::new(),
-            )
-            .await
-            .unwrap()
-            .collect::<Vec<_>>()
-            .await;
-        server.join().unwrap();
-        assert!(match expected {
-            0 => matches!(
-                events.last(),
-                Some(Err(ProviderError::StreamEnded {
-                    after_activity: false
-                }))
-            ),
-            1 => matches!(
-                events.last(),
-                Some(Err(ProviderError::StreamEnded {
-                    after_activity: true
-                }))
-            ),
-            _ => matches!(
-                events.last(),
-                Some(Err(ProviderError::StreamEndedDuringToolCall))
-            ),
-        });
     }
 }

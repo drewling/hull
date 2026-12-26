@@ -1,5 +1,17 @@
 use super::*;
 
+fn compact_input(project: Option<ProjectId>, seat: SeatId) -> CompactContextInput {
+    CompactContextInput {
+        project,
+        seat,
+        route: Some(RouteId::from("scripted-route")),
+        what_to_keep: None,
+        effort: None,
+        max_output_tokens: None,
+        cancellation: CancellationToken::new(),
+    }
+}
+
 #[tokio::test]
 async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     let root = tempfile::tempdir().unwrap();
@@ -171,13 +183,8 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
             .is_some()
     );
     let input = CompactContextInput {
-        project: Some(project),
-        seat,
-        route: Some(RouteId::from("scripted-route")),
         what_to_keep: Some("Preserve the decision and next action".into()),
-        effort: None,
-        max_output_tokens: None,
-        cancellation: CancellationToken::new(),
+        ..compact_input(Some(project), seat)
     };
     let covered_message_count = runtime.compact_context(input).await.unwrap();
     assert!(covered_message_count > 0);
@@ -377,16 +384,10 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         })
         .await
         .unwrap();
-    let again = CompactContextInput {
-        project: Some(project),
-        seat,
-        route: Some(RouteId::from("scripted-route")),
-        what_to_keep: None,
-        effort: None,
-        max_output_tokens: None,
-        cancellation: CancellationToken::new(),
-    };
-    runtime.compact_context(again).await.unwrap();
+    runtime
+        .compact_context(compact_input(Some(project), seat))
+        .await
+        .unwrap();
     let second_summary = format!("{:?}", observed_requests.lock().unwrap()[2]);
     assert!(
         second_summary.contains("Retain the user's goal, key decision, and next action.")
@@ -409,17 +410,10 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         runtime.load_transcript_history(run).await.unwrap(),
         durable_transcript
     );
-    let compact_after_clear = CompactContextInput {
-        project: Some(project),
-        seat,
-        route: Some(RouteId::from("scripted-route")),
-        what_to_keep: None,
-        effort: None,
-        max_output_tokens: None,
-        cancellation: CancellationToken::new(),
-    };
     assert!(matches!(
-        runtime.compact_context(compact_after_clear).await,
+        runtime
+            .compact_context(compact_input(Some(project), seat))
+            .await,
         Err(RuntimeError::ContextCompactionUnavailable)
     ));
     let after_clear = Message::from_text(Role::User, "A fresh request after clearing context");
@@ -466,15 +460,7 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     // The one short message left still fits in recent context.
     assert!(matches!(
         runtime
-            .compact_context(CompactContextInput {
-                project: Some(project),
-                seat,
-                route: Some(RouteId::from("scripted-route")),
-                what_to_keep: None,
-                effort: None,
-                max_output_tokens: None,
-                cancellation: CancellationToken::new(),
-            })
+            .compact_context(compact_input(Some(project), seat))
             .await,
         Err(RuntimeError::NothingToCompact)
     ));
@@ -598,15 +584,7 @@ async fn manual_compaction_supports_hull_chat() {
         .await
         .unwrap();
     let count = runtime
-        .compact_context(CompactContextInput {
-            project: None,
-            seat,
-            route: Some(RouteId::from("scripted-route")),
-            what_to_keep: None,
-            effort: None,
-            max_output_tokens: None,
-            cancellation: CancellationToken::new(),
-        })
+        .compact_context(compact_input(None, seat))
         .await
         .unwrap();
     assert!(count > 0);

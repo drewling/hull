@@ -26,37 +26,44 @@ async fn environment(root: &std::path::Path) -> crate::ShellEnvironment {
     .unwrap()
 }
 
+fn server_fixture() -> std::path::PathBuf {
+    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../mcp/tests/fixtures/server.py")
+}
+
+/// Registers the stdio fixture as the only host server.
+fn write_stdio_registry(data_dir: &std::path::Path, cwd: &std::path::Path, env: serde_json::Value) {
+    fs::create_dir_all(data_dir).unwrap();
+    let config = serde_json::json!({"mcpServers": {"fixture": {
+        "command": "python3", "cwd": cwd,
+        "args": [server_fixture().to_string_lossy(), "stdio"],
+        "env": env
+    }}});
+    fs::write(data_dir.join("mcp.json"), config.to_string()).unwrap();
+}
+
+fn line_count(path: &std::path::Path) -> usize {
+    fs::read_to_string(path).unwrap_or_default().lines().count()
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn concurrent_project_registration_reuses_one_host_mcp_child() {
     let directory = tempfile::tempdir().unwrap();
     let data_dir = directory.path().join("data");
     let project_root = directory.path().join("project");
-    fs::create_dir_all(&data_dir).unwrap();
     fs::create_dir_all(&project_root).unwrap();
     let start_marker = directory.path().join("mcp-started");
     let exit_marker = directory.path().join("mcp-exited");
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let gate_address = listener.local_addr().unwrap().to_string();
-    let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../mcp/tests/fixtures/server.py");
-    let config = serde_json::json!({
-        "mcpServers": {
-            "fixture": {
-                "command": "python3", "cwd": project_root,
-                "args": [fixture.to_string_lossy(), "stdio"],
-                "env": {
-                    "MCP_START_MARKER": start_marker,
-                    "MCP_EXIT_MARKER": exit_marker,
-                    "MCP_REQUEST_GATE": gate_address
-                }
-            }
-        }
-    });
-    fs::write(
-        data_dir.join("mcp.json"),
-        serde_json::to_vec(&config).unwrap(),
-    )
-    .unwrap();
+    write_stdio_registry(
+        &data_dir,
+        &project_root,
+        serde_json::json!({
+            "MCP_START_MARKER": start_marker,
+            "MCP_EXIT_MARKER": exit_marker,
+            "MCP_REQUEST_GATE": gate_address
+        }),
+    );
     let env = environment(directory.path()).await;
     let runtime = super::open_project_free_host_runtime(&data_dir, env)
         .await
@@ -81,13 +88,7 @@ async fn concurrent_project_registration_reuses_one_host_mcp_child() {
         .expect("host MCP must reach the request gate")
         .unwrap()
         .0;
-    assert_eq!(
-        fs::read_to_string(&start_marker)
-            .unwrap_or_default()
-            .lines()
-            .count(),
-        1
-    );
+    assert_eq!(line_count(&start_marker), 1);
     gate.write_all(b"1").await.unwrap();
     drop(gate);
     let (first, second) = starts.await.unwrap();
@@ -98,10 +99,7 @@ async fn concurrent_project_registration_reuses_one_host_mcp_child() {
         crate::HostMcpTestResult::Connected(tools) if tools == ["mcp__fixture__echo"]
     ));
     assert_eq!(
-        fs::read_to_string(&start_marker)
-            .unwrap_or_default()
-            .lines()
-            .count(),
+        line_count(&start_marker),
         1,
         "testing a live server reuses the session agents use"
     );
@@ -117,61 +115,37 @@ async fn concurrent_project_registration_reuses_one_host_mcp_child() {
     first.unwrap();
     second.unwrap();
     assert!(runtime.has_project_context(project));
-    assert_eq!(
-        fs::read_to_string(&start_marker)
-            .unwrap_or_default()
-            .lines()
-            .count(),
-        1
-    );
+    assert_eq!(line_count(&start_marker), 1);
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     assert!(exit_marker.exists(), "shutdown closes the host child");
 }
 
 #[tokio::test]
-async fn repaired_shell_environment_requeues_deferred_host_mcp() {
+async fn host_mcp_recovers_after_a_missing_shell_and_an_unreadable_registry() {
     let directory = tempfile::tempdir().unwrap();
     let data_dir = directory.path().join("data");
-    let project_root = directory.path().join("project");
-    fs::create_dir_all(&data_dir).unwrap();
-    fs::create_dir_all(&project_root).unwrap();
     let start_marker = directory.path().join("mcp-started");
-    let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../mcp/tests/fixtures/server.py");
-    fs::write(
-        data_dir.join("mcp.json"),
-        serde_json::to_vec(&serde_json::json!({
-            "mcpServers": {
-                "fixture": {
-                    "command": "python3", "cwd": project_root,
-                    "args": [fixture.to_string_lossy(), "stdio"],
-                    "env": { "MCP_START_MARKER": start_marker }
-                }
-            }
-        }))
-        .unwrap(),
-    )
-    .unwrap();
+    let env = serde_json::json!({ "MCP_START_MARKER": start_marker });
+    write_stdio_registry(&data_dir, directory.path(), env);
     let shell_environment = crate::ShellEnvironmentState::default();
     let runtime = super::open_project_free_host_runtime(&data_dir, shell_environment)
         .await
         .unwrap()
         .runtime;
+    let start = || runtime.start_host_mcp_for("mcp__fixture__echo");
 
-    runtime
-        .start_host_mcp_for("mcp__fixture__echo")
-        .await
-        .unwrap();
+    start().await.unwrap();
     assert!(
         !start_marker.exists(),
         "missing shell must not start stdio MCP"
     );
-
     runtime.replace_shell_environment(environment(directory.path()).await);
-    runtime
-        .start_host_mcp_for("mcp__fixture__echo")
-        .await
-        .unwrap();
+    let path = data_dir.join("mcp.json");
+    let registry = fs::read(&path).unwrap();
+    fs::write(&path, b"{").unwrap();
+    assert!(start().await.is_err());
+    fs::write(&path, registry).unwrap();
+    start().await.unwrap();
     assert!(
         runtime
             .scope_tools(None)
@@ -183,13 +157,10 @@ async fn repaired_shell_environment_requeues_deferred_host_mcp() {
 
 #[tokio::test]
 async fn a_failed_host_mcp_shutdown_keeps_that_server_unavailable_without_blocking_another() {
-    use tokio::io::AsyncWriteExt;
-
     let directory = tempfile::tempdir().unwrap();
     let data_dir = directory.path().join("data");
     fs::create_dir_all(&data_dir).unwrap();
-    let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../mcp/tests/fixtures/server.py");
+    let fixture = server_fixture();
     let exit_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let exit_address = exit_listener.local_addr().unwrap().to_string();
     let path = data_dir.join("mcp.json");
@@ -279,29 +250,13 @@ async fn a_failed_host_mcp_shutdown_keeps_that_server_unavailable_without_blocki
 async fn idle_host_mcp_child_stops_and_the_next_run_starts_it_again() {
     let directory = tempfile::tempdir().unwrap();
     let data_dir = directory.path().join("data");
-    fs::create_dir_all(&data_dir).unwrap();
     let start_marker = directory.path().join("mcp-started");
     let exit_marker = directory.path().join("mcp-exited");
-    let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../mcp/tests/fixtures/server.py");
-    let config = serde_json::json!({
-        "mcpServers": {
-            "fixture": {
-                "command": "python3",
-                "cwd": directory.path(),
-                "args": [fixture.to_string_lossy(), "stdio"],
-                "env": {
-                    "MCP_START_MARKER": start_marker,
-                    "MCP_EXIT_MARKER": exit_marker
-                }
-            }
-        }
-    });
-    fs::write(
-        data_dir.join("mcp.json"),
-        serde_json::to_vec(&config).unwrap(),
-    )
-    .unwrap();
+    write_stdio_registry(
+        &data_dir,
+        directory.path(),
+        serde_json::json!({"MCP_START_MARKER": start_marker, "MCP_EXIT_MARKER": exit_marker}),
+    );
     let env = environment(directory.path()).await;
     let runtime = super::open_project_free_host_runtime(&data_dir, env)
         .await
@@ -311,12 +266,7 @@ async fn idle_host_mcp_child_stops_and_the_next_run_starts_it_again() {
         .start_host_mcp_for("mcp__fixture__echo")
         .await
         .unwrap();
-    let starts = || {
-        fs::read_to_string(&start_marker)
-            .unwrap_or_default()
-            .lines()
-            .count()
-    };
+    let starts = || line_count(&start_marker);
     assert_eq!(starts(), 1);
 
     // Servers stay up while recently used, then stop; the connection is already made, so only
@@ -350,49 +300,6 @@ async fn idle_host_mcp_child_stops_and_the_next_run_starts_it_again() {
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
 
-#[tokio::test]
-async fn host_mcp_retries_after_a_temporary_registry_read_failure() {
-    let directory = tempfile::tempdir().unwrap();
-    let data_dir = directory.path().join("data");
-    fs::create_dir_all(&data_dir).unwrap();
-    let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../mcp/tests/fixtures/server.py");
-    let config = serde_json::json!({
-        "mcpServers": {
-            "fixture": {
-                "command": "python3", "cwd": directory.path(),
-                "args": [fixture.to_string_lossy(), "stdio"]
-            }
-        }
-    });
-    let path = data_dir.join("mcp.json");
-    fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
-    let runtime =
-        super::open_project_free_host_runtime(&data_dir, environment(directory.path()).await)
-            .await
-            .unwrap()
-            .runtime;
-    fs::write(&path, b"{").unwrap();
-    assert!(
-        runtime
-            .start_host_mcp_for("mcp__fixture__echo")
-            .await
-            .is_err()
-    );
-    fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
-    runtime
-        .start_host_mcp_for("mcp__fixture__echo")
-        .await
-        .unwrap();
-    assert!(
-        runtime
-            .scope_tools(None)
-            .unwrap()
-            .contains_key("mcp__fixture__echo")
-    );
-    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
-}
-
 /// An HTTP server that forgets its session (Google Drive, after a while) must not leave every
 /// later call failing: the next run connects a fresh session.
 #[tokio::test]
@@ -404,10 +311,8 @@ async fn host_http_server_that_ended_its_session_is_reconnected_by_the_next_run(
     let data_dir = directory.path().join("data");
     fs::create_dir_all(&data_dir).unwrap();
     let initialize_log = directory.path().join("initialize.log");
-    let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../mcp/tests/fixtures/server.py");
     let mut server = tokio::process::Command::new("python3")
-        .arg(fixture)
+        .arg(server_fixture())
         .arg("http")
         .env("MCP_LIFECYCLE", "initialize")
         .env("MCP_INIT_LOG", &initialize_log)
@@ -489,10 +394,7 @@ async fn host_http_server_that_ended_its_session_is_reconnected_by_the_next_run(
     // Reconnecting a lost server is reserved for the call that needs it. Preparing the next
     // ordinary turn must leave this slow HTTP reconnect alone.
     runtime.start_pending_host_mcp().await.unwrap();
-    assert_eq!(
-        fs::read_to_string(&initialize_log).unwrap().lines().count(),
-        1
-    );
+    assert_eq!(line_count(&initialize_log), 1);
 
     runtime
         .start_host_mcp_for("mcp__fixture__echo")
@@ -500,10 +402,7 @@ async fn host_http_server_that_ended_its_session_is_reconnected_by_the_next_run(
         .unwrap();
     let (fresh, revision, _) = registration();
     assert!(!std::sync::Arc::ptr_eq(&session, &fresh));
-    assert_eq!(
-        fs::read_to_string(&initialize_log).unwrap().lines().count(),
-        2
-    );
+    assert_eq!(line_count(&initialize_log), 2);
     let mut retry = call.clone();
     retry.catalog_revision = revision;
     fresh
@@ -522,18 +421,23 @@ fn initializes_default_oauth_routes_and_never_overwrites_existing_config() {
     let contents = fs::read(&path).unwrap();
     let config: serde_json::Value = serde_json::from_slice(&contents).unwrap();
     assert_eq!(config["routes"].as_array().unwrap().len(), 2);
-    assert_eq!(config["routes"][0]["endpoint"], "https://api.openai.com/v1");
-    assert_eq!(config["routes"][0]["model"], "gpt-6-luna");
-    assert_eq!(config["routes"][0]["auth"], "openai_siwc");
-    assert_eq!(config["routes"][0]["effort"], "low");
-    assert!(config["routes"][0]["max_output_tokens"].is_null());
-    assert!(config["routes"][0]["connect_timeout_seconds"].is_null());
-    assert_eq!(config["routes"][1]["endpoint"], "https://api.anthropic.com");
-    assert_eq!(config["routes"][1]["model"], "claude-haiku-5-5");
-    assert_eq!(config["routes"][1]["auth"], "anthropic_subscription_oauth");
-    assert_eq!(config["routes"][1]["effort"], "low");
-    assert!(config["routes"][1]["max_output_tokens"].is_null());
-    assert!(config["routes"][1]["connect_timeout_seconds"].is_null());
+    for (index, endpoint, model, auth) in [
+        (0, "https://api.openai.com/v1", "gpt-6-luna", "openai_siwc"),
+        (
+            1,
+            "https://api.anthropic.com",
+            "claude-haiku-5-5",
+            "anthropic_subscription_oauth",
+        ),
+    ] {
+        let route = &config["routes"][index];
+        assert_eq!(route["endpoint"], endpoint);
+        assert_eq!(route["model"], model);
+        assert_eq!(route["auth"], auth);
+        assert_eq!(route["effort"], "low");
+        assert!(route["max_output_tokens"].is_null());
+        assert!(route["connect_timeout_seconds"].is_null());
+    }
     let profiles = configured_oauth_profiles(&data_dir).unwrap();
     assert_eq!(profiles.len(), 2);
 
@@ -568,6 +472,12 @@ fn openrouter_route_rejects_untrusted_endpoint_and_oauth_auth() {
             Err(HostProviderConfigError::Invalid)
         ));
     }
+    // An OAuth kind cannot be used with the other provider either.
+    fs::write(&path, r#"{"default_route":"main","routes":[{"id":"main","provider_id":"anthropic-main","provider":"anthropic","endpoint":"https://api.anthropic.com","model":"claude","auth":"openai_siwc"}]}"#).unwrap();
+    assert!(matches!(
+        super::configured_oauth_profiles(directory.path()),
+        Err(HostProviderConfigError::Invalid)
+    ));
 }
 
 #[test]
@@ -684,52 +594,17 @@ fn shared_oauth_route_uses_base_profile_and_follows_its_sign_out() {
     assert_eq!(profiles[0].route_id, "main");
     fs::remove_file(auth).unwrap();
     let signed_out = load_host_provider_routes(directory.path()).unwrap();
+    assert!(matches!(
+        signed_out.settings().provider_recovery_status(),
+        crate::ProviderRecoveryStatus::CredentialsMissing { route_id, .. }
+            if route_id == hull_providers::RouteId::from("main")
+    ));
     assert!(
         signed_out
             .route_summaries
             .iter()
             .all(|route| !route.has_credential_metadata)
     );
-}
-
-#[test]
-fn oauth_auth_kind_cannot_be_used_with_the_other_provider() {
-    let directory = tempfile::tempdir().unwrap();
-    fs::write(
-        host_provider_routes_path(directory.path()),
-        r#"{"default_route":"main","routes":[{"id":"main","provider_id":"anthropic-main","provider":"anthropic","endpoint":"https://api.anthropic.com","model":"claude","auth":"openai_siwc"}]}"#,
-    )
-    .unwrap();
-
-    assert!(matches!(
-        super::configured_oauth_profiles(directory.path()),
-        Err(HostProviderConfigError::Invalid)
-    ));
-}
-
-#[test]
-fn aliases_share_one_openai_sign_in_manager_per_load() {
-    let directory = tempfile::tempdir().unwrap();
-    fs::write(
-        host_provider_routes_path(directory.path()),
-        r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","auth":"openai_siwc"},{"id":"alias","provider_id":"openai-alias","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6.1-sol","auth":"openai_siwc","credential_route":"main"}]}"#,
-    )
-    .unwrap();
-    fs::write(
-        directory.path().join("provider-auth.json"),
-        r#"{"version":1,"profiles":{"main":{"provider":"openai","credential_ref":"opaque-ref"}}}"#,
-    )
-    .unwrap();
-    let calls = Arc::new(AtomicUsize::new(0));
-    let calls_for_factory = Arc::clone(&calls);
-
-    load_host_provider_routes_with_manager_factory(directory.path(), move |data_dir| {
-        calls_for_factory.fetch_add(1, Ordering::Relaxed);
-        hull_providers::adapters::OpenAiSiwcSessionManager::new(data_dir)
-    })
-    .unwrap();
-
-    assert_eq!(calls.load(Ordering::Relaxed), 1);
 }
 
 #[test]

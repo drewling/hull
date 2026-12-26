@@ -153,6 +153,7 @@ impl Runtime {
         let (project_root, user_root) = self.management_roots(project).await?;
         let config_path = configuration_path(&self.inner.artifact_root);
         let lock = Arc::clone(&self.inner.skill_config_lock);
+        let guide_edits = self.global_instructions_dir();
         self.blocking_call(move || {
             let _guard = lock.lock().map_err(|_| RuntimeError::StoreWorkerFailed)?;
             let configuration = read_configuration(&config_path)?;
@@ -165,9 +166,11 @@ impl Runtime {
             let metadata =
                 validate_definition_revision(&registry, &identity, expected_revision.as_ref())?;
             let body = match &identity {
-                SkillDefinitionIdentity::BuiltIn { key } => crate::skills::builtin_skill_body(key)
-                    .ok_or_else(|| RuntimeError::SkillDefinitionChanged(identity_path(&identity)))?
-                    .to_owned(),
+                SkillDefinitionIdentity::BuiltIn { key } => {
+                    crate::skills::builtin_skill_body(key, guide_edits.as_deref()).map_err(
+                        |_| RuntimeError::SkillDefinitionChanged(identity_path(&identity)),
+                    )?
+                }
                 SkillDefinitionIdentity::File { canonical_path, .. } => {
                     let revision = expected_revision.as_ref().ok_or_else(|| {
                         RuntimeError::SkillDefinitionChanged(canonical_path.clone())

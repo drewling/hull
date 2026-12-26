@@ -1,6 +1,12 @@
 use super::*;
-use hull_core::{ContentBlock, Message, MessageId, Role};
+use crate::{create_project, create_work, new_run, sql, start_work};
+use hull_core::{
+    AttemptId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, RunState, RunTarget,
+    SeatId,
+};
+use hull_store::{Store, StoreError};
 use std::os::unix::fs::PermissionsExt;
+use tempfile::TempDir;
 
 struct Fixture {
     directory: TempDir,
@@ -20,13 +26,10 @@ impl Fixture {
     }
 
     fn with_blocks(blocks: Vec<String>) -> Self {
-        let directory = TempDir::new().unwrap();
-        let store = open_store(&directory);
-        let project = create_project(&store);
-        let caller = SeatId::new();
-        let (caller_run, _) = start_attempt(&store, project, caller);
-        let target = SeatId::new();
-        let (target_run, attempt, target_task) = start_attempt_with_source(&store, project, target);
+        let (directory, store, project, caller) = team();
+        let (_, caller_run) = start_work(&store, project, caller);
+        let target = seat(&store, project, "Target");
+        let (target_task, target_run) = start_work(&store, project, target);
         let message = Message::new(
             MessageId::new(),
             Role::Assistant,
@@ -37,7 +40,7 @@ impl Fixture {
         );
         let first = message.id();
         store
-            .append_transcript(target_run, attempt, &message)
+            .append_transcript(target_run, AttemptId::FIRST, &message)
             .unwrap();
         store
             .finish_run(target_run, RunState::Completed, target, None)
@@ -55,6 +58,21 @@ impl Fixture {
         }
     }
 
+    /// Reads a page of the target's result as the caller.
+    fn page(
+        &self,
+        task: TaskId,
+        request: hull_store::TaskResultPageRequest,
+    ) -> Result<Option<hull_store::TaskResultPage>, StoreError> {
+        self.store.latest_task_result_page_for_owner(
+            self.caller_run,
+            self.caller,
+            self.project,
+            task,
+            request,
+        )
+    }
+
     fn append_summary(&self, text: String) {
         let message = Message::from_text(Role::User, text).with_covered_up_to(self.first);
         self.store
@@ -67,14 +85,7 @@ impl Fixture {
         let mut text = String::new();
         loop {
             let page = self
-                .store
-                .latest_task_result_page_for_owner(
-                    self.caller_run,
-                    self.caller,
-                    self.project,
-                    self.target_task,
-                    request,
-                )?
+                .page(self.target_task, request)?
                 .ok_or(StoreError::Persistence(
                     hull_store::PersistenceError::MalformedRecord,
                 ))?;
@@ -109,15 +120,7 @@ fn task_result_pages_return_the_exact_multi_block_reply() {
 #[test]
 fn task_result_tokens_are_bound_to_the_page_and_the_transcript() {
     let fixture = Fixture::with_blocks(vec!["x".repeat(20_000)]);
-    let read = |request| {
-        fixture.store.latest_task_result_page_for_owner(
-            fixture.caller_run,
-            fixture.caller,
-            fixture.project,
-            fixture.target_task,
-            request,
-        )
-    };
+    let read = |request| fixture.page(fixture.target_task, request);
     let hull_store::TaskResultPage::Text {
         next_cursor: Some(cursor),
         ..
@@ -147,7 +150,15 @@ fn task_result_tokens_are_bound_to_the_page_and_the_transcript() {
 #[test]
 fn task_result_accepts_an_admitted_transcript_starting_at_sequence_one() {
     let fixture = Fixture::new();
-    let (task, run) = create_run(&fixture.store, fixture.project, SeatId::new());
+    let owner = seat(&fixture.store, fixture.project, "Admitted");
+    let task = create_work(&fixture.store, fixture.project, owner);
+    let run = new_run(
+        RunTarget::Project {
+            project: fixture.project,
+            task,
+        },
+        owner,
+    );
     let initial = Message::from_text(Role::User, "Initial message");
     fixture
         .store
@@ -168,14 +179,7 @@ fn task_result_accepts_an_admitted_transcript_starting_at_sequence_one() {
         .finish_run(run.id, RunState::Completed, run.seat, None)
         .unwrap();
     let page = fixture
-        .store
-        .latest_task_result_page_for_owner(
-            fixture.caller_run,
-            fixture.caller,
-            fixture.project,
-            task,
-            hull_store::TaskResultPageRequest::Start,
-        )
+        .page(task, hull_store::TaskResultPageRequest::Start)
         .unwrap()
         .unwrap();
     assert!(matches!(
@@ -198,12 +202,9 @@ fn malformed_cursor_key_does_not_block_store_reopen_or_get_replaced() {
     std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600)).unwrap();
 
     assert!(matches!(
-        fixture.store.latest_task_result_page_for_owner(
-            fixture.caller_run,
-            fixture.caller,
-            fixture.project,
+        fixture.page(
             fixture.target_task,
-            hull_store::TaskResultPageRequest::Start,
+            hull_store::TaskResultPageRequest::Start
         ),
         Err(StoreError::Read(
             hull_store::ReadErrorKind::CursorSigningUnavailable
@@ -260,15 +261,8 @@ fn task_result_rejects_completed_and_running_runs_whose_seat_left_the_project() 
 
 fn assert_moved_seat_is_rejected(state: &str) {
     let fixture = Fixture::new();
-    let other_project = ProjectId::new();
-    let other_root = fixture.directory.path().join("other-seat-project");
-    std::fs::create_dir(&other_root).unwrap();
-    fixture
-        .store
-        .create_project(other_project, "Other project", &other_root)
-        .unwrap();
-    let connection =
-        rusqlite::Connection::open(fixture.directory.path().join("hull.sqlite3")).unwrap();
+    let other_project = create_project(&fixture.store, fixture.directory.path());
+    let connection = sql(&fixture.directory);
     connection
         .execute(
             "UPDATE seats SET project_id=?1 WHERE id=?2",
@@ -282,12 +276,9 @@ fn assert_moved_seat_is_rejected(state: &str) {
         )
         .unwrap();
     assert!(matches!(
-        fixture.store.latest_task_result_page_for_owner(
-            fixture.caller_run,
-            fixture.caller,
-            fixture.project,
+        fixture.page(
             fixture.target_task,
-            hull_store::TaskResultPageRequest::Start,
+            hull_store::TaskResultPageRequest::Start
         ),
         Err(StoreError::Team(hull_store::TeamErrorKind::SeatNotFound))
     ));
@@ -296,13 +287,7 @@ fn assert_moved_seat_is_rejected(state: &str) {
 #[test]
 fn task_result_rejects_cross_project_access() {
     let fixture = Fixture::new();
-    let other_project = ProjectId::new();
-    let other_root = fixture.directory.path().join("other-project");
-    std::fs::create_dir(&other_root).unwrap();
-    fixture
-        .store
-        .create_project(other_project, "Other project", &other_root)
-        .unwrap();
+    let other_project = create_project(&fixture.store, fixture.directory.path());
     assert!(matches!(
         fixture.store.latest_task_result_page_for_owner(
             fixture.caller_run,
@@ -313,18 +298,8 @@ fn task_result_rejects_cross_project_access() {
         ),
         Err(StoreError::Project(hull_store::ProjectErrorKind::NotFound))
     ));
-    let (foreign_task, _) = create_run(&fixture.store, other_project, SeatId::new());
-    assert!(
-        fixture
-            .store
-            .latest_task_result_page_for_owner(
-                fixture.caller_run,
-                fixture.caller,
-                fixture.project,
-                foreign_task,
-                hull_store::TaskResultPageRequest::Start,
-            )
-            .unwrap()
-            .is_none()
-    );
+    let owner = seat(&fixture.store, other_project, "Foreign");
+    let foreign_task = create_work(&fixture.store, other_project, owner);
+    let page = fixture.page(foreign_task, hull_store::TaskResultPageRequest::Start);
+    assert!(page.unwrap().is_none());
 }

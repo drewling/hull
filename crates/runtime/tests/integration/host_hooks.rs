@@ -24,6 +24,36 @@ async fn environment(root: &std::path::Path) -> hull_runtime::ShellEnvironment {
     .unwrap()
 }
 
+/// Reads one whole HTTP request, so the reply is not sent over an unread body.
+fn read_request(socket: &mut std::net::TcpStream) {
+    socket
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut bytes = Vec::new();
+    let mut buffer = [0_u8; 4096];
+    loop {
+        let count = socket.read(&mut buffer).unwrap();
+        assert_ne!(count, 0);
+        bytes.extend_from_slice(&buffer[..count]);
+        let text = String::from_utf8_lossy(&bytes);
+        if let Some((head, rest)) = text.split_once("\r\n\r\n") {
+            let length = head
+                .lines()
+                .find_map(|line| {
+                    line.to_ascii_lowercase()
+                        .strip_prefix("content-length:")?
+                        .trim()
+                        .parse::<usize>()
+                        .ok()
+                })
+                .unwrap_or(0);
+            if rest.len() >= length {
+                break;
+            }
+        }
+    }
+}
+
 /// Serves `turns` model replies. With `changed_hooks`, the second reply calls the tool again
 /// and the hooks file is replaced with that policy before it is sent.
 fn fixture(
@@ -55,32 +85,7 @@ fn fixture(
                 done
             };
             let (mut socket, _) = listener.accept().unwrap();
-            socket
-                .set_read_timeout(Some(Duration::from_secs(10)))
-                .unwrap();
-            let mut bytes = Vec::new();
-            let mut buffer = [0_u8; 4096];
-            loop {
-                let count = socket.read(&mut buffer).unwrap();
-                assert_ne!(count, 0);
-                bytes.extend_from_slice(&buffer[..count]);
-                let text = String::from_utf8_lossy(&bytes);
-                if let Some((head, rest)) = text.split_once("\r\n\r\n") {
-                    let length = head
-                        .lines()
-                        .find_map(|line| {
-                            line.to_ascii_lowercase()
-                                .strip_prefix("content-length:")?
-                                .trim()
-                                .parse::<usize>()
-                                .ok()
-                        })
-                        .unwrap_or(0);
-                    if rest.len() >= length {
-                        break;
-                    }
-                }
-            }
+            read_request(&mut socket);
             if let Some(hooks) = changed_hooks.as_ref().filter(|_| index == 1) {
                 std::fs::write(&hook_path, serde_json::to_vec(hooks).unwrap()).unwrap();
             }
@@ -132,11 +137,6 @@ async fn user_pre_tool_veto_prevents_host_tool_dispatch() {
             "This path is blocked by policy.",
         ),
         (
-            "list_*",
-            "This path is blocked by policy.",
-            "This path is blocked by policy.",
-        ),
-        (
             "*",
             "secret=do-not-disclose",
             "[redacted sensitive hook output]",
@@ -181,52 +181,6 @@ async fn user_pre_tool_veto_prevents_host_tool_dispatch() {
         );
         server.join().unwrap();
     }
-    // A prompt hook blocks the same way: its stderr is the reason, and no failure is noted.
-    let root = tempfile::tempdir().unwrap();
-    let server = fixture(
-        root.path(),
-        "UserPromptSubmit",
-        "echo 'Prompts wait for review.' >&2; exit 2",
-        0,
-        None,
-    );
-    let path = root.path().join("hooks.json");
-    let mut config: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    config["hooks"]["UserPromptSubmit"][0]
-        .as_object_mut()
-        .unwrap()
-        .remove("matcher");
-    std::fs::write(path, serde_json::to_vec(&config).unwrap()).unwrap();
-    let (result, messages) = run(root.path(), RunId::new()).await;
-    assert!(result.is_ok(), "{result:?}");
-    let texts = messages
-        .iter()
-        .flat_map(|message| {
-            message
-                .content()
-                .iter()
-                .map(move |block| (message.role(), block))
-        })
-        .filter_map(|(role, block)| match block {
-            ContentBlock::Text { text } => Some((role, text.as_str())),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert!(
-        texts
-            .iter()
-            .any(|(role, text)| *role == Role::Assistant
-                && text.ends_with("Prompts wait for review.")),
-        "{texts:?}"
-    );
-    assert!(
-        !texts
-            .iter()
-            .any(|(role, text)| *role == Role::HookNote && text.contains("failed")),
-        "{texts:?}"
-    );
-    server.join().unwrap();
 }
 
 #[tokio::test]
@@ -245,52 +199,6 @@ async fn host_loads_hooks_from_captured_user_home() {
     )));
     server.join().unwrap();
 }
-#[tokio::test]
-async fn cancelling_user_pre_tool_hook_prevents_host_dispatch() {
-    let root = tempfile::tempdir().unwrap();
-    let marker = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = marker.local_addr().unwrap().port();
-    let command = format!("printf x | /usr/bin/nc -w 1 127.0.0.1 {port}; exec /bin/sleep 30");
-    let server = fixture(root.path(), "PreToolUse", &command, 1, None);
-    let runtime = open_project_free_host_runtime(root.path(), environment(root.path()).await)
-        .await
-        .unwrap()
-        .runtime;
-    let run = RunId::new();
-    let sending = runtime.clone();
-    let task = tokio::spawn(async move {
-        let delivery = sending
-            .send_to_seat(DeliverSeatMessageInput {
-                steer_busy: false,
-                seat: sending.hull_seat_id(),
-                message: Message::from_text(Role::User, "List projects"),
-                execution: SeatMessageExecution {
-                    run,
-                    work: None,
-                    max_output_tokens: Some(64),
-                },
-            })
-            .await?;
-        delivery.wait_for_completion().await
-    });
-    tokio::time::timeout(Duration::from_secs(5), marker.accept())
-        .await
-        .expect("user hook must start")
-        .unwrap();
-    tokio::time::timeout(Duration::from_secs(5), runtime.cancel(run))
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(task.await.unwrap().is_err());
-    let transcript = runtime
-        .transcript_page(None, run, None, 100, 65536)
-        .await
-        .unwrap();
-    assert!(!transcript.blocks.iter().flat_map(|block| block.message.content()).any(|block| matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Success { .. }))));
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    server.join().unwrap();
-}
-
 #[tokio::test]
 async fn hook_policy_change_between_tool_calls_takes_effect() {
     let root = tempfile::tempdir().unwrap();

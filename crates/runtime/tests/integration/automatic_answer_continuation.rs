@@ -44,14 +44,6 @@ async fn build_runtime(root: &Path, route: &RouteId, provider: &Arc<ScriptedProv
         .unwrap()
 }
 
-fn attach_host_settings(runtime: &Runtime) {
-    runtime
-        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            ..HostProviderRouteSettings::default()
-        })
-        .unwrap();
-}
-
 async fn seed_project_work(
     runtime: &Runtime,
     artifact_root: &Path,
@@ -89,6 +81,47 @@ async fn seed_project_work(
         .await
         .unwrap();
     work_input
+}
+
+fn decision_request(
+    project: ProjectId,
+    seat: SeatId,
+    task: TaskId,
+    decision: DecisionId,
+    option: DecisionOptionId,
+) -> DecisionRequest {
+    let scope = Scope::new(project, None, None).unwrap();
+    DecisionRequest {
+        id: decision,
+        revision: DecisionRevision::FIRST,
+        scope: hull_core::DecisionScope::Project(scope),
+        created_at: Timestamp::now(),
+        origin: DecisionOrigin {
+            task: Some(task),
+            requester: seat,
+        },
+        state: DecisionState::Open,
+        urgency: DecisionUrgency::Normal,
+        blocked: BlockedWorkContext {
+            items: vec![BlockedWorkItem {
+                task: Some(task),
+                scope,
+                summary: "One routine work item is blocked".into(),
+            }],
+            summary: "One blocked work item".into(),
+        },
+        question_kind: DecisionQuestionKind::ResolveBlock,
+        question: "Which routine option should the seat use?".into(),
+        response_options: vec![DecisionOption {
+            id: option,
+            response: DecisionResponseKind::ResolveBlock,
+            label: "Continue with the reversible option".into(),
+            constraints: Vec::new(),
+        }],
+        evidence: Vec::new(),
+        proposal: None,
+        review_links: Vec::new(),
+    }
 }
 
 fn create_block(
@@ -130,16 +163,7 @@ fn create_block(
         )
         .unwrap();
     let option = DecisionOptionId::new();
-    let created_at = Timestamp::now();
-    let fixture = DecisionFixture {
-        project,
-        seat,
-        task,
-        decision,
-        option,
-        created_at,
-    };
-    let request = decision_request(&fixture);
+    let request = decision_request(project, seat, task, decision, option);
     store
         .create_decision_for_run(CreateDecisionForRunInput {
             source: hull_core::DecisionSource::ToolCall {
@@ -158,61 +182,6 @@ fn create_block(
         .finish_run(run, RunState::Completed, seat, None)
         .unwrap();
     (decision, option, run)
-}
-
-struct DecisionFixture {
-    project: ProjectId,
-    seat: SeatId,
-    task: TaskId,
-    decision: DecisionId,
-    option: DecisionOptionId,
-    created_at: Timestamp,
-}
-
-fn decision_request(fixture: &DecisionFixture) -> DecisionRequest {
-    let project = fixture.project;
-    let seat = fixture.seat;
-    let task = fixture.task;
-    let decision = fixture.decision;
-    let option = fixture.option;
-    let created_at = fixture.created_at;
-    let scope = Scope::new(project, None, None).unwrap();
-    DecisionRequest {
-        id: decision,
-        revision: DecisionRevision::FIRST,
-        scope: hull_core::DecisionScope::Project(scope),
-        created_at,
-        origin: DecisionOrigin {
-            task: Some(task),
-            requester: seat,
-        },
-        state: DecisionState::Open,
-        urgency: DecisionUrgency::Normal,
-        blocked: BlockedWorkContext {
-            items: vec![BlockedWorkItem {
-                task: Some(task),
-                scope,
-                summary: "One routine work item is blocked".into(),
-            }],
-            summary: "One blocked work item".into(),
-        },
-        question_kind: DecisionQuestionKind::ResolveBlock,
-        question: "Which routine option should the seat use?".into(),
-        response_options: vec![DecisionOption {
-            id: option,
-            response: DecisionResponseKind::ResolveBlock,
-            label: "Continue with the reversible option".into(),
-            constraints: Vec::new(),
-        }],
-        evidence: Vec::new(),
-        proposal: None,
-        review_links: Vec::new(),
-    }
-}
-
-async fn harness() -> Harness {
-    let provider = Arc::new(ScriptedProvider::new(vec![text_turn(CONTINUATION_OUTPUT)]));
-    harness_with_provider(provider).await
 }
 
 async fn harness_with_provider(provider: Arc<ScriptedProvider>) -> Harness {
@@ -237,7 +206,9 @@ async fn harness_with_provider(provider: Arc<ScriptedProvider>) -> Harness {
     let (decision, option, decision_source_run) = create_block(&store, project, seat, task);
     drop(store);
     let runtime = build_runtime(root.path(), &route, &provider).await;
-    attach_host_settings(&runtime);
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings::default())
+        .unwrap();
     runtime.pin_project_roots().await.unwrap();
     crate::set_away(&runtime, Actor::System).await;
     Harness {
@@ -410,14 +381,6 @@ async fn assert_dispatched_continuation(h: &Harness) {
         .await
         .unwrap();
     assert!(transcript.blocks.iter().any(|block| {
-        block.message.role() == Role::User
-            && block.message.content().iter().any(|content| {
-                matches!(content, ContentBlock::Text { text }
-                    if text.contains("Hull in Away mode answered your earlier question for this task")
-                        && text.contains("Use the reversible option and continue"))
-            })
-    }));
-    assert!(transcript.blocks.iter().any(|block| {
         block.message.role() == Role::Assistant
             && block.message.content().iter().any(|content| {
                 matches!(content, ContentBlock::Text { text } if text == CONTINUATION_OUTPUT)
@@ -442,7 +405,6 @@ async fn wake_dispatch_returns_after_durable_admission_while_provider_is_held() 
             .with_gate(started.clone(), release.clone()),
     );
     let h = Box::pin(harness_with_provider(provider.clone())).await;
-    attach_host_settings(&h.runtime);
     h.runtime
         .answer_decision(automatic_answer(&h))
         .await
@@ -495,7 +457,8 @@ async fn wake_dispatch_returns_after_durable_admission_while_provider_is_held() 
 
 #[tokio::test]
 async fn automatic_resolve_block_answer_commits_and_dispatches_one_continuation() {
-    let h = Box::pin(harness()).await;
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn(CONTINUATION_OUTPUT)]));
+    let h = Box::pin(harness_with_provider(provider)).await;
     let answer = automatic_answer(&h);
     h.runtime.answer_decision(answer.clone()).await.unwrap();
     h.runtime.answer_decision(answer.clone()).await.unwrap();

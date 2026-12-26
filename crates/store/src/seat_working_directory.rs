@@ -116,26 +116,15 @@ fn load_working_directory(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{add_project, add_seat, begin_run, open_store};
     use hull_core::Scope;
-    use tempfile::TempDir;
 
     #[test]
     fn run_bound_working_directory_change_checks_scope_and_current_owner() {
-        let directory = TempDir::new().unwrap();
-        let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
-        let project = ProjectId::new();
-        let seat = SeatId::new();
+        let (_directory, store) = open_store();
+        let project = add_project(&store);
+        let seat = add_seat(&store, project, "Worker");
         let task = hull_core::TaskId::new();
-        store
-            .create_project(
-                project,
-                "Run working directory",
-                std::path::Path::new("/project"),
-            )
-            .unwrap();
-        store
-            .create_seat(project, seat, "Worker", "worker")
-            .unwrap();
         store
             .create_work(super::super::CreateWorkInput {
                 task,
@@ -151,16 +140,8 @@ mod tests {
             })
             .unwrap();
 
-        let run = RunId::new();
-        store
-            .begin_run(&crate::NewRun {
-                id: run,
-                target: hull_core::RunTarget::Project { project, task },
-                seat,
-                route_id: "route".to_owned(),
-                model: "model".to_owned(),
-            })
-            .unwrap();
+        let target = hull_core::RunTarget::Project { project, task };
+        let run = begin_run(&store, target, seat);
         let attempt = AttemptId::FIRST;
 
         let input = SetSeatWorkingDirectoryForRunInput {

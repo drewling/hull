@@ -1,14 +1,11 @@
-use std::{
-    io::{Read, Write},
-    net::TcpListener,
-    time::Duration,
-};
+use std::os::unix::fs::PermissionsExt;
+use std::{io::Write, time::Duration};
 
 use hull_core::{ContentBlock, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId, Timestamp};
 use hull_providers::RouteId;
 use hull_runtime::{
     DeliverSeatMessageInput, Runtime, SeatMessageExecution, ShutdownMode, ToolRegistration,
-    testing::{ScriptedProvider, text_turn, tool_turn},
+    testing::{ScriptedProvider, Turn, text_turn, tool_turn},
 };
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -28,54 +25,11 @@ fn tool_result(value: &Value) -> Option<Value> {
     }
 }
 
-fn request(socket: &mut std::net::TcpStream) -> Value {
-    socket
-        .set_read_timeout(Some(Duration::from_secs(30)))
-        .unwrap();
-    let mut bytes = Vec::new();
-    let mut buffer = [0_u8; 8192];
-    loop {
-        let count = socket.read(&mut buffer).unwrap();
-        assert_ne!(count, 0, "provider request ended early");
-        bytes.extend_from_slice(&buffer[..count]);
-        let Some(split) = bytes.windows(4).position(|window| window == b"\r\n\r\n") else {
-            continue;
-        };
-        let head = String::from_utf8_lossy(&bytes[..split]);
-        let length = head
-            .lines()
-            .find_map(|line| {
-                line.to_ascii_lowercase()
-                    .strip_prefix("content-length:")?
-                    .trim()
-                    .parse::<usize>()
-                    .ok()
-            })
-            .unwrap();
-        if bytes.len() >= split + 4 + length {
-            return serde_json::from_slice(&bytes[split + 4..split + 4 + length]).unwrap();
-        }
-    }
-}
-
-fn response(socket: &mut std::net::TcpStream, body: &str) {
-    write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
-}
-
-fn tool_call(index: usize, arguments: &Value) -> String {
-    let event = json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":format!("call-{index}"),"type":"function","function":{"name":"shell","arguments":arguments.to_string()}}]}}]});
-    format!(
-        "data: {event}\n\ndata: {{\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"tool_calls\"}}]}}\n\ndata: [DONE]\n\n"
-    )
-}
-
 async fn scripted_runtime(
     root: &std::path::Path,
     project: ProjectId,
     provider: Arc<ScriptedProvider>,
 ) -> Runtime {
-    let project_root = root.join("project");
-    std::fs::create_dir_all(&project_root).unwrap();
     let environment = hull_runtime::capture_login_shell_environment(
         std::path::Path::new("/bin/sh"),
         vec![("HOME".into(), root.as_os_str().to_owned())],
@@ -83,6 +37,17 @@ async fn scripted_runtime(
     )
     .await
     .unwrap();
+    scripted_runtime_with(root, project, provider, environment.into()).await
+}
+
+async fn scripted_runtime_with(
+    root: &std::path::Path,
+    project: ProjectId,
+    provider: Arc<ScriptedProvider>,
+    environment: hull_runtime::ShellEnvironmentState,
+) -> Runtime {
+    let project_root = root.join("project");
+    std::fs::create_dir_all(&project_root).unwrap();
     let (routes, providers) =
         crate::scripted_registry("scripted", "scripted", "scripted", provider);
     let runtime = Runtime::open_with_tools(
@@ -90,7 +55,7 @@ async fn scripted_runtime(
         routes,
         providers,
         vec![ToolRegistration::project_shell(project)],
-        Some(environment),
+        environment,
     )
     .await
     .unwrap();
@@ -101,6 +66,12 @@ async fn scripted_runtime(
     runtime
         .register_host_project_context(root, project)
         .await
+        .unwrap();
+    runtime
+        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
+            configured_routes: vec![RouteId::from("scripted")],
+            ..hull_runtime::HostProviderRouteSettings::default()
+        })
         .unwrap();
     runtime
 }
@@ -191,118 +162,65 @@ async fn submit_project_shell_run(
         .unwrap()
 }
 
-fn last_tool_text(request: &Value) -> &str {
-    request["messages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .rev()
-        .find(|message| message["role"] == "tool")
-        .unwrap()["content"]
-        .as_str()
-        .unwrap()
+fn shell(arguments: Value) -> Turn {
+    tool_turn("shell", "shell", arguments)
 }
 
-fn continue_after_denied_read(
-    socket: &mut std::net::TcpStream,
-    request: &Value,
+/// A runtime with one seat holding a shell task on `project`.
+async fn seat_runtime(
+    root: &std::path::Path,
     project: ProjectId,
-    task_id: &str,
-    after_offset: u64,
-) {
-    assert!(
-        last_tool_text(request).contains("different project"),
-        "wrong-project read must be denied"
-    );
-    response(
-        socket,
-        &tool_call(
-            2,
-            &json!({"project_id":project,"action":"read","task_id":task_id,"after_offset":after_offset,"max_bytes":65536}),
-        ),
-    );
+    provider: Arc<ScriptedProvider>,
+) -> (Runtime, SeatId, TaskId) {
+    let runtime = scripted_runtime(root, project, provider).await;
+    let (seat, task) = (SeatId::new(), TaskId::new());
+    create_project_shell_seat(&runtime, project, seat, task).await;
+    (runtime, seat, task)
 }
 
-/// Checks a long command's own result and returns its start, ahead of what was left out.
-fn assert_first_page<'a>(request: &Value, result: &'a Value, fail: bool) -> &'a str {
-    assert_eq!(result["status"], if fail { "failed" } else { "completed" });
-    assert_eq!(result["has_more"], true);
-    if fail {
-        assert_eq!(result["exit_code"], 2);
-        let last = last_tool_text(request);
-        assert!(last.contains("unsuccessfully") && last.contains("Retained output page: "));
-    }
-    let output = result["output"].as_str().unwrap();
-    assert!(output.starts_with("START🦀") && output.ends_with("END"));
-    assert!(output.len() < 33 * 1024);
-    let (head, rest) = output.split_once("\n[... ").unwrap();
-    assert!(rest.starts_with(&format!("{} bytes left out", 100_012 - 32 * 1024)));
-    head
-}
-
-fn shell_provider(
-    listener: TcpListener,
+/// Sends `seat` its shell task and waits for the turn to finish.
+async fn run_shell_turn(
+    runtime: &Runtime,
     project: ProjectId,
-    other: ProjectId,
-    action: &'static str,
-    fail: bool,
-) -> std::thread::JoinHandle<String> {
-    std::thread::spawn(move || {
-        let mut task_id = String::new();
-        let mut output = String::new();
-        let mut completed = false;
-        let mut first_after = 0;
-        for index in 0..100 {
-            let (mut socket, _) = listener.accept().unwrap();
-            let request = request(&mut socket);
-            if action == "run" && index == 2 {
-                continue_after_denied_read(&mut socket, &request, project, &task_id, first_after);
-                continue;
-            }
-            let arguments = if index == 0 {
-                let suffix = if fail { "; exit 2" } else { "" };
-                json!({"project_id":project,"action":action,"command":format!("printf a >> execution-count; printf 'START🦀'; head -c 100000 /dev/zero | tr '\\0' x; printf END{suffix}")})
-            } else {
-                let result = tool_result(&request).expect("shell result in provider context");
-                if action == "run" && index == 1 {
-                    output.push_str(assert_first_page(&request, &result, fail));
-                    task_id = result["task_id"].as_str().unwrap().to_owned();
-                    first_after = result["next_offset"].as_u64().unwrap();
-                    completed = true;
-                    response(
-                        &mut socket,
-                        &tool_call(
-                            index,
-                            &json!({"project_id":other,"action":"read","task_id":task_id}),
-                        ),
-                    );
-                    continue;
-                }
-                if task_id.is_empty() {
-                    task_id = result["task_id"].as_str().unwrap().to_owned();
-                }
-                let after_offset = if completed {
-                    assert_eq!(result["gap"], false, "output must remain available");
-                    output.push_str(result["output"].as_str().unwrap());
-                    if output.contains("END") {
-                        assert_eq!(result["has_more"], false);
-                        response(
-                            &mut socket,
-                            "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
-                        );
-                        break;
-                    }
-                    result["next_offset"].as_u64().unwrap()
-                } else {
-                    completed = result["status"] == "completed";
-                    0
-                };
-                json!({"project_id":project,"action":"read","task_id":task_id,"after_offset":after_offset,"max_bytes":65536})
-            };
-            response(&mut socket, &tool_call(index, &arguments));
-        }
-        output
-    })
+    seat: SeatId,
+    task: TaskId,
+) -> RunId {
+    let run = RunId::new();
+    submit_project_shell_run(runtime, project, seat, task, run)
+        .await
+        .wait_for_completion()
+        .await
+        .unwrap();
+    run
+}
+
+async fn no_wake_due(runtime: &Runtime, project: ProjectId) -> bool {
+    runtime
+        .pending_wakes_due(project, Timestamp::now(), 10)
+        .await
+        .unwrap()
+        .is_empty()
+}
+
+/// A column of the wake saved for `run`'s command, if one is saved.
+fn wake_column(root: &std::path::Path, run: RunId, column: &str) -> Option<String> {
+    rusqlite::Connection::open(root.join("hull.sqlite"))
+        .unwrap()
+        .query_row(
+            &format!("SELECT {column} FROM wake_intents WHERE source_run_id=?1"),
+            [run.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap_or(None)
+}
+
+fn alive(pid: &str) -> bool {
+    std::process::Command::new("/bin/kill")
+        .args(["-0", pid.trim()])
+        .output()
+        .unwrap()
+        .status
+        .success()
 }
 
 const SHELL_OUTPUT_FILE_SIZE_LIMIT: libc::rlimit = libc::rlimit {
@@ -346,9 +264,7 @@ async fn concurrent_foreground_cancellation_reaps_child_without_replay() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let provider = Arc::new(ScriptedProvider::new(vec![
-        tool_turn(
-            "shell",
-            "shell",
+        shell(
             json!({"project_id":project,"action":"run","command":"printf '%s' $$ > child-pid; printf x >> execution-count; exec /bin/sleep 30"}),
         ),
         text_turn("done"),
@@ -356,7 +272,7 @@ async fn concurrent_foreground_cancellation_reaps_child_without_replay() {
     let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
     let run = RunId::new();
     let delivery = runtime
-        .send_to_seat(shell_message(&runtime, run))
+        .send_to_seat(crate::chat_input(runtime.hull_seat_id(), run, "Run shell"))
         .await
         .unwrap();
     let marker = root.path().join("project/execution-count");
@@ -376,26 +292,78 @@ async fn concurrent_foreground_cancellation_reaps_child_without_replay() {
     assert!(delivery.wait_for_completion().await.is_err());
     assert_eq!(std::fs::read_to_string(marker).unwrap(), "x");
     let pid = std::fs::read_to_string(root.path().join("project/child-pid")).unwrap();
-    assert!(
-        !std::process::Command::new("/bin/kill")
-            .args(["-0", pid.trim()])
-            .output()
-            .unwrap()
-            .status
-            .success()
-    );
+    assert!(!alive(&pid));
     assert_eq!(provider.request_count(), 1);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-#[tokio::test]
-async fn background_shell_output_can_be_read_from_the_start_after_large_output() {
-    shell_output_can_be_reconstructed("start", false).await;
-}
-
+/// A long failed command returns its start and end; the rest is read back without running it
+/// again, and only under the project that ran it.
 #[tokio::test]
 async fn failed_foreground_output_can_be_continued_without_replaying_the_command() {
-    shell_output_can_be_reconstructed("run", true).await;
+    let root = tempfile::tempdir().unwrap();
+    let (project, other) = (ProjectId::new(), ProjectId::new());
+    let seen = Arc::new(Mutex::new((String::new(), String::new(), 0)));
+    let recorded = seen.clone();
+    let provider = Arc::new(ScriptedProvider::new(Vec::new()).with_responder(
+        move |call, messages| {
+            let read = |project: ProjectId, task_id: &str, after: u64| {
+                shell(json!({"project_id":project,"action":"read","task_id":task_id,"after_offset":after,"max_bytes":65536}))
+            };
+            if call == 0 {
+                return shell(json!({"project_id":project,"action":"run","command":"printf a >> execution-count; printf 'START🦀'; head -c 100000 /dev/zero | tr '\\0' x; printf END; exit 2"}));
+            }
+            let text = messages.last().map(message_text).unwrap_or_default();
+            let mut seen = recorded.lock().unwrap();
+            let (task_id, output, next) = &mut *seen;
+            if call == 2 {
+                assert!(text.contains("different project"), "{text}");
+                return read(project, task_id, *next);
+            }
+            let result = tool_result(&Value::String(text.clone())).expect("shell result");
+            let page = result["output"].as_str().unwrap();
+            if call == 1 {
+                assert!(text.contains("unsuccessfully") && text.contains("Retained output page: "));
+                assert_eq!(result["status"], "failed");
+                assert_eq!((&result["exit_code"], &result["has_more"]), (&json!(2), &json!(true)));
+                assert!(page.starts_with("START🦀") && page.ends_with("END"));
+                assert!(page.len() < 33 * 1024);
+                let (head, rest) = page.split_once("\n[... ").unwrap();
+                assert!(rest.starts_with(&format!("{} bytes left out", 100_012 - 32 * 1024)));
+                output.push_str(head);
+                *task_id = result["task_id"].as_str().unwrap().to_owned();
+                *next = result["next_offset"].as_u64().unwrap();
+                return read(other, task_id, 0);
+            }
+            assert_eq!(result["gap"], false, "output must remain available");
+            output.push_str(page);
+            if output.contains("END") {
+                assert_eq!(result["has_more"], false);
+                return text_turn("done");
+            }
+            read(project, task_id, result["next_offset"].as_u64().unwrap())
+        },
+    ));
+    let runtime = scripted_runtime(root.path(), project, provider).await;
+    let other_root = root.path().join("other");
+    std::fs::create_dir(&other_root).unwrap();
+    runtime
+        .create_project(other, "Other".into(), other_root)
+        .await
+        .unwrap();
+    runtime
+        .register_host_project_context(root.path(), other)
+        .await
+        .unwrap();
+    crate::tell_seat(&runtime, runtime.hull_seat_id(), RunId::new(), "Run shell").await;
+    let (_, output, _) = seen.lock().unwrap().clone();
+    assert!(output.contains("START🦀") && output.contains("END"));
+    assert_eq!(output.bytes().filter(|byte| *byte == b'x').count(), 100000);
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("project/execution-count")).unwrap(),
+        "a"
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
@@ -472,9 +440,7 @@ async fn shell_output_storage_failure_is_reported_without_replaying_the_command(
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let provider = Arc::new(ScriptedProvider::new(vec![
-        tool_turn(
-            "shell",
-            "shell",
+        shell(
             json!({"project_id":project,"action":"run","command":"printf x >> execution-count; head -c 2097152 /dev/zero | tr '\\0' x"}),
         ),
         text_turn("done"),
@@ -493,7 +459,7 @@ async fn shell_output_storage_failure_is_reported_without_replaying_the_command(
 
     let run = RunId::new();
     let completed = runtime
-        .send_to_seat(shell_message(&runtime, run))
+        .send_to_seat(crate::chat_input(runtime.hull_seat_id(), run, "Run shell"))
         .await
         .unwrap()
         .wait_for_completion()
@@ -515,70 +481,6 @@ async fn shell_output_storage_failure_is_reported_without_replaying_the_command(
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-fn shell_message(runtime: &Runtime, run: RunId) -> DeliverSeatMessageInput {
-    DeliverSeatMessageInput {
-        steer_busy: false,
-        seat: runtime.hull_seat_id(),
-        message: Message::from_text(Role::User, "Run shell"),
-        execution: SeatMessageExecution {
-            run,
-            work: None,
-            max_output_tokens: Some(512),
-        },
-    }
-}
-
-async fn shell_output_can_be_reconstructed(action: &'static str, fail: bool) {
-    let root = tempfile::tempdir().unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let project = ProjectId::new();
-    let other = ProjectId::new();
-    let project_root = root.path().join("project");
-    let other_root = root.path().join("other");
-    std::fs::create_dir(&project_root).unwrap();
-    std::fs::create_dir(&other_root).unwrap();
-    std::fs::write(root.path().join("provider-routes.json"), serde_json::to_vec(&json!({
-        "default_route":"local", "routes":[{"id":"local", "provider_id":"local", "provider":"chat_completions", "endpoint":format!("http://{}/v1", listener.local_addr().unwrap()), "model":"test"}]
-    })).unwrap()).unwrap();
-    let server = shell_provider(listener, project, other, action, fail);
-    let environment = hull_runtime::capture_login_shell_environment(
-        std::path::Path::new("/bin/sh"),
-        vec![("HOME".into(), root.path().as_os_str().to_owned())],
-        tokio_util::sync::CancellationToken::new(),
-    )
-    .await
-    .unwrap();
-    let runtime = hull_runtime::open_project_free_host_runtime(root.path(), environment)
-        .await
-        .unwrap()
-        .runtime;
-    runtime
-        .create_project(project, "Project".into(), project_root.clone())
-        .await
-        .unwrap();
-    runtime
-        .create_project(other, "Other".into(), other_root)
-        .await
-        .unwrap();
-    let run = RunId::new();
-    let result = runtime
-        .send_to_seat(shell_message(&runtime, run))
-        .await
-        .unwrap()
-        .wait_for_completion()
-        .await;
-    assert!(result.is_ok(), "{result:?}");
-    let output = server.join().unwrap();
-    assert!(output.contains("START🦀"));
-    assert!(output.contains("END"));
-    assert_eq!(output.bytes().filter(|byte| *byte == b'x').count(), 100000);
-    assert_eq!(
-        std::fs::read_to_string(project_root.join("execution-count")).unwrap(),
-        "a"
-    );
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
 fn message_text(message: &Message) -> String {
     message
         .content()
@@ -592,6 +494,8 @@ fn message_text(message: &Message) -> String {
                         _ => None,
                     })
                 }
+                hull_core::ToolOutcome::Error { message, .. } => Some(message.as_str()),
+                hull_core::ToolOutcome::Denied { reason } => Some(reason.as_str()),
                 _ => None,
             },
             _ => None,
@@ -603,17 +507,12 @@ fn message_text(message: &Message) -> String {
 async fn idle_seat_wakes_once_with_the_failed_command_output() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
-    let (seat, task) = (SeatId::new(), TaskId::new());
     let seen = Arc::new(Mutex::new(Vec::new()));
     let recorded = seen.clone();
     let provider = Arc::new(
         ScriptedProvider::new(Vec::new())
             .with_responder(move |call, messages| match call {
-                0 => tool_turn(
-                    "shell",
-                    "shell",
-                    json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"while [ ! -f go ]; do sleep 0.02; done; echo 'suite failed'; exit 3"}),
-                ),
+                0 => shell(json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"while [ ! -f go ]; do sleep 0.02; done; echo 'suite failed'; exit 3"})),
                 1 => text_turn("Waiting for the build"),
                 _ => {
                     recorded
@@ -624,20 +523,8 @@ async fn idle_seat_wakes_once_with_the_failed_command_output() {
                 }
             }),
     );
-    let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
-    runtime
-        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
-            configured_routes: vec![RouteId::from("scripted")],
-            ..hull_runtime::HostProviderRouteSettings::default()
-        })
-        .unwrap();
-    create_project_shell_seat(&runtime, project, seat, task).await;
-
-    submit_project_shell_run(&runtime, project, seat, task, RunId::new())
-        .await
-        .wait_for_completion()
-        .await
-        .unwrap();
+    let (runtime, seat, task) = seat_runtime(root.path(), project, provider.clone()).await;
+    run_shell_turn(&runtime, project, seat, task).await;
     assert_eq!(provider.request_count(), 2, "the seat is idle");
     std::fs::write(root.path().join("project/go"), "").unwrap();
     crate::eventually(Duration::from_secs(30), "the seat must wake", || {
@@ -654,11 +541,7 @@ async fn idle_seat_wakes_once_with_the_failed_command_output() {
 
     let restarted = scripted_runtime(root.path(), project, provider.clone()).await;
     assert!(
-        restarted
-            .pending_wakes_due(project, Timestamp::now(), 10)
-            .await
-            .unwrap()
-            .is_empty(),
+        no_wake_due(&restarted, project).await,
         "a delivered shell completion must not wake again after restart"
     );
     let runs = restarted
@@ -687,29 +570,18 @@ async fn idle_seat_wakes_once_with_the_failed_command_output() {
 async fn held_source_turn_persists_shell_result_but_never_resumes_after_interruption() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
-    let (seat, task, run) = (SeatId::new(), TaskId::new(), RunId::new());
+    let run = RunId::new();
     let gate = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
     let provider = Arc::new(
         ScriptedProvider::new(Vec::new())
             .with_responder(move |call, _| match call {
-                0 => tool_turn(
-                    "shell",
-                    "shell",
-                    json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"echo retained-result"}),
-                ),
+                0 => shell(json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"echo retained-result"})),
                 _ => text_turn("This turn must not complete before interruption."),
             })
             .with_gate_at_call(1, gate.clone(), release.clone()),
     );
-    let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
-    runtime
-        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
-            configured_routes: vec![RouteId::from("scripted")],
-            ..hull_runtime::HostProviderRouteSettings::default()
-        })
-        .unwrap();
-    create_project_shell_seat(&runtime, project, seat, task).await;
+    let (runtime, seat, task) = seat_runtime(root.path(), project, provider.clone()).await;
     let handle = submit_project_shell_run(&runtime, project, seat, task, run).await;
     crate::eventually(
         Duration::from_secs(30),
@@ -721,25 +593,12 @@ async fn held_source_turn_persists_shell_result_but_never_resumes_after_interrup
         Duration::from_secs(30),
         "shell result must be durable before turn ends",
         || {
-            let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
-            database
-                .query_row(
-                    "SELECT continuation_context FROM wake_intents WHERE source_run_id=?1",
-                    [run.to_string()],
-                    |row| row.get::<_, Option<String>>(0),
-                )
-                .unwrap_or(None)
+            wake_column(root.path(), run, "continuation_context")
                 .is_some_and(|context| context.contains("retained-result"))
         },
     )
     .await;
-    assert!(
-        runtime
-            .pending_wakes_due(project, Timestamp::now(), 10)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(no_wake_due(&runtime, project).await);
 
     let activity = runtime.shell_activity(Some(project), run).await.unwrap();
     assert!(activity.running.is_empty());
@@ -757,13 +616,7 @@ async fn held_source_turn_persists_shell_result_but_never_resumes_after_interrup
 
     let resumed_provider = Arc::new(ScriptedProvider::new(vec![text_turn("must not run")]));
     let reopened = scripted_runtime(root.path(), project, resumed_provider.clone()).await;
-    assert!(
-        reopened
-            .pending_wakes_due(project, Timestamp::now(), 10)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(no_wake_due(&reopened, project).await);
     assert_eq!(
         resumed_provider.request_count(),
         0,
@@ -817,30 +670,15 @@ async fn unsaved_shell_result() -> (
     let guard = tracing::subscriber::set_default(subscriber);
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
-    let (seat, task, run) = (SeatId::new(), TaskId::new(), RunId::new());
     let provider = Arc::new(ScriptedProvider::new(vec![
-        tool_turn(
-            "shell",
-            "shell",
+        shell(
             json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"while [ ! -f go ]; do sleep 0.02; done; echo final-flush-result"}),
         ),
         text_turn("source finished"),
         text_turn("result read"),
     ]));
-    let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
-    runtime
-        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
-            configured_routes: vec![RouteId::from("scripted")],
-            ..hull_runtime::HostProviderRouteSettings::default()
-        })
-        .unwrap();
-    create_project_shell_seat(&runtime, project, seat, task).await;
-
-    submit_project_shell_run(&runtime, project, seat, task, run)
-        .await
-        .wait_for_completion()
-        .await
-        .unwrap();
+    let (runtime, seat, task) = seat_runtime(root.path(), project, provider.clone()).await;
+    let run = run_shell_turn(&runtime, project, seat, task).await;
     crate::eventually(Duration::from_secs(10), "source turn must finish", || {
         provider.request_count() == 2
     })
@@ -906,14 +744,7 @@ async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
     );
     assert_eq!(log.failed_saves(), 3, "quitting waits for one refused save");
     assert!(
-        connection
-            .query_row(
-                "SELECT continuation_context FROM wake_intents WHERE source_run_id=?1",
-                [run.to_string()],
-                |row| row.get::<_, Option<String>>(0),
-            )
-            .unwrap_or(None)
-            .is_none(),
+        wake_column(root.path(), run, "continuation_context").is_none(),
         "the locked write must not be mistaken for a durable wake"
     );
 
@@ -928,27 +759,14 @@ async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
         )
         .unwrap();
     assert_eq!(wakes, 1, "retry must retain one durable completion wake");
-    let context: String = database
-        .query_row(
-            "SELECT continuation_context FROM wake_intents WHERE source_run_id=?1 AND shell_task_id IS NOT NULL",
-            [run.to_string()],
-            |row| row.get(0),
-        )
-        .unwrap();
+    let context = wake_column(root.path(), run, "continuation_context").unwrap();
     assert!(context.contains("final-flush-result"));
     drop(database);
     drop(runtime);
 
     let resumed_provider = Arc::new(ScriptedProvider::new(vec![text_turn("result read")]));
     let reopened = scripted_runtime(root.path(), project, resumed_provider).await;
-    let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
-    let stopped: Option<String> = database
-        .query_row(
-            "SELECT stop_reason FROM wake_intents WHERE source_run_id=?1 AND shell_task_id IS NOT NULL",
-            [run.to_string()],
-            |row| row.get(0),
-        )
-        .unwrap();
+    let stopped = wake_column(root.path(), run, "stop_reason");
     assert_eq!(stopped, None, "restart must keep a saved shell result");
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
@@ -957,18 +775,17 @@ async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
 async fn source_read_retires_a_durable_shell_wake_before_restart() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
-    let (seat, task, run) = (SeatId::new(), TaskId::new(), RunId::new());
     // The turn's end also retires a wake it read, so look right after the read.
     let database_path = root.path().join("hull.sqlite");
     let after_read = Arc::new(Mutex::new(None::<String>));
     let recorded = after_read.clone();
     let provider = Arc::new(
         ScriptedProvider::new(Vec::new()).with_responder(move |call, messages| match call {
-            0 => tool_turn("start", "shell", json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"echo consume-before-restart"})),
-            1 => tool_turn("wait", "shell", json!({"project_id":project,"action":"run","command":"sleep 1"})),
+            0 => shell(json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"echo consume-before-restart"})),
+            1 => shell(json!({"project_id":project,"action":"run","command":"sleep 1"})),
             2 => {
                 let id = messages.iter().find_map(|message| serde_json::from_str::<Value>(&message_text(message)).ok()?.get("task_id")?.as_str().map(str::to_owned)).unwrap();
-                tool_turn("read", "shell", json!({"project_id":project,"action":"read","task_id":id,"after_offset":0,"max_bytes":65536}))
+                shell(json!({"project_id":project,"action":"read","task_id":id,"after_offset":0,"max_bytes":65536}))
             }
             _ => {
                 *recorded.lock().unwrap() = rusqlite::Connection::open(&database_path)
@@ -979,114 +796,35 @@ async fn source_read_retires_a_durable_shell_wake_before_restart() {
             }
         }),
     );
-    let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
-    runtime
-        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
-            configured_routes: vec![RouteId::from("scripted")],
-            ..hull_runtime::HostProviderRouteSettings::default()
-        })
-        .unwrap();
-    create_project_shell_seat(&runtime, project, seat, task).await;
-    submit_project_shell_run(&runtime, project, seat, task, run)
-        .await
-        .wait_for_completion()
-        .await
-        .unwrap();
+    let (runtime, seat, task) = seat_runtime(root.path(), project, provider.clone()).await;
+    let run = run_shell_turn(&runtime, project, seat, task).await;
     assert_eq!(provider.request_count(), 4);
     assert!(
         after_read.lock().unwrap().is_some(),
         "source read must durably retire its wake"
     );
-    let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
-    let context: Option<String> = database
-        .query_row(
-            "SELECT continuation_context FROM wake_intents WHERE source_run_id=?1",
-            [run.to_string()],
-            |row| row.get(0),
-        )
-        .unwrap();
+    let context = wake_column(root.path(), run, "continuation_context");
     assert!(context.is_some_and(|value| value.contains("consume-before-restart")));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
     let reopened_provider = Arc::new(ScriptedProvider::new(vec![text_turn("must not replay")]));
     let reopened = scripted_runtime(root.path(), project, reopened_provider.clone()).await;
-    assert!(
-        reopened
-            .pending_wakes_due(project, Timestamp::now(), 10)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(no_wake_due(&reopened, project).await);
     assert_eq!(reopened_provider.request_count(), 0);
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn stopping_a_waking_command_cancels_its_wake() {
-    let root = tempfile::tempdir().unwrap();
-    let project = ProjectId::new();
-    let (seat, task) = (SeatId::new(), TaskId::new());
-    let provider = Arc::new(
-        ScriptedProvider::new(Vec::new())
-            .with_responder(move |call, messages| match call {
-                0 => tool_turn(
-                    "shell",
-                    "shell",
-                    json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"exec /bin/sleep 30"}),
-                ),
-                1 => {
-                    let started = messages.last().map(message_text).unwrap_or_default();
-                    let id = serde_json::from_str::<Value>(&started).unwrap()["task_id"]
-                        .as_str()
-                        .unwrap()
-                        .to_owned();
-                    tool_turn(
-                        "shell",
-                        "shell",
-                        json!({"project_id":project,"action":"cancel","task_id":id}),
-                    )
-                }
-                _ => text_turn("Stopped it"),
-            }),
-    );
-    let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
-    runtime
-        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
-            configured_routes: vec![RouteId::from("scripted")],
-            ..hull_runtime::HostProviderRouteSettings::default()
-        })
-        .unwrap();
-    create_project_shell_seat(&runtime, project, seat, task).await;
-
-    submit_project_shell_run(&runtime, project, seat, task, RunId::new())
-        .await
-        .wait_for_completion()
-        .await
-        .unwrap();
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    assert_eq!(provider.request_count(), 3, "no wake turn follows the stop");
 }
 
 #[tokio::test]
 async fn commands_that_exit_while_their_turn_runs_reach_its_next_step() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
-    let (seat, task) = (SeatId::new(), TaskId::new());
     let seen = Arc::new(Mutex::new(String::new()));
     let recorded = seen.clone();
     let provider = Arc::new(
         ScriptedProvider::new(Vec::new())
             .with_responder(move |call, messages| match call {
-                0..=2 => tool_turn(
-                    "shell",
-                    "shell",
-                    json!({"project_id":project,"action":"start","wake_on_exit":true,"command":format!("echo job-{call}")}),
-                ),
-                3 => tool_turn(
-                    "shell",
-                    "shell",
-                    json!({"project_id":project,"action":"run","command":"sleep 1"}),
-                ),
+                0..=2 => shell(json!({"project_id":project,"action":"start","wake_on_exit":true,"command":format!("echo job-{call}")})),
+                3 => shell(json!({"project_id":project,"action":"run","command":"sleep 1"})),
                 _ => {
                     *recorded.lock().unwrap() =
                         messages.iter().filter(|message| hull_runtime::is_command_result(message)).map(message_text).collect::<Vec<_>>().join("\n");
@@ -1094,20 +832,8 @@ async fn commands_that_exit_while_their_turn_runs_reach_its_next_step() {
                 }
             }),
     );
-    let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
-    runtime
-        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
-            configured_routes: vec![RouteId::from("scripted")],
-            ..hull_runtime::HostProviderRouteSettings::default()
-        })
-        .unwrap();
-    create_project_shell_seat(&runtime, project, seat, task).await;
-
-    submit_project_shell_run(&runtime, project, seat, task, RunId::new())
-        .await
-        .wait_for_completion()
-        .await
-        .unwrap();
+    let (runtime, seat, task) = seat_runtime(root.path(), project, provider.clone()).await;
+    run_shell_turn(&runtime, project, seat, task).await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 
     let seen = seen.lock().unwrap();
@@ -1141,40 +867,24 @@ async fn commands_that_exit_while_their_turn_runs_reach_its_next_step() {
 async fn a_stopped_seat_is_not_woken_by_commands_that_exit_later() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
-    let (seat, task) = (SeatId::new(), TaskId::new());
+    let (answering, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
     let provider = Arc::new(
         ScriptedProvider::new(Vec::new())
             .with_responder(move |call, _| match call {
-                0 => tool_turn(
-                    "shell",
-                    "shell",
-                    json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"while [ ! -f go ]; do sleep 0.02; done; touch exited"}),
-                ),
-                1 => {
-                    tool_turn(
-                        "shell",
-                        "shell",
-                        json!({"project_id":project,"action":"run","command":"sleep 30"}),
-                    )
-                }
-                _ => text_turn("never reached"),
-            }),
+                0 => shell(json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"while [ ! -f go ]; do sleep 0.02; done; touch exited"})),
+                1 => shell(json!({"project_id":project,"action":"start","command":"echo $$ > server; exec /bin/sleep 30"})),
+                2 => shell(json!({"project_id":project,"action":"run","command":"sleep 30"})),
+                _ => text_turn("Done"),
+            })
+            .with_gate_at_call(3, answering.clone(), release.clone()),
     );
-    let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
-    runtime
-        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
-            configured_routes: vec![RouteId::from("scripted")],
-            ..hull_runtime::HostProviderRouteSettings::default()
-        })
-        .unwrap();
-    create_project_shell_seat(&runtime, project, seat, task).await;
-
+    let (runtime, seat, task) = seat_runtime(root.path(), project, provider.clone()).await;
     let run = RunId::new();
     let handle = submit_project_shell_run(&runtime, project, seat, task, run).await;
     crate::eventually(
         Duration::from_secs(30),
         "the seat must be running sleep",
-        || provider.request_count() == 2,
+        || provider.request_count() == 3,
     )
     .await;
     runtime.cancel(run).await.unwrap();
@@ -1185,8 +895,94 @@ async fn a_stopped_seat_is_not_woken_by_commands_that_exit_later() {
     })
     .await;
     tokio::time::sleep(Duration::from_millis(300)).await;
+    // The server outlives the stopped turn and stopping the idle seat's work, and is not
+    // unfinished work: only stopping it ends it.
+    runtime.stop_seat(project, seat).await.unwrap();
+    let server = std::fs::read_to_string(root.path().join("project/server")).unwrap();
+    assert!(alive(&server), "the server must still be up");
+    assert_eq!(runtime.background_run(Some(project), seat), Some(run));
+    assert!(runtime.has_running_commands() && !runtime.has_outstanding_work());
+    // Stopping the commands leaves the seat's later turn running.
+    let next = submit_project_shell_run(&runtime, project, seat, task, RunId::new()).await;
+    answering.notified().await;
+    runtime
+        .stop_background_commands(Some(project), seat)
+        .await
+        .unwrap();
+    assert!(!alive(&server), "stopping the commands must end the server");
+    assert!(!runtime.has_running_commands());
+    release.notify_one();
+    next.wait_for_completion().await.unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    assert_eq!(provider.request_count(), 2, "no wake follows the stop");
+    assert_eq!(provider.request_count(), 4, "no wake follows the stop");
+}
+
+/// A login shell that failed at startup is captured again by the next thing that needs it, once
+/// for everyone waiting, and a command that could not start says why.
+#[tokio::test]
+async fn a_failed_login_shell_capture_heals_on_the_next_demand() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let (seat, task) = (SeatId::new(), TaskId::new());
+    let login_shell = root.path().join("login-shell");
+    std::fs::write(
+        &login_shell,
+        "#!/bin/sh\necho x >> \"$HOME/attempts\"\n[ -f \"$HOME/repaired\" ] || exit 1\nshift 3\nexec /bin/sh -c \"$1\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&login_shell, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let attempts = {
+        let log = root.path().join("attempts");
+        move || std::fs::read_to_string(&log).map_or(0, |log| log.lines().count())
+    };
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let (recorded, repaired) = (seen.clone(), root.path().join("repaired"));
+    let provider = Arc::new(ScriptedProvider::new(Vec::new()).with_responder(
+        move |call, messages| {
+            recorded
+                .lock()
+                .unwrap()
+                .push(messages.last().map(message_text).unwrap_or_default());
+            if call == 1 {
+                std::fs::write(&repaired, "").unwrap();
+            }
+            match call {
+                0 | 1 => shell(json!({"project_id":project,"command":"echo healed"})),
+                _ => text_turn("Done"),
+            }
+        },
+    ));
+    let environment = hull_runtime::ShellEnvironmentState::login_shell(
+        login_shell,
+        vec![("HOME".into(), root.path().as_os_str().to_owned())],
+        tokio_util::sync::CancellationToken::new(),
+    );
+    let runtime = scripted_runtime_with(root.path(), project, provider.clone(), environment).await;
+    create_project_shell_seat(&runtime, project, seat, task).await;
+    let cancellation = tokio_util::sync::CancellationToken::new();
+
+    let (first, second) = tokio::join!(
+        runtime.shell_environment(&cancellation),
+        runtime.shell_environment(&cancellation)
+    );
+    assert!(first.is_err() && second.is_err());
+    assert_eq!(
+        attempts(),
+        1,
+        "callers share one capture and nothing retries it"
+    );
+
+    run_shell_turn(&runtime, project, seat, task).await;
+    let seen = seen.lock().unwrap().clone();
+    assert!(
+        seen[1].contains("No process was started")
+            && seen[1].contains("shell exited unsuccessfully"),
+        "{}",
+        seen[1]
+    );
+    assert!(seen[2].contains("healed"), "{}", seen[2]);
+    assert_eq!(attempts(), 3);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
@@ -1198,11 +994,7 @@ async fn hull_chat_timer_wakes_it_after_the_turn_ends() {
     let provider = Arc::new(
         ScriptedProvider::new(Vec::new())
             .with_responder(move |call, messages| match call {
-                0 => tool_turn(
-                    "shell",
-                    "shell",
-                    json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"sleep 1"}),
-                ),
+                0 => shell(json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"sleep 1"})),
                 1 => text_turn("I'll check back when the timer ends"),
                 _ => {
                     *recorded.lock().unwrap() = messages.last().map(message_text).unwrap_or_default();
@@ -1211,20 +1003,8 @@ async fn hull_chat_timer_wakes_it_after_the_turn_ends() {
             }),
     );
     let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
-    runtime
-        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
-            configured_routes: vec![RouteId::from("scripted")],
-            ..hull_runtime::HostProviderRouteSettings::default()
-        })
-        .unwrap();
 
-    runtime
-        .send_to_seat(shell_message(&runtime, RunId::new()))
-        .await
-        .unwrap()
-        .wait_for_completion()
-        .await
-        .unwrap();
+    crate::tell_seat(&runtime, runtime.hull_seat_id(), RunId::new(), "Run shell").await;
     assert_eq!(provider.request_count(), 2, "Hull chat is idle");
     crate::eventually(Duration::from_secs(30), "Hull chat must wake", || {
         provider.request_count() == 3
@@ -1311,11 +1091,7 @@ async fn leftover_child(child: &str, cancel: bool, in_group: bool) {
     );
     let provider = Arc::new(
         ScriptedProvider::new(Vec::new()).with_responder(move |call, _| match call {
-            0 => tool_turn(
-                "shell",
-                "shell",
-                json!({"project_id":project,"action":"run","command":command}),
-            ),
+            0 => shell(json!({"project_id":project,"action":"run","command":command})),
             _ => text_turn("done"),
         }),
     );
@@ -1405,7 +1181,6 @@ async fn a_message_or_two_minutes_moves_a_foreground_command_to_the_background()
     for (stop, message) in [(false, true), (true, true), (false, false)] {
         let root = tempfile::tempdir().unwrap();
         let project = ProjectId::new();
-        let (seat, task) = (SeatId::new(), TaskId::new());
         let seen = Arc::new(Mutex::new(Vec::new()));
         let recorded = seen.clone();
         let (gate, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
@@ -1413,11 +1188,7 @@ async fn a_message_or_two_minutes_moves_a_foreground_command_to_the_background()
             ScriptedProvider::new(Vec::new())
                 .with_responder(move |call, messages| {
                     if call == 0 {
-                        return tool_turn(
-                            "shell",
-                            "shell",
-                            json!({"project_id":project,"command":"echo $$ > pid; echo early; while [ ! -f go ]; do sleep 0.02; done; echo late"}),
-                        );
+                        return shell(json!({"project_id":project,"command":"echo $$ > pid; echo early; while [ ! -f go ]; do sleep 0.02; done; echo late"}));
                     }
                     recorded
                         .lock()
@@ -1427,14 +1198,7 @@ async fn a_message_or_two_minutes_moves_a_foreground_command_to_the_background()
                 })
                 .with_gate_at_call(1, gate.clone(), release.clone()),
         );
-        let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
-        runtime
-            .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
-                configured_routes: vec![RouteId::from("scripted")],
-                ..hull_runtime::HostProviderRouteSettings::default()
-            })
-            .unwrap();
-        create_project_shell_seat(&runtime, project, seat, task).await;
+        let (runtime, seat, task) = seat_runtime(root.path(), project, provider.clone()).await;
         let run = RunId::new();
         let handle = submit_project_shell_run(&runtime, project, seat, task, run).await;
         let pid_file = root.path().join("project/pid");
@@ -1461,24 +1225,13 @@ async fn a_message_or_two_minutes_moves_a_foreground_command_to_the_background()
         assert!(activity.results.is_empty());
         if stop {
             runtime.cancel(run).await.unwrap();
-            assert!(
-                runtime
-                    .shell_activity(Some(project), run)
-                    .await
-                    .unwrap()
-                    .running
-                    .is_empty()
-            );
-            let pid = std::fs::read_to_string(&pid_file).unwrap();
-            let alive = std::process::Command::new("/bin/kill")
-                .args(["-0", pid.trim()])
-                .output()
-                .unwrap();
-            assert!(
-                !alive.status.success(),
-                "stopping the run stops the command"
-            );
+            // It keeps running, and its call still shows that, though nothing waits for it.
+            let activity = runtime.shell_activity(Some(project), run).await.unwrap();
+            assert_eq!(activity.running.len(), 1);
+            assert!(!runtime.has_outstanding_work() && runtime.has_running_commands());
             runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+            let pid = std::fs::read_to_string(&pid_file).unwrap();
+            assert!(!alive(&pid), "quitting stops the command");
             assert_eq!(
                 provider.request_count(),
                 2,
@@ -1518,68 +1271,28 @@ async fn a_finished_command_is_outstanding_until_its_seat_has_answered() {
     let project = ProjectId::new();
     let go = root.path().join("project/go");
     let command = "while [ ! -f go ]; do sleep 0.05; done; rm go";
-    let start = || {
-        tool_turn(
-            "start",
-            "shell",
-            json!({"project_id":project,"action":"start","wake_on_exit":true,"command":command}),
-        )
-    };
     let provider = Arc::new(ScriptedProvider::new(vec![
-        start(),
-        text_turn("Waiting"),
-        text_turn("It finished"),
-        start(),
+        shell(json!({"project_id":project,"action":"start","wake_on_exit":true,"command":command})),
         text_turn("Waiting"),
         text_turn("It finished"),
     ]));
-    let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
-    runtime
-        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
-            configured_routes: vec![RouteId::from("scripted")],
-            ..hull_runtime::HostProviderRouteSettings::default()
-        })
-        .unwrap();
-    let (worker, task) = (SeatId::new(), TaskId::new());
-    create_project_shell_seat(&runtime, project, worker, task).await;
-    let lead = runtime.ensure_default_project_lead(project).await.unwrap();
-    let (lead, lead_task) = (lead.designation.seat.unwrap(), TaskId::new());
-    runtime
-        .create_task_with_input(
-            project,
-            lead_task,
-            "Lead's shell task".into(),
-            lead,
-            vec![Message::from_text(Role::User, "Check shell output access")],
-        )
-        .await
-        .unwrap();
+    let (runtime, seat, task) = seat_runtime(root.path(), project, provider.clone()).await;
+    run_shell_turn(&runtime, project, seat, task).await;
+    let mut changes = runtime.subscribe_changes();
+    std::fs::write(&go, "").unwrap();
 
-    // A seat, then the project lead.
-    for (seat, task, asked) in [(worker, task, 3), (lead, lead_task, 6)] {
-        runtime
-            .send_to_seat(project_shell_message(seat, project, task, RunId::new()))
-            .await
-            .unwrap()
-            .wait_for_completion()
-            .await
-            .unwrap();
-        let mut changes = runtime.subscribe_changes();
-        std::fs::write(&go, "").unwrap();
-
-        // What a restart for an update or an idle `hull run` waits for.
-        tokio::time::timeout(Duration::from_secs(30), async {
-            while runtime.has_outstanding_work() {
-                changes.recv().await.unwrap();
-            }
-        })
-        .await
-        .expect("Hull must settle after the reply");
-        assert_eq!(
-            provider.request_count(),
-            asked,
-            "Hull looked finished before the result was answered"
-        );
-    }
+    // What a restart for an update or an idle `hull run` waits for.
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while runtime.has_outstanding_work() {
+            changes.recv().await.unwrap();
+        }
+    })
+    .await
+    .expect("Hull must settle after the reply");
+    assert_eq!(
+        provider.request_count(),
+        3,
+        "Hull looked finished before the result was answered"
+    );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

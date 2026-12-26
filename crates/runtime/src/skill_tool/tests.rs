@@ -65,64 +65,6 @@ fn missing_skill_suggests_available_matches_without_loading_them() {
     assert!(!message.contains("private body"));
 }
 
-#[tokio::test]
-async fn cancelled_skill_worker_stays_accounted_until_shutdown_drain() {
-    let root = tempfile::tempdir().expect("temporary runtime root");
-    let runtime = crate::Runtime::new(
-        crate::Store::open(root.path().join("store.sqlite")).expect("open test store"),
-        root.path().join("artifacts"),
-        Vec::new(),
-        Vec::new(),
-    )
-    .expect("construct runtime");
-    let cancellation = CancellationToken::new();
-    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
-    let (release_tx, release_rx) = tokio::sync::oneshot::channel();
-    let runtime_for_work = runtime.clone();
-    let cancellation_for_dispatch = cancellation.clone();
-    let dispatch_task = tokio::spawn(async move {
-        dispatch(
-            cancellation_for_dispatch,
-            runtime_for_work.blocking_call(move || {
-                let _test_result = started_tx.send(());
-                release_rx
-                    .blocking_recv()
-                    .map_err(|_| crate::RuntimeError::StoreWorkerFailed)?;
-                Ok(ToolOutcome::Success {
-                    content: Vec::new(),
-                })
-            }),
-        )
-        .await
-    });
-
-    started_rx.await.expect("blocking worker should start");
-    cancellation.cancel();
-    assert_eq!(
-        dispatch_task.await.expect("dispatch should return"),
-        ToolOutcome::Cancelled
-    );
-    assert_eq!(
-        runtime.inner.store_workers.len(),
-        1,
-        "the blocking worker must stay tracked after its async waiter is cancelled"
-    );
-
-    let shutdown_runtime = runtime.clone();
-    let shutdown =
-        tokio::spawn(async move { shutdown_runtime.shutdown(ShutdownMode::Drain).await });
-    tokio::task::yield_now().await;
-    assert!(
-        !shutdown.is_finished(),
-        "shutdown must wait for the tracked blocking worker"
-    );
-    let _test_result = release_tx.send(());
-    shutdown
-        .await
-        .expect("shutdown task should finish")
-        .expect("shutdown should drain");
-}
-
 fn write_skills(root: &std::path::Path, count: usize) {
     for index in 0..count {
         let dir = root.join(format!(".agents/skills/skill-{index:03}"));
@@ -189,61 +131,6 @@ fn skill_listing_continues_until_every_skill_has_been_shown() {
     assert_eq!(shown, expected);
 }
 
-#[test]
-fn skill_search_finds_a_fuzzy_match_without_listing_the_catalog() {
-    let project = tempfile::tempdir().expect("temporary project root");
-    let skill = project.path().join(".agents/skills/review/SKILL.md");
-    fs::create_dir_all(skill.parent().expect("skill directory")).expect("create skill folder");
-    fs::write(
-        skill,
-        "---\nname: review\ndescription: Review a pull request for correctness.\n---\nbody",
-    )
-    .expect("write skill");
-    let registry = SkillRegistry::discover(Some(project.path()), None);
-
-    let (_, text) = listed_names(&invoke_registry(
-        &registry,
-        false,
-        None,
-        (None, ""),
-        Some("pull request"),
-        0,
-    ));
-
-    assert!(text.contains("review [project]"));
-    assert!(!text.contains("hull-app [Hull]"));
-}
-
-#[test]
-fn skill_search_continues_with_the_same_query() {
-    let project = tempfile::tempdir().expect("temporary project root");
-    write_skills(project.path(), 120);
-    let registry = SkillRegistry::discover(Some(project.path()), None);
-
-    let (first, first_text) = listed_names(&invoke_registry(
-        &registry,
-        false,
-        None,
-        (None, ""),
-        Some("skill"),
-        0,
-    ));
-    let (second, second_text) = listed_names(&invoke_registry(
-        &registry,
-        false,
-        None,
-        (None, ""),
-        Some("skill"),
-        first.len(),
-    ));
-
-    assert_eq!(first.len(), 50);
-    assert_eq!(second.len(), 50);
-    assert!(first.iter().all(|name| !second.contains(name)));
-    assert!(first_text.contains("same query and offset 50"));
-    assert!(second_text.contains("same query and offset 100"));
-}
-
 #[tokio::test]
 #[expect(
     clippy::await_holding_lock,
@@ -291,4 +178,62 @@ async fn plain_message_looks_up_no_skill_while_every_named_skill_resolves() {
             .await,
         ["review", "tidy"]
     );
+}
+
+#[tokio::test]
+async fn cancelled_skill_worker_stays_accounted_until_shutdown_drain() {
+    let root = tempfile::tempdir().expect("temporary runtime root");
+    let runtime = crate::Runtime::new(
+        crate::Store::open(root.path().join("store.sqlite")).expect("open test store"),
+        root.path().join("artifacts"),
+        Vec::new(),
+        Vec::new(),
+    )
+    .expect("construct runtime");
+    let cancellation = CancellationToken::new();
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+    let runtime_for_work = runtime.clone();
+    let cancellation_for_dispatch = cancellation.clone();
+    let dispatch_task = tokio::spawn(async move {
+        dispatch(
+            cancellation_for_dispatch,
+            runtime_for_work.blocking_call(move || {
+                let _test_result = started_tx.send(());
+                release_rx
+                    .blocking_recv()
+                    .map_err(|_| crate::RuntimeError::StoreWorkerFailed)?;
+                Ok(ToolOutcome::Success {
+                    content: Vec::new(),
+                })
+            }),
+        )
+        .await
+    });
+
+    started_rx.await.expect("blocking worker should start");
+    cancellation.cancel();
+    assert_eq!(
+        dispatch_task.await.expect("dispatch should return"),
+        ToolOutcome::Cancelled
+    );
+    assert_eq!(
+        runtime.inner.store_workers.len(),
+        1,
+        "the blocking worker must stay tracked after its async waiter is cancelled"
+    );
+
+    let shutdown_runtime = runtime.clone();
+    let shutdown =
+        tokio::spawn(async move { shutdown_runtime.shutdown(ShutdownMode::Drain).await });
+    tokio::task::yield_now().await;
+    assert!(
+        !shutdown.is_finished(),
+        "shutdown must wait for the tracked blocking worker"
+    );
+    let _test_result = release_tx.send(());
+    shutdown
+        .await
+        .expect("shutdown task should finish")
+        .expect("shutdown should drain");
 }

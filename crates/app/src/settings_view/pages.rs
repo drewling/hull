@@ -9,7 +9,7 @@ use gpui_component::{Icon, IconName};
 use super::{SettingsEvent, SettingsView};
 use crate::hull_row::HullRow;
 use crate::sidebar::{
-    SIDEBAR_NAV_ROW_HEIGHT, SIDEBAR_ROW_INSET, SIDEBAR_ROW_PAD_X, SIDEBAR_STATUS_GAP,
+    SIDEBAR_ROW_HEIGHT, SIDEBAR_ROW_INSET, SIDEBAR_ROW_PAD_X, SIDEBAR_STATUS_GAP,
 };
 use crate::theme::{ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, spacing};
 
@@ -191,7 +191,7 @@ impl SettingsView {
             .focusable()
             .items_center()
             .gap(px(SIDEBAR_STATUS_GAP))
-            .h(px(SIDEBAR_NAV_ROW_HEIGHT))
+            .h(px(SIDEBAR_ROW_HEIGHT))
             .px(px(SIDEBAR_ROW_PAD_X))
             .rounded(px(CONTROL_RADIUS))
             .text_size(px(BODY_SIZE))
@@ -290,7 +290,7 @@ impl SettingsView {
             .focusable()
             .items_center()
             .gap(px(SIDEBAR_STATUS_GAP))
-            .h(px(SIDEBAR_NAV_ROW_HEIGHT))
+            .h(px(SIDEBAR_ROW_HEIGHT))
             .px(px(SIDEBAR_ROW_PAD_X))
             .rounded(px(CONTROL_RADIUS))
             .text_size(px(BODY_SIZE))

@@ -329,7 +329,7 @@ fn send_message_row_says_sent_and_never_delivered() {
     );
 }
 
-fn visible_labels(
+pub(super) fn visible_labels(
     window: &mut gpui::VisualTestContext,
 ) -> Vec<(String, gpui::Bounds<gpui::Pixels>)> {
     window.update(|window, cx| {

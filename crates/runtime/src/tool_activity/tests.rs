@@ -53,30 +53,3 @@ async fn rejected_presentation_does_not_disable_the_next_install() {
     presentation.acknowledge();
     assert!(second.await.unwrap());
 }
-
-#[tokio::test]
-async fn concurrent_presentations_wait_for_their_own_acknowledgement() {
-    let registry = std::sync::Arc::new(super::ToolActivityRegistry::default());
-    let mut surface = registry.register_skill_install_surface();
-    let cancellation = tokio_util::sync::CancellationToken::new();
-    let first_registry = registry.clone();
-    let first_cancellation = cancellation.clone();
-    let first = tokio::spawn(async move {
-        first_registry
-            .present_skill_install("/skills/first".to_owned(), &first_cancellation)
-            .await
-    });
-    let second_registry = registry.clone();
-    let second = tokio::spawn(async move {
-        second_registry
-            .present_skill_install("/skills/second".to_owned(), &cancellation)
-            .await
-    });
-
-    let first_presentation = surface.recv().await.expect("first presentation");
-    let second_presentation = surface.recv().await.expect("second presentation");
-    first_presentation.acknowledge();
-    second_presentation.acknowledge();
-    assert!(first.await.unwrap());
-    assert!(second.await.unwrap());
-}

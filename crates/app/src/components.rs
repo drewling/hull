@@ -429,7 +429,7 @@ mod settings;
 mod toggle;
 pub(crate) use disclosure::{DisclosureChevron, DisclosureReveal, DisclosureState, enter_progress};
 pub(crate) use instructions_editor::{instructions_error, instructions_textarea};
-pub(crate) use toggle::{checkbox, toggle};
+pub(crate) use toggle::{checkbox, compact_toggle, toggle};
 
 pub(crate) use button_style::native_glass;
 use button_style::{SolidTone, glass, solid};

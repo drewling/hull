@@ -24,10 +24,10 @@ pub(crate) struct ResultFollowUp {
 
 impl ResultFollowUp {
     /// What the seat reads before the user's words, so it answers about this result.
-    pub(crate) fn instruction(&self) -> String {
+    pub(crate) fn instruction(&self, guidance: &str) -> String {
         format!(
             "The user is following up on the result you delivered for task {} (\"{}\"). \
-             The start of that result:\n\n{}\n\nAnswer their message in that context.",
+             The start of that result:\n\n{}\n\n{guidance}",
             self.task, self.title, self.preview
         )
     }
@@ -230,7 +230,7 @@ impl SeatView {
 
     /// Asks the seat to carry on after a failed run, leaving any draft in the composer alone.
     pub(super) fn continue_failed_run(&mut self, cx: &mut Context<Self>) {
-        if self.composer_sending || self.stoppable_run().is_some() {
+        if self.composer_sending || self.active_run().is_some() {
             return;
         }
         if let Some(blocker) = self.send_blocker(cx) {

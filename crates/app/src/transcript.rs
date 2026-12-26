@@ -516,6 +516,17 @@ fn transcript_tool_pairs(
                                 && item.shell_activity.running.contains(&task)
                         }) {
                             pairs.results.insert(key, Pairing::Running);
+                        } else if call.arguments()["action"] == "start"
+                            && call.arguments()["wake_on_exit"] != true
+                        {
+                            // Nothing reports how a server ended, so the row keeps its start.
+                            pairs.results.insert(
+                                key,
+                                Pairing::Result {
+                                    row: row_index,
+                                    block: block_index,
+                                },
+                            );
                         } else {
                             give_up(&mut pairs, key);
                         }

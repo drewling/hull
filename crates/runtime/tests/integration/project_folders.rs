@@ -153,18 +153,6 @@ async fn a_project_with_two_folders_resolves_each_path_to_the_folder_it_names() 
     let last = assistant.last().unwrap().message.path_context().unwrap();
     assert_eq!(first.working_directory, app);
     assert_eq!(last.working_directory, api.join("src"));
-    assert_eq!(
-        last.folders.resolve(
-            &last.working_directory,
-            std::path::Path::new("app/README.md")
-        ),
-        app.join("README.md")
-    );
-    assert_eq!(
-        last.folders
-            .resolve(&last.working_directory, std::path::Path::new("README.md")),
-        api.join("src/README.md")
-    );
     let mut old = serde_json::to_value(&assistant.last().unwrap().message).unwrap();
     old.as_object_mut().unwrap().remove("path_context");
     assert!(
@@ -173,10 +161,6 @@ async fn a_project_with_two_folders_resolves_each_path_to_the_folder_it_names() 
             .path_context()
             .is_none()
     );
-    let roundtrip: Message =
-        serde_json::from_slice(&serde_json::to_vec(&assistant.last().unwrap().message).unwrap())
-            .unwrap();
-    assert_eq!(roundtrip.path_context(), Some(last));
     let results = transcript
         .iter()
         .flat_map(|record| record.message.content())

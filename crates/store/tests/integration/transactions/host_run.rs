@@ -1,151 +1,65 @@
-use super::*;
+use crate::{
+    admit_wake, ask_user, create_project, decision_request, host_wakes, manual_answer, new_run,
+    open_store,
+};
+use hull_core::{
+    Actor, DecisionActivityKind, DecisionId, DecisionInboxFilter, DecisionOptionId, DecisionScope,
+    ProjectId, RunId, RunState, RunTarget, SeatId, Timestamp, WakeFailure, WakeId, WakeStopReason,
+    WakeTarget,
+};
+use hull_store::{DecisionReadScope, Store, StoreError, WakeIntent};
+use tempfile::TempDir;
 
 mod away_authority;
 
 struct HostDecision {
     run: RunId,
-    id: hull_core::DecisionId,
-    option: hull_core::DecisionOptionId,
+    id: DecisionId,
+    option: DecisionOptionId,
     owner: SeatId,
-}
-
-fn host_decision_request(
-    id: hull_core::DecisionId,
-    owner: SeatId,
-    option: hull_core::DecisionOptionId,
-) -> hull_core::DecisionRequest {
-    let now = hull_core::Timestamp::now();
-    hull_core::DecisionRequest {
-        id,
-        revision: hull_core::DecisionRevision::FIRST,
-        scope: hull_core::DecisionScope::Host,
-        created_at: now,
-        origin: hull_core::DecisionOrigin {
-            task: None,
-            requester: owner,
-        },
-        state: hull_core::DecisionState::Open,
-        urgency: hull_core::DecisionUrgency::Normal,
-        blocked: hull_core::BlockedWorkContext {
-            items: Vec::new(),
-            summary: String::new(),
-        },
-        question_kind: hull_core::DecisionQuestionKind::Choose,
-        question: "Which Hull-wide option should we use?".to_owned(),
-        response_options: vec![hull_core::DecisionOption {
-            id: option,
-            response: hull_core::DecisionResponseKind::Choose,
-            label: "Use the proposed option".to_owned(),
-            constraints: Vec::new(),
-        }],
-        evidence: Vec::new(),
-        proposal: None,
-        review_links: Vec::new(),
-    }
-}
-
-fn host_tool_call_source(
-    store: &Store,
-    run: RunId,
-    decision: hull_core::DecisionId,
-) -> hull_core::DecisionSource {
-    let assistant_message = hull_core::MessageId::new();
-    let call = hull_core::ToolCallId::from_uuid(decision.as_uuid());
-    let message = hull_core::Message::new(
-        assistant_message,
-        hull_core::Role::Assistant,
-        vec![hull_core::ContentBlock::ToolCall(
-            hull_core::ToolCall::new(call, "project.ask_user", serde_json::json!({})).unwrap(),
-        )],
-    );
-    store
-        .append_transcript(run, hull_core::AttemptId::FIRST, &message)
-        .unwrap();
-    hull_core::DecisionSource::ToolCall {
-        run,
-        attempt: hull_core::AttemptId::FIRST,
-        assistant_message,
-        call,
-    }
 }
 
 fn create_host_tool_decision(store: &Store) -> HostDecision {
     let owner = SeatId::HULL_LEAD;
-    let run = NewRun {
-        id: RunId::new(),
-        target: RunTarget::Host,
-        seat: owner,
-        route_id: "route".to_owned(),
-        model: "model".to_owned(),
-    };
+    let run = new_run(RunTarget::Host, owner);
     store.begin_run(&run).unwrap();
-    let id = hull_core::DecisionId::new();
-    let option = hull_core::DecisionOptionId::new();
-    let request = host_decision_request(id, owner, option);
-    let source = host_tool_call_source(store, run.id, id);
+    let request = decision_request(DecisionScope::Host, owner, None);
+    let decision = HostDecision {
+        run: run.id,
+        id: request.id,
+        option: request.response_options[0].id,
+        owner,
+    };
     store
         .create_decision_for_run(hull_store::CreateDecisionForRunInput {
-            source,
-            actor: hull_core::Actor::Seat(owner),
+            source: ask_user(store, run.id, request.id),
+            actor: Actor::Seat(owner),
             owner,
             request,
             about_seat: None,
         })
         .unwrap();
-    HostDecision {
-        run: run.id,
-        id,
-        option,
-        owner,
-    }
+    decision
 }
 
-fn answer_host_tool_decision(
-    store: &Store,
-    decision: &HostDecision,
-    wake: hull_core::WakeId,
-) -> hull_store::AnswerDecisionInput {
-    let input = hull_store::AnswerDecisionInput {
-        answer: hull_core::DecisionAnswer {
-            decision: decision.id,
-            command: CommandId::new(),
-            actor: hull_core::Actor::User,
-            origin: hull_core::AnswerOrigin::Manual,
-            selected_option: decision.option,
-            payload: hull_core::DecisionResponsePayload::Choose {
-                value: hull_core::DecisionValue::Text("Use the proposed option".to_owned()),
-            },
-            proposal: None,
-            note: None,
-        },
-        owner: None,
-        continuation_wake: Some(wake),
-    };
-    store.answer_decision(input.clone()).unwrap();
-    input
-}
-
-#[test]
-fn project_free_run_requires_an_existing_project_free_owner() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let host_run = |seat| NewRun {
-        id: RunId::new(),
-        target: RunTarget::Host,
-        seat,
-        route_id: "route".to_owned(),
-        model: "model".to_owned(),
-    };
-    assert!(matches!(
-        store.begin_run(&host_run(SeatId::new())),
-        Err(StoreError::Work(hull_store::WorkErrorKind::WrongOwner))
-    ));
-
-    let run = host_run(SeatId::HULL_LEAD);
-    let id = run.id;
-    store.begin_run(&run).unwrap();
+fn create_answered_host_wake(store: &Store) -> (HostDecision, WakeId) {
+    let decision = create_host_tool_decision(store);
+    let wake = WakeId::new();
     store
-        .finish_run(id, hull_core::RunState::Completed, SeatId::HULL_LEAD, None)
+        .answer_decision(manual_answer(decision.id, decision.option, Some(wake)))
+        .unwrap();
+    (decision, wake)
+}
+
+fn pending_host_wake(store: &Store) -> WakeIntent {
+    let mut wakes = host_wakes(store);
+    assert_eq!(wakes.len(), 1);
+    wakes.remove(0)
+}
+
+fn finish(store: &Store, decision: &HostDecision, state: RunState) {
+    store
+        .finish_run(decision.run, state, decision.owner, None)
         .unwrap();
 }
 
@@ -154,54 +68,27 @@ fn host_inbox_cursor_requires_host_authorization() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let first = create_host_tool_decision(&store);
-    store
-        .finish_run(first.run, hull_core::RunState::Completed, first.owner, None)
-        .unwrap();
+    finish(&store, &first, RunState::Completed);
     assert!(matches!(
-        store.get_decision(
-            hull_store::DecisionReadScope::new(&[], false, None,),
-            first.id,
-        ),
+        store.get_decision(DecisionReadScope::new(&[], false, None), first.id),
         Err(StoreError::Read(hull_store::ReadErrorKind::LimitExceeded))
     ));
     let record = store
-        .get_decision(
-            hull_store::DecisionReadScope::new(&[], true, None),
-            first.id,
-        )
+        .get_decision(DecisionReadScope::new(&[], true, None), first.id)
         .unwrap();
-    assert_eq!(
-        record.snapshot.request.scope,
-        hull_core::DecisionScope::Host
-    );
+    assert_eq!(record.snapshot.request.scope, DecisionScope::Host);
     let history = store
         .decision_history_page(&[], true, None, first.id, None, 10)
         .unwrap();
     assert_eq!(history.items.len(), 1);
-    assert_eq!(
-        history.items[0].kind,
-        hull_core::DecisionActivityKind::Opened
-    );
+    assert_eq!(history.items[0].kind, DecisionActivityKind::Opened);
     let second = create_host_tool_decision(&store);
-    let page = store
-        .decision_inbox_page(
-            &[],
-            true,
-            hull_core::DecisionInboxFilter::WaitingOnYou,
-            None,
-            1,
-        )
-        .unwrap();
+    let read = |projects: &[ProjectId], host, after| {
+        store.decision_inbox_page(projects, host, DecisionInboxFilter::WaitingOnYou, after, 1)
+    };
+    let page = read(&[], true, None).unwrap();
     let cursor = page.next_after_id.unwrap();
-    let remaining = store
-        .decision_inbox_page(
-            &[],
-            true,
-            hull_core::DecisionInboxFilter::WaitingOnYou,
-            Some(cursor),
-            1,
-        )
-        .unwrap();
+    let remaining = read(&[], true, Some(cursor)).unwrap();
     let mut ids = vec![
         page.decisions[0].request.id,
         remaining.decisions[0].request.id,
@@ -212,13 +99,7 @@ fn host_inbox_cursor_requires_host_authorization() {
     assert_eq!(ids, expected);
     let project = create_project(&store, directory.path());
     assert!(matches!(
-        store.decision_inbox_page(
-            &[project],
-            false,
-            hull_core::DecisionInboxFilter::WaitingOnYou,
-            Some(cursor),
-            1,
-        ),
+        read(&[project], false, Some(cursor)),
         Err(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor))
     ));
 }
@@ -226,136 +107,28 @@ fn host_inbox_cursor_requires_host_authorization() {
 #[test]
 fn answered_host_wake_is_admitted_once_and_cannot_be_replayed_after_reopen() {
     let directory = TempDir::new().unwrap();
-    let database = directory.path().join("host-wake.sqlite3");
-    let store = Store::open(&database).unwrap();
-    let (decision, wake) = create_answered_host_wake(&store);
-    store
-        .finish_run(
-            decision.run,
-            hull_core::RunState::Completed,
-            decision.owner,
-            None,
-        )
-        .unwrap();
-    let HostContinuation {
-        resumed,
-        admission,
-        context,
-        message,
-    } = host_continuation(&store, &decision, wake);
-    store
-        .admit_generate(
-            &resumed,
-            hull_store::GenerateAdmissionOptions {
-                wake: Some((admission, Some(context.as_str()))),
-                initial_user_turn: Some(&message),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-    assert!(
-        store
-            .pending_host_wakes_due_page(hull_core::Timestamp::now(), None, 10)
-            .unwrap()
-            .wakes
-            .is_empty()
-    );
+    let store = open_store(&directory);
+    let (decision, id) = create_answered_host_wake(&store);
+    finish(&store, &decision, RunState::Completed);
+    let wake = pending_host_wake(&store);
+    assert_eq!(wake.id, id);
+    let resumed = new_run(RunTarget::Host, decision.owner);
+    admit_wake(&store, &resumed, &wake).unwrap();
+    assert!(host_wakes(&store).is_empty());
     drop(store);
 
-    let reopened = Store::open(&database).unwrap();
-    let replay = NewRun {
-        id: RunId::new(),
-        target: RunTarget::Host,
-        seat: decision.owner,
-        route_id: "route".to_owned(),
-        model: "model".to_owned(),
-    };
+    let replay = new_run(RunTarget::Host, decision.owner);
     assert!(matches!(
-        reopened.admit_generate(
-            &replay,
-            hull_store::GenerateAdmissionOptions {
-                wake: Some((admission, Some(context.as_str()))),
-                initial_user_turn: Some(&message),
-                ..Default::default()
-            }
-        ),
+        admit_wake(&open_store(&directory), &replay, &wake),
         Err(StoreError::Run(hull_store::RunErrorKind::WakeNotEligible))
     ));
 }
 
-fn create_answered_host_wake(store: &Store) -> (HostDecision, hull_core::WakeId) {
-    let decision = create_host_tool_decision(store);
-    let wake = hull_core::WakeId::new();
-    answer_host_tool_decision(store, &decision, wake);
-    (decision, wake)
-}
-
-struct HostContinuation {
-    resumed: NewRun,
-    admission: hull_core::WakeId,
-    context: String,
-    message: hull_core::Message,
-}
-
-fn host_continuation(
-    store: &Store,
-    decision: &HostDecision,
-    wake: hull_core::WakeId,
-) -> HostContinuation {
-    let pending = store
-        .pending_host_wakes_due_page(hull_core::Timestamp::now(), None, 10)
-        .unwrap();
-    assert_eq!(pending.wakes.len(), 1);
-    let intent = pending.wakes.into_iter().next().unwrap();
-    assert_eq!(intent.id, wake);
-    let context = intent.continuation_context.unwrap();
-    HostContinuation {
-        resumed: NewRun {
-            id: RunId::new(),
-            target: RunTarget::Host,
-            seat: decision.owner,
-            route_id: "route".to_owned(),
-            model: "model".to_owned(),
-        },
-        admission: wake,
-        context: context.clone(),
-        message: host_answer_message(&context),
-    }
-}
-
-fn host_answer_message(context: &str) -> hull_core::Message {
-    hull_core::Message::new(
-        hull_core::MessageId::new(),
-        hull_core::Role::User,
-        vec![hull_core::ContentBlock::Text {
-            text: format!(
-                "The user answered your earlier question for this task. Use this structured response to continue the same work:\n{context}"
-            ),
-        }],
-    )
-}
-
-fn pending_host_wake(store: &Store) -> hull_store::WakeIntent {
-    let wakes = store
-        .pending_host_wakes_due_page(hull_core::Timestamp::now(), None, 10)
-        .unwrap()
-        .wakes;
-    assert_eq!(wakes.len(), 1);
-    wakes[0].clone()
-}
-
-fn interrupted_host_fixture() -> (TempDir, Store, HostDecision, hull_store::WakeIntent) {
+fn interrupted_host_fixture() -> (TempDir, Store, HostDecision, WakeIntent) {
     let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("host-stop.sqlite3")).unwrap();
+    let store = open_store(&directory);
     let (decision, _) = create_answered_host_wake(&store);
-    store
-        .finish_run(
-            decision.run,
-            hull_core::RunState::Interrupted,
-            decision.owner,
-            None,
-        )
-        .unwrap();
+    finish(&store, &decision, RunState::Interrupted);
     let wake = pending_host_wake(&store);
     (directory, store, decision, wake)
 }
@@ -363,30 +136,28 @@ fn interrupted_host_fixture() -> (TempDir, Store, HostDecision, hull_store::Wake
 #[test]
 fn host_interrupted_stop_rejects_forged_fields() {
     let (_directory, store, decision, wake) = interrupted_host_fixture();
-    let mut forged_source = wake.clone();
-    forged_source.target = hull_core::WakeTarget::Host {
-        source_run: RunId::new(),
-        seat: decision.owner,
-    };
-    let mut forged_seat = wake.clone();
-    forged_seat.target = hull_core::WakeTarget::Host {
-        source_run: decision.run,
-        seat: SeatId::new(),
-    };
-    let mut forged_project = wake.clone();
-    forged_project.target = hull_core::WakeTarget::ProjectChat {
-        project: hull_core::ProjectId::new(),
-        source_run: decision.run,
-        seat: decision.owner,
+    let forged_target = |target| WakeIntent {
+        target,
+        ..wake.clone()
     };
     let mut forged_decision = wake.clone();
-    forged_decision.decision = Some(hull_core::DecisionId::new());
+    forged_decision.decision = Some(DecisionId::new());
     let mut forged_revision = wake.clone();
     forged_revision.revision += 1;
     for forged in [
-        forged_source,
-        forged_seat,
-        forged_project,
+        forged_target(WakeTarget::Host {
+            source_run: RunId::new(),
+            seat: decision.owner,
+        }),
+        forged_target(WakeTarget::Host {
+            source_run: decision.run,
+            seat: SeatId::new(),
+        }),
+        forged_target(WakeTarget::ProjectChat {
+            project: ProjectId::new(),
+            source_run: decision.run,
+            seat: decision.owner,
+        }),
         forged_decision,
         forged_revision,
     ] {
@@ -401,123 +172,68 @@ fn host_interrupted_stop_rejects_forged_fields() {
 #[test]
 fn host_interrupted_stop_is_terminal_and_survives_reopen() {
     let (directory, store, decision, wake) = interrupted_host_fixture();
-    let database = directory.path().join("host-stop.sqlite3");
     store.stop_interrupted_chat_wake(&wake).unwrap();
     assert!(matches!(
         store.stop_interrupted_chat_wake(&wake),
         Err(StoreError::Run(hull_store::RunErrorKind::WakeNotEligible))
     ));
-    assert!(
-        store
-            .pending_host_wakes_due_page(hull_core::Timestamp::now(), None, 10)
-            .unwrap()
-            .wakes
-            .is_empty()
-    );
+    assert!(host_wakes(&store).is_empty());
     drop(store);
-    let reopened = Store::open(&database).unwrap();
-    let record = reopened
-        .get_decision(
-            hull_store::DecisionReadScope::new(&[], true, None),
-            decision.id,
-        )
+    let record = open_store(&directory)
+        .get_decision(DecisionReadScope::new(&[], true, None), decision.id)
         .unwrap();
     assert_eq!(
         record.continuation_stop,
-        Some(hull_core::WakeStopReason::SourceInterrupted)
+        Some(WakeStopReason::SourceInterrupted)
     );
 }
 
 #[test]
-fn host_wake_defer_checks_scope_and_revision() {
+fn host_wake_defer_and_stop_check_scope_and_revision() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
-    let project = super::create_project(&store, directory.path());
+    let project = create_project(&store, directory.path());
     let (decision, wake) = create_answered_host_wake(&store);
-    let retry_at = hull_core::Timestamp::now();
-    store
-        .defer_wake(
-            None,
-            wake,
-            decision.owner,
-            0,
-            retry_at,
-            hull_store::WakeFailure::Transient,
-        )
-        .unwrap();
-    assert!(matches!(
+    let defer = |project, revision| {
         store.defer_wake(
-            None,
+            project,
             wake,
             decision.owner,
-            0,
-            retry_at,
-            hull_store::WakeFailure::Transient,
-        ),
-        Err(StoreError::Command(
-            hull_store::CommandErrorKind::RevisionConflict
-        ))
-    ));
-    assert!(matches!(
-        store.defer_wake(
-            Some(project),
-            wake,
-            decision.owner,
-            1,
-            retry_at,
-            hull_store::WakeFailure::Transient,
-        ),
-        Err(StoreError::Project(hull_store::ProjectErrorKind::NotFound))
-    ));
-}
-
-#[test]
-fn stopped_host_wake_is_terminal_and_revision_fenced() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let (decision, wake) = create_answered_host_wake(&store);
-    store
-        .defer_wake(
-            None,
-            wake,
-            decision.owner,
-            0,
-            hull_core::Timestamp::now(),
-            hull_store::WakeFailure::Transient,
+            revision,
+            Timestamp::now(),
+            WakeFailure::Transient,
         )
-        .unwrap();
-    store
-        .stop_wake(
-            None,
-            wake,
-            decision.owner,
-            1,
-            hull_store::WakeStopReason::AttemptsExhausted,
-            hull_store::WakeFailure::Transient,
-        )
-        .unwrap();
-    assert!(matches!(
+    };
+    let stop = || {
         store.stop_wake(
             None,
             wake,
             decision.owner,
             1,
-            hull_store::WakeStopReason::AttemptsExhausted,
-            hull_store::WakeFailure::Transient,
-        ),
+            WakeStopReason::AttemptsExhausted,
+            WakeFailure::Transient,
+        )
+    };
+    defer(None, 0).unwrap();
+    assert!(matches!(
+        defer(None, 0),
         Err(StoreError::Command(
             hull_store::CommandErrorKind::RevisionConflict
         ))
     ));
     assert!(matches!(
-        store.defer_wake(
-            None,
-            wake,
-            decision.owner,
-            2,
-            hull_core::Timestamp::now(),
-            hull_store::WakeFailure::Transient,
-        ),
+        defer(Some(project), 1),
+        Err(StoreError::Project(hull_store::ProjectErrorKind::NotFound))
+    ));
+    stop().unwrap();
+    assert!(matches!(
+        stop(),
+        Err(StoreError::Command(
+            hull_store::CommandErrorKind::RevisionConflict
+        ))
+    ));
+    assert!(matches!(
+        defer(None, 2),
         Err(StoreError::Run(hull_store::RunErrorKind::WakeNotEligible))
     ));
 }

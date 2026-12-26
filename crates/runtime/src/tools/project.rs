@@ -194,7 +194,7 @@ pub(super) fn create_seat_schema() -> hull_core::ToolSchema {
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "name": {"type": "string"},
-                "icon": {"type": "string", "enum": hull_core::SEAT_ICON_NAMES.as_slice(), "description": "Choose a relevant icon for the seat's role."},
+                "icon": {"type": "string", "enum": hull_core::SEAT_ICON_NAMES.as_slice(), "description": "Choose a relevant icon for the seat's role that no other seat in the project has."},
                 "role_prompt": {"type": "string", "description": "How the seat should work on every task: its role, standards and standing rules. Give one to any seat that will get more than one task. Not for the first request itself. Change it later with project.seat_role_prompt."},
                 "instructions": {"type": "string", "description": "Brief for the first task only, delivered once with it and never again. Put anything that must last in role_prompt. Provide this or instructions_path, but not both."},
                 "instructions_path": {"type": "string", "description": "File, resolved from the working folder, whose contents are the first-task brief. Provide this or instructions, but not both."},

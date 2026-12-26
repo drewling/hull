@@ -11,6 +11,7 @@ mod metadata;
 
 pub(crate) use metadata::split_frontmatter;
 
+use crate::PromptId;
 use hull_core::ContentHash;
 use std::{
     collections::BTreeMap,
@@ -23,34 +24,40 @@ const MAX_DISCOVERED_DIRECTORIES: usize = 512;
 const RESERVED_STAGING_DIRECTORY_PREFIX: &str = ".hull-skill-install-";
 const MAX_SKILL_LIST_ENTRIES: usize = 50;
 const MAX_MODEL_SKILL_INDEX_BYTES: usize = 8 * 1024;
-const BUILTIN_SKILLS: &[(&str, &str, &str)] = &[
+const BUILTIN_SKILLS: &[(&str, &str, PromptId)] = &[
     (
         "hull-app",
         "Using Hull features, project secrets, settings, seats, Inbox, Away and routines. Which actions to delegate or leave to the user.",
-        include_str!("skills/hull-app.txt"),
+        PromptId::AppGuide,
     ),
     (
         "hull-internals",
         "How Hull works inside: message delivery and queuing, runs and Interrupted, shared state and history, working folders and paths, file claims, Away triage, completion, tools. Load when asked why Hull behaved a certain way, or before relying on one of these mechanics.",
-        include_str!("skills/hull-internals.txt"),
+        PromptId::InternalsGuide,
     ),
     (
         "hull-team",
         "Hull's rules for delegating project work to leads and seats. Load only when staffing or delegating project work.",
-        include_str!("skills/hull-team.txt"),
+        PromptId::TeamGuide,
     ),
     (
         "hull-questions",
         "Hull's rules for project.ask_user, Away decisions and interrupted runs. Load only when using one of them.",
-        include_str!("skills/hull-questions.txt"),
+        PromptId::QuestionsGuide,
     ),
 ];
 
-pub(crate) fn builtin_skill_body(key: &str) -> Option<&'static str> {
-    BUILTIN_SKILLS
+/// A built-in guide as the model reads it: the saved edit in `edits`, else the shipped text.
+pub(crate) fn builtin_skill_body(
+    key: &str,
+    edits: Option<&Path>,
+) -> Result<String, SkillLoadError> {
+    let (_, _, guide) = BUILTIN_SKILLS
         .iter()
         .find(|(name, _, _)| *name == key)
-        .map(|(_, _, body)| *body)
+        .ok_or(SkillLoadError::Changed)?;
+    crate::prompts::text_in(edits, *guide)
+        .map_err(|error| SkillLoadError::Read(std::io::Error::other(error)))
 }
 
 pub(crate) fn parse_skill_body(
@@ -144,6 +151,8 @@ pub struct SkillListPage {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct SkillRegistry {
+    /// The Hull data directory holding edited built-in guides.
+    guide_edits: Option<PathBuf>,
     entries: Vec<SkillMetadata>,
     definitions: Vec<SkillMetadata>,
     diagnostics: Vec<SkillDiagnostic>,
@@ -243,6 +252,12 @@ impl SkillRegistry {
     }
 
     #[must_use]
+    pub(crate) fn with_guide_edits(mut self, dir: Option<PathBuf>) -> Self {
+        self.guide_edits = dir;
+        self
+    }
+
+    #[must_use]
     pub fn entries(&self) -> &[SkillMetadata] {
         &self.entries
     }
@@ -288,6 +303,7 @@ impl SkillRegistry {
             }
         }
         Self {
+            guide_edits: None,
             entries: chosen.into_values().collect(),
             definitions,
             diagnostics,
@@ -309,9 +325,7 @@ impl SkillRegistry {
             .cloned()
             .ok_or(SkillLoadError::NotFound)?;
         if metadata.scope == SkillScope::BuiltIn {
-            let body = builtin_skill_body(&metadata.name)
-                .ok_or(SkillLoadError::Changed)?
-                .to_owned();
+            let body = builtin_skill_body(&metadata.name, self.guide_edits.as_deref())?;
             return Ok(LoadedSkill { metadata, body });
         }
         let skills_root = metadata

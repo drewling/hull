@@ -54,7 +54,7 @@ pub(super) async fn list_retained_worktrees(
             "Hull has no data folder to inspect its worktrees.",
         );
     };
-    let (git, root) = match seat_git(runtime, project, &context.run).await {
+    let (git, root) = match seat_git(runtime, project, &context.run, &cancellation).await {
         Ok(git) => git,
         Err(outcome) => return outcome,
     };
@@ -266,7 +266,7 @@ pub(super) async fn create_seat(
         .await;
     if let Err(error) = created {
         if let Some(Some(worktree)) = &checkout
-            && let Ok((git, root)) = seat_git(runtime, project, context).await
+            && let Ok((git, root)) = seat_git(runtime, project, context, &cancellation).await
         {
             let removed = git.remove_worktree(&root, worktree, &cancellation).await;
             tracing::warn!(%removed, "seat creation failed after its worktree was created");
@@ -322,13 +322,12 @@ async fn seat_git<'a>(
     runtime: &'a Runtime,
     project: ProjectId,
     context: &'a RunContext,
+    cancellation: &CancellationToken,
 ) -> Result<(Git<'a>, std::path::PathBuf), ToolOutcome> {
-    let Some(environment) = runtime.inner.shell_environment.current() else {
-        return Err(tool_error(
-            "shell_environment_unavailable",
-            "Login shell environment is unavailable, so Git cannot run.",
-        ));
-    };
+    let environment = runtime
+        .shell_environment(cancellation)
+        .await
+        .map_err(|error| crate::project_shell::shell_not_started(&error))?;
     let root = runtime
         .store_call(move |store| store.project_root(project))
         .await
@@ -356,7 +355,7 @@ async fn seat_worktree(
             "Hull has no data folder to hold the seat's worktree.",
         ));
     };
-    let (git, root) = seat_git(runtime, project, context).await?;
+    let (git, root) = seat_git(runtime, project, context, cancellation).await?;
     git.create_worktree(&root, data_dir, (project, seat.0, seat.1), cancellation)
         .await
         .map_err(|error| {
@@ -825,7 +824,7 @@ pub(super) async fn remove_seat(
     let questions = match runtime
         .store_change_with_team_definition(project, Some(project), None, move |store| {
             store.remove_seat_for_run_owner(project, seat, run, owner, || {
-                host.background_run(project, Some(seat)).is_some()
+                host.background_run(Some(project), seat).is_some()
             })
         })
         .await
@@ -849,7 +848,7 @@ pub(super) async fn remove_seat(
             ));
         }
     };
-    let cleanup = match seat_git(runtime, project, context).await {
+    let cleanup = match seat_git(runtime, project, context, &cancellation).await {
         Ok((git, root)) => git.remove_worktree(&root, &worktree, &cancellation).await,
         Err(_) => format!(
             "Its worktree at {} was kept because Git could not run.",
@@ -1019,10 +1018,16 @@ fn team_failure(error: RuntimeError, fallback: &str) -> ToolOutcome {
             ),
         ),
         RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::Team(
+            hull_store::TeamErrorKind::SeatIconTaken(existing),
+        ))) => tool_error(
+            "seat_icon_taken",
+            format!("seat {existing} already has this icon; choose another that fits the role"),
+        ),
+        RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::Team(
             hull_store::TeamErrorKind::SeatRunning,
         ))) => tool_error(
             "seat_running",
-            "Wait for the seat and its background commands to finish or stop the seat before removing it.",
+            "Wait for the seat and its background commands to finish, or stop them in its chat, before removing it.",
         ),
         RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::Team(
             hull_store::TeamErrorKind::LeadSeatRemoval,
@@ -1082,7 +1087,7 @@ fn mission_command_failure(error: RuntimeError) -> ToolOutcome {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_create_seat_arguments, pod_from_roster, resolve_seat_instructions};
+    use super::pod_from_roster;
     use hull_core::{PodId, PodRecord, ProjectId, Timestamp};
 
     #[test]
@@ -1107,21 +1112,6 @@ mod tests {
         assert_eq!(
             pod_from_roster(pods, &id.to_string()).map(|pod| pod.id),
             Some(id)
-        );
-    }
-
-    #[test]
-    fn a_pod_name_is_accepted_for_seat_creation() {
-        let arguments =
-            serde_json::json!({"name": "Alpha", "instructions": "go", "pod": "Frontend"});
-        assert!(parse_create_seat_arguments(&arguments).is_ok());
-    }
-
-    #[tokio::test]
-    async fn accepts_a_standing_seat_without_a_first_brief() {
-        assert_eq!(
-            resolve_seat_instructions(None, None, None).await.unwrap(),
-            None
         );
     }
 }

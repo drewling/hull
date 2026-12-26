@@ -37,7 +37,13 @@ async fn host_and_project_reject_each_others_task_result_cursors() {
         "Read result",
     )
     .await;
-    send_host(&runtime, RunId::new(), "Read result").await;
+    crate::tell_seat(
+        &runtime,
+        runtime.hull_seat_id(),
+        RunId::new(),
+        "Read result",
+    )
+    .await;
     provider.requests(|requests| assert!(requests.last().unwrap().messages.iter().flat_map(Message::content).any(|block| matches!(block,
         ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "invalid_cursor" || code == "invalid_tool_arguments")
     ))));
@@ -57,25 +63,6 @@ async fn host_and_project_reject_each_others_task_result_cursors() {
         ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "invalid_cursor" || code == "invalid_tool_arguments")
     ))));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-async fn send_host(runtime: &Runtime, run: RunId, text: &str) {
-    runtime
-        .send_to_seat(DeliverSeatMessageInput {
-            steer_busy: false,
-            seat: runtime.hull_seat_id(),
-            execution: SeatMessageExecution {
-                run,
-                work: None,
-                max_output_tokens: None,
-            },
-            message: Message::from_text(Role::User, text),
-        })
-        .await
-        .unwrap()
-        .wait_for_completion()
-        .await
-        .unwrap();
 }
 
 fn latest_cursor(messages: &[Message]) -> Option<serde_json::Value> {

@@ -1,33 +1,10 @@
-use super::create_project;
-use hull_core::CreateWorkInput;
-use hull_core::{Actor, AttemptId, RunId, RunTarget, SeatId, TaskId};
-use hull_store::Store;
-use tempfile::TempDir;
+use crate::{open_store, start_work, team};
+use hull_core::{Actor, AttemptId};
 
 #[test]
 fn declared_work_cancellation_is_durable_after_reopen() -> Result<(), Box<dyn std::error::Error>> {
-    let directory = TempDir::new().unwrap();
-    let database = directory.path().join("declared-cancellation.sqlite3");
-    let store = Store::open(&database).unwrap();
-    let project = create_project(&store, directory.path(), "Declared cancellation project");
-    let owner = SeatId::new();
-    let task = TaskId::new();
-    store
-        .create_seat(project, owner, "Worker", "worker")
-        .unwrap();
-    store
-        .create_work(CreateWorkInput {
-            task,
-            scope: hull_core::Scope::new(project, None, None).unwrap(),
-            title: "Work".to_owned(),
-            outcome: "Complete the work".to_owned(),
-            done_condition: Some("The work is no longer needed".to_owned()),
-            owner,
-            input: crate::work_input(),
-        })
-        .unwrap();
-    let run = RunId::new();
-    crate::begin_run(&store, run, RunTarget::Project { project, task }, owner);
+    let (directory, store, project, owner) = team();
+    let (task, run) = start_work(&store, project, owner);
     let attempt = AttemptId::FIRST;
     let before = store.work_snapshot(project, task, 10).unwrap();
     assert!(matches!(
@@ -71,7 +48,7 @@ fn declared_work_cancellation_is_durable_after_reopen() -> Result<(), Box<dyn st
     assert_eq!(store.work_snapshot(project, task, 10).unwrap(), declared);
     drop(store);
 
-    let reopened = Store::open(database).unwrap();
+    let reopened = open_store(&directory);
     let cancellation = reopened
         .work_snapshot(project, task, 10)
         .unwrap()

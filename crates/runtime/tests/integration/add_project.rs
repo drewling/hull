@@ -1,4 +1,4 @@
-use hull_core::{CreateWorkInput, Message, Role, RunId, Scope, SeatId, TaskId};
+use hull_core::{CreateWorkInput, Message, Role, RunId, Scope, TaskId};
 use hull_providers::RouteId;
 use hull_runtime::{
     DeliverSeatMessageInput, HostProviderRouteSettings, Runtime, SeatMessageExecution,
@@ -49,6 +49,7 @@ async fn hull_chat_adds_a_folder_once_before_any_project_exists() {
         call("again", path.to_str().unwrap()),
         call("relative", "garden"),
         text_turn("Done"),
+        text_turn("On it"),
     ]));
     let runtime = open_runtime(root.path(), &provider).await;
     assert!(
@@ -69,18 +70,68 @@ async fn hull_chat_adds_a_folder_once_before_any_project_exists() {
 
     let projects = runtime.list_projects(0, 10).await.unwrap().projects;
     assert_eq!(projects.len(), 2);
-    assert_eq!(projects[0].name, "garden");
-    let project = projects[0].id;
+    // Newest first.
+    assert_eq!(projects[1].name, "garden");
+    let project = projects[1].id;
+    let second_project = projects[0].id;
     let lead = runtime
         .project_lead_designation(project)
         .await
         .unwrap()
         .seat
         .unwrap();
+    let second_lead = runtime
+        .project_lead_designation(second_project)
+        .await
+        .unwrap()
+        .seat
+        .unwrap();
+    // The user's own message moves a project to the top, and the order survives a restart.
+    let task = TaskId::new();
+    runtime
+        .create_task(project, task, "Water the beds".into(), lead)
+        .await
+        .unwrap();
+    runtime
+        .send_to_seat(DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: lead,
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                max_output_tokens: None,
+            },
+            message: Message::from_text(Role::User, "Water the beds"),
+        })
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    let reopened = open_runtime(root.path(), &provider).await;
+    let listed = reopened.list_projects(0, 10).await.unwrap().projects;
+    assert_eq!(listed[0].id, project);
+    reopened
+        .create_user_requested_work(CreateWorkInput {
+            task: TaskId::new(),
+            scope: Scope::new(second_project, None, None).unwrap(),
+            title: "Tend orchard".into(),
+            outcome: "Tend orchard".into(),
+            done_condition: None,
+            owner: second_lead,
+            input: vec![Message::from_text(Role::User, "Tend orchard")],
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        reopened.list_projects(0, 10).await.unwrap().projects[0].id,
+        second_project
+    );
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 
     provider.requests(|requests| {
-        assert_eq!(requests.len(), 4);
+        assert_eq!(requests.len(), 5);
         assert!(
             requests[0]
                 .tools
@@ -113,93 +164,8 @@ async fn hull_chat_adds_a_folder_once_before_any_project_exists() {
     assert!(second_path.join(".hull/team.toml").is_file());
 }
 
-/// Freshly delegated project runs install their project context before their first tool catalog.
-#[tokio::test]
-async fn fresh_project_seats_receive_project_tools_without_opening_the_project() {
-    let root = tempfile::tempdir().unwrap();
-    let folder = root.path().join("garden");
-    std::fs::create_dir_all(&folder).unwrap();
-    let provider = Arc::new(ScriptedProvider::new(vec![
-        text_turn("Done"),
-        text_turn("Done"),
-    ]));
-    let runtime = open_runtime(root.path(), &provider).await;
-    let project = match runtime
-        .add_folder_as_project(folder.canonicalize().unwrap())
-        .await
-        .unwrap()
-    {
-        hull_runtime::ProjectFolderAdded::Created { project, .. } => project,
-        outcome => panic!("expected a fresh project, got {outcome:?}"),
-    };
-    let lead = runtime
-        .project_lead_designation(project)
-        .await
-        .unwrap()
-        .seat
-        .unwrap();
-    let worker = SeatId::new();
-    runtime
-        .create_seat(project, worker, "Worker".into(), "worker".into())
-        .await
-        .unwrap();
-
-    for seat in [lead, worker] {
-        let task = TaskId::new();
-        let message = Message::from_text(Role::User, "Do the work");
-        runtime
-            .create_work(CreateWorkInput {
-                task,
-                scope: Scope::of_project(project),
-                title: "Fresh delegation".into(),
-                outcome: "Done".into(),
-                done_condition: Some("Answer".into()),
-                owner: seat,
-                input: vec![message.clone()],
-            })
-            .await
-            .unwrap();
-        runtime
-            .send_to_seat(DeliverSeatMessageInput {
-                steer_busy: false,
-                seat,
-                message,
-                execution: SeatMessageExecution {
-                    run: RunId::new(),
-                    work: Some((Scope::of_project(project), task)),
-                    max_output_tokens: None,
-                },
-            })
-            .await
-            .unwrap()
-            .wait_for_completion()
-            .await
-            .unwrap();
-    }
-
-    provider.requests(|requests| {
-        assert_eq!(requests.len(), 2);
-        for request in requests {
-            assert!(
-                request
-                    .tools
-                    .iter()
-                    .any(|tool| tool.name == "project.read_file"),
-                "fresh project seat omitted project.read_file"
-            );
-            assert!(
-                request
-                    .tools
-                    .iter()
-                    .any(|tool| tool.name == "project.write_file"),
-                "fresh project seat omitted project.write_file"
-            );
-        }
-    });
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-/// A team seat cannot add a project, and a null `project_id` means its own project.
+/// A freshly added project's seat has its project tools on the first turn, cannot add a project,
+/// and a null `project_id` means its own project.
 #[tokio::test]
 async fn a_team_seat_reads_an_outside_folder_without_adding_a_project() {
     let root = tempfile::tempdir().unwrap();
@@ -275,6 +241,9 @@ async fn a_team_seat_reads_an_outside_folder_without_adding_a_project() {
                 .iter()
                 .any(|tool| tool.name == "add_project")
         );
+        for name in ["project.read_file", "project.write_file"] {
+            assert!(requests[0].tools.iter().any(|tool| tool.name == name));
+        }
         let results = format!("{:?}", requests[2].messages);
         assert!(results.contains("ran-fine"), "{results}");
         assert!(!results.contains("project_id must identify"), "{results}");

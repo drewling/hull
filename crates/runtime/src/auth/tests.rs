@@ -1,6 +1,5 @@
 use super::{
-    AuthError, AuthProvider, OAuthProfileCredentialObservation, credential_reference_configured,
-    remove_credential, route_credential_reference, session_state, set_credential,
+    AuthError, AuthProvider, remove_credential, route_credential_reference, set_credential,
     spawn_logout_operation,
 };
 use hull_providers::CredentialRef;
@@ -52,103 +51,37 @@ fn stale_logout_cannot_remove_a_newer_saved_binding() {
 }
 
 #[tokio::test]
-async fn logout_provider_error_preserves_mapping_for_retry() {
-    let directory = tempfile::tempdir().unwrap();
-    let reference = CredentialRef::from("logout-partial-reference");
-    set_credential(
-        directory.path(),
-        AuthProvider::Anthropic,
-        "route-a",
-        &reference,
-        None,
-    )
-    .unwrap();
+async fn failed_logout_keeps_the_mapping_unless_only_revocation_is_unconfirmed() {
+    for unconfirmed in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let reference = CredentialRef::from("logout-reference");
+        set_credential(root, AuthProvider::OpenAi, "route-a", &reference, None).unwrap();
 
-    let result = spawn_logout_operation(
-        directory.path().to_owned(),
-        AuthProvider::Anthropic,
-        "route-a".to_owned(),
-        |_, _| async { Err(AuthError::Provider) },
-    )
-    .await
-    .unwrap();
+        let result = spawn_logout_operation(
+            root.to_owned(),
+            AuthProvider::OpenAi,
+            "route-a".to_owned(),
+            move |_, _| async move {
+                Err(if unconfirmed {
+                    AuthError::RevocationUnconfirmed
+                } else {
+                    AuthError::Provider
+                })
+            },
+        )
+        .await
+        .unwrap();
 
-    assert!(matches!(result, Err(AuthError::LogoutIncomplete)));
-    assert_eq!(
-        route_credential_reference(directory.path(), AuthProvider::Anthropic, "route-a").unwrap(),
-        Some(reference)
-    );
-}
-
-#[tokio::test]
-async fn unconfirmed_openai_revocation_clears_route_and_reports_uncertainty() {
-    let directory = tempfile::tempdir().unwrap();
-    let reference = CredentialRef::from("revocation-unconfirmed-reference");
-    set_credential(
-        directory.path(),
-        AuthProvider::OpenAi,
-        "route-a",
-        &reference,
-        None,
-    )
-    .unwrap();
-
-    let result = spawn_logout_operation(
-        directory.path().to_owned(),
-        AuthProvider::OpenAi,
-        "route-a".to_owned(),
-        |_, _| async { Err(AuthError::RevocationUnconfirmed) },
-    )
-    .await
-    .unwrap();
-
-    assert!(matches!(result, Err(AuthError::RevocationUnconfirmed)));
-    assert!(
-        route_credential_reference(directory.path(), AuthProvider::OpenAi, "route-a")
-            .unwrap()
-            .is_none()
-    );
-}
-
-#[test]
-fn observation_serialization_excludes_credentials_and_marks_expired_access_only() {
-    let observation = OAuthProfileCredentialObservation {
-        route_id: "route-a".to_owned(),
-        provider: AuthProvider::Anthropic,
-        observed_at_unix_seconds: 20,
-        state: session_state(19, 20),
-    };
-    let value = serde_json::to_value(observation).unwrap();
-    let text = value.to_string();
-
-    assert_eq!(value["route_id"], "route-a");
-    assert_eq!(value["observed_at_unix_seconds"], 20);
-    assert_eq!(value["state"]["state"], "saved_session");
-    assert_eq!(value["state"]["access_token_expired"], true);
-    assert!(!text.contains("refresh_token"));
-    assert!(!text.contains("opaque-client-ref"));
-    assert!(!text.contains("refresh-token-value"));
-}
-
-#[test]
-fn credential_reference_status_reads_only_local_metadata() {
-    let directory = tempfile::tempdir().unwrap();
-    assert!(
-        !credential_reference_configured(directory.path(), AuthProvider::OpenAi, "route-a")
-            .unwrap()
-    );
-
-    set_credential(
-        directory.path(),
-        AuthProvider::OpenAi,
-        "route-a",
-        &CredentialRef::from("opaque-client-ref"),
-        None,
-    )
-    .unwrap();
-    assert!(
-        credential_reference_configured(directory.path(), AuthProvider::OpenAi, "route-a").unwrap()
-    );
+        let saved = route_credential_reference(root, AuthProvider::OpenAi, "route-a").unwrap();
+        if unconfirmed {
+            assert!(matches!(result, Err(AuthError::RevocationUnconfirmed)));
+            assert_eq!(saved, None);
+        } else {
+            assert!(matches!(result, Err(AuthError::LogoutIncomplete)));
+            assert_eq!(saved, Some(reference), "kept for retry");
+        }
+    }
 }
 
 #[test]

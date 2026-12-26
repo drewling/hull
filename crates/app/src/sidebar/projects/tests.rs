@@ -71,10 +71,10 @@ async fn projects_created_and_renamed_elsewhere_refresh_the_paged_list(
     std::fs::create_dir(root.path().join(selected.to_string())).unwrap();
     crate::runtime_data::test_support::seed_project_list(
         &root,
-        std::iter::once((selected, "Selected project".to_owned())).chain(
-            (0..PROJECT_PAGE_SIZE)
-                .map(|index| (ProjectId::new(), format!("Other project {index:03}"))),
-        ),
+        // Newest first, so the last one seeded stays on the first page.
+        (0..PROJECT_PAGE_SIZE)
+            .map(|index| (ProjectId::new(), format!("Other project {index:03}")))
+            .chain(std::iter::once((selected, "Selected project".to_owned()))),
     );
     let environment = executor.block_on(crate::runtime_data::test_support::test_shell_environment(
         root.path(),

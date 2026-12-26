@@ -1,4 +1,5 @@
 use super::{ToolRegistration, schema, tool_error};
+use crate::PromptId;
 use crate::runtime_error::{RuntimeStoreErrorKind, RuntimeStoreFailure};
 use crate::{
     ContentBlock, DeliverSeatMessageInput, Runtime, RuntimeError, SeatMessageExecution,
@@ -415,14 +416,16 @@ fn excerpt(request: &str) -> String {
 
 /// Names the requests an automatic reply answers, so a sender with several outstanding
 /// delegations can tell which one came back.
-fn reply_text(requests: &[(TaskId, String)], answer: &str) -> String {
+fn reply_text(requests: &[(TaskId, String)], answer: &str, guidance: &str) -> String {
     let names = requests
         .iter()
         .map(|(task, request)| format!("work {task}, {:?}", excerpt(request)))
         .collect::<Vec<_>>();
     let plural = if names.len() == 1 { "" } else { "s" };
+    // The shipped sentence follows the count; an edit is sent as written.
+    let guidance = guidance.replacen("your request.", &format!("your request{plural}."), 1);
     format!(
-        "Reply to your message{plural} ({}):\n\n{answer}\n\nThis is the completed result of your request{plural}. Do not acknowledge it with another message; use it to continue the requested work or report it to the user.",
+        "Reply to your message{plural} ({}):\n\n{answer}\n\n{guidance}",
         names.join("; ")
     )
 }
@@ -580,13 +583,16 @@ impl Runtime {
         };
         let work = if let Some((project, task)) = message.work.filter(|_| creates_work) {
             let outcome = message.text.clone();
-            message.text.push_str("\n\nYou are the assigned recipient. The sender has already delegated this work to you. Follow the task instructions and do not delegate it to yourself.");
+            message.text.push_str("\n\n");
+            message
+                .text
+                .push_str(self.prompt_text(PromptId::Assignment).await?.trim_end());
             // How to report comes with the assignment, so no reply is spent fetching it.
             if !matches!(settles, Settle::OneWay | Settle::Interrupt(Answer::OneWay)) {
                 message.text.push_str("\n\n");
                 message
                     .text
-                    .push_str(include_str!("../skills/hull-work.txt").trim_end());
+                    .push_str(self.prompt_text(PromptId::Report).await?.trim_end());
             }
             let (sender, label) = self.sender_label(Some(project), from_seat).await?;
             let mut framed = Message::new(
@@ -1210,6 +1216,13 @@ impl Runtime {
                 }
             }
         };
+        let guidance = match self.prompt_text(PromptId::Reply).await {
+            Ok(guidance) => guidance,
+            Err(error) => {
+                tracing::warn!(%error, "final answer could not be sent");
+                return;
+            }
+        };
         let sent = self
             .send_seat_message(SendSeatMessageInput {
                 project: Some(project),
@@ -1217,7 +1230,10 @@ impl Runtime {
                 to: "hull",
                 target,
                 name_project: None,
-                content: (reply_text(&requests, &answer), Some(answer)),
+                content: (
+                    reply_text(&requests, &answer, guidance.trim_end()),
+                    Some(answer),
+                ),
                 run: None,
                 mission: None,
                 settles: Settle::Request(requests.iter().map(|(task, _)| *task).collect()),
@@ -1321,5 +1337,20 @@ impl Runtime {
             "\n\n(Sent from my own Git worktree: working on {branch} in {})",
             worktree.display()
         ))
+    }
+}
+
+#[cfg(test)]
+mod reply_tests {
+    use super::*;
+
+    #[test]
+    fn the_shipped_reply_note_counts_the_requests_it_answers() {
+        let request = || (TaskId::new(), "count".to_owned());
+        let shipped = PromptId::Reply.shipped();
+        let one = reply_text(&[request()], "nine", shipped);
+        assert!(one.contains("result of your request. Do not"), "{one}");
+        let two = reply_text(&[request(), request()], "nine", shipped);
+        assert!(two.contains("result of your requests. Do not"), "{two}");
     }
 }

@@ -91,7 +91,6 @@ final class AgentCursor {
   private let session: String
   private var panel: NSPanel?
   private var timer: Timer?
-  private var enabled = true
   private var badge = true
   private var theme = "orange"
   private var motion: Fields = [:]
@@ -161,13 +160,6 @@ final class AgentCursor {
 
   func call(_ name: String, _ args: Fields) throws -> Fields {
     switch name {
-    case "set_agent_cursor_enabled":
-      guard let value = args["enabled"] as? Bool else { throw ToolError("Specify enabled") }
-      enabled = value
-      if !value {
-        panel?.orderOut(nil)
-        timer?.invalidate()
-      }
     case "set_agent_cursor_badge":
       guard let value = args["show_session_label"] as? Bool else {
         throw ToolError("Specify show_session_label")
@@ -186,10 +178,9 @@ final class AgentCursor {
       reduced = args["reduced_motion"] as? String ?? reduced
     default: break
     }
-    if name != "get_agent_cursor_state", let point, enabled { show(point, click: false) }
+    if name != "get_agent_cursor_state", let point { show(point, click: false) }
     var state: Fields = [
-      "session": session, "enabled": enabled,
-      "visible": visible, "reduced_motion": reduced, "motion_reduced": reduceMotion,
+      "session": session, "visible": visible, "reduced_motion": reduced, "motion_reduced": reduceMotion,
       "motion": motion, "theme_id": theme, "show_session_label": badge, "label": seatName,
     ]
     if let point { state["position"] = ["x": point.x, "y": point.y] }
@@ -197,7 +188,6 @@ final class AgentCursor {
   }
 
   func show(_ destination: CGPoint, click: Bool) {
-    guard enabled else { return }
     timer?.invalidate()
     let window =
       panel

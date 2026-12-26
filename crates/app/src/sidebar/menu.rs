@@ -1,6 +1,6 @@
 use gpui::{
     Anchor, AnyElement, Context, DismissEvent, Focusable as _, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, Styled, WeakEntity, div, prelude::*, px, svg,
+    IntoElement, ParentElement, Styled, WeakEntity, div, prelude::*, px,
 };
 use gpui_component::button::Button;
 use gpui_component::button::ButtonVariants as _;
@@ -449,6 +449,7 @@ fn switcher_button(
     let project_name = props.project_name.clone();
     let selected = menu_open || (compact && props.switcher_active);
     gpui_component::button::Button::new("hull-project-switcher")
+        .debug_selector(|| "project-switcher".to_owned())
         .ghost()
         .w(px(trigger_width))
         .h(px(SIDEBAR_HEADER_HEIGHT))
@@ -507,14 +508,7 @@ fn switcher_contents(props: &SidebarProps, compact: bool, cx: &gpui::App) -> imp
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(
-                    svg()
-                        .data(include_bytes!(
-                            "../../../../assets/icon/Hull.icon/Assets/icon.svg"
-                        ))
-                        .size(px(crate::theme::ICON_SIZE_SM))
-                        .text_color(theme.text_muted),
-                ),
+                .child(Icon::new(IconName::Folder).text_color(theme.text_muted)),
         )
         .when(compact, |this| {
             this.child(

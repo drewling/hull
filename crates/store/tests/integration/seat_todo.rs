@@ -1,20 +1,12 @@
+use crate::{create_project, new_run, seat, start_work, team};
 use hull_core::{
-    Actor, ProjectId, RunId, RunState, RunTarget, SeatId, TaskId, TodoItem, TodoItemId,
+    Actor, AttemptId, ProjectId, RunId, RunState, RunTarget, SeatId, TaskId, TodoItem, TodoItemId,
     TodoPlanContent, TodoStatus,
 };
 use hull_store::{ReplaceSeatTodoPlanInput, Store, StoreError};
 
 fn active_run(store: &Store, project: ProjectId, seat: SeatId) -> RunId {
-    let task = TaskId::new();
-    store.create_task(project, task, "Work", seat).unwrap();
-    let run = RunId::new();
-    crate::begin_run(
-        store,
-        run,
-        hull_core::RunTarget::Project { project, task },
-        seat,
-    );
-    run
+    start_work(store, project, seat).1
 }
 
 fn in_progress_todo(title: String) -> TodoItem {
@@ -36,39 +28,14 @@ fn new_items(items: Vec<TodoItem>) -> (Vec<TodoItemId>, TodoPlanContent) {
 
 #[test]
 fn project_member_plan_read_checks_run_owner_and_finds_target_seats() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
-    let project = ProjectId::new();
-    let foreign_project = ProjectId::new();
-    let worker = SeatId::new();
-    let foreign_seat = SeatId::new();
+    let (directory, store, project, worker) = team();
+    let foreign_project = create_project(&store, directory.path());
+    let foreign_seat = seat(&store, foreign_project, "Foreign");
     let lead = SeatId::new();
-    let project_root = directory.path().join(format!("project-{project}"));
-    let foreign_root = directory.path().join(format!("project-{foreign_project}"));
-    std::fs::create_dir_all(&project_root).unwrap();
-    std::fs::create_dir_all(&foreign_root).unwrap();
-    store
-        .create_project(project, "Lead plan", &project_root)
-        .unwrap();
-    store
-        .create_project(foreign_project, "Foreign plan", &foreign_root)
-        .unwrap();
-    store
-        .create_seat(project, worker, "Worker", "worker")
-        .unwrap();
-    store
-        .create_seat(foreign_project, foreign_seat, "Foreign", "worker")
-        .unwrap();
     store.ensure_project_lead(project, lead, None).unwrap();
     let lead_run = active_run(&store, project, lead);
     let plan = store
-        .get_seat_todo_plan_page_for_run_owner(
-            lead_run,
-            hull_core::AttemptId::FIRST,
-            lead,
-            worker,
-            None,
-        )
+        .get_seat_todo_plan_page_for_run_owner(lead_run, AttemptId::FIRST, lead, worker, None)
         .unwrap();
     assert_eq!(plan.project, Some(project));
     assert_eq!(plan.seat, worker);
@@ -76,20 +43,14 @@ fn project_member_plan_read_checks_run_owner_and_finds_target_seats() {
     assert_eq!(plan.total_items, 0);
     assert!(plan.next_cursor.is_none());
     let foreign_plan = store
-        .get_seat_todo_plan_page_for_run_owner(
-            lead_run,
-            hull_core::AttemptId::FIRST,
-            lead,
-            foreign_seat,
-            None,
-        )
+        .get_seat_todo_plan_page_for_run_owner(lead_run, AttemptId::FIRST, lead, foreign_seat, None)
         .unwrap();
     assert_eq!(foreign_plan.project, Some(foreign_project));
     assert_eq!(foreign_plan.seat, foreign_seat);
     assert!(matches!(
         store.get_seat_todo_plan_page_for_run_owner(
             lead_run,
-            hull_core::AttemptId::FIRST,
+            AttemptId::FIRST,
             lead,
             SeatId::new(),
             None,
@@ -98,20 +59,14 @@ fn project_member_plan_read_checks_run_owner_and_finds_target_seats() {
     ));
     let worker_run = active_run(&store, project, worker);
     let lead_plan = store
-        .get_seat_todo_plan_page_for_run_owner(
-            worker_run,
-            hull_core::AttemptId::FIRST,
-            worker,
-            lead,
-            None,
-        )
+        .get_seat_todo_plan_page_for_run_owner(worker_run, AttemptId::FIRST, worker, lead, None)
         .unwrap();
     assert_eq!(lead_plan.project, Some(project));
     assert_eq!(lead_plan.seat, lead);
     assert!(matches!(
         store.get_seat_todo_plan_page_for_run_owner(
             worker_run,
-            hull_core::AttemptId::FIRST,
+            AttemptId::FIRST,
             lead,
             worker,
             None,
@@ -122,17 +77,8 @@ fn project_member_plan_read_checks_run_owner_and_finds_target_seats() {
 
 #[test]
 fn concurrent_seat_edits_conflict_without_losing_the_winner() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
-    let project = ProjectId::new();
-    let first = SeatId::new();
-    let second = SeatId::new();
-    store
-        .create_project(project, "Shared", directory.path())
-        .unwrap();
-    for seat in [first, second] {
-        store.create_seat(project, seat, "Seat", "worker").unwrap();
-    }
+    let (_directory, store, project, first) = team();
+    let second = seat(&store, project, "Second");
     let first_run = active_run(&store, project, first);
     let second_run = active_run(&store, project, second);
     let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
@@ -145,7 +91,7 @@ fn concurrent_seat_edits_conflict_without_losing_the_winner() {
             store.replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
                 seat: first,
                 run,
-                attempt: hull_core::AttemptId::FIRST,
+                attempt: AttemptId::FIRST,
                 owner,
                 expected_revision: 0,
                 new_item_ids,
@@ -180,21 +126,14 @@ fn concurrent_seat_edits_conflict_without_losing_the_winner() {
 
 #[test]
 fn stale_attempt_and_missing_target_leave_the_todo_plan_unchanged() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
-    let project = ProjectId::new();
-    let first = SeatId::new();
-    store
-        .create_project(project, "Shared", directory.path())
-        .unwrap();
-    store.create_seat(project, first, "Seat", "worker").unwrap();
+    let (_directory, store, project, first) = team();
     let first_run = active_run(&store, project, first);
     let (new_item_ids, content) = new_items(vec![in_progress_todo("Keep".into())]);
     store
         .replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
             seat: first,
             run: first_run,
-            attempt: hull_core::AttemptId::FIRST,
+            attempt: AttemptId::FIRST,
             owner: first,
             expected_revision: 0,
             new_item_ids,
@@ -204,7 +143,7 @@ fn stale_attempt_and_missing_target_leave_the_todo_plan_unchanged() {
     let saved = store
         .get_seat_todo_plan(Actor::Seat(first), &[], Some(project), first)
         .unwrap();
-    let stale = hull_core::AttemptId::FIRST.next().unwrap();
+    let stale = AttemptId::FIRST.next().unwrap();
     assert!(matches!(
         store.get_seat_todo_plan_page_for_run_owner(first_run, stale, first, first, None),
         Err(StoreError::Work(hull_store::WorkErrorKind::WrongOwner))
@@ -226,7 +165,7 @@ fn stale_attempt_and_missing_target_leave_the_todo_plan_unchanged() {
     ));
     assert!(matches!(
         store.replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
-            attempt: hull_core::AttemptId::FIRST,
+            attempt: AttemptId::FIRST,
             seat: SeatId::new(),
             ..attempt
         }),
@@ -266,7 +205,7 @@ fn corrupt_todo_plan_is_not_overwritten_by_a_stale_edit() {
     assert!(matches!(
         store.get_seat_todo_plan_page_for_run_owner(
             run,
-            hull_core::AttemptId::FIRST,
+            AttemptId::FIRST,
             seat,
             seat,
             Some(wrong_scope)
@@ -285,10 +224,10 @@ fn corrupt_todo_plan_is_not_overwritten_by_a_stale_edit() {
 
 fn host_plan_fixture() -> (tempfile::TempDir, Store, SeatId, RunId) {
     let directory = tempfile::tempdir().unwrap();
-    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let store = crate::open_store(&directory);
     let hull = store.hull_seat_id();
     let run = RunId::new();
-    crate::begin_run(&store, run, hull_core::RunTarget::Host, hull);
+    crate::begin_run(&store, run, RunTarget::Host, hull);
     (directory, store, hull, run)
 }
 
@@ -302,7 +241,7 @@ fn host_plan_write(
     ReplaceSeatTodoPlanInput {
         seat,
         run,
-        attempt: hull_core::AttemptId::FIRST,
+        attempt: AttemptId::FIRST,
         owner: hull,
         expected_revision: 0,
         new_item_ids,
@@ -313,26 +252,14 @@ fn host_plan_write(
 #[test]
 fn archived_target_rejects_edits_and_remains_unchanged_after_restore() {
     let (directory, store, hull, run) = host_plan_fixture();
-    let project = ProjectId::new();
-    let worker = SeatId::new();
-    store
-        .create_project(project, "Target", directory.path())
-        .unwrap();
-    store
-        .create_seat(project, worker, "Worker", "worker")
-        .unwrap();
+    let project = create_project(&store, directory.path());
+    let worker = seat(&store, project, "Worker");
     let saved = store
         .replace_seat_todo_plan(host_plan_write(worker, hull, run, "Worker plan"))
         .unwrap();
     store.set_project_archived(project, true).unwrap();
     assert!(matches!(
-        store.get_seat_todo_plan_page_for_run_owner(
-            run,
-            hull_core::AttemptId::FIRST,
-            hull,
-            worker,
-            None,
-        ),
+        store.get_seat_todo_plan_page_for_run_owner(run, AttemptId::FIRST, hull, worker, None,),
         Err(StoreError::Team(hull_store::TeamErrorKind::SeatNotFound))
     ));
     let mut rejected = host_plan_write(worker, hull, run, "Must not save");
@@ -343,7 +270,7 @@ fn archived_target_rejects_edits_and_remains_unchanged_after_restore() {
     ));
     store.set_project_archived(project, false).unwrap();
     let page = store
-        .get_seat_todo_plan_page_for_run_owner(run, hull_core::AttemptId::FIRST, hull, worker, None)
+        .get_seat_todo_plan_page_for_run_owner(run, AttemptId::FIRST, hull, worker, None)
         .unwrap();
     assert_eq!(page.project, saved.project);
     assert_eq!(page.seat, saved.seat);
@@ -354,27 +281,22 @@ fn archived_target_rejects_edits_and_remains_unchanged_after_restore() {
 
 #[test]
 fn partial_todo_update_keeps_unmentioned_items_and_rejects_stale_or_unknown_ids() {
-    let (directory, store, seat, run) = host_plan_fixture();
+    let (_directory, store, seat, run) = host_plan_fixture();
     let items = (0..9)
         .map(|index| in_progress_todo(format!("Step {index}")))
         .collect::<Vec<_>>();
     let (new_item_ids, content) = new_items(items);
-    let saved = store
-        .replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
-            seat,
-            run,
-            attempt: hull_core::AttemptId::FIRST,
-            owner: seat,
-            expected_revision: 0,
-            new_item_ids,
-            content,
-        })
-        .unwrap();
+    let write = ReplaceSeatTodoPlanInput {
+        new_item_ids,
+        content,
+        ..host_plan_write(seat, seat, run, "")
+    };
+    let saved = store.replace_seat_todo_plan(write).unwrap();
     let (new_item_ids, content) = new_items(vec![in_progress_todo("Added".into())]);
     let update = ReplaceSeatTodoPlanInput {
         seat,
         run,
-        attempt: hull_core::AttemptId::FIRST,
+        attempt: AttemptId::FIRST,
         owner: seat,
         expected_revision: saved.revision,
         new_item_ids,
@@ -419,19 +341,11 @@ fn partial_todo_update_keeps_unmentioned_items_and_rejects_stale_or_unknown_ids(
             .unwrap(),
         updated
     );
-    drop(directory);
 }
 
 #[test]
 fn todo_plan_continues_only_its_task_or_the_host_run_a_wake_resumes() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    store
-        .create_project(project, "Plans", directory.path())
-        .unwrap();
-    store.create_seat(project, seat, "Seat", "worker").unwrap();
+    let (_directory, store, project, seat) = team();
 
     let task = TaskId::new();
     store.create_task(project, task, "Original", seat).unwrap();
@@ -442,18 +356,13 @@ fn todo_plan_continues_only_its_task_or_the_host_run_a_wake_resumes() {
         RunTarget::Project { project, task },
         seat,
     );
-    let (new_item_ids, content) =
-        new_items(vec![in_progress_todo("Continue original work".into())]);
     store
-        .replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
+        .replace_seat_todo_plan(host_plan_write(
             seat,
-            run: original_run,
-            attempt: hull_core::AttemptId::FIRST,
-            owner: seat,
-            expected_revision: 0,
-            new_item_ids,
-            content,
-        })
+            seat,
+            original_run,
+            "Continue original work",
+        ))
         .unwrap();
     store
         .finish_run(original_run, RunState::Completed, seat, None)
@@ -468,7 +377,7 @@ fn todo_plan_continues_only_its_task_or_the_host_run_a_wake_resumes() {
     );
     assert!(
         store
-            .continuing_owner_todo_plan(continuation, hull_core::AttemptId::FIRST, seat)
+            .continuing_owner_todo_plan(continuation, AttemptId::FIRST, seat)
             .unwrap()
             .is_some()
     );
@@ -492,7 +401,7 @@ fn todo_plan_continues_only_its_task_or_the_host_run_a_wake_resumes() {
     );
     assert!(
         store
-            .continuing_owner_todo_plan(fresh_run, hull_core::AttemptId::FIRST, seat)
+            .continuing_owner_todo_plan(fresh_run, AttemptId::FIRST, seat)
             .unwrap()
             .is_none()
     );
@@ -514,21 +423,12 @@ fn todo_plan_continues_only_its_task_or_the_host_run_a_wake_resumes() {
     store
         .create_shell_completion_wake_batch(None, hull, source_run, &["build".into()], context)
         .unwrap();
-    let wake = store
-        .pending_host_wakes_due_page(hull_core::Timestamp::now(), None, 10)
-        .unwrap()
-        .wakes[0]
-        .id;
-    let resumed_run = RunId::new();
+    let wake = crate::host_wakes(&store)[0].id;
+    let resumed = new_run(RunTarget::Host, hull);
+    let resumed_run = resumed.id;
     store
         .admit_generate(
-            &hull_store::NewRun {
-                id: resumed_run,
-                target: RunTarget::Host,
-                seat: hull,
-                route_id: "route".into(),
-                model: "model".into(),
-            },
+            &resumed,
             hull_store::GenerateAdmissionOptions {
                 wake: Some((wake, Some(context))),
                 ..hull_store::GenerateAdmissionOptions::default()
@@ -537,7 +437,7 @@ fn todo_plan_continues_only_its_task_or_the_host_run_a_wake_resumes() {
         .unwrap();
     assert!(
         store
-            .continuing_owner_todo_plan(resumed_run, hull_core::AttemptId::FIRST, hull)
+            .continuing_owner_todo_plan(resumed_run, AttemptId::FIRST, hull)
             .unwrap()
             .is_some()
     );
@@ -548,7 +448,7 @@ fn todo_plan_continues_only_its_task_or_the_host_run_a_wake_resumes() {
     crate::begin_run(&store, fresh_host_run, RunTarget::Host, hull);
     assert!(
         store
-            .continuing_owner_todo_plan(fresh_host_run, hull_core::AttemptId::FIRST, hull)
+            .continuing_owner_todo_plan(fresh_host_run, AttemptId::FIRST, hull)
             .unwrap()
             .is_none()
     );

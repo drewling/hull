@@ -1,10 +1,34 @@
 use super::*;
-use hull_core::{Actor, CreateWorkInput, TaskState};
-use hull_core::{
-    ContentBlock, Message, MessageId, Role, RunId, RunState, RunTarget, TaskId, Timestamp,
-};
-use hull_store::{GenerateAdmissionOptions, NewRun, PendingMessage};
+use hull_core::TaskState;
+use hull_core::{CreateWorkInput, RunState};
+use hull_store::GenerateAdmissionOptions;
 use std::sync::{Arc, Barrier};
+
+/// A store with one project and two seats of these names.
+fn pair(names: [&str; 2]) -> (TempDir, Store, ProjectId, SeatId, SeatId) {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store, directory.path());
+    let first = seat(&store, project, names[0]);
+    let second = seat(&store, project, names[1]);
+    (directory, store, project, first, second)
+}
+
+fn text_message(pending: &PendingMessage, text: &str) -> Message {
+    Message::new(
+        pending.id,
+        Role::User,
+        vec![ContentBlock::Text { text: text.into() }],
+    )
+}
+
+fn deliver<'a>(initial: &'a Message, pending: &'a PendingMessage) -> GenerateAdmissionOptions<'a> {
+    GenerateAdmissionOptions {
+        initial_user_turn: Some(initial),
+        pending_message: Some(pending),
+        ..Default::default()
+    }
+}
 
 fn framed(store: &Store, pending: &PendingMessage) -> Message {
     let (sender, label) = store
@@ -21,55 +45,25 @@ fn framed(store: &Store, pending: &PendingMessage) -> Message {
 }
 #[test]
 fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_restart() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let project = ProjectId::new();
-    let sender = SeatId::new();
-    let owner = SeatId::new();
+    let (directory, store, project, sender, owner) = pair(["Sender", "Recipient"]);
     let task = TaskId::new();
-    store
-        .create_project(project, "Pending", directory.path())
-        .unwrap();
-    for (seat, name) in [(sender, "Sender"), (owner, "Recipient")] {
-        store.create_seat(project, seat, name, "worker").unwrap();
-    }
     let pending = PendingMessage {
-        id: MessageId::new(),
-        seat: owner,
         work: Some((project, task)),
-        from_seat: sender,
-        text: "do work once".into(),
-        display_text: None,
-        created_at: Timestamp::now(),
-        user_message: None,
+        ..pending_message(owner, sender, "do work once")
     };
+    // The task starts from the framed message the Store derives from the pending message.
     let work = CreateWorkInput {
-        task,
-        scope: Scope::of_project(project),
-        title: "One message".into(),
-        outcome: "do work once".into(),
-        done_condition: Some("Done".into()),
-        owner,
-        // The task starts from the framed message the Store derives from the pending message.
         input: vec![framed(&store, &pending)],
+        ..work(project, task, owner)
     };
     store
         .insert_pending_message(&pending, Some((&work, None)))
         .unwrap();
-    let initial = Message::new(
-        pending.id,
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "Message from Sender (a teammate on this project):\n\ndo work once".into(),
-        }],
+    let initial = text_message(
+        &pending,
+        "Message from Sender (a teammate on this project):\n\ndo work once",
     );
-    let make_run = || NewRun {
-        id: RunId::new(),
-        target: RunTarget::Project { project, task },
-        seat: owner,
-        route_id: "route".into(),
-        model: "model".into(),
-    };
+    let make_run = || new_run(RunTarget::Project { project, task }, owner);
 
     let missing_turn = make_run();
     assert!(
@@ -99,14 +93,7 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
         ..make_run()
     };
     assert!(matches!(
-        store.admit_generate(
-            &wrong_owner,
-            GenerateAdmissionOptions {
-                initial_user_turn: Some(&initial),
-                pending_message: Some(&pending),
-                ..Default::default()
-            },
-        ),
+        store.admit_generate(&wrong_owner, deliver(&initial, &pending),),
         Err(hull_store::StoreError::Run(
             hull_store::RunErrorKind::InvalidTransition
         ))
@@ -125,29 +112,14 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
     // Fail after the transaction has deleted the pending row: the duplicate run id forces
     // admission to roll back, including that deletion.
     let occupied = RunId::new();
-    store
-        .begin_run(&NewRun {
-            id: occupied,
-            target: RunTarget::Host,
-            seat: SeatId::HULL_LEAD,
-            route_id: "route".into(),
-            model: "model".into(),
-        })
-        .unwrap();
+    crate::begin_run(&store, occupied, RunTarget::Host, SeatId::HULL_LEAD);
     let conflicting_run = NewRun {
         id: occupied,
         ..make_run()
     };
     assert!(
         store
-            .admit_generate(
-                &conflicting_run,
-                GenerateAdmissionOptions {
-                    initial_user_turn: Some(&initial),
-                    pending_message: Some(&pending),
-                    ..Default::default()
-                }
-            )
+            .admit_generate(&conflicting_run, deliver(&initial, &pending))
             .is_err()
     );
     assert_eq!(
@@ -168,14 +140,7 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
                 let initial = &initial;
                 scope.spawn(move || {
                     barrier.wait();
-                    store.admit_generate(
-                        run,
-                        GenerateAdmissionOptions {
-                            initial_user_turn: Some(initial),
-                            pending_message: Some(pending),
-                            ..Default::default()
-                        },
-                    )
+                    store.admit_generate(run, deliver(initial, pending))
                 })
             })
             .collect();
@@ -226,14 +191,7 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
     let replay = make_run();
     assert!(
         reopened
-            .admit_generate(
-                &replay,
-                GenerateAdmissionOptions {
-                    initial_user_turn: Some(&initial),
-                    pending_message: Some(&pending),
-                    ..Default::default()
-                }
-            )
+            .admit_generate(&replay, deliver(&initial, &pending))
             .is_err()
     );
     assert!(
@@ -246,54 +204,20 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
 
 #[test]
 fn host_pending_message_is_consumed_only_by_its_host_run() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let project = ProjectId::new();
-    let sender = SeatId::new();
-    store
-        .create_project(project, "Source", directory.path())
-        .unwrap();
-    store
-        .create_seat(project, sender, "Sender", "worker")
-        .unwrap();
+    let (directory, store, _project, sender) = team();
     let pending = PendingMessage {
-        id: MessageId::new(),
-        seat: SeatId::HULL_LEAD,
-        work: None,
-        from_seat: sender,
-        text: "host reply".into(),
         display_text: Some("Away: reviewing a question from Sender in Source.".into()),
-        created_at: Timestamp::now(),
-        user_message: None,
+        ..pending_message(SeatId::HULL_LEAD, sender, "host reply")
     };
     store.insert_pending_message(&pending, None).unwrap();
     drop(store);
     let store = open_store(&directory);
     assert_eq!(store.pending_messages(None).unwrap(), vec![pending.clone()]);
-    let initial = Message::new(
-        pending.id,
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "Message from Sender on Source:\n\nhost reply".into(),
-        }],
-    )
-    .with_display_text(pending.display_text.clone().unwrap());
-    let run = NewRun {
-        id: RunId::new(),
-        target: RunTarget::Host,
-        seat: SeatId::HULL_LEAD,
-        route_id: "route".into(),
-        model: "model".into(),
-    };
+    let initial = text_message(&pending, "Message from Sender on Source:\n\nhost reply")
+        .with_display_text(pending.display_text.clone().unwrap());
+    let run = new_run(RunTarget::Host, SeatId::HULL_LEAD);
     store
-        .admit_generate(
-            &run,
-            GenerateAdmissionOptions {
-                initial_user_turn: Some(&initial),
-                pending_message: Some(&pending),
-                ..Default::default()
-            },
-        )
+        .admit_generate(&run, deliver(&initial, &pending))
         .unwrap();
     assert!(store.pending_messages(None).unwrap().is_empty());
     assert_eq!(
@@ -306,26 +230,12 @@ fn host_pending_message_is_consumed_only_by_its_host_run() {
 /// sent to the model again.
 #[test]
 fn notice_to_a_running_turn_never_splits_a_tool_call_from_its_result() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let project = ProjectId::new();
-    let (sender, recipient, task) = (SeatId::new(), SeatId::new(), TaskId::new());
-    store
-        .create_project(project, "Notices", directory.path())
-        .unwrap();
-    for (seat, name) in [(sender, "Sender"), (recipient, "Recipient")] {
-        store.create_seat(project, seat, name, "worker").unwrap();
-    }
+    let (_directory, store, project, sender, recipient) = pair(["Sender", "Recipient"]);
+    let task = TaskId::new();
     store
         .create_task(project, task, "Receive notice", recipient)
         .unwrap();
-    let active = NewRun {
-        id: RunId::new(),
-        target: RunTarget::Project { project, task },
-        seat: recipient,
-        route_id: "route".into(),
-        model: "model".into(),
-    };
+    let active = new_run(RunTarget::Project { project, task }, recipient);
     store.begin_run(&active).unwrap();
     let call_id = hull_core::ToolCallId::new();
     let call = Message::new(
@@ -338,16 +248,7 @@ fn notice_to_a_running_turn_never_splits_a_tool_call_from_its_result() {
     store
         .append_transcript(active.id, hull_core::AttemptId::FIRST, &call)
         .unwrap();
-    let notice = PendingMessage {
-        id: MessageId::new(),
-        seat: recipient,
-        work: None,
-        from_seat: sender,
-        text: "Progress".into(),
-        display_text: None,
-        created_at: Timestamp::now(),
-        user_message: None,
-    };
+    let notice = pending_message(recipient, sender, "Progress");
     let late = PendingMessage {
         id: MessageId::new(),
         text: "Arrived after the last model call".into(),
@@ -406,44 +307,21 @@ fn notice_to_a_running_turn_never_splits_a_tool_call_from_its_result() {
 
 #[test]
 fn task_bound_interrupt_notice_is_not_consumed_by_another_task() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let project = ProjectId::new();
-    let (sender, recipient, first_task, second_task) =
-        (SeatId::new(), SeatId::new(), TaskId::new(), TaskId::new());
-    store
-        .create_project(project, "Notices", directory.path())
-        .unwrap();
-    for (seat, name) in [(sender, "Sender"), (recipient, "Recipient")] {
-        store.create_seat(project, seat, name, "worker").unwrap();
-    }
+    let (directory, store, project, sender, recipient) = pair(["Sender", "Recipient"]);
+    let (first_task, second_task) = (TaskId::new(), TaskId::new());
     store
         .create_task(project, first_task, "First", recipient)
         .unwrap();
     store
         .create_task(project, second_task, "Second", recipient)
         .unwrap();
-    let first = NewRun {
-        id: RunId::new(),
-        target: RunTarget::Project {
-            project,
-            task: first_task,
-        },
-        seat: recipient,
-        route_id: "route".into(),
-        model: "model".into(),
+    let target = RunTarget::Project {
+        project,
+        task: first_task,
     };
+    let first = new_run(target, recipient);
     store.begin_run(&first).unwrap();
-    let notice = PendingMessage {
-        id: MessageId::new(),
-        seat: recipient,
-        work: None,
-        from_seat: sender,
-        text: "Urgent only for the first task.".into(),
-        display_text: None,
-        created_at: Timestamp::now(),
-        user_message: None,
-    };
+    let notice = pending_message(recipient, sender, "Urgent only for the first task.");
     store
         .insert_interrupt_notice(&notice, project, None, first.id)
         .unwrap();
@@ -451,16 +329,11 @@ fn task_bound_interrupt_notice_is_not_consumed_by_another_task() {
         .finish_run(first.id, RunState::Completed, recipient, None)
         .unwrap();
 
-    let second = NewRun {
-        id: RunId::new(),
-        target: RunTarget::Project {
-            project,
-            task: second_task,
-        },
-        seat: recipient,
-        route_id: "route".into(),
-        model: "model".into(),
+    let target = RunTarget::Project {
+        project,
+        task: second_task,
     };
+    let second = new_run(target, recipient);
     store
         .admit_generate(&second, GenerateAdmissionOptions::default())
         .unwrap();
@@ -478,50 +351,20 @@ fn task_bound_interrupt_notice_is_not_consumed_by_another_task() {
 
 #[test]
 fn concurrent_final_replies_settle_a_request_once() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let project = ProjectId::new();
-    let requester = SeatId::new();
-    let owner = SeatId::new();
+    let (directory, store, project, requester, owner) = pair(["Requester", "Owner"]);
     let request = TaskId::new();
-    store
-        .create_project(project, "Replies", directory.path())
-        .unwrap();
-    for (seat, name) in [(requester, "Requester"), (owner, "Owner")] {
-        store.create_seat(project, seat, name, "worker").unwrap();
-    }
     let request_message = PendingMessage {
-        id: MessageId::new(),
-        seat: owner,
         work: Some((project, request)),
-        from_seat: requester,
-        text: "finish this once".into(),
-        display_text: None,
-        created_at: Timestamp::now(),
-        user_message: None,
+        ..pending_message(owner, requester, "finish this once")
     };
     let work = CreateWorkInput {
-        task: request,
-        scope: Scope::of_project(project),
-        title: "One reply".into(),
-        outcome: "finish this once".into(),
-        done_condition: Some("Done".into()),
-        owner,
         input: vec![framed(&store, &request_message)],
+        ..work(project, request, owner)
     };
     store
         .insert_pending_message(&request_message, Some((&work, None)))
         .unwrap();
-    let replies = ["first", "second"].map(|text| PendingMessage {
-        id: MessageId::new(),
-        seat: SeatId::HULL_LEAD,
-        work: None,
-        from_seat: owner,
-        text: text.into(),
-        display_text: None,
-        created_at: Timestamp::now(),
-        user_message: None,
-    });
+    let replies = ["first", "second"].map(|text| pending_message(SeatId::HULL_LEAD, owner, text));
     let barrier = Arc::new(Barrier::new(3));
     let results = std::thread::scope(|scope| {
         let handles = replies
@@ -573,56 +416,26 @@ fn concurrent_final_replies_settle_a_request_once() {
 fn waiting_hull_admits_each_final_answer_after_reopen() {
     let dir = TempDir::new().unwrap();
     let store = open_store(&dir);
-    let project = ProjectId::new();
-    store.create_project(project, "Group", dir.path()).unwrap();
+    let project = create_project(&store, dir.path());
     let hull = SeatId::HULL_LEAD;
-    let run = NewRun {
-        id: RunId::new(),
-        target: RunTarget::Host,
-        seat: hull,
-        route_id: "route".into(),
-        model: "model".into(),
-    };
+    let run = new_run(RunTarget::Host, hull);
     store.begin_run(&run).unwrap();
     let assign = |run_id, name: &str| {
         let task = TaskId::new();
-        let owner = SeatId::new();
-        store.create_seat(project, owner, name, "worker").unwrap();
+        let owner = seat(&store, project, name);
         let request = PendingMessage {
-            id: MessageId::new(),
-            seat: owner,
             work: Some((project, task)),
-            from_seat: hull,
-            text: "Answer".into(),
-            display_text: None,
-            created_at: Timestamp::now(),
-            user_message: None,
+            ..pending_message(owner, hull, "Answer")
         };
         let work = CreateWorkInput {
-            task,
-            scope: Scope::of_project(project),
             title: format!("Read {name}.csv"),
-            outcome: "Answer".into(),
-            done_condition: Some("Done".into()),
-            owner,
             input: vec![framed(&store, &request)],
+            ..work(project, task, owner)
         };
         store
             .insert_pending_message_for_run(&request, Some((&work, None)), (run_id, None), false)
             .unwrap();
-        (
-            task,
-            PendingMessage {
-                id: MessageId::new(),
-                seat: hull,
-                work: None,
-                from_seat: owner,
-                text: "Same".into(),
-                display_text: None,
-                created_at: Timestamp::now(),
-                user_message: None,
-            },
-        )
+        (task, pending_message(hull, owner, "Same"))
     };
     let (a, quick) = assign(run.id, "Quick");
     store
@@ -649,31 +462,15 @@ fn waiting_hull_admits_each_final_answer_after_reopen() {
     drop(store);
     let store = open_store(&dir);
     let sender = RunId::new();
-    store
-        .begin_run(&NewRun {
-            id: sender,
-            target: RunTarget::Project { project, task: b },
-            seat: slow.from_seat,
-            route_id: "route".into(),
-            model: "model".into(),
-        })
-        .unwrap();
+    let target = RunTarget::Project { project, task: b };
+    crate::begin_run(&store, sender, target, slow.from_seat);
     store.insert_final_reply_message(&slow, None, &[b]).unwrap();
     let reply = framed(&store, &slow);
     let next = NewRun {
         id: RunId::new(),
         ..run
     };
-    store
-        .admit_generate(
-            &next,
-            GenerateAdmissionOptions {
-                initial_user_turn: Some(&reply),
-                pending_message: Some(&slow),
-                ..Default::default()
-            },
-        )
-        .unwrap();
+    store.admit_generate(&next, deliver(&reply, &slow)).unwrap();
     assert_eq!(
         store.pending_messages(None).unwrap(),
         vec![quick.clone(), update]
@@ -728,38 +525,18 @@ fn a_sender_is_named_by_its_own_project_and_pod() {
 
 #[test]
 fn ended_work_stays_pending_only_while_something_can_continue_it() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let project = ProjectId::new();
-    let [asker, worker] = [SeatId::new(), SeatId::new()];
-    store
-        .create_project(project, "Ended work", directory.path())
-        .unwrap();
-    for (seat, name) in [(asker, "Asker"), (worker, "Worker")] {
-        store.create_seat(project, seat, name, "worker").unwrap();
-    }
+    let (directory, store, project, asker, worker) = pair(["Asker", "Worker"]);
     let mut historical_reply_markers = Vec::new();
     let mut send = |from: Option<SeatId>, to: SeatId, settles: Option<TaskId>| {
         let task = TaskId::new();
         let pending = PendingMessage {
-            id: MessageId::new(),
-            seat: to,
             work: Some((project, task)),
-            from_seat: from.unwrap_or(to),
-            text: "text".into(),
-            display_text: None,
-            created_at: Timestamp::now(),
-            user_message: None,
+            ..pending_message(to, from.unwrap_or(to), "text")
         };
         let input = framed(&store, &pending);
         let work = CreateWorkInput {
-            task,
-            scope: Scope::of_project(project),
-            title: "Title".into(),
-            outcome: "text".into(),
-            done_condition: Some("Done".into()),
-            owner: to,
             input: vec![input.clone()],
+            ..work(project, task, to)
         };
         match (from, settles) {
             // The user's own message has no requester.
@@ -782,16 +559,11 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
     };
     let run = |(task, seat, pending, input): &(TaskId, SeatId, Option<PendingMessage>, Message),
                state| {
-        let new = NewRun {
-            id: RunId::new(),
-            target: RunTarget::Project {
-                project,
-                task: *task,
-            },
-            seat: *seat,
-            route_id: "route".into(),
-            model: "model".into(),
+        let target = RunTarget::Project {
+            project,
+            task: *task,
         };
+        let new = new_run(target, *seat);
         store
             .admit_generate(
                 &new,

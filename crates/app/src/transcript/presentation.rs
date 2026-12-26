@@ -358,7 +358,7 @@ impl TranscriptView {
         cx: &mut gpui::App,
     ) -> gpui::Div {
         let rows = self.rows.clone();
-        let provisional_text = (!self.provisional_text.is_empty()).then(|| {
+        let provisional_text = (!self.provisional_text.trim().is_empty()).then(|| {
             streaming_markdown(
                 "transcript-provisional-markdown",
                 &self.provisional_text,
@@ -538,7 +538,9 @@ impl TranscriptView {
                     Some(hull_core::RunState::Cancelled) => ("Stopped".to_owned(), true),
                     _ => return None,
                 };
-                Some((loaded.metadata.run, (notice.0, notice.1, continues)))
+                // Once a later run exists, this failure is history.
+                let past = loaded.descriptor_index > 0;
+                Some((loaded.metadata.run, (notice.0, notice.1, past, continues)))
             })
             .collect();
         let question_answers = self.question_answers.clone();
@@ -619,11 +621,12 @@ impl TranscriptView {
                                         (TranscriptRowKind::TerminalNotice, _) => {
                                             terminal_notices.get(&row.run).map_or_else(
                                                 || div().into_any(),
-                                                |(notice, interrupted, continues)| {
+                                                |(notice, interrupted, past, continues)| {
                                                     render_run_notice(
                                                         row.run,
                                                         notice,
                                                         *interrupted,
+                                                        *past,
                                                         continues.then(|| weak.clone()),
                                                         render_context.cx,
                                                     )
@@ -654,7 +657,7 @@ impl TranscriptView {
                                                 Some(request) => div()
                                                     .w_full()
                                                     .child(render_context_divider(
-                                                        row.key(),
+                                                        context_divider_id(row.key()),
                                                         format!("Started fresh · {request}"),
                                                         render_context.cx,
                                                     ))
@@ -688,6 +691,13 @@ impl TranscriptView {
                                         })
                                         .when(rewind_boundary == Some(index), |row| {
                                             row.child(render_rewind_divider(render_context.cx))
+                                        })
+                                        .when_some(date_break(&rows, index), |wrapper, label| {
+                                            wrapper.child(render_context_divider(
+                                                format!("transcript-date-{}", row.key().suffix()),
+                                                label,
+                                                render_context.cx,
+                                            ))
                                         })
                                         .child(
                                             div()
@@ -1049,15 +1059,16 @@ fn render_message_row(
             compaction_divider,
             render_context,
         );
+        // A turn may end on empty text, which gets no author heading of its own.
+        let silent = !message.content().iter().any(tool_calls::is_prose);
         match render_thinking_step(thinking, render_context) {
             Some(thinking) => div()
                 .w_full()
                 .flex()
                 .flex_col()
                 .child(thinking)
-                .when(message.content().iter().any(tool_calls::is_prose), |row| {
-                    row.child(body)
-                }),
+                .when(!silent, |row| row.child(body)),
+            None if silent && message.role() == Role::Assistant => div(),
             None => body,
         }
     }
@@ -1081,7 +1092,7 @@ fn render_plain_message_row(
             div()
         } else {
             render_context_divider(
-                key,
+                context_divider_id(key),
                 compaction_divider_text(
                     committed_at,
                     compaction_divider == CompactionDivider::Again,
@@ -1455,11 +1466,35 @@ pub(super) fn compaction_divider_text(
     )
 }
 
-fn render_context_divider(key: TranscriptMessageKey, label: String, cx: &gpui::App) -> gpui::Div {
+fn context_divider_id(key: TranscriptMessageKey) -> String {
+    format!("transcript-context-divider-{}", key.suffix())
+}
+
+/// When the row's message was saved. Hidden rows and run notices have no time of their own.
+fn row_time(row: &TranscriptRow) -> Option<hull_core::Timestamp> {
+    row.message().and_then(transcript_message_for_display)?;
+    match &row.kind {
+        TranscriptRowKind::Prompt { started_at, .. } => Some(*started_at),
+        TranscriptRowKind::Block(block) => block.committed_at,
+        TranscriptRowKind::TerminalNotice => None,
+    }
+}
+
+/// The date break above a row: where the day changes, and above the first row of an earlier day.
+fn date_break(rows: &[TranscriptRow], index: usize) -> Option<String> {
+    let timezone = jiff::tz::TimeZone::system();
+    let day = |at: hull_core::Timestamp| at.as_utc().to_zoned_datetime(timezone.clone()).date();
+    let at = row_time(rows.get(index)?)?;
+    let now = hull_core::Timestamp::now();
+    let previous = rows[..index].iter().rev().find_map(row_time).unwrap_or(now);
+    (day(at) != day(previous)).then(|| crate::format::day_label(at, now, &timezone))
+}
+
+fn render_context_divider(id: String, label: String, cx: &gpui::App) -> gpui::Div {
     let theme = cx.hull_theme();
     div().w_full().child(
         div()
-            .id(format!("transcript-context-divider-{}", key.suffix()))
+            .id(id)
             .role(gpui::Role::Label)
             .aria_label(label.clone())
             .test_support()
@@ -1733,6 +1768,7 @@ fn render_run_notice(
     run: RunId,
     notice: &str,
     interrupted: bool,
+    past: bool,
     continues: Option<gpui::WeakEntity<TranscriptView>>,
     cx: &gpui::App,
 ) -> gpui::AnyElement {
@@ -1749,7 +1785,13 @@ fn render_run_notice(
                 .items_center()
                 .text_color(theme.text_muted)
         })
-        .when(!interrupted, |notice| notice.text_color(theme.status_error))
+        .when(!interrupted, |notice| {
+            notice.text_color(if past {
+                theme.text_muted
+            } else {
+                theme.status_error
+            })
+        })
         .text_size(px(crate::theme::META_SIZE))
         .child(notice.to_owned())
         .test_support();

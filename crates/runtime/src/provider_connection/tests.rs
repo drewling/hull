@@ -2,35 +2,6 @@ use super::*;
 use crate::host_provider_routes_path;
 use std::{fs, sync::Arc};
 
-#[test]
-fn signed_out_alias_recovers_through_its_base_profile() {
-    let directory = tempfile::tempdir().unwrap();
-    fs::write(host_provider_routes_path(directory.path()), r#"{"default_route":"alias","routes":[{"id":"base","provider_id":"openai-base","provider":"openai","endpoint":"https://api.openai.com/v1","model":"test-base","auth":"openai_siwc"},{"id":"alias","provider_id":"openai-alias","provider":"openai","endpoint":"https://api.openai.com/v1","model":"test-other","auth":"openai_siwc","credential_route":"base"}]}"#).unwrap();
-    let auth = directory.path().join("provider-auth.json");
-    fs::write(
-        &auth,
-        r#"{"version":1,"profiles":{"base":{"provider":"openai","credential_ref":"opaque-ref"}}}"#,
-    )
-    .unwrap();
-    let before = load_host_provider_routes(directory.path())
-        .unwrap()
-        .settings();
-    assert!(matches!(
-        before.provider_recovery_status(),
-        ProviderRecoveryStatus::Configured { .. }
-    ));
-    fs::remove_file(auth).unwrap();
-    let after = load_host_provider_routes(directory.path())
-        .unwrap()
-        .settings();
-    assert!(
-        matches!(after.provider_recovery_status(), ProviderRecoveryStatus::CredentialsMissing { route_id, .. } if route_id == RouteId::from("base"))
-    );
-    let profiles = configured_oauth_profiles(directory.path()).unwrap();
-    assert_eq!(profiles.len(), 1);
-    assert_eq!(profiles[0].route_id, "base");
-}
-
 #[tokio::test]
 async fn keyless_catalog_http_statuses_distinguish_denials_from_missing_endpoint() {
     use std::{

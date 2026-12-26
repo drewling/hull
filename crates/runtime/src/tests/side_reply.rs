@@ -250,12 +250,7 @@ async fn a_silent_follow_up_leaves_work_waiting_on_a_teammate() {
     let (turns, mut requests) = mpsc::unbounded_channel();
     let (replies, mut reply_requests) = mpsc::unbounded_channel();
     let reply_gate = Arc::new(Semaphore::new(0));
-    let ids = BusySeat {
-        project: ProjectId::new(),
-        alpha: SeatId::new(),
-        bravo: SeatId::new(),
-        task: TaskId::new(),
-    };
+    let ids = BusySeat::new();
     let runtime = test_runtime_with_tools(
         root.path(),
         Arc::new(BesideProvider {

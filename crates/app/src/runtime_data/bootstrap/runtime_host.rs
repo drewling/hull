@@ -7,7 +7,6 @@ use hull_runtime::ShutdownMode;
 use std::thread;
 use std::{
     fs,
-    mem::DropGuard,
     path::Path,
     sync::{Mutex, PoisonError},
 };
@@ -57,80 +56,11 @@ pub struct RuntimeHost {
     >,
 }
 
-#[derive(Clone)]
-pub(super) struct ShellEnvironmentCapture {
-    pub(super) state: hull_runtime::ShellEnvironmentState,
-    shell_path: PathBuf,
-    inherited_environment: Vec<(std::ffi::OsString, std::ffi::OsString)>,
-    cancellation: tokio_util::sync::CancellationToken,
-    task: Arc<Mutex<Option<tokio::task::JoinHandle<()>>>>,
-}
-
-impl ShellEnvironmentCapture {
-    pub(super) fn new(
-        shell_path: PathBuf,
-        inherited_environment: Vec<(std::ffi::OsString, std::ffi::OsString)>,
-        cancellation: tokio_util::sync::CancellationToken,
-    ) -> Self {
-        let state = hull_runtime::ShellEnvironmentState::default();
-        state.capture_started();
-        Self {
-            state,
-            shell_path,
-            inherited_environment,
-            cancellation,
-            task: Arc::new(Mutex::new(None)),
-        }
-    }
-
-    pub(super) fn start(&self, executor: &tokio::runtime::Handle, runtime: &Runtime) {
-        let mut task = self.task.lock().unwrap_or_else(PoisonError::into_inner);
-        if task.as_ref().is_some_and(|task| !task.is_finished()) || self.cancellation.is_cancelled()
-        {
-            return;
-        }
-        let shell_path = self.shell_path.clone();
-        let inherited_environment = self.inherited_environment.clone();
-        let cancellation = self.cancellation.clone();
-        let runtime = runtime.clone();
-        let state = self.state.clone();
-        state.capture_started();
-        *task = Some(executor.spawn(async move {
-            let _completion = DropGuard::new(state, |state| state.capture_finished());
-            match hull_runtime::capture_login_shell_environment(
-                &shell_path,
-                inherited_environment,
-                cancellation,
-            )
-            .await
-            {
-                Ok(environment) => runtime.replace_shell_environment(environment),
-                Err(error) => tracing::warn!(%error, "login shell environment is unavailable; repair it, then retry the action"),
-            }
-        }));
-    }
-
-    async fn shutdown(&self) {
-        self.cancellation.cancel();
-        let task = self
-            .task
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        if let Some(task) = task
-            && task.await.is_err()
-        {
-            tracing::debug!("login shell capture task stopped before completion");
-        }
-    }
-}
-
 struct InitializedRuntime {
     runtime: Runtime,
     project_contexts: Arc<ProjectRuntimeContexts>,
     route_settings: HostProviderRouteSettings,
     data_reset: Option<String>,
-    shell_capture: ShellEnvironmentCapture,
 }
 
 impl RuntimeHost {
@@ -181,7 +111,6 @@ impl RuntimeHost {
                     project_contexts,
                     route_settings,
                     data_reset,
-                    shell_capture,
                 } = match initialize_runtime(
                     &tokio,
                     &root,
@@ -203,13 +132,15 @@ impl RuntimeHost {
                     project_contexts: project_contexts.clone(),
                     executor: tokio.handle().clone(),
                     tracker: tracker.clone(),
-                    shell_capture: shell_capture.clone(),
                     route_settings,
                     composer_attachments: ComposerAttachments::default(),
                     composer_drafts: Default::default(),
                 };
                 let cli_stop = tokio_util::sync::CancellationToken::new();
-                shell_capture.start(tokio.handle(), &runtime);
+                {
+                    let _enter = tokio.enter();
+                    runtime.capture_shell_environment();
+                }
                 let cli_server = tokio.spawn({
                     let (runtime, contexts, root, stop) = (
                         runtime.clone(),
@@ -230,7 +161,6 @@ impl RuntimeHost {
                 {
                     tokio.block_on(async {
                         stop_cli_server(&cli_stop, cli_server).await;
-                        shell_capture.shutdown().await;
                         tracker.close_and_drain().await;
                         if let Err(error) = project_contexts.shutdown(ShutdownMode::Drain).await {
                             tracing::warn!(%error, "runtime shutdown after a failed start did not finish");
@@ -240,7 +170,6 @@ impl RuntimeHost {
                 }
                 tokio.block_on(async move {
                     let mode = stop_host_and_drain(&tracker, stop_rx, (&cli_stop, cli_server)).await;
-                    shell_capture.shutdown().await;
                     let mut mode = mode;
                     loop {
                         let result = project_contexts.shutdown(mode).await;
@@ -405,14 +334,17 @@ fn initialize_runtime(
 ) -> Result<InitializedRuntime, HostStartupError> {
     eprintln!("hull: opening data dir");
     fs::create_dir_all(root).map_err(|_| HostStartupIssue::DataDirectoryUnavailable)?;
-    let shell_capture =
-        ShellEnvironmentCapture::new(shell_path.to_owned(), inherited_environment, cancellation);
+    let shell_environment = hull_runtime::ShellEnvironmentState::login_shell(
+        shell_path.to_owned(),
+        inherited_environment,
+        cancellation,
+    );
     let open_host = || {
         eprintln!("hull: opening host runtime");
         tokio
             .block_on(open_project_free_host_runtime(
                 root,
-                shell_capture.state.clone(),
+                shell_environment.clone(),
             ))
             .map_err(|error| {
                 let error = host_runtime_startup_error(error);
@@ -460,7 +392,6 @@ fn initialize_runtime(
         project_contexts,
         route_settings,
         data_reset: opened.data_reset,
-        shell_capture,
     })
 }
 
@@ -510,7 +441,12 @@ mod tests {
         )
         .unwrap();
 
-        assert!(host.data().shell_capture.state.capture_pending());
+        assert!(
+            host.data()
+                .runtime
+                .shell_environment_state()
+                .capture_pending()
+        );
         host.shutdown_and_join();
     }
 
@@ -535,13 +471,12 @@ mod tests {
         let data = host.data();
         let captured = || {
             data.executor.block_on(
-                data.shell_capture
-                    .state
-                    .wait_for_capture(&tokio_util::sync::CancellationToken::new()),
+                data.runtime
+                    .shell_environment(&tokio_util::sync::CancellationToken::new()),
             )
         };
         assert!(
-            captured().is_none(),
+            captured().is_err(),
             "the missing shell leaves the host open without one"
         );
 
@@ -553,7 +488,7 @@ mod tests {
         std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o700)).unwrap();
         data.retry_shell_environment();
 
-        assert!(captured().is_some());
+        assert!(captured().is_ok());
         host.shutdown_and_join();
     }
 

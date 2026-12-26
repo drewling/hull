@@ -37,32 +37,7 @@ async fn update(runtime: &Runtime) -> Result<(), RuntimeError> {
 }
 
 #[tokio::test]
-async fn profile_rewrite_uses_one_tool_free_call_without_a_chat_run() {
-    let root = tempfile::tempdir().unwrap();
-    seed_stale_profile(root.path(), "Prefer careful releases");
-    let provider = Arc::new(ScriptedProvider::new(vec![text_turn(
-        "Prefers careful releases.",
-    )]));
-    let (runtime, _) = profile_runtime(root.path(), provider.clone()).await;
-    update(&runtime).await.unwrap();
-    let profile = runtime.user_profile().await.unwrap();
-    assert_eq!(profile.text, "Prefers careful releases.");
-    assert!(!profile.rewrite_required);
-    assert_eq!(provider.request_count(), 1);
-    provider.requests(|requests| {
-        assert!(requests[0].tools.is_empty());
-        assert_eq!(requests[0].max_output_tokens, Some(2048));
-    });
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
-    let runs: i64 = connection
-        .query_row("SELECT COUNT(*) FROM runs", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(runs, 0, "a profile rewrite must not create a fake chat run");
-}
-
-#[tokio::test]
-async fn rejected_profile_rewrites_never_publish_or_dispatch_tools() {
+async fn profile_rewrites_are_tool_free_and_rejected_ones_never_publish() {
     use hull_core::USER_PROFILE_MAX_BYTES;
     let root = tempfile::tempdir().unwrap();
     seed_stale_profile(root.path(), "Original profile");
@@ -81,6 +56,7 @@ async fn rejected_profile_rewrites_never_publish_or_dispatch_tools() {
             "host.shell",
             serde_json::json!({"command":"exit 1"}),
         ),
+        text_turn("Prefers careful releases."),
     ]));
     let (runtime, _) = profile_runtime(root.path(), provider.clone()).await;
     assert!(matches!(
@@ -100,6 +76,19 @@ async fn rejected_profile_rewrites_never_publish_or_dispatch_tools() {
         runtime.user_profile().await.unwrap().text,
         "Original profile"
     );
-    assert_eq!(provider.request_count(), 2);
+    update(&runtime).await.unwrap();
+    let profile = runtime.user_profile().await.unwrap();
+    assert_eq!(profile.text, "Prefers careful releases.");
+    assert!(!profile.rewrite_required);
+    assert_eq!(provider.request_count(), 3);
+    provider.requests(|requests| {
+        assert!(requests[2].tools.is_empty());
+        assert_eq!(requests[2].max_output_tokens, Some(2048));
+    });
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    let runs: i64 = connection
+        .query_row("SELECT COUNT(*) FROM runs", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(runs, 0, "a profile rewrite must not create a fake chat run");
 }

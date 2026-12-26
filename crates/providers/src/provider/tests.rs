@@ -1,87 +1,57 @@
 use super::*;
 
 #[test]
-fn provider_errors_map_to_retry_classes_without_exposing_raw_details() {
-    assert_eq!(
-        ProviderError::MissingOAuthProfile.failure_kind(),
-        FailureKind::Authentication
-    );
-    assert_eq!(
-        ProviderError::Authentication.to_string(),
-        "Hull could not verify your provider sign-in. Check your credentials in Settings, then try again."
-    );
-    assert_eq!(
-        ProviderError::Authentication.failure_kind(),
-        FailureKind::Authentication
-    );
-    assert_eq!(
-        ProviderError::RateLimited {
-            retry_after: Some(Duration::MAX)
-        }
-        .failure_kind(),
-        FailureKind::RateLimited
-    );
-    assert_eq!(
-        ProviderError::Transient.failure_kind(),
-        FailureKind::Transient
-    );
-    assert_eq!(
-        ProviderError::StreamEnded {
-            after_activity: false,
-        }
-        .failure_kind(),
-        FailureKind::Transient
-    );
-    assert_eq!(
-        ProviderError::MalformedResponse.failure_kind(),
-        FailureKind::Other
-    );
-    assert_eq!(
-        ProviderError::UnfinishedToolCall.failure_kind(),
-        FailureKind::Other
-    );
-    assert_eq!(
-        ProviderError::InvalidRequest.failure_kind(),
-        FailureKind::InvalidRequest
-    );
-    assert_eq!(
-        ProviderError::ContextWindowExceeded.failure_kind(),
-        FailureKind::ContextWindowExceeded
-    );
-    assert_eq!(
-        ProviderError::ContextWindowExceeded.to_string(),
-        "This request is too long for the selected model. Shorten it or choose a model that accepts longer requests."
-    );
-    assert_eq!(
-        ProviderError::UnsupportedCapability.failure_kind(),
-        FailureKind::UnsupportedCapability
-    );
-    assert_eq!(
-        ProviderError::Cancelled.failure_kind(),
-        FailureKind::Cancelled
-    );
-    assert_eq!(
-        ProviderError::MaxTokens {
-            max_output_tokens: 256,
-        }
-        .failure_kind(),
-        FailureKind::Other
-    );
-    assert_eq!(
-        ProviderError::MaxTokens {
-            max_output_tokens: 0
-        }
-        .to_string(),
-        "The response reached its output limit. Increase the output limit or ask for a shorter response."
-    );
-    assert_eq!(ProviderError::Protocol.failure_kind(), FailureKind::Other);
-    assert_eq!(
-        ProviderError::MaxTokens {
-            max_output_tokens: 256,
-        }
-        .to_string(),
-        "The response reached its 256-token limit. Increase the output limit or ask for a shorter response."
-    );
+fn provider_errors_map_to_retry_classes_and_safe_text() {
+    use FailureKind as Kind;
+    use ProviderError as Error;
+    let limit = |max_output_tokens| Error::MaxTokens { max_output_tokens };
+    for (error, kind) in [
+        (Error::MissingOAuthProfile, Kind::Authentication),
+        (Error::Authentication, Kind::Authentication),
+        (
+            Error::RateLimited {
+                retry_after: Some(Duration::MAX),
+            },
+            Kind::RateLimited,
+        ),
+        (Error::Transient, Kind::Transient),
+        (
+            Error::StreamEnded {
+                after_activity: false,
+            },
+            Kind::Transient,
+        ),
+        (Error::MalformedResponse, Kind::Other),
+        (Error::UnfinishedToolCall, Kind::Other),
+        (Error::InvalidRequest, Kind::InvalidRequest),
+        (Error::ContextWindowExceeded, Kind::ContextWindowExceeded),
+        (Error::UnsupportedCapability, Kind::UnsupportedCapability),
+        (Error::Cancelled, Kind::Cancelled),
+        (limit(256), Kind::Other),
+        (Error::Protocol, Kind::Other),
+    ] {
+        assert_eq!(error.failure_kind(), kind, "{error:?}");
+    }
+    for (error, text) in [
+        (
+            Error::Authentication,
+            "Hull could not verify your provider sign-in. Check your credentials in Settings, then try again.",
+        ),
+        (
+            Error::ContextWindowExceeded,
+            "This request is too long for the selected model. Shorten it or choose a model that accepts longer requests.",
+        ),
+        (
+            limit(0),
+            "The response reached its output limit. Increase the output limit or ask for a shorter response.",
+        ),
+        (
+            limit(256),
+            "The response reached its 256-token limit. Increase the output limit or ask for a shorter response.",
+        ),
+    ] {
+        assert_eq!(error.to_string(), text);
+    }
 }
 
 #[test]

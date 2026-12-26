@@ -1,18 +1,6 @@
-use hull_core::{AttemptId, ExecutionState, Message, ProjectId, Role, RunId, SeatId, TaskId};
+use hull_core::{AttemptId, Message, ProjectId, Role, RunId, SeatId, TaskId};
 use hull_runtime::{Runtime, ShutdownMode};
 use hull_store::Store;
 use tempfile::TempDir;
 
-async fn create_project_and_seat(runtime: &Runtime, project: ProjectId, seat: SeatId) {
-    runtime
-        .create_project(project, "Seat view acceptance".into(), std::env::temp_dir())
-        .await
-        .unwrap();
-    runtime
-        .create_seat(project, seat, "Builder".into(), "implementer".into())
-        .await
-        .unwrap();
-}
-
-mod snapshot;
 mod transcript;

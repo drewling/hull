@@ -2,48 +2,19 @@ mod cancellation;
 mod limits;
 mod timeouts;
 
-use futures_util::{StreamExt, stream};
-use hull_core::{
-    AttemptId, Message, ProjectId, ProviderCallId, Role, RunId, Scope, SeatId, TaskId, TokenUsage,
-    ToolOutcome,
+use hull_core::{Message, ProjectId, Role, RunId, Scope, SeatId, TaskId, ToolOutcome};
+use hull_providers::RouteId;
+use hull_runtime::{
+    ProcessLimits, Runtime, ToolRegistration,
+    testing::{ScriptedProvider, text_turn, tool_turn},
 };
-use hull_providers::{
-    Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
-    ProviderStream, Route, RouteId,
-};
-use hull_runtime::{ProcessLimits, ProviderRegistration, Runtime, ToolRegistration};
 use std::{
     fs,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::Arc,
     time::{Duration, Instant},
 };
-use tokio_util::sync::CancellationToken;
 
 const TOOL_CALL_ID: &str = "qa-process-call";
-const TEST_MAX_FIXED_ARGS_BYTES: usize = 64 * 1024;
-const TEST_MAX_FIXED_ARGS_COUNT: usize = 64;
-
-#[derive(Clone)]
-struct ProcessPlan {
-    tool_name: String,
-    arguments: serde_json::Value,
-}
-
-// Bespoke: pauses before its first event so the test can cancel while the tool call starts.
-struct ProcessProvider {
-    calls: AtomicUsize,
-    plan: ProcessPlan,
-    observed_result: Arc<Mutex<Option<ToolOutcome>>>,
-    gate: Option<Arc<ProviderGate>>,
-}
-
-struct ProviderGate {
-    started: tokio::sync::Notify,
-    release: tokio::sync::Notify,
-}
 
 struct DetachedChildCleanup(std::path::PathBuf);
 
@@ -76,138 +47,62 @@ async fn wait_for_process_exit(pid: u32) {
     .await;
 }
 
-impl ProviderGate {
-    fn new() -> Self {
-        Self {
-            started: tokio::sync::Notify::new(),
-            release: tokio::sync::Notify::new(),
-        }
-    }
-}
-
-impl Provider for ProcessProvider {
-    fn stream(
-        &self,
-        request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        let turn = self.calls.fetch_add(1, Ordering::SeqCst);
-        let plan = self.plan.clone();
-        let observed_result = self.observed_result.clone();
-        let gate = self.gate.clone();
-        Box::pin(async move {
-            if turn == 0 {
-                assert!(
-                    request
-                        .tools()
-                        .iter()
-                        .any(|tool| tool.name == plan.tool_name)
-                );
-                let provider_call_id = ProviderCallId::new(TOOL_CALL_ID).unwrap();
-                let fragment = serde_json::to_string(&plan.arguments).unwrap();
-                let start_call_id = provider_call_id.clone();
-                let complete_call_id = provider_call_id;
-                let start_name = plan.tool_name.clone();
-                let complete_name = plan.tool_name;
-                let wire_name = start_name.clone();
-                let arguments = plan.arguments;
-                let start = stream::once(async move {
-                    if let Some(gate) = gate {
-                        gate.started.notify_one();
-                        gate.release.notified().await;
-                    }
-                    Ok(ProviderEvent::ToolCallStarted {
-                        index: 0,
-                        provider_call_id: start_call_id,
-                        name: start_name,
-                    })
-                });
-                let remainder = stream::iter(vec![
-                    Ok(ProviderEvent::ToolCallArgumentsDelta { index: 0, fragment }),
-                    Ok(ProviderEvent::ToolCallComplete {
-                        index: 0,
-                        provider_call_id: complete_call_id,
-                        name: complete_name,
-                        wire_name,
-                        arguments,
-                    }),
-                    Ok(ProviderEvent::Usage(TokenUsage {
-                        input: 4,
-                        output: 2,
-                        cache_read: Some(0),
-                        cache_write: Some(0),
-                        cache_write_details: None,
-                        context_total: None,
-                    })),
-                    Ok(ProviderEvent::Completed),
-                ]);
-                Ok(Box::pin(start.chain(remainder)) as ProviderStream)
-            } else {
-                let result = request
-                    .messages()
-                    .iter()
-                    .flat_map(Message::content)
-                    .find_map(|block| match block {
-                        hull_core::ContentBlock::ToolResult(result) => {
-                            Some(result.outcome().clone())
-                        }
-                        _ => None,
-                    });
-                *observed_result.lock().unwrap() = result;
-                Ok(Box::pin(stream::iter(vec![
-                    Ok(ProviderEvent::TextDelta("tool result observed".into())),
-                    Ok(ProviderEvent::Completed),
-                ])) as ProviderStream)
-            }
-        })
-    }
-}
-
 struct Harness {
     _root: tempfile::TempDir,
     project: ProjectId,
     runtime: Runtime,
-    provider: Arc<ProcessProvider>,
+    provider: Arc<ScriptedProvider>,
     route: RouteId,
     owner: SeatId,
     task: TaskId,
 }
 
+/// A Runtime whose one tool, `qa.process`, runs `executable` in the project under `root`.
 async fn harness(
     root: tempfile::TempDir,
     project: ProjectId,
-    registration: ToolRegistration,
+    executable: impl Into<std::path::PathBuf>,
+    args: Vec<String>,
+    timeout: Duration,
     input: &str,
-    gate: Option<Arc<ProviderGate>>,
 ) -> Harness {
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
-    let provider = Arc::new(ProcessProvider {
-        calls: AtomicUsize::new(0),
-        plan: ProcessPlan {
-            tool_name: "qa.process".into(),
-            arguments: serde_json::json!({ "input": input }),
-        },
-        observed_result: Arc::new(Mutex::new(None)),
-        gate,
-    });
+    let limits = ProcessLimits {
+        timeout,
+        max_input_bytes: 1024,
+        max_output_bytes: 1024,
+        max_fixed_args_bytes: 64 * 1024,
+        max_fixed_args_count: 64,
+    };
+    let registration = ToolRegistration::bounded_process(
+        project,
+        &project_root,
+        "qa.process",
+        executable,
+        args,
+        limits,
+    )
+    .unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            TOOL_CALL_ID,
+            "qa.process",
+            serde_json::json!({ "input": input }),
+        ),
+        text_turn("tool result observed"),
+    ]));
     let route = RouteId::from("qa-process-route");
-    let provider_id = ProviderId::from("qa-process-provider");
-    let route_config = Route::new(
+    let (routes, providers) = crate::scripted_registry(
         route.clone(),
-        provider_id.clone(),
-        "https://example.invalid",
+        "qa-process-provider",
         "qa-process-model",
-        None,
+        provider.clone(),
     );
     let runtime = Runtime::open_with_tools(
         root.path(),
-        vec![route_config],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "QA process provider".into(),
-            adapter: provider.clone(),
-        }],
+        routes,
+        providers,
         vec![registration],
         Some(
             hull_runtime::capture_login_shell_environment(
@@ -279,26 +174,18 @@ fn generate_command(
     }
 }
 
-/// One KiB of input and output, and the given timeout.
-fn process_limits(timeout: Duration) -> ProcessLimits {
-    ProcessLimits {
-        timeout,
-        max_input_bytes: 1024,
-        max_output_bytes: 1024,
-        max_fixed_args_bytes: TEST_MAX_FIXED_ARGS_BYTES,
-        max_fixed_args_count: TEST_MAX_FIXED_ARGS_COUNT,
-    }
-}
-
-fn process_registration(
-    project: ProjectId,
-    root: &std::path::Path,
-    name: &str,
-    executable: impl Into<std::path::PathBuf>,
-    args: Vec<String>,
-    limits: ProcessLimits,
-) -> ToolRegistration {
-    ToolRegistration::bounded_process(project, root, name, executable, args, limits).unwrap()
+/// The process tool's result, as the model received it.
+fn observed_result(h: &Harness) -> Option<ToolOutcome> {
+    h.provider.requests(|requests| {
+        requests
+            .iter()
+            .flat_map(|request| &request.messages)
+            .flat_map(Message::content)
+            .find_map(|block| match block {
+                hull_core::ContentBlock::ToolResult(result) => Some(result.outcome().clone()),
+                _ => None,
+            })
+    })
 }
 
 fn child_checkpoint_args(

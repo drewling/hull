@@ -43,12 +43,18 @@ pub(super) struct ShellCompletion {
     pub detail: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum CommandMode {
+    /// The turn waits for it, so it ends with the turn.
+    Foreground,
+    /// Keeps running until it exits or is stopped. Nothing waits for it.
+    Background,
+    /// Runs in the background and wakes its seat once when it finishes.
+    Waking,
+}
+
 struct ShellTaskState {
-    /// Outlives its run and wakes its seat once when it finishes.
-    wake: bool,
-    /// A waiting message moved this foreground command to the background, so stopping the run
-    /// that was waiting for it still stops it.
-    moved: bool,
+    mode: CommandMode,
     /// The originating run has ended, so its seat may be told about this command.
     run_over: bool,
     /// The seat was stopped, or was already told, so nothing more announces this command.
@@ -77,8 +83,24 @@ struct ShellTaskState {
 }
 
 impl ShellTaskState {
+    /// Its seat is still owed the result.
     fn outstanding(&self) -> bool {
-        self.wake && (self.retained_since.is_none() || !self.announced || self.saving.is_some())
+        self.mode == CommandMode::Waking
+            && (self.retained_since.is_none() || !self.announced || self.saving.is_some())
+    }
+
+    /// Still running after its turn, or owed to its seat: there is something left to stop.
+    fn live(&self) -> bool {
+        self.outstanding()
+            || (self.mode != CommandMode::Foreground && self.retained_since.is_none())
+    }
+
+    /// Nothing announces this command any more. It keeps running unless also cancelled.
+    fn drop_wake(&mut self) {
+        self.announced = true;
+        if self.mode == CommandMode::Waking {
+            self.mode = CommandMode::Background;
+        }
     }
 }
 
@@ -101,7 +123,19 @@ impl ShellTask {
     /// Stopping the command wakes nobody, even if it finishes before it notices.
     fn suppress_wake(&self) {
         if let Ok(mut state) = self.state.lock() {
-            state.announced = true;
+            state.drop_wake();
+        }
+    }
+
+    /// Waits for a completion save in progress, if any.
+    async fn saved(&self) {
+        let saving = self
+            .state
+            .lock()
+            .ok()
+            .and_then(|state| state.saving.clone());
+        if let Some(done) = saving {
+            done.cancelled().await;
         }
     }
 
@@ -187,7 +221,7 @@ impl ShellTasks {
         (run, call): (RunId, ToolCallId),
         output: std::fs::File,
         command: &str,
-        wake: bool,
+        mode: CommandMode,
         mut redactions: Vec<String>,
     ) -> Result<ShellTaskHandle, ()> {
         let mut tasks = self.tasks.lock().map_err(|_| ())?;
@@ -197,7 +231,9 @@ impl ShellTasks {
                 .iter()
                 .filter_map(|(id, task)| {
                     let state = task.state.lock().ok()?;
-                    (state.wake && state.announced && state.run_over && state.saving.is_none())
+                    (state.mode != CommandMode::Foreground
+                        && !state.outstanding()
+                        && state.run_over)
                         .then_some((state.retained_since?, id))
                 })
                 .min_by_key(|(at, _)| *at)
@@ -222,8 +258,7 @@ impl ShellTasks {
             started: std::time::Instant::now(),
             cancellation: CancellationToken::new(),
             state: Mutex::new(ShellTaskState {
-                wake,
-                moved: false,
+                mode,
                 run_over: false,
                 announced: false,
                 saving: None,
@@ -284,8 +319,7 @@ impl ShellTasks {
         if state.retained_since.is_some() || task.cancellation.is_cancelled() {
             return false;
         }
-        state.wake = true;
-        state.moved = true;
+        state.mode = CommandMode::Waking;
         true
     }
 
@@ -294,11 +328,11 @@ impl ShellTasks {
         let Ok(mut tasks) = self.tasks.lock() else {
             return false;
         };
-        // A finished waking task stays readable after its run ends, for a while.
+        // A finished background command stays readable after its run ends, for a while.
         tasks.retain(|_, task| {
             task.state.lock().map_or(true, |state| {
-                !state.wake
-                    || !state.announced
+                state.mode == CommandMode::Foreground
+                    || state.outstanding()
                     || state
                         .retained_since
                         .is_none_or(|at| at.elapsed() < WAKE_TASK_RETENTION)
@@ -326,7 +360,7 @@ impl ShellTasks {
         state.retained_since = Some(std::time::Instant::now());
         // Stopping the command wakes nobody, unless someone else still waits for it.
         state.announced |= state.status == "cancelled" && !state.report_stop;
-        state.wake && !state.announced
+        state.mode == CommandMode::Waking && !state.announced
     }
 
     pub(super) fn read(
@@ -484,17 +518,29 @@ impl ShellTasks {
         &self,
         matches: impl Fn(Option<ProjectId>, SeatId) -> bool,
     ) -> Vec<Arc<ShellTask>> {
+        self.filter_tasks(matches, ShellTaskState::outstanding)
+    }
+
+    /// The commands of these seats that can still be stopped, waking or not.
+    fn live_tasks(
+        &self,
+        matches: impl Fn(Option<ProjectId>, SeatId) -> bool,
+    ) -> Vec<Arc<ShellTask>> {
+        self.filter_tasks(matches, ShellTaskState::live)
+    }
+
+    fn filter_tasks(
+        &self,
+        matches: impl Fn(Option<ProjectId>, SeatId) -> bool,
+        wanted: fn(&ShellTaskState) -> bool,
+    ) -> Vec<Arc<ShellTask>> {
         self.tasks
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .values()
             .filter(|task| {
                 matches(task.owner_project, task.owner)
-                    && task
-                        .state
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .outstanding()
+                    && wanted(&task.state.lock().unwrap_or_else(PoisonError::into_inner))
             })
             .cloned()
             .collect()
@@ -506,11 +552,17 @@ impl ShellTasks {
             .map(|task| (task.owner_project, task.owner))
     }
 
-    pub(super) fn outstanding_run(
+    /// Whether any command still owes its seat a result.
+    pub(super) fn owes_results(&self) -> bool {
+        !self.outstanding_tasks(|_, _| true).is_empty()
+    }
+
+    /// The run that started a command of these seats that can still be stopped.
+    pub(super) fn live_run(
         &self,
         matches: impl Fn(Option<ProjectId>, SeatId) -> bool,
     ) -> Option<RunId> {
-        self.outstanding_tasks(matches).first().map(|task| task.run)
+        self.live_tasks(matches).first().map(|task| task.run)
     }
 
     /// Release a failed claim for retry. Only a committed message settles the wake.
@@ -557,8 +609,10 @@ impl ShellTasks {
         for task in tasks.values().filter(|task| task.run == run) {
             if let Ok(mut state) = task.state.lock() {
                 state.run_over = true;
-                state.announced |= stopped;
-                wakes |= state.wake && !stopped;
+                if stopped {
+                    state.drop_wake();
+                }
+                wakes |= state.mode == CommandMode::Waking;
             }
         }
         wakes
@@ -575,7 +629,7 @@ impl ShellTasks {
             .filter(|(_, task)| task.owner == owner)
             .filter_map(|(id, task)| {
                 let mut state = task.state.lock().ok()?;
-                if !state.wake
+                if state.mode != CommandMode::Waking
                     || state.announced
                     || state.saving.is_some()
                     || state.retained_since.is_none()
@@ -609,9 +663,8 @@ impl ShellTasks {
             .collect()
     }
 
-    /// Stops the commands that end with their run: all but waking ones, and when the run was
-    /// stopped, also those it was waiting for when a message moved them to the background.
-    pub(super) async fn finish_run(&self, run: RunId, stopped: bool) {
+    /// Stops the commands that end with their run: those it was still waiting for.
+    pub(super) async fn finish_run(&self, run: RunId) {
         let (ids, tasks): (Vec<_>, Vec<_>) = self
             .tasks
             .lock()
@@ -619,11 +672,10 @@ impl ShellTasks {
             .iter()
             .filter(|(_, task)| {
                 let state = task.state.lock().unwrap_or_else(PoisonError::into_inner);
-                task.run == run && (!state.wake || (stopped && state.moved))
+                task.run == run && state.mode == CommandMode::Foreground
             })
             .map(|(id, task)| (id.clone(), task.clone()))
             .unzip();
-        tasks.iter().for_each(|task| task.suppress_wake());
         Self::cancel_and_join(tasks, "run cleanup").await;
         let mut registered = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
         for id in ids {
@@ -631,11 +683,43 @@ impl ShellTasks {
         }
     }
 
-    /// Suppress and stop the waking commands for these seats before their messages are drained.
-    pub(super) async fn stop_wakes(&self, matches: impl Fn(Option<ProjectId>, SeatId) -> bool) {
-        let tasks = self.outstanding_tasks(matches);
+    /// Keeps these seats' commands running without waking anyone, once any result being saved
+    /// has landed, so their messages can then be drained.
+    pub(super) async fn silence(&self, matches: impl Fn(Option<ProjectId>, SeatId) -> bool) {
+        for task in self.live_tasks(matches) {
+            task.suppress_wake();
+            task.saved().await;
+        }
+    }
+
+    /// Stops these seats' background commands before their messages are drained, and returns
+    /// their ids.
+    pub(super) async fn stop_scope(
+        &self,
+        matches: impl Fn(Option<ProjectId>, SeatId) -> bool,
+    ) -> Vec<String> {
+        let tasks = self.live_tasks(matches);
         tasks.iter().for_each(|task| task.suppress_wake());
+        let ids = tasks.iter().map(|task| task.id.clone()).collect();
         Self::cancel_and_join(tasks, "stop").await;
+        ids
+    }
+
+    /// The commands a run started that are still running after it.
+    pub(super) fn running_from(&self, run: RunId) -> Vec<String> {
+        self.live_tasks(|_, _| true)
+            .into_iter()
+            .filter(|task| {
+                task.run == run
+                    && task
+                        .state
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .retained_since
+                        .is_none()
+            })
+            .map(|task| task.id.clone())
+            .collect()
     }
 
     /// This project's outstanding waking commands and the runs that started them, without those
@@ -676,14 +760,7 @@ impl ShellTasks {
         }
         for task in tasks {
             // Another worker can be saving it. Drain messages only after that write.
-            let saving = task
-                .state
-                .lock()
-                .ok()
-                .and_then(|state| state.saving.clone());
-            if let Some(done) = saving {
-                done.cancelled().await;
-            }
+            task.saved().await;
             task.join(operation).await;
         }
     }
@@ -703,8 +780,11 @@ impl ShellTasks {
             .get(id)
             .cloned()
             .ok_or(ShellTaskAccessError::Missing)?;
-        let wakes = task.state.lock().is_ok_and(|state| state.wake);
-        if task.project != project || task.owner != owner || (task.run != run && !wakes) {
+        let background = task
+            .state
+            .lock()
+            .is_ok_and(|state| state.mode != CommandMode::Foreground);
+        if task.project != project || task.owner != owner || (task.run != run && !background) {
             return Err(ShellTaskAccessError::Denied);
         }
         Ok(task)

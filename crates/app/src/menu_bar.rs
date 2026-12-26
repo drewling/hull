@@ -336,9 +336,10 @@ mod tests {
         let active = ProjectId::new();
         crate::runtime_data::test_support::seed_project_list(
             &root,
-            (0..PROJECT_PAGE_SIZE)
-                .map(|index| (ProjectId::new(), format!("Project {index}")))
-                .chain(std::iter::once((active, "Active project".to_owned()))),
+            // Newest first, so the oldest lands on the second page.
+            std::iter::once((active, "Active project".to_owned())).chain(
+                (0..PROJECT_PAGE_SIZE).map(|index| (ProjectId::new(), format!("Project {index}"))),
+            ),
         );
         let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
         executor.block_on(async {

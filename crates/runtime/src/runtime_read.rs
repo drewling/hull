@@ -853,7 +853,14 @@ mod tests {
         let path = directory.path().join("large.txt");
         std::fs::write(&path, "first").unwrap();
         set_fixed_mtime(&path);
+        let original = read_file_page(path.clone(), 0).unwrap();
+        // An edit of the same inode with a restored mtime still changes the identity.
+        std::fs::write(&path, "again").unwrap();
+        set_fixed_mtime(&path);
         let first = read_file_page(path.clone(), 0).unwrap();
+        assert_eq!(original.identity.inode, first.identity.inode);
+        assert_eq!(original.identity.modified, first.identity.modified);
+        assert_ne!(original.identity, first.identity);
         let replacement_path = directory.path().join("replacement.txt");
         std::fs::write(&replacement_path, "other").unwrap();
         set_fixed_mtime(&replacement_path);
@@ -876,25 +883,6 @@ mod tests {
         let page = read_file_page_from_file(file, 8).unwrap();
         assert_eq!(page.bytes, b"three\n");
         assert!(read_file_page_at_missing_line(path).is_err());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn page_identity_detects_same_inode_edit_with_restored_mtime() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("large.txt");
-        std::fs::write(&path, "first").unwrap();
-        set_fixed_mtime(&path);
-        let first = read_file_page(path.clone(), 0).unwrap();
-        std::fs::write(&path, "other").unwrap();
-        set_fixed_mtime(&path);
-        let changed = read_file_page(path, 0).unwrap();
-        assert_eq!(first.identity.length, changed.identity.length);
-        assert_eq!(first.identity.device, changed.identity.device);
-        assert_eq!(first.identity.inode, changed.identity.inode);
-        assert_eq!(first.identity.modified, changed.identity.modified);
-        assert_ne!(first.identity.changed, changed.identity.changed);
-        assert_ne!(first.identity, changed.identity);
     }
 
     fn read_file_page_at_missing_line(path: std::path::PathBuf) -> std::io::Result<()> {

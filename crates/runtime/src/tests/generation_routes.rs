@@ -75,22 +75,10 @@ async fn lost_stream_retries_after_completed_tool_and_stops_after_exhaustion() {
         durable_answer(),
     ]));
     let calls = Arc::new(AtomicUsize::new(0));
-    let schema = serde_json::json!({
-        "type": "object", "properties": {"text": {"type": "string"}},
-        "required": ["text"], "additionalProperties": false
-    });
     let runtime = test_runtime_with_tools(
         root.path(),
         provider.clone(),
-        vec![ToolRegistration::new(Arc::new(EchoTool {
-            schema: ToolSchema {
-                name: "echo".into(),
-                version: 1,
-                schema_hash: ContentHash::sha256(&serde_json::to_vec(&schema).unwrap()),
-                schema,
-            },
-            calls: calls.clone(),
-        }))],
+        vec![echo_tool(calls.clone())],
     );
     let project = ProjectId::new();
     let seat = SeatId::new();

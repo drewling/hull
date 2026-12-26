@@ -323,6 +323,8 @@ pub enum TeamErrorKind {
     SeatNotFound,
     /// Another seat in the project already has this name, ignoring case and surrounding space.
     SeatNameTaken(SeatId),
+    /// Another seat in the project already shows this icon.
+    SeatIconTaken(SeatId),
     /// A seat with a running run cannot be removed.
     SeatRunning,
     /// Neither the project lead nor the calling seat can be removed.
@@ -356,6 +358,7 @@ impl TeamErrorKind {
             Self::InvalidSeatInput(kind) => kind.message(),
             Self::SeatNotFound => "seat does not belong to the requested project",
             Self::SeatNameTaken(_) => "another seat in this project already has that name",
+            Self::SeatIconTaken(_) => "another seat in this project already has that icon",
             Self::SeatRunning => "seat has a running run",
             Self::LeadSeatRemoval => "the project lead and the calling seat cannot be removed",
             Self::ProjectLead(kind) => kind.message(),
@@ -720,3 +723,5 @@ fn parse_id<T: for<'de> Deserialize<'de>>(value: &str) -> Result<T, StoreError> 
 
 #[cfg(test)]
 mod store_error_display_tests;
+#[cfg(test)]
+mod test_support;

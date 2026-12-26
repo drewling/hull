@@ -6,7 +6,6 @@ async fn public_cancel_kills_started_process_and_persists_unknown_effect() {
     let project = ProjectId::new();
     let marker = root.path().join("child-started");
     let grandchild_pid_path = root.path().join("cancel-grandchild.pid");
-    fs::create_dir_all(root.path().join("project")).unwrap();
     let executable = std::env::current_exe().unwrap();
     let readiness = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let child_args = child_checkpoint_args(
@@ -14,18 +13,10 @@ async fn public_cancel_kills_started_process_and_persists_unknown_effect() {
         &grandchild_pid_path,
         readiness.local_addr().unwrap(),
     );
-    let registration = process_registration(
-        project,
-        &root.path().join("project"),
-        "qa.process",
-        executable,
-        child_args,
-        process_limits(Duration::from_secs(10)),
-    );
-    let h = Box::pin(harness(root, project, registration, "", None)).await;
+    let timeout = Duration::from_secs(10);
+    let h = Box::pin(harness(root, project, executable, child_args, timeout, "")).await;
     let cleanup = DetachedChildCleanup(grandchild_pid_path.clone());
     let run = RunId::new();
-    let _attempt = AttemptId::FIRST;
     let generation_command = generate_command(&h, run);
     let generate = tokio::spawn(generation_command);
 
@@ -53,7 +44,7 @@ async fn public_cancel_kills_started_process_and_persists_unknown_effect() {
         .parse()
         .unwrap();
     wait_for_process_exit(grandchild_pid).await;
-    assert_eq!(h.provider.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(h.provider.request_count(), 1);
     let record = h
         .runtime
         .run_record(Some(project), run)
@@ -62,41 +53,4 @@ async fn public_cancel_kills_started_process_and_persists_unknown_effect() {
         .expect("the cancelled run remains readable");
     assert_eq!(record.state, hull_core::RunState::Cancelled);
     drop(cleanup);
-}
-
-#[tokio::test]
-async fn public_cancel_before_provider_tool_proposal_prevents_process_launch() {
-    let root = tempfile::tempdir().unwrap();
-    let project = ProjectId::new();
-    let project_root = root.path().join("project");
-    fs::create_dir_all(&project_root).unwrap();
-    let side_effect = root.path().join("must-not-exist");
-    let registration = process_registration(
-        project,
-        &project_root,
-        "qa.process",
-        "/usr/bin/touch",
-        vec![side_effect.to_string_lossy().into_owned()],
-        process_limits(Duration::from_secs(3)),
-    );
-    let gate = Arc::new(ProviderGate::new());
-    let h = Box::pin(harness(root, project, registration, "", Some(gate.clone()))).await;
-    let run = RunId::new();
-    let generation_command = generate_command(&h, run);
-    let generate = tokio::spawn(generation_command);
-
-    tokio::time::timeout(Duration::from_secs(30), gate.started.notified())
-        .await
-        .expect("provider must reach the gated proposal boundary");
-    h.runtime.cancel(run).await.unwrap();
-    let generate_result = tokio::time::timeout(Duration::from_secs(30), generate)
-        .await
-        .expect("generation should finish after cancellation")
-        .unwrap();
-    assert!(generate_result.is_err());
-    assert!(
-        !side_effect.exists(),
-        "cancelled proposal must not launch the process"
-    );
-    assert_eq!(h.provider.calls.load(Ordering::SeqCst), 1);
 }

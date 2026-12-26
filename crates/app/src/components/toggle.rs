@@ -7,9 +7,13 @@ use gpui_kit::{
 
 use crate::theme::ActiveHullTheme as _;
 
-const TRACK_WIDTH: f32 = 36.0;
-const TRACK_HEIGHT: f32 = 20.0;
-const THUMB_SIZE: f32 = 16.0;
+/// Track width, track height and thumb size; a 2 px margin surrounds the thumb.
+#[derive(Clone, Copy)]
+struct ToggleSize(f32, f32, f32);
+
+const TOGGLE: ToggleSize = ToggleSize(36.0, 20.0, 16.0);
+/// For a sidebar row, where the full switch outweighs everything around it.
+const COMPACT_TOGGLE: ToggleSize = ToggleSize(28.0, 16.0, 12.0);
 const CHECKBOX_MARK_SIZE: f32 = 18.0;
 
 pub(crate) fn checkbox(
@@ -74,7 +78,26 @@ pub(crate) fn checkbox(
 }
 
 pub(crate) fn toggle(id: impl Into<ElementId>, checked: bool, disabled: bool, cx: &App) -> Switch {
-    let id = id.into();
+    sized_toggle(id.into(), TOGGLE, checked, disabled, cx)
+}
+
+pub(crate) fn compact_toggle(
+    id: impl Into<ElementId>,
+    checked: bool,
+    disabled: bool,
+    cx: &App,
+) -> Switch {
+    sized_toggle(id.into(), COMPACT_TOGGLE, checked, disabled, cx)
+}
+
+fn sized_toggle(
+    id: ElementId,
+    size: ToggleSize,
+    checked: bool,
+    disabled: bool,
+    cx: &App,
+) -> Switch {
+    let ToggleSize(width, height, _) = size;
     let theme = cx.hull_theme();
     let track = if checked {
         cx.theme().tokens.primary
@@ -92,12 +115,12 @@ pub(crate) fn toggle(id: impl Into<ElementId>, checked: bool, disabled: bool, cx
         .group("hull-toggle")
         .checked(checked)
         .disabled(disabled)
-        .w(px(TRACK_WIDTH))
-        .h(px(TRACK_HEIGHT))
+        .w(px(width))
+        .h(px(height))
         .flex_shrink_0()
         .flex()
         .items_center()
-        .rounded(px(TRACK_HEIGHT / 2.0))
+        .rounded(px(height / 2.0))
         .border_1()
         .p(px(1.0))
         .border_color(gpui::transparent_black())
@@ -122,6 +145,7 @@ pub(crate) fn toggle(id: impl Into<ElementId>, checked: bool, disabled: bool, cx
         })
         .child(Thumb {
             id,
+            size,
             checked,
             disabled,
         })
@@ -130,19 +154,17 @@ pub(crate) fn toggle(id: impl Into<ElementId>, checked: bool, disabled: bool, cx
 #[derive(IntoElement)]
 struct Thumb {
     id: ElementId,
+    size: ToggleSize,
     checked: bool,
     disabled: bool,
 }
 
 impl RenderOnce for Thumb {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let ToggleSize(width, height, thumb) = self.size;
         let x = spring(
             (self.id.clone(), "thumb"),
-            px(if self.checked {
-                TRACK_WIDTH - TRACK_HEIGHT
-            } else {
-                0.
-            }),
+            px(if self.checked { width - height } else { 0. }),
             cx.theme().motion_tokens().spring_move,
             window,
             cx,
@@ -151,7 +173,7 @@ impl RenderOnce for Thumb {
             .id((self.id, "thumb-face"))
             .relative()
             .left(x)
-            .size(px(THUMB_SIZE))
+            .size(px(thumb))
             .rounded_full()
             .bg(cx.hull_theme().raised)
             .when(!self.disabled, |thumb| {

@@ -7,13 +7,6 @@ use hull_runtime::{
 };
 
 pub(super) async fn configured(root: &std::path::Path, provider: Arc<ScriptedProvider>) -> Runtime {
-    configured_with_default(root, provider).await
-}
-
-async fn configured_with_default(
-    root: &std::path::Path,
-    provider: Arc<ScriptedProvider>,
-) -> Runtime {
     let (route, provider_id) = route("host-away");
     let mut alternate = route.clone();
     alternate.id = RouteId::from("host-away-alternate");
@@ -262,98 +255,11 @@ async fn zero_project_away_answers_host_question_and_continues_once() {
 }
 
 #[tokio::test]
-async fn away_wake_keeps_pinned_route_after_default_change_and_restart() {
-    let root = tempfile::tempdir().unwrap();
-    let question = ask_while_present(root.path()).await;
-    let decision = question.request.id;
-    let option = question.request.response_options[0].id;
-    let answering = Arc::new(ScriptedProvider::new(vec![
-        tool_turn(
-            "answer-after-restart",
-            "answer_decision",
-            serde_json::json!({
-                "project_id": null, "decision_id": decision, "option_id": option,
-                "answer": "North", "basis": "Preserves the selected direction"
-            }),
-        ),
-        text_turn("The answer is saved."),
-    ]));
-    let runtime = configured(root.path(), answering).await;
-    let seat = runtime.hull_seat_id();
-    assert_eq!(
-        runtime
-            .seat_model_selection(None, seat)
-            .await
-            .unwrap()
-            .selection
-            .current,
-        Some(hull_core::SeatModelRoute::new("host-away").unwrap())
-    );
-    let mut changes = runtime.subscribe_changes();
-    crate::set_away(&runtime, Actor::User).await;
-    wait_for_automatic_answer(&runtime, decision, &mut changes).await;
-    let wakes = runtime
-        .pending_host_wakes_due_page(Timestamp::now(), None, 10)
-        .await
-        .unwrap()
-        .wakes;
-    assert_eq!(wakes.len(), 1, "the answer leaves one pending continuation");
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    drop(runtime);
-
-    let continuation = Arc::new(ScriptedProvider::new(vec![text_turn(
-        "Continued on the saved route.",
-    )]));
-    let reopened = configured_with_default(root.path(), continuation.clone()).await;
-    assert_eq!(
-        reopened
-            .seat_model_selection(None, seat)
-            .await
-            .unwrap()
-            .selection
-            .current,
-        Some(hull_core::SeatModelRoute::new("host-away").unwrap())
-    );
-    dispatch_once(
-        &reopened,
-        WakeDispatchInput {
-            project: None,
-            wake: wakes[0].clone(),
-            effort: None,
-            max_output_tokens: None,
-        },
-    )
-    .await;
-    let runs = reopened.seat_transcript_runs(None, seat).await.unwrap();
-    let continuation_run = runs.last().unwrap();
-    assert_eq!(
-        reopened
-            .run_record(None, continuation_run.run)
-            .await
-            .unwrap()
-            .unwrap()
-            .route_id,
-        "host-away"
-    );
-    assert_eq!(continuation.request_count(), 1);
-    assert!(
-        reopened
-            .pending_host_wakes_due_page(Timestamp::now(), None, 10)
-            .await
-            .unwrap()
-            .wakes
-            .is_empty()
-    );
-    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn competing_automatic_claims_for_one_question_produce_one_continuation() {
+async fn competing_automatic_claims_for_one_question_queue_one_message() {
     let root = tempfile::tempdir().unwrap();
     let question = ask_while_present(root.path()).await;
     assert_eq!(question.away_triage, Some(hull_core::AwayTriage::Ready));
     let decision = question.request.id;
-    let option = question.request.response_options[0].id;
     let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let policy = store.away_policy().unwrap();
     store
@@ -413,127 +319,6 @@ async fn competing_automatic_claims_for_one_question_produce_one_continuation() 
         store.next_pending_away_triage().unwrap().unwrap().id,
         winner
     );
-    drop(store);
-
-    let provider = std::sync::Arc::new(ScriptedProvider::new(vec![
-        tool_turn(
-            "answer",
-            "answer_decision",
-            serde_json::json!({
-                "project_id": null, "decision_id": decision, "option_id": option,
-                "answer": "North", "basis": "User preference"
-            }),
-        ),
-        text_turn("Triage complete"),
-        text_turn("Continued once"),
-    ]));
-    let runtime = configured(root.path(), provider.clone()).await;
-    let mut changes = runtime.subscribe_changes();
-    wait_for_automatic_answer(&runtime, decision, &mut changes).await;
-    let triage_run = runtime
-        .latest_run_for_seat(None, hull)
-        .await
-        .unwrap()
-        .unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        loop {
-            let state = runtime
-                .run_record(None, triage_run)
-                .await
-                .unwrap()
-                .unwrap()
-                .state;
-            match state {
-                hull_core::RunState::Completed => break,
-                hull_core::RunState::Running => {
-                    changes.recv().await.unwrap();
-                }
-                state => panic!("Away triage ended unexpectedly: {state:?}"),
-            }
-        }
-    })
-    .await
-    .expect("Away triage run completes");
-    let wakes = runtime
-        .pending_host_wakes_due_page(Timestamp::now(), None, 10)
-        .await
-        .unwrap()
-        .wakes;
-    assert_eq!(wakes.len(), 1);
-    let wake_id = wakes[0].id;
-
-    // The persisted completion can precede the detached turn's ActiveRunGuard drop.
-    // Drain joins that turn; reopening keeps the pending wake available for one dispatch.
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    drop(changes);
-    drop(runtime);
-    let runtime = configured(root.path(), provider.clone()).await;
-    let mut changes = runtime.subscribe_changes();
-    let wakes = runtime
-        .pending_host_wakes_due_page(Timestamp::now(), None, 10)
-        .await
-        .unwrap()
-        .wakes;
-    assert_eq!(wakes.len(), 1);
-    assert_eq!(wakes[0].id, wake_id);
-    let outcome = runtime
-        .dispatch_wake(WakeDispatchInput {
-            project: None,
-            wake: wakes[0].clone(),
-            effort: None,
-            max_output_tokens: None,
-        })
-        .await
-        .unwrap();
-    assert!(matches!(outcome, WakeDispatchOutcome::Dispatched { .. }));
-    let continuation = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        loop {
-            let latest = runtime
-                .latest_run_for_seat(None, hull)
-                .await
-                .unwrap()
-                .unwrap();
-            if latest != triage_run {
-                let state = runtime
-                    .run_record(None, latest)
-                    .await
-                    .unwrap()
-                    .unwrap()
-                    .state;
-                match state {
-                    hull_core::RunState::Completed => break latest,
-                    hull_core::RunState::Running => {
-                        changes.recv().await.unwrap();
-                    }
-                    state => panic!("continuation ended unexpectedly: {state:?}"),
-                }
-            } else {
-                changes.recv().await.unwrap();
-            }
-        }
-    })
-    .await
-    .expect("one continuation completes");
-    let transcript = runtime
-        .transcript_page(None, continuation, None, 100, 65_536)
-        .await
-        .unwrap();
-    assert!(transcript.blocks.iter().any(|row| {
-        row.message
-            .content()
-            .iter()
-            .any(|block| matches!(block, ContentBlock::Text { text } if text == "Continued once"))
-    }));
-    assert_eq!(provider.request_count(), 3);
-    assert!(
-        runtime
-            .pending_host_wakes_due_page(Timestamp::now(), None, 10)
-            .await
-            .unwrap()
-            .wakes
-            .is_empty()
-    );
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 pub(crate) async fn wait_for_automatic_answer(

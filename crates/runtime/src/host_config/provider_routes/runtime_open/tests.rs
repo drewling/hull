@@ -49,28 +49,6 @@ fn scripted_routes_runtime(data_dir: &Path, turns: Vec<crate::testing::Turn>) ->
     (runtime, store)
 }
 
-async fn scripted_generate(
-    runtime: &Runtime,
-    project: ProjectId,
-    task: TaskId,
-    seat: SeatId,
-    prompt: &str,
-) -> Result<RunId, RuntimeError> {
-    let run = RunId::new();
-    runtime
-        .generate_with_seat_model_selection(
-            run,
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            vec![Message::from_text(Role::User, prompt)],
-            Some(32),
-            None,
-        )
-        .await?;
-    Ok(run)
-}
-
 async fn seed_saved_selection(root: &Path) -> (ProjectId, SeatId, TaskId) {
     let (runtime, store) = scripted_routes_runtime(root, vec![]);
     let project = ProjectId::new();
@@ -124,13 +102,6 @@ async fn environment(root: &Path) -> crate::ShellEnvironment {
     .unwrap()
 }
 
-async fn open_invalid_runtime(root: &Path, project: ProjectId) -> OpenHostRuntime {
-    fs::write(root.join("provider-routes.json"), b"{").unwrap();
-    open_host_runtime(root, project, environment(root).await)
-        .await
-        .unwrap()
-}
-
 #[test]
 fn startup_domain_errors_preserve_wrapped_causes_and_reset_backups() {
     use std::error::Error;
@@ -180,17 +151,14 @@ fn startup_domain_errors_preserve_wrapped_causes_and_reset_backups() {
 }
 
 #[tokio::test]
-async fn malformed_routes_allow_start_without_rewriting_config_or_replacing_data() {
+async fn invalid_provider_settings_preserve_saved_model_during_generation() {
     let directory = tempfile::tempdir().unwrap();
-    let database = directory.path().join("hull.sqlite");
-    let route_path = directory.path().join("provider-routes.json");
-    drop(Store::open(&database).unwrap());
-    fs::write(&route_path, b"{").unwrap();
-
-    let opened =
-        open_project_free_host_runtime(directory.path(), environment(directory.path()).await)
-            .await
-            .unwrap();
+    let root = directory.path();
+    let (project, seat, task) = seed_saved_selection(root).await;
+    fs::write(root.join("provider-routes.json"), b"{").unwrap();
+    let opened = open_host_runtime(root, project, environment(root).await)
+        .await
+        .unwrap();
     assert!(opened.route_settings.provider_config_unavailable);
     assert!(opened.route_settings.configured_routes.is_empty());
     assert!(matches!(
@@ -199,25 +167,19 @@ async fn malformed_routes_allow_start_without_rewriting_config_or_replacing_data
             reason: crate::PROVIDER_CHECK_FAILED_MESSAGE
         }
     ));
-    assert!(opened.data_reset.is_none());
-    assert!(!directory.path().join("hull.sqlite.v77.bak").exists());
-    assert_eq!(fs::read(&route_path).unwrap(), b"{");
-
-    opened.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    drop(opened);
-    drop(Store::open(database).unwrap());
-}
-
-#[tokio::test]
-async fn invalid_provider_settings_preserve_saved_model_during_generation() {
-    let directory = tempfile::tempdir().unwrap();
-    let root = directory.path();
-    let (project, seat, task) = seed_saved_selection(root).await;
-    let opened = open_invalid_runtime(root, project).await;
-    assert!(opened.route_settings.provider_config_unavailable);
-    assert!(opened.route_settings.configured_routes.is_empty());
+    assert!(opened.data_reset.is_none(), "saved data is not replaced");
     assert_eq!(fs::read(root.join("provider-routes.json")).unwrap(), b"{");
-    let error = scripted_generate(&opened.runtime, project, task, seat, "try saved")
+    let error = opened
+        .runtime
+        .generate_with_seat_model_selection(
+            RunId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            vec![Message::from_text(Role::User, "try saved")],
+            Some(32),
+            None,
+        )
         .await
         .unwrap_err();
     assert!(matches!(

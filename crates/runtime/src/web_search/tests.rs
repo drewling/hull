@@ -3,10 +3,7 @@ use super::{
     tool_schema,
 };
 use hull_core::{ContentHash, ToolSchema};
-use hull_providers::{
-    Provider, ProviderError, ProviderFuture, ProviderRequest, ProviderSearchResult, ProviderStream,
-    Route,
-};
+use hull_providers::{ProviderError, ProviderSearchResult, Route};
 use reqwest::header::{HeaderMap, HeaderValue, RETRY_AFTER};
 use std::{
     collections::HashMap,
@@ -16,54 +13,15 @@ use std::{
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
-struct RefusingProvider;
-
-impl Provider for RefusingProvider {
-    fn native_web_search_provider(&self, _: &Route) -> Option<&'static str> {
-        Some("refusing")
-    }
-
-    fn native_web_search(
-        &self,
-        _: &Route,
-        _: &str,
-        _: usize,
-        _: CancellationToken,
-    ) -> ProviderFuture<'_, Result<Vec<ProviderSearchResult>, ProviderError>> {
-        Box::pin(async { Err(ProviderError::Refused) })
-    }
-
-    fn stream(
-        &self,
-        _: ProviderRequest,
-        _: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        Box::pin(async { Err(ProviderError::Refused) })
-    }
-}
-
 #[tokio::test]
 async fn native_refusal_stops_search_before_fallback() {
-    let schema = tool_schema();
-    let tool = WebSearchTool {
-        schema: ToolSchema {
-            name: "web_search".into(),
-            version: 1,
-            schema_hash: ContentHash::sha256(schema.to_string().as_bytes()),
-            schema,
-        },
-        client: reqwest::Client::builder().build(),
-        data_dir: std::env::temp_dir(),
-        cooldowns: Mutex::new(HashMap::new()),
-    };
-    let route = Route::new(
-        "test".into(),
-        "test".into(),
-        "https://example.invalid",
-        "test",
-        None,
+    let tool = offline_tool(&std::env::temp_dir());
+    let route = unlisted_model_route();
+    let provider = Arc::new(
+        crate::testing::ScriptedProvider::new(Vec::new())
+            .with_native_search_error(ProviderError::Refused),
     );
-    let native = crate::NativeSearchContext::new(Arc::new(RefusingProvider), route).unwrap();
+    let native = crate::NativeSearchContext::new(provider, route).unwrap();
     assert!(matches!(
         tool.search_routes("query", 8, &CancellationToken::new(), Some(&native))
             .await,
@@ -97,18 +55,7 @@ fn retry_after_preserves_numeric_and_date_delays_and_defaults_invalid_values() {
 
 #[tokio::test]
 async fn cooldown_keeps_the_latest_deadline_and_unrepresentable_deadlines_stay_blocked() {
-    let schema = tool_schema();
-    let tool = WebSearchTool {
-        schema: ToolSchema {
-            name: "web_search".into(),
-            version: 1,
-            schema_hash: ContentHash::sha256(schema.to_string().as_bytes()),
-            schema,
-        },
-        client: reqwest::Client::builder().build(),
-        data_dir: std::env::temp_dir(),
-        cooldowns: Mutex::new(HashMap::new()),
-    };
+    let tool = offline_tool(&std::env::temp_dir());
     tool.set_cooldown("exa", Duration::from_secs(7200)).await;
     let original = tool.cooldowns.lock().await["exa"].unwrap();
     tool.set_cooldown("exa", Duration::from_secs(60)).await;
@@ -226,50 +173,41 @@ async fn native_search_serves_a_model_absent_from_the_bundled_catalog() {
 }
 
 #[tokio::test]
-async fn failed_native_search_advances_to_the_next_route_and_reports_skips() {
+async fn failed_native_search_is_named_advances_to_the_next_route_and_reports_skips() {
     let scratch = tempfile::tempdir().unwrap();
-    let provider = Arc::new(
-        crate::testing::ScriptedProvider::new(Vec::new())
-            .with_native_search_error(ProviderError::UnsupportedCapability),
-    );
-    let native = crate::NativeSearchContext::new(provider, unlisted_model_route()).unwrap();
-    let output = offline_tool(scratch.path())
-        .search_routes("query", 8, &CancellationToken::new(), Some(&native))
-        .await
-        .ok()
-        .unwrap();
-    assert_eq!(output.status, "unavailable");
-    let tried = attempts(&output);
-    assert_eq!(tried[0], ("scripted-native", "native_search_unsupported"));
-    assert!(tried.contains(&("firecrawl", "provider_unavailable")));
-    // Unconfigured keyed providers are reported as skipped, never as failed attempts.
-    if std::env::var_os("EXA_API_KEY").is_none() {
-        assert!(tried.contains(&("exa", "no_key")));
+    for (error, reason) in [
+        (
+            ProviderError::UnsupportedCapability,
+            "native_search_unsupported",
+        ),
+        (ProviderError::InvalidRequest, "request_rejected"),
+    ] {
+        let rejected = matches!(error, ProviderError::InvalidRequest);
+        let provider = Arc::new(
+            crate::testing::ScriptedProvider::new(Vec::new()).with_native_search_error(error),
+        );
+        let native = crate::NativeSearchContext::new(provider, unlisted_model_route()).unwrap();
+        let output = offline_tool(scratch.path())
+            .search_routes("query", 8, &CancellationToken::new(), Some(&native))
+            .await
+            .ok()
+            .unwrap();
+        assert_eq!(output.status, "unavailable");
+        let tried = attempts(&output);
+        assert_eq!(tried[0], ("scripted-native", reason));
+        assert!(tried.contains(&("firecrawl", "provider_unavailable")));
+        // Unconfigured keyed providers are reported as skipped, never as failed attempts.
+        if std::env::var_os("EXA_API_KEY").is_none() {
+            assert!(tried.contains(&("exa", "no_key")));
+        }
+        if rejected {
+            assert!(
+                output
+                    .message
+                    .as_deref()
+                    .unwrap()
+                    .starts_with("scripted-native rejected the search request.")
+            );
+        }
     }
-}
-
-#[tokio::test]
-async fn rejected_native_request_is_named_for_the_seat() {
-    let scratch = tempfile::tempdir().unwrap();
-    let provider = Arc::new(
-        crate::testing::ScriptedProvider::new(Vec::new())
-            .with_native_search_error(ProviderError::InvalidRequest),
-    );
-    let native = crate::NativeSearchContext::new(provider, unlisted_model_route()).unwrap();
-    let output = offline_tool(scratch.path())
-        .search_routes("query", 8, &CancellationToken::new(), Some(&native))
-        .await
-        .ok()
-        .unwrap();
-    assert_eq!(
-        attempts(&output)[0],
-        ("scripted-native", "request_rejected")
-    );
-    assert!(
-        output
-            .message
-            .as_deref()
-            .unwrap()
-            .starts_with("scripted-native rejected the search request.")
-    );
 }

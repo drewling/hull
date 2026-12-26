@@ -696,6 +696,13 @@ async fn shortcuts_still_work_after_the_focused_element_leaves_the_screen(
         window.run_until_parked();
     };
     draw(window);
+    // The switcher lives inside the full-height sidebar.
+    let sidebar = window.debug_bounds("titlebar-sidebar").unwrap();
+    let switcher = window.debug_bounds("project-switcher").unwrap();
+    assert!(
+        switcher.right() <= sidebar.right(),
+        "{switcher:?} {sidebar:?}"
+    );
     // Held, as a view holds the handle of an element it has stopped drawing.
     let hidden = window.update(|window, cx| {
         let hidden = cx.focus_handle();

@@ -14,9 +14,17 @@ fn caller(project: Option<ProjectId>) -> hull_core::RunContext {
     }
 }
 
-async fn page(runtime: &Runtime, project: Option<ProjectId>, arguments: Value) -> Value {
+async fn call(runtime: &Runtime, caller: &hull_core::RunContext, arguments: Value) -> ToolOutcome {
     let call = ToolCall::new(ToolCallId::new(), "search_chat_history", arguments).unwrap();
-    let outcome = search(runtime, &caller(project), &call).await;
+    search(runtime, caller, &call).await
+}
+
+async fn page(runtime: &Runtime, project: Option<ProjectId>, arguments: Value) -> Value {
+    read(runtime, &caller(project), arguments).await
+}
+
+async fn read(runtime: &Runtime, caller: &hull_core::RunContext, arguments: Value) -> Value {
+    let outcome = call(runtime, caller, arguments).await;
     let ToolOutcome::Success { content } = outcome else {
         panic!("{outcome:?}")
     };
@@ -26,19 +34,26 @@ async fn page(runtime: &Runtime, project: Option<ProjectId>, arguments: Value) -
     serde_json::from_str(text).unwrap()
 }
 
-#[tokio::test]
-async fn search_pages_cleared_task_inputs_and_transcripts_in_caller_scope() {
-    let directory = tempfile::tempdir().unwrap();
-    let runtime = Runtime::open_local(directory.path()).await.unwrap();
-    let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
+/// A runtime with one project and one seat.
+async fn seeded(directory: &std::path::Path) -> (Runtime, ProjectId, SeatId) {
+    let runtime = Runtime::open_local(directory).await.unwrap();
+    let (project, seat) = (ProjectId::new(), SeatId::new());
     runtime
-        .create_project(project, "Search".into(), directory.path().into())
+        .create_project(project, "Search".into(), directory.into())
         .await
         .unwrap();
     runtime
         .create_seat(project, seat, "Builder".into(), "builder".into())
         .await
         .unwrap();
+    (runtime, project, seat)
+}
+
+#[tokio::test]
+async fn search_pages_cleared_task_inputs_and_transcripts_in_caller_scope() {
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, project, seat) = seeded(directory.path()).await;
+    let (task, run) = (TaskId::new(), RunId::new());
     let duplicate = Message::from_text(Role::User, "Kelvin_100% transcript");
     let pinned = Message::new(
         MessageId::new(),
@@ -106,46 +121,25 @@ async fn search_pages_cleared_task_inputs_and_transcripts_in_caller_scope() {
         .await
         .unwrap();
 
-    let call = ToolCall::new(
-        ToolCallId::new(),
-        "search_chat_history",
-        json!({"run_id": run, "sequence": 2}),
-    )
-    .unwrap();
     let caller = hull_core::RunContext {
         run,
         owner: seat,
         target: RunTarget::Project { project, task },
     };
-    let outcome = search(&runtime, &caller, &call).await;
-    assert!(
-        matches!(outcome, ToolOutcome::Success { ref content } if format!("{content:?}").contains("Kelvin_100% tool result"))
-    );
-    let ToolOutcome::Success { content } = outcome else {
-        panic!("result read failed")
-    };
-    let [ContentBlock::Text { text }] = content.as_slice() else {
-        panic!("expected text")
-    };
-    let first: Value = serde_json::from_str(text).unwrap();
-    assert!(first["text"].as_str().unwrap().contains("token_count:42"));
+    let result = json!({"run_id": run, "sequence": 2});
+    let first = read(&runtime, &caller, result.clone()).await;
+    let text = first["text"].as_str().unwrap();
+    assert!(text.contains("Kelvin_100% tool result") && text.contains("token_count:42"));
     assert_eq!(first["next_offset"], 4000);
-    let next = ToolCall::new(
-        ToolCallId::new(),
-        "search_chat_history",
-        json!({"run_id":run, "sequence":2, "offset": first["next_offset"]}),
-    )
-    .unwrap();
-    let ToolOutcome::Success { content } = search(&runtime, &caller, &next).await else {
-        panic!("next page failed")
-    };
-    assert!(format!("{content:?}").contains("end"));
+    let rest = json!({"run_id": run, "sequence": 2, "offset": first["next_offset"]});
+    let next = read(&runtime, &caller, rest).await;
+    assert!(next["text"].as_str().unwrap().contains("end"));
     let other = hull_core::RunContext {
         owner: SeatId::new(),
         ..caller
     };
     assert!(matches!(
-        search(&runtime, &other, &call).await,
+        call(&runtime, &other, result).await,
         ToolOutcome::Error { .. }
     ));
 
@@ -173,16 +167,8 @@ async fn search_pages_cleared_task_inputs_and_transcripts_in_caller_scope() {
 #[tokio::test]
 async fn search_skips_empty_batches_and_removed_seats_without_hiding_a_later_match() {
     let directory = tempfile::tempdir().unwrap();
-    let runtime = Runtime::open_local(directory.path()).await.unwrap();
-    let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
-    runtime
-        .create_project(project, "Search".into(), directory.path().into())
-        .await
-        .unwrap();
-    runtime
-        .create_seat(project, seat, "Builder".into(), "builder".into())
-        .await
-        .unwrap();
+    let (runtime, project, seat) = seeded(directory.path()).await;
+    let (task, run) = (TaskId::new(), RunId::new());
     runtime
         .store_call(move |store| {
             store.create_task_with_input(CreateTaskWithInput {
@@ -470,14 +456,8 @@ async fn run_activity_shows_each_call_and_result_in_order_and_enforces_scope() {
     );
     // Another project cannot read it; neither can a missing run.
     for (project_caller, id) in [(Some(other), run), (Some(project), RunId::new())] {
-        let call = ToolCall::new(
-            ToolCallId::new(),
-            "search_chat_history",
-            json!({"run_id": id}),
-        )
-        .unwrap();
         assert!(matches!(
-            search(&runtime, &caller(project_caller), &call).await,
+            call(&runtime, &caller(project_caller), json!({"run_id": id})).await,
             ToolOutcome::Error { .. }
         ));
     }

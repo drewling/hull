@@ -26,6 +26,8 @@ def worker():
 def exercise(panel, first, second, directory):
     ids = itertools.count()
     window = dict(pid=panel.pid, window_id=int(read(panel)))
+    # A new window is a little wider for a moment, and a screenshot of that size would not take clicks.
+    time.sleep(1)
 
     def send(process, name, args):
         request = dict(jsonrpc="2.0", id=next(ids), method="tools/call",
@@ -49,7 +51,6 @@ def exercise(panel, first, second, directory):
     call("start_session", cursor_motion=dict(spring=0), reject=True)
     assert call("get_agent_cursor_state")["motion"]["spring"] == 0.6
     assert "capture_id" not in call("get_window_state", **window)
-    old_capture = call("get_window_state", **window, include_screenshot=True)["capture_id"]
     state = call("get_window_state", **window, include_screenshot=True)
     text = next(e for e in state["tree"] if e.get("title") == "Paced text")
     scale = state["scale_factor"]
@@ -117,8 +118,7 @@ def exercise(panel, first, second, directory):
     scale = state["scale_factor"]
     x, y = [(button["bounds"][k] - state["bounds"][k] + button["bounds"][size] / 2) * scale
             for k, size in (("x", "width"), ("y", "height"))]
-    call("click", **window, capture_id=old_capture, x=x, y=y, reject=True)
-    call("click", **window, capture_id=state["capture_id"], x=x, y=y)
+    call("click", **window, x=x, y=y)
     assert read(panel) == "Clear"
     # A screenshot of something else does not break a click by position.
     call("get_desktop_state", max_image_dimension=400)

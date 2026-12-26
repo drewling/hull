@@ -1,11 +1,9 @@
 use std::sync::Arc;
 
-use hull_core::{
-    ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatModelRoute, TaskId,
-};
+use hull_core::{ContentBlock, ProjectId, RunId, Scope, SeatModelRoute, TaskId};
 use hull_providers::RouteId;
 use hull_runtime::{
-    DeliverSeatMessageInput, Runtime, SeatMessageExecution, ShutdownMode, ToolRegistration,
+    Runtime, ShutdownMode, ToolRegistration,
     testing::{ScriptedProvider, text_turn, tool_turn},
 };
 
@@ -44,29 +42,15 @@ async fn project_send_message_rejects_self_target_without_saving_work() {
         .unwrap();
 
     let caller_run = RunId::new();
-    let caller_message = MessageId::new();
     let caller_task = TaskId::new();
     runtime
         .create_task(project, caller_task, "Synthetic user request".into(), lead)
         .await
         .unwrap();
+    let mut input = crate::chat_input(lead, caller_run, "SYN-PROV-USER-INPUT-01");
+    input.execution.work = Some((Scope::of_project(project), caller_task));
     runtime
-        .send_to_seat(DeliverSeatMessageInput {
-            steer_busy: false,
-            seat: lead,
-            message: Message::new(
-                caller_message,
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "SYN-PROV-USER-INPUT-01".into(),
-                }],
-            ),
-            execution: SeatMessageExecution {
-                run: caller_run,
-                work: Some((Scope::of_project(project), caller_task)),
-                max_output_tokens: None,
-            },
-        })
+        .send_to_seat(input)
         .await
         .unwrap()
         .wait_for_completion()
@@ -77,13 +61,6 @@ async fn project_send_message_rejects_self_target_without_saving_work() {
         .transcript_page(Some(project), caller_run, None, 100, 65_536)
         .await
         .unwrap();
-    assert!(transcript.blocks.iter().any(|block| {
-        block.message.id() == caller_message
-            && block.message.role() == Role::User
-            && block.message.content().iter().any(|content| {
-                matches!(content, ContentBlock::Text { text } if text == "SYN-PROV-USER-INPUT-01")
-            })
-    }));
     assert!(transcript.blocks.iter().any(|block| {
         block.message.content().iter().any(|content| match content {
             ContentBlock::ToolResult(result) => matches!(

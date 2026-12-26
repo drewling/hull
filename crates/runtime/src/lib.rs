@@ -23,8 +23,8 @@ mod generation_setup;
 mod hook_runtime;
 mod hooks;
 pub mod host_config;
-mod hull_instructions;
-pub use hull_instructions::HullInstructions;
+mod prompts;
+pub use prompts::{Prompt, PromptGroup, PromptId};
 mod file_claims;
 mod manual_compaction;
 mod message_helpers;
@@ -173,8 +173,7 @@ pub use project_definition_runtime::ProjectFolderAdded;
 pub use project_home::ProjectHomeSnapshot;
 pub use project_root::{RootHealth, canonical_project_root};
 pub use prompt_context::{
-    PromptContextLayer, PromptContextOptions, PromptContextSnapshot, PromptLayerKind,
-    TokenMeasurement,
+    PromptContextLayer, PromptContextSnapshot, PromptLayerKind, TokenMeasurement,
 };
 pub use provider_connection::{
     PROVIDER_CHECK_FAILED_MESSAGE, ProviderConnectionError, ProviderConnectionOption,
@@ -258,7 +257,6 @@ use tokio_util::sync::CancellationToken;
 use tools::ToolBackend;
 
 const PROVISIONAL_CAPACITY: usize = 128;
-const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "After a tool returns keep going until the outcome is verified or a specific decision, permission or missing fact blocks it. Before repeating work after an interruption or cancellation, use the transcript and prior tool results to identify what remains; never redo a completed external action just because the instruction was delivered again. Ask a decision that needs the user with project.ask_user, one decision per call, never as text in your reply. If work remains blocked, ask a decision or state the specific failure instead of ending as complete. Avoid irreversible harm outside the project and think twice before anything that cannot be undone. For long work or when asked, save a plan with todo replace and keep it current, marking only verified steps completed and recording blockers with blocked_reason. Do not claim work is active unless it is. When asked how Hull works, load the hull-app skill; for how messages, runs, file claims, Away triage or completion work, load hull-internals.";
 
 const MAX_PROJECT_FILE_BYTES: usize = 1_048_576;
 

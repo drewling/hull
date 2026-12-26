@@ -19,7 +19,10 @@ pub(super) fn system_instructions(messages: &[hull_core::Message]) -> String {
         .join("\n")
 }
 
-pub(super) fn request_body(request: &ProviderRequest, siwc: bool) -> Result<Value, ProviderError> {
+pub(in crate::adapters) fn request_body(
+    request: &ProviderRequest,
+    siwc: bool,
+) -> Result<Value, ProviderError> {
     let names = WireToolNames::new(request.tools())?;
     let input = request_input(request, siwc, &names)?;
     let mut body = json!({
@@ -42,7 +45,7 @@ pub(super) fn request_body(request: &ProviderRequest, siwc: bool) -> Result<Valu
     if siwc {
         let instructions = system_instructions(request.messages());
         body["instructions"] = json!(if instructions.is_empty() {
-            "You are a helpful assistant.".to_owned()
+            super::CHATGPT_FALLBACK_INSTRUCTIONS.to_owned()
         } else {
             instructions
         });

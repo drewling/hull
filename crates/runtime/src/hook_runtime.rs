@@ -434,16 +434,12 @@ impl Runtime {
         // Every run initiator reaches this shared path. Startup does not wait for login-shell
         // capture, but hook commands must not use a guessed environment or skip a configured
         // veto while the bounded capture is still in progress.
-        let Some(environment) = self
-            .inner
-            .shell_environment
-            .wait_for_capture(&cancellation)
-            .await
-        else {
-            if cancellation.is_cancelled() {
+        let environment = match self.shell_environment(&cancellation).await {
+            Ok(environment) => environment,
+            Err(_) if cancellation.is_cancelled() => {
                 return Err(RuntimeError::Provider(ProviderError::Cancelled));
             }
-            return Err(RuntimeError::LoginShellEnvironment("not configured"));
+            Err(error) => return Err(error),
         };
         let project_dir = paths.cwd().display().to_string();
         let mut environment = environment.values;

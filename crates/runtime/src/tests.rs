@@ -8,7 +8,7 @@ use hull_providers::{ProviderFuture, ProviderId, RouteId};
 use std::path::Path;
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+    atomic::{AtomicUsize, Ordering},
 };
 
 impl Runtime {
@@ -53,160 +53,46 @@ mod tool_effects;
 mod transcript_paging;
 mod work_cancellation;
 
-// Bespoke: builds each edit from the previous tool result and changes the file between turns.
-struct ProjectReadThenEditProvider {
-    calls: Arc<AtomicUsize>,
-    path: Option<String>,
-    saw_read_result: Arc<AtomicBool>,
-    change_file_before_edit: Option<std::path::PathBuf>,
-    saw_changed_file_error: Arc<AtomicBool>,
-    large_page_edit: bool,
+/// A point a scripted provider stops at until the test releases it: `(started, release)`.
+pub(crate) fn gate() -> (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>) {
+    Default::default()
 }
 
-fn project_read_page_version(request: &ProviderRequest) -> Option<String> {
-    request
-        .messages()
-        .iter()
-        .flat_map(Message::content)
-        .filter_map(|block| match block {
-            ContentBlock::ToolResult(result) => match result.outcome() {
-                hull_core::ToolOutcome::Success { content } => Some(content),
-                _ => None,
+/// The `echo` tool, counting its calls.
+fn echo_tool(calls: Arc<AtomicUsize>) -> ToolRegistration {
+    let schema = serde_json::json!({
+        "type": "object",
+        "properties": {"text": {"type": "string"}},
+        "required": ["text"],
+        "additionalProperties": false
+    });
+    ToolRegistration::new(Arc::new(EchoTool {
+        schema: ToolSchema {
+            name: "echo".into(),
+            version: 1,
+            schema_hash: ContentHash::sha256(&serde_json::to_vec(&schema).unwrap()),
+            schema,
+        },
+        calls,
+    }))
+}
+
+/// One user turn in Hull chat, to completion.
+async fn hull_turn(runtime: &Runtime, run: RunId, text: &str) -> Result<(), RuntimeError> {
+    runtime
+        .send_to_seat(crate::DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: runtime.hull_seat_id(),
+            message: Message::from_text(Role::User, text),
+            execution: crate::SeatMessageExecution {
+                run,
+                work: None,
+                max_output_tokens: Some(64),
             },
-            _ => None,
         })
-        .flat_map(|content| content.iter())
-        .filter_map(|block| match block {
-            ContentBlock::Text { text } => serde_json::from_str::<serde_json::Value>(text).ok(),
-            _ => None,
-        })
-        .find_map(|page| {
-            page.get("version")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned)
-        })
-}
-
-fn project_read_result_matches(request: &ProviderRequest, expected: &str) -> bool {
-    request
-        .messages()
-        .iter()
-        .flat_map(Message::content)
-        .filter_map(|block| match block {
-            ContentBlock::ToolResult(result) => match result.outcome() {
-                hull_core::ToolOutcome::Success { content } => Some(content),
-                _ => None,
-            },
-            _ => None,
-        })
-        .flat_map(|content| content.iter())
-        .any(|block| match block {
-            ContentBlock::Text { text } if expected == "page" => {
-                serde_json::from_str::<serde_json::Value>(text)
-                    .ok()
-                    .and_then(|page| page.get("text")?.as_str().map(str::to_owned))
-                    .is_some_and(|text| text.starts_with("needle\n"))
-            }
-            ContentBlock::Text { text } => text == expected,
-            _ => false,
-        })
-}
-
-fn project_tool_error_matches(request: &ProviderRequest, expected: &str) -> bool {
-    request
-        .messages()
-        .iter()
-        .flat_map(Message::content)
-        .any(|block| match block {
-            ContentBlock::ToolResult(result) => matches!(
-                result.outcome(),
-                hull_core::ToolOutcome::Error { code, .. } if code == expected
-            ),
-            _ => false,
-        })
-}
-
-impl Provider for ProjectReadThenEditProvider {
-    fn stream(
-        &self,
-        request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        let invocation = self.calls.fetch_add(1, Ordering::SeqCst);
-        let saw_read_result = self.saw_read_result.clone();
-        let change_file_before_edit = self.change_file_before_edit.clone();
-        let saw_changed_file_error = self.saw_changed_file_error.clone();
-        let large_page_edit = self.large_page_edit;
-        let tool_path = self.path.clone().unwrap_or_else(|| "notes.txt".to_owned());
-        Box::pin(async move {
-            let page_version = if invocation == 1 && large_page_edit {
-                project_read_page_version(&request).ok_or(ProviderError::Transient)?
-            } else {
-                String::new()
-            };
-            if invocation == 1 {
-                let expected = if large_page_edit { "page" } else { "before" };
-                let read_was_returned = project_read_result_matches(&request, expected);
-                saw_read_result.store(read_was_returned, Ordering::SeqCst);
-                if let Some(path) = change_file_before_edit {
-                    std::fs::write(path, "external change")
-                        .map_err(|_| ProviderError::Transient)?;
-                }
-            }
-            if invocation == 2 {
-                let changed_error = project_tool_error_matches(&request, "file_changed");
-                saw_changed_file_error.store(changed_error, Ordering::SeqCst);
-            }
-            if invocation >= 2 {
-                return Ok(Box::pin(stream::iter(vec![
-                    Ok(ProviderEvent::TextDelta("done".into())),
-                    Ok(ProviderEvent::Completed),
-                ])) as ProviderStream);
-            }
-            let (name, arguments) = if invocation == 0 {
-                (
-                    "project.read_file",
-                    serde_json::json!({"path":tool_path.clone()}),
-                )
-            } else if large_page_edit {
-                (
-                    "project.edit",
-                    serde_json::json!({
-                        "path":tool_path.clone(),
-                        "old_string":"needle",
-                        "new_string":"changed",
-                        "offset":0,
-                        "version":page_version,
-                    }),
-                )
-            } else {
-                (
-                    "project.edit",
-                    serde_json::json!({"path":tool_path,"old_string":"before","new_string":"after"}),
-                )
-            };
-            let provider_call_id = ProviderCallId::new(format!("project-file-call-{invocation}"))
-                .map_err(|_| ProviderError::Transient)?;
-            let fragment =
-                serde_json::to_string(&arguments).map_err(|_| ProviderError::Transient)?;
-            Ok(Box::pin(stream::iter(vec![
-                Ok(ProviderEvent::ToolCallStarted {
-                    index: 0,
-                    provider_call_id: provider_call_id.clone(),
-                    name: name.into(),
-                }),
-                Ok(ProviderEvent::ToolCallArgumentsDelta { index: 0, fragment }),
-                Ok(ProviderEvent::ToolCallComplete {
-                    index: 0,
-                    provider_call_id,
-                    name: name.into(),
-                    wire_name: name.into(),
-                    arguments,
-                }),
-                Ok(ProviderEvent::Completed),
-            ])) as ProviderStream)
-        })
-    }
+        .await?
+        .wait_for_completion()
+        .await
 }
 
 struct EchoTool {

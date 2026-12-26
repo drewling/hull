@@ -173,7 +173,10 @@ impl SeatView {
     fn active_stop_error(&self) -> Option<String> {
         self.stop_error
             .as_ref()
-            .filter(|(target, run, _)| *target == self.target && Some(*run) == self.stoppable_run())
+            .filter(|(target, run, _)| {
+                *target == self.target
+                    && Some(*run) == self.active_run().or_else(|| self.command_run())
+            })
             .map(|(_, _, message)| message.clone())
     }
 
@@ -318,9 +321,10 @@ impl SeatView {
             host_unavailable: false,
             notice,
             sending: self.composer_sending,
-            stop_active: self.stoppable_run().is_some()
+            stop_active: self.active_run().is_some()
                 || self.data.runtime.compaction(self.target.seat)
                     == Some(hull_runtime::CompactionKind::Manual),
+            stop_commands: self.command_run().is_some(),
             stop_disabled: self.stop_requested_for.is_some(),
             context_usage: Some(
                 picker
@@ -457,7 +461,7 @@ impl SeatView {
                 cx.notify();
             }
             ComposerEvent::Stop => {
-                self.stop_active_run(cx);
+                self.stop_from_composer(cx);
             }
             ComposerEvent::RecoveryAction(index, identity)
                 if self.recovery_notice(window, cx).is_some_and(|notice| {

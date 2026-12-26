@@ -125,14 +125,20 @@ pub(super) async fn missing_answer(
     run: RunId,
     attempt: AttemptId,
     owner: SeatId,
-) -> Result<Option<&'static str>, RuntimeError> {
-    Ok(matches!(
+) -> Result<Option<String>, RuntimeError> {
+    let unanswered = matches!(
         runtime
             .store_call(move |store| store.run_work_completion(project, task, run, attempt, owner))
             .await?,
         RunWorkCompletion::AnswerNeeded
-    )
-    .then_some("Your last response was empty, and someone is still waiting for your answer. Reply now with the result, or with what is done and what you are still waiting for. An empty reply ends this work as failed."))
+    );
+    if !unanswered {
+        return Ok(None);
+    }
+    runtime
+        .prompt_text(crate::PromptId::EmptyAnswer)
+        .await
+        .map(Some)
 }
 
 #[cfg(test)]

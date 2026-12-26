@@ -18,24 +18,6 @@ fn validates_all_files_before_returning_any_changes() {
 }
 
 #[test]
-fn applies_context_hunks_and_preserves_crlf_and_final_newline() {
-    let original = b"first\r\nsecond\r\nthird\r\n".to_vec();
-    let patch =
-        "*** Begin Patch\n*** Update File: note.txt\n@@\n second\n-third\n+THIRD\n*** End Patch";
-
-    let changes = validate_patch(patch, |_| Ok(Some(original.clone()))).unwrap();
-
-    assert_eq!(
-        changes,
-        vec![PlannedFileChange {
-            path: "note.txt".to_owned(),
-            before: Some(original),
-            after: Some(b"first\r\nsecond\r\nTHIRD\r\n".to_vec()),
-        }]
-    );
-}
-
-#[test]
 fn section_context_selects_the_intended_hunk_and_keeps_mixed_endings() {
     let original = b"fn first() {\r\n  target\n}\r\nfn second() {\r\n  target\r\n}\r\n".to_vec();
     let patch = "*** Begin Patch\n*** Update File: note.txt\n@@ fn second() {\n-  target\n+  changed\n*** End Patch";

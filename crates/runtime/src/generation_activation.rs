@@ -1,4 +1,4 @@
-use crate::{DEFAULT_SEAT_SYSTEM_PROMPT, ProviderRegistration, Route};
+use crate::{PromptId, ProviderRegistration, Route};
 use hull_core::{AttemptId, ContentBlock, Message, Role, RunContext, Scope};
 use hull_providers::ProviderEffort;
 use tokio_util::sync::CancellationToken;
@@ -22,11 +22,12 @@ pub(super) fn default_system_message(prompt: &str) -> Message {
     Message::from_text(Role::System, prompt.to_owned())
 }
 
-/// Returns whether a message is Runtime's built-in seat system prompt.
+/// Returns whether a message is Runtime's shipped seat or Hull chat prompt, which chats saved
+/// by earlier versions hold in their transcript.
 #[must_use]
 pub fn is_default_seat_system_message(message: &Message) -> bool {
-    is_single_text_system_message(message, DEFAULT_SEAT_SYSTEM_PROMPT)
-        || is_single_text_system_message(message, crate::tools::host::HULL_LEAD_PROMPT)
+    is_single_text_system_message(message, PromptId::Seat.shipped())
+        || is_single_text_system_message(message, PromptId::HullChat.shipped())
 }
 
 fn is_single_text_system_message(message: &Message, expected_text: &str) -> bool {

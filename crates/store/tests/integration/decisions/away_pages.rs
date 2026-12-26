@@ -1,8 +1,8 @@
 use super::setup;
+use crate::{create_work, go_away, sql, work};
 use hull_core::{
     Actor, ArtifactRef, AwayBriefingInput, AwayBriefingPageInput, AwayIntervalId,
-    AwayPolicyRevision, ContentHash, CreateWorkInput, PresenceMode, ProjectId, ProjectRelativePath,
-    Scope, SetPresenceInput, TaskId,
+    AwayPolicyRevision, ContentHash, PresenceMode, ProjectRelativePath, SetPresenceInput, TaskId,
 };
 use hull_store::{Store, StoreError};
 
@@ -26,42 +26,18 @@ fn collect_pages(store: &Store, briefing: &AwayBriefingInput) -> Vec<hull_core::
     }
 }
 
-fn set_presence(store: &Store, interval: AwayIntervalId, revision: u64, mode: PresenceMode) {
-    store
-        .set_presence(SetPresenceInput {
-            actor: Actor::User,
-            expected_revision: AwayPolicyRevision::new(revision).unwrap(),
-            mode,
-            interval: Some(interval),
-        })
-        .unwrap();
-}
-
 #[test]
 fn cancellation_activity_after_away_start_preserves_the_carry_in_blocker() {
-    let (directory, store, project, _requester, _task, _item, owner) = setup();
-    let task = TaskId::new();
-    store
-        .create_work(CreateWorkInput {
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            title: "Blocked work".into(),
-            outcome: "Complete the work".into(),
-            done_condition: Some("The work is no longer needed".into()),
-            owner,
-            input: crate::work_input(),
-        })
-        .unwrap();
+    let (directory, store, project, owner, _task) = setup();
+    let task = create_work(&store, project, owner);
     store
         .set_task_blocked(task, owner, Some("waiting at Away start".into()))
         .unwrap();
-    let interval = AwayIntervalId::new();
-    set_presence(&store, interval, 1, PresenceMode::Away);
+    let interval = go_away(&store);
 
     // The public cancellation command rejects blocked work, so seed the persisted history event
     // directly to cover a carry-in blocker followed by a work-cancelled activity.
-    let connection = rusqlite::Connection::open(directory.path().join("decision.sqlite3")).unwrap();
-    connection
+    sql(&directory)
         .execute(
             "INSERT INTO activity(at,project_id,seat_id,kind,ref_id,summary_json)
              VALUES (strftime('%Y-%m-%dT%H:%M:%fZ','now'),?1,?2,'work_cancelled',?3,'{}')",
@@ -85,7 +61,7 @@ fn cancellation_activity_after_away_start_preserves_the_carry_in_blocker() {
 
 #[test]
 fn continuation_freezes_activity_membership_and_authorization_scope() {
-    let (directory, store, project, _requester, _task, _item, owner) = setup();
+    let (directory, store, project, owner, _task) = setup();
     let mut carry_tasks = Vec::new();
     for _ in 0..205 {
         let task = TaskId::new();
@@ -99,14 +75,8 @@ fn continuation_freezes_activity_membership_and_authorization_scope() {
     store
         .create_task(project, after_boundary, "After boundary", owner)
         .unwrap();
-    let other_project = ProjectId::new();
-    let other_root = directory.path().join("other-project");
-    std::fs::create_dir_all(&other_root).unwrap();
-    store
-        .create_project(other_project, "Other", &other_root)
-        .unwrap();
-    let interval = AwayIntervalId::new();
-    set_presence(&store, interval, 1, PresenceMode::Away);
+    let other_project = crate::create_project(&store, directory.path());
+    let interval = go_away(&store);
     let briefing = AwayBriefingInput {
         interval,
         authorized_projects: vec![project, other_project],
@@ -176,7 +146,14 @@ fn continuation_freezes_activity_membership_and_authorization_scope() {
         )
         .unwrap();
     store.set_task_blocked(changed_carry, owner, None).unwrap();
-    set_presence(&store, interval, 2, PresenceMode::Present);
+    store
+        .set_presence(SetPresenceInput {
+            actor: Actor::User,
+            expected_revision: AwayPolicyRevision::new(2).unwrap(),
+            mode: PresenceMode::Present,
+            interval: Some(interval),
+        })
+        .unwrap();
     let mut items = first.items;
     let mut next = Some(cursor);
     while let Some(cursor) = next {
@@ -205,25 +182,19 @@ fn continuation_freezes_activity_membership_and_authorization_scope() {
 
 #[test]
 fn continuation_rehydrates_mutable_task_values_without_changing_order_keys() {
-    let (directory, store, project, _requester, _task, _item, owner) = setup();
+    let (directory, store, project, owner, _task) = setup();
     let mut tasks = Vec::new();
     for index in 0..101 {
         let task = TaskId::new();
         store
             .create_work(hull_core::CreateWorkInput {
-                task,
-                scope: hull_core::Scope::new(project, None, None).unwrap(),
                 title: format!("Task {index}"),
-                outcome: "Completed outcome".into(),
-                done_condition: Some("Done".into()),
-                owner,
-                input: crate::work_input(),
+                ..work(project, task, owner)
             })
             .unwrap();
         tasks.push(task);
     }
-    let interval = AwayIntervalId::new();
-    set_presence(&store, interval, 1, PresenceMode::Away);
+    let interval = go_away(&store);
     let evidence = ArtifactRef {
         path: ProjectRelativePath::new("proof/done.txt").unwrap(),
         content_hash: ContentHash::sha256(b"done"),
@@ -246,9 +217,7 @@ fn continuation_rehydrates_mutable_task_values_without_changing_order_keys() {
     let before = store.away_briefing(briefing.clone()).unwrap();
     let target = before.items.get(100).unwrap().clone();
     let target_task = target.task.unwrap();
-    let database = directory.path().join("decision.sqlite3");
-    rusqlite::Connection::open(database)
-        .unwrap()
+    sql(&directory)
         .execute(
             "UPDATE tasks SET title=?1 WHERE id=?2",
             rusqlite::params!["Updated after page one", target_task.to_string()],

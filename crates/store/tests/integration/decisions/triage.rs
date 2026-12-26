@@ -1,43 +1,20 @@
 use super::*;
-use hull_core::{
-    AwayIntervalId, AwayTriage, DecisionRevision, MessageId, PresenceMode, SetPresenceInput,
-};
+use crate::{append_success, ask_user, go_away, new_run, open_store, pending_message, sql, work};
+use hull_core::{AwayTriage, CommandId, DecisionRevision, MessageId, RunTarget, ToolCallId};
 use hull_store::{AwayTriageClaim, PendingMessage};
 
 fn ready_question() -> (TempDir, Store, ProjectId, DecisionId) {
-    let (directory, store, project, requester, task, _, _) = setup();
+    let (directory, store, project, requester, task) = setup();
     let decision = make_ready(&store, project, requester, task);
     (directory, store, project, decision)
 }
 
 fn make_ready(store: &Store, project: ProjectId, requester: SeatId, task: TaskId) -> DecisionId {
     let run = hull_core::RunId::new();
-    crate::begin_run(
-        store,
-        run,
-        hull_core::RunTarget::Project { project, task },
-        requester,
-    );
-    let question = request(project, requester, task, TaskId::new());
+    crate::begin_run(store, run, RunTarget::Project { project, task }, requester);
+    let question = request(project, requester, task);
     let decision = question.id;
-    let call = hull_core::ToolCallId::from_uuid(decision.as_uuid());
-    let assistant = MessageId::new();
-    let proposal =
-        hull_core::ToolCall::new(call, "project.ask_user", serde_json::json!({})).unwrap();
-    let message = hull_core::Message::new(
-        assistant,
-        hull_core::Role::Assistant,
-        vec![hull_core::ContentBlock::ToolCall(proposal)],
-    );
-    store
-        .append_transcript(run, hull_core::AttemptId::FIRST, &message)
-        .unwrap();
-    let source = hull_core::DecisionSource::ToolCall {
-        run,
-        attempt: hull_core::AttemptId::FIRST,
-        assistant_message: assistant,
-        call,
-    };
+    let source = ask_user(store, run, decision);
     store
         .create_decision_for_run(hull_store::CreateDecisionForRunInput {
             source,
@@ -47,16 +24,7 @@ fn make_ready(store: &Store, project: ProjectId, requester: SeatId, task: TaskId
             about_seat: None,
         })
         .unwrap();
-    let result =
-        hull_core::ToolResult::new(call, hull_core::ToolOutcome::Success { content: vec![] });
-    let message = hull_core::Message::new(
-        MessageId::new(),
-        hull_core::Role::Tool,
-        vec![hull_core::ContentBlock::ToolResult(result)],
-    );
-    store
-        .append_transcript(run, hull_core::AttemptId::FIRST, &message)
-        .unwrap();
+    append_success(store, run, ToolCallId::from_uuid(decision.as_uuid()));
     assert!(
         store
             .complete_away_triage_hook(Some(project), decision, source)
@@ -71,17 +39,7 @@ fn another_ready(store: &Store, project: ProjectId) -> DecisionId {
     store
         .create_seat(project, seat, "Second", "worker")
         .unwrap();
-    store
-        .create_work(CreateWorkInput {
-            task,
-            scope: Scope::of_project(project),
-            title: "Work".into(),
-            outcome: "Outcome".into(),
-            done_condition: Some("Done".into()),
-            owner: seat,
-            input: crate::work_input(),
-        })
-        .unwrap();
+    store.create_work(work(project, task, seat)).unwrap();
     make_ready(store, project, seat, task)
 }
 
@@ -90,38 +48,18 @@ fn snapshot(
     project: ProjectId,
     decision: DecisionId,
 ) -> hull_core::DecisionSnapshot {
-    store
-        .get_decision(
-            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
-            decision,
-        )
-        .unwrap()
-        .snapshot
-}
-
-fn away(store: &Store) {
-    store
-        .set_presence(SetPresenceInput {
-            actor: Actor::User,
-            expected_revision: store.away_policy().unwrap().revision,
-            mode: PresenceMode::Away,
-            interval: Some(AwayIntervalId::new()),
-        })
-        .unwrap();
+    decision_record(store, project, decision).snapshot
 }
 
 fn message(store: &Store) -> PendingMessage {
     let hull = store.hull_seat_id();
-    PendingMessage {
-        id: MessageId::new(),
-        seat: hull,
-        work: None,
-        from_seat: hull,
-        text: "Review this question".into(),
-        display_text: None,
-        created_at: Timestamp::now(),
-        user_message: None,
-    }
+    pending_message(hull, hull, "Review this question")
+}
+
+fn user_answers(store: &Store, asked: &hull_core::DecisionSnapshot) {
+    let option = asked.request.response_options[0].id;
+    let answer = manual_answer(asked.request.id, option, Some(hull_core::WakeId::new()));
+    store.answer_decision(answer).unwrap();
 }
 
 fn claim(
@@ -148,38 +86,29 @@ fn admit_hull(store: &Store, pending: &PendingMessage) -> Result<hull_core::RunI
         }],
     )
     .with_sender_label(label);
-    let run = hull_core::RunId::new();
+    let run = new_run(RunTarget::Host, store.hull_seat_id());
     store.admit_generate(
-        &hull_store::NewRun {
-            id: run,
-            target: hull_core::RunTarget::Host,
-            seat: store.hull_seat_id(),
-            route_id: "route".into(),
-            model: "model".into(),
-        },
+        &run,
         hull_store::GenerateAdmissionOptions {
             initial_user_turn: Some(&initial),
             pending_message: Some(pending),
             ..Default::default()
         },
     )?;
-    Ok(run)
+    Ok(run.id)
 }
 
 #[test]
 fn empty_ambiguous_triage_ids_remain_readable_after_reopen() {
     let (directory, store, project, decision) = ready_question();
     drop(store);
-    let database = directory.path().join("decision.sqlite3");
-    let connection = rusqlite::Connection::open(&database).unwrap();
-    connection
+    sql(&directory)
         .execute(
             "UPDATE decisions SET ambiguous_triage_json='[]' WHERE decision_id=?1",
             [decision.to_string()],
         )
         .unwrap();
-    drop(connection);
-    let reopened = Store::open(database).unwrap();
+    let reopened = open_store(&directory);
     assert!(
         snapshot(&reopened, project, decision)
             .ambiguous_triage_messages
@@ -188,11 +117,11 @@ fn empty_ambiguous_triage_ids_remain_readable_after_reopen() {
 }
 
 #[test]
-fn admitted_attempt_is_not_requeued_or_inferred_from_changed_transcript() {
+fn restart_keeps_an_admitted_attempt_interrupted_without_replay_or_transcript_inference() {
     let (directory, store, project, decision) = ready_question();
-    away(&store);
-    let current = snapshot(&store, project, decision);
-    let input = claim(&store, project, decision, current.request.revision);
+    go_away(&store);
+    let revision = snapshot(&store, project, decision).request.revision;
+    let input = claim(&store, project, decision, revision);
     let pending = input.message.clone();
     assert_eq!(store.claim_away_triage(input).unwrap(), Some(pending.id));
     let run = admit_hull(&store, &pending).unwrap();
@@ -201,15 +130,14 @@ fn admitted_attempt_is_not_requeued_or_inferred_from_changed_transcript() {
         store.transcripts_for_run(run).unwrap()[0].message.id(),
         pending.id
     );
-    store
-        .finish_run(
-            run,
-            hull_core::RunState::Interrupted,
-            store.hull_seat_id(),
-            None,
-        )
-        .unwrap();
-    assert!(store.next_pending_away_triage().unwrap().is_none());
+    drop(store);
+    let reopened = open_store(&directory);
+    assert_eq!(
+        reopened.run_record(None, run).unwrap().unwrap().state,
+        hull_core::RunState::Interrupted
+    );
+    assert!(reopened.next_away_triage().unwrap().is_none());
+    assert!(reopened.pending_messages(None).unwrap().is_empty());
     let altered = hull_core::Message::new(
         pending.id,
         hull_core::Role::User,
@@ -217,16 +145,15 @@ fn admitted_attempt_is_not_requeued_or_inferred_from_changed_transcript() {
             text: "Different content".into(),
         }],
     );
-    let connection = rusqlite::Connection::open(directory.path().join("decision.sqlite3")).unwrap();
-    connection
+    sql(&directory)
         .execute(
             "UPDATE transcripts SET message_json=?1 WHERE run_id=?2 AND sequence=1",
             rusqlite::params![serde_json::to_string(&altered).unwrap(), run.to_string()],
         )
         .unwrap();
-    assert!(store.next_pending_away_triage().unwrap().is_none());
+    assert!(reopened.next_pending_away_triage().unwrap().is_none());
     assert!(
-        matches!(snapshot(&store, project, decision).away_triage, Some(AwayTriage::Claimed { message, .. }) if message == pending.id)
+        matches!(snapshot(&reopened, project, decision).away_triage, Some(AwayTriage::Claimed { message, .. }) if message == pending.id)
     );
 }
 
@@ -235,7 +162,7 @@ fn one_other_question_can_wait_behind_an_admitted_triage_turn() {
     let (_directory, store, project, first) = ready_question();
     let second = another_ready(&store, project);
     let third = another_ready(&store, project);
-    away(&store);
+    go_away(&store);
     let revision = |decision| snapshot(&store, project, decision).request.revision;
     let first_claim = claim(&store, project, first, revision(first));
     let first_pending = first_claim.message.clone();
@@ -270,7 +197,7 @@ fn one_other_question_can_wait_behind_an_admitted_triage_turn() {
 #[test]
 fn transcript_id_collision_is_not_recovered_as_pending_triage() {
     let (_directory, store, project, decision) = ready_question();
-    away(&store);
+    go_away(&store);
     let current = snapshot(&store, project, decision);
     let input = claim(&store, project, decision, current.request.revision);
     let pending = input.message.clone();
@@ -284,13 +211,7 @@ fn transcript_id_collision_is_not_recovered_as_pending_triage() {
     );
     store
         .admit_generate(
-            &hull_store::NewRun {
-                id: hull_core::RunId::new(),
-                target: hull_core::RunTarget::Host,
-                seat: store.hull_seat_id(),
-                route_id: "route".into(),
-                model: "model".into(),
-            },
+            &new_run(RunTarget::Host, store.hull_seat_id()),
             hull_store::GenerateAdmissionOptions {
                 initial_user_turn: Some(&unrelated),
                 ..Default::default()
@@ -311,34 +232,10 @@ fn transcript_id_collision_is_not_recovered_as_pending_triage() {
 }
 
 #[test]
-fn restart_preserves_interrupted_attempt_without_automatic_replay() {
-    let (directory, store, project, decision) = ready_question();
-    away(&store);
-    let current = snapshot(&store, project, decision);
-    let revision = current.request.revision;
-    let input = claim(&store, project, decision, revision);
-    let pending = input.message.clone();
-    store.claim_away_triage(input).unwrap().unwrap();
-    let run = admit_hull(&store, &pending).unwrap();
-    drop(store);
-    let reopened = Store::open(directory.path().join("decision.sqlite3")).unwrap();
-    assert_eq!(
-        reopened.run_record(None, run).unwrap().unwrap().state,
-        hull_core::RunState::Interrupted
-    );
-    assert!(
-        matches!(snapshot(&reopened, project, decision).away_triage, Some(AwayTriage::Claimed { message, .. }) if message == pending.id)
-    );
-    assert!(reopened.next_pending_away_triage().unwrap().is_none());
-    assert!(reopened.next_away_triage().unwrap().is_none());
-    assert!(reopened.pending_messages(None).unwrap().is_empty());
-}
-
-#[test]
 fn unknown_attempt_is_not_retried_and_does_not_freeze_another_question() {
     let (directory, store, project, first) = ready_question();
     let second = another_ready(&store, project);
-    away(&store);
+    go_away(&store);
     let first_snapshot = snapshot(&store, project, first);
     let first_revision = first_snapshot.request.revision;
     let first_claim = claim(&store, project, first, first_revision);
@@ -353,14 +250,12 @@ fn unknown_attempt_is_not_retried_and_does_not_freeze_another_question() {
             .unwrap(),
         None
     );
-    let connection = rusqlite::Connection::open(directory.path().join("decision.sqlite3")).unwrap();
-    connection
+    sql(&directory)
         .execute(
             "UPDATE pending_messages SET text=?1 WHERE id=?2",
             rusqlite::params!["unrecognized content", first_id.to_string()],
         )
         .unwrap();
-    drop(connection);
     assert!(store.next_pending_away_triage().unwrap().is_none());
     assert_eq!(
         store.next_away_triage().unwrap().unwrap().request.id,
@@ -382,72 +277,32 @@ fn unknown_attempt_is_not_retried_and_does_not_freeze_another_question() {
 #[test]
 fn failed_message_insert_rolls_back_the_claim() {
     let (directory, store, project, decision) = ready_question();
-    away(&store);
-    let snapshot = store
-        .get_decision(
-            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
-            decision,
-        )
-        .unwrap()
-        .snapshot;
-    let connection = rusqlite::Connection::open(directory.path().join("decision.sqlite3")).unwrap();
-    connection.execute_batch("CREATE TRIGGER reject_triage BEFORE INSERT ON pending_messages BEGIN SELECT RAISE(ABORT, 'injected failure'); END;").unwrap();
-    drop(connection);
-    let revision = snapshot.request.revision;
+    go_away(&store);
+    let before = snapshot(&store, project, decision);
+    sql(&directory)
+        .execute_batch("CREATE TRIGGER reject_triage BEFORE INSERT ON pending_messages BEGIN SELECT RAISE(ABORT, 'injected failure'); END;")
+        .unwrap();
+    let revision = before.request.revision;
     assert!(
         store
             .claim_away_triage(claim(&store, project, decision, revision))
             .is_err()
     );
     assert!(store.pending_messages(None).unwrap().is_empty());
-    assert_eq!(
-        store
-            .get_decision(
-                hull_store::DecisionReadScope::new(&[project], false, Some(project)),
-                decision
-            )
-            .unwrap()
-            .snapshot,
-        snapshot
-    );
+    assert_eq!(snapshot(&store, project, decision), before);
 }
 
 #[test]
 fn user_answer_cancels_only_the_exact_unadmitted_triage_message() {
     let (_directory, store, project, decision) = ready_question();
-    away(&store);
-    let snapshot = store
-        .get_decision(
-            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
-            decision,
-        )
-        .unwrap()
-        .snapshot;
-    let revision = snapshot.request.revision;
-    let input = claim(&store, project, decision, revision);
+    go_away(&store);
+    let asked = snapshot(&store, project, decision);
+    let input = claim(&store, project, decision, asked.request.revision);
     let triage_id = input.message.id;
     store.claim_away_triage(input).unwrap().unwrap();
     let other = message(&store);
     store.insert_pending_message(&other, None).unwrap();
-    let option = &snapshot.request.response_options[0];
-    store
-        .answer_decision(AnswerDecisionInput {
-            answer: DecisionAnswer {
-                decision,
-                command: CommandId::new(),
-                actor: Actor::User,
-                origin: hull_core::AnswerOrigin::Manual,
-                selected_option: option.id,
-                payload: DecisionResponsePayload::Choose {
-                    value: DecisionValue::Text("Keep it reversible".into()),
-                },
-                proposal: None,
-                note: None,
-            },
-            owner: None,
-            continuation_wake: Some(hull_core::WakeId::new()),
-        })
-        .unwrap();
+    user_answers(&store, &asked);
     let pending = store.pending_messages(None).unwrap();
     assert!(pending.iter().any(|message| message.id == other.id));
     assert!(!pending.iter().any(|message| message.id == triage_id));
@@ -456,7 +311,7 @@ fn user_answer_cancels_only_the_exact_unadmitted_triage_message() {
 #[test]
 fn a_row_an_earlier_retry_superseded_stays_undelivered() {
     let (directory, store, project, decision) = ready_question();
-    away(&store);
+    go_away(&store);
     let revision = snapshot(&store, project, decision).request.revision;
     let input = claim(&store, project, decision, revision);
     let old = input.message.clone();
@@ -471,9 +326,7 @@ fn a_row_an_earlier_retry_superseded_stays_undelivered() {
             "expected": {"state": "claimed", "message": old.id}},
         "retry_payload_hash": fingerprint,
     });
-    let database = directory.path().join("decision.sqlite3");
-    let connection = rusqlite::Connection::open(&database).unwrap();
-    connection
+    sql(&directory)
         .execute(
             "UPDATE decisions SET away_triage_json=?1,ambiguous_triage_json=?2 WHERE decision_id=?3",
             rusqlite::params![
@@ -483,8 +336,7 @@ fn a_row_an_earlier_retry_superseded_stays_undelivered() {
             ],
         )
         .unwrap();
-    drop(connection);
-    let reopened = Store::open(database).unwrap();
+    let reopened = open_store(&directory);
     let saved = snapshot(&reopened, project, decision);
     assert!(
         matches!(saved.away_triage, Some(AwayTriage::Claimed { message, .. }) if message == current)
@@ -502,66 +354,32 @@ fn a_row_an_earlier_retry_superseded_stays_undelivered() {
 #[test]
 fn answered_question_cannot_be_queued_from_a_stale_away_scan() {
     let (_directory, store, project, decision) = ready_question();
-    away(&store);
-    let snapshot = store
-        .get_decision(
-            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
-            decision,
-        )
-        .unwrap()
-        .snapshot;
-    let option = &snapshot.request.response_options[0];
-    store
-        .answer_decision(AnswerDecisionInput {
-            answer: DecisionAnswer {
-                decision,
-                command: CommandId::new(),
-                actor: Actor::User,
-                origin: hull_core::AnswerOrigin::Manual,
-                selected_option: option.id,
-                payload: DecisionResponsePayload::Choose {
-                    value: DecisionValue::Text("Keep it reversible".into()),
-                },
-                proposal: None,
-                note: None,
-            },
-            owner: None,
-            continuation_wake: Some(hull_core::WakeId::new()),
-        })
-        .unwrap();
-    let revision = snapshot.request.revision;
-    assert_eq!(
-        store
-            .claim_away_triage(claim(&store, project, decision, revision))
-            .unwrap(),
-        None
-    );
+    go_away(&store);
+    let asked = snapshot(&store, project, decision);
+    user_answers(&store, &asked);
+    let stale = claim(&store, project, decision, asked.request.revision);
+    assert_eq!(store.claim_away_triage(stale).unwrap(), None);
     assert!(store.pending_messages(None).unwrap().is_empty());
 }
 
-fn unattributed_question() -> (TempDir, Store, ProjectId, DecisionId, PendingMessage) {
-    let (directory, store, project, decision, _) = two_open_decisions();
+#[test]
+fn unattributed_question_is_not_automatic() {
+    let (directory, store, project, owner, task) = setup();
+    let question = request(project, owner, task);
+    let decision = question.id;
+    create(&store, owner, question).unwrap();
     drop(store);
-    let database = directory.path().join("decision.sqlite3");
-    let connection = rusqlite::Connection::open(&database).unwrap();
-    connection
+    sql(&directory)
         .execute(
             "UPDATE decisions SET away_triage_json=NULL WHERE decision_id=?1",
             [decision.to_string()],
         )
         .unwrap();
-    drop(connection);
-    let store = Store::open(&database).unwrap();
+    let store = open_store(&directory);
     let mut old_batch = message(&store);
     old_batch.text = "An earlier unassociated batch".into();
     store.insert_pending_message(&old_batch, None).unwrap();
-    away(&store);
-    (directory, store, project, decision, old_batch)
-}
-
-#[test]
-fn unattributed_question_is_not_automatic() {
-    let (_directory, store, project, decision, old_batch) = unattributed_question();
+    go_away(&store);
     let snapshot = snapshot(&store, project, decision);
     assert_eq!(snapshot.away_triage, None);
     assert_eq!(

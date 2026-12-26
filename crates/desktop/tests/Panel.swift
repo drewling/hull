@@ -51,4 +51,7 @@ for (index, name) in ["Oak", "Pear", "Elm", "Clear"].enumerated() {
 }
 window.orderFrontRegardless()
 FileHandle.standardOutput.write(Data("\(window.windowNumber)\n".utf8))
+// A new process can come up in front with the field already editing, so whatever a person is
+// typing would land in it ahead of the test's own text.
+DispatchQueue.main.async { app.deactivate() }
 app.run()

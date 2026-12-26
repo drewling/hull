@@ -1,214 +1,84 @@
 use super::*;
+use crate::{append_call, go_away, later_attempt, seat, sql, start_work};
 use hull_core::{
-    Actor, AnswerOrigin, AttemptId, AwayIntervalId, AwayPolicyRevision, ContentBlock,
-    DecisionAnswer, DecisionResponsePayload, DecisionSource, DecisionValue, Message, MessageId,
-    PresenceMode, Role, SetPresenceInput, ToolCall, ToolCallId, WakeId,
+    AnswerOrigin, CommandId, DecisionResponsePayload, DecisionSource, DecisionValue, Scope,
+    ToolCall, ToolCallId,
 };
+use hull_store::{AnswerDecisionInput, CreateDecisionInput};
 
-fn automatic_answer(decision: &HostDecision, call: ToolCallId) -> hull_store::AnswerDecisionInput {
-    hull_store::AnswerDecisionInput {
-        answer: DecisionAnswer {
-            decision: decision.id,
-            command: CommandId::from_uuid(call.as_uuid()),
-            actor: Actor::System,
-            origin: AnswerOrigin::Automatic {
-                delegating_authority: Actor::User,
-            },
-            selected_option: decision.option,
-            payload: DecisionResponsePayload::Choose {
-                value: DecisionValue::Text("Use the proposed option".into()),
-            },
-            proposal: None,
-            note: Some("User preference".into()),
-        },
-        owner: None,
-        continuation_wake: Some(WakeId::new()),
-    }
+fn automatic_answer(decision: &HostDecision, call: ToolCallId) -> AnswerDecisionInput {
+    let mut input = manual_answer(decision.id, decision.option, Some(WakeId::new()));
+    input.answer.command = CommandId::from_uuid(call.as_uuid());
+    input.answer.actor = Actor::System;
+    input.answer.origin = AnswerOrigin::Automatic {
+        delegating_authority: Actor::User,
+    };
+    input.answer.note = Some("User preference".into());
+    input
 }
 
+/// Records the `answer_decision` call that carries `input`, naming `project` as its target.
 fn append_answer_call(
     store: &Store,
     run: RunId,
     call: ToolCallId,
-    input: &hull_store::AnswerDecisionInput,
+    project: Option<ProjectId>,
+    input: &AnswerDecisionInput,
 ) -> DecisionSource {
-    let message =
-        Message::new(
-            MessageId::new(),
-            Role::Assistant,
-            vec![ContentBlock::ToolCall(
-        ToolCall::new(call, "answer_decision", serde_json::json!({
-            "project_id": null, "decision_id": input.answer.decision,
-            "option_id": input.answer.selected_option, "answer": "Use the proposed option",
-            "basis": "User preference"
-        })).unwrap(),
-    )],
-        );
-    store
-        .append_transcript(run, AttemptId::FIRST, &message)
-        .unwrap();
-    DecisionSource::ToolCall {
-        run,
-        attempt: AttemptId::FIRST,
-        assistant_message: message.id(),
-        call,
-    }
+    let arguments = serde_json::json!({
+        "project_id": project, "decision_id": input.answer.decision,
+        "option_id": input.answer.selected_option, "answer": "Use the proposed option",
+        "basis": input.answer.note
+    });
+    let call = ToolCall::new(call, "answer_decision", arguments).unwrap();
+    append_call(store, run, call)
 }
 
-fn reject_forged_authority(
-    store: &Store,
-    decision: &HostDecision,
-    source: DecisionSource,
-    input: &hull_store::AnswerDecisionInput,
-) {
-    assert!(
-        store
-            .answer_decision_from_host_run(input.clone(), source, SeatId::new())
-            .is_err()
-    );
-    let DecisionSource::ToolCall {
-        run,
-        assistant_message,
-        call,
-        ..
-    } = source
-    else {
-        panic!("tool call")
-    };
-    let stale = DecisionSource::ToolCall {
-        run,
-        attempt: AttemptId::FIRST.next().unwrap(),
-        assistant_message,
-        call,
-    };
-    assert!(
-        store
-            .answer_decision_from_host_run(input.clone(), stale, decision.owner)
-            .is_err()
-    );
-    let forged = automatic_answer(decision, ToolCallId::new());
-    assert!(
-        store
-            .answer_decision_from_host_run(forged, source, decision.owner)
-            .is_err()
-    );
-    let mut changed = input.clone();
-    changed.answer.note = Some("Different basis".into());
-    assert!(
-        store
-            .answer_decision_from_host_run(changed, source, decision.owner)
-            .is_err()
-    );
-    let mut changed = input.clone();
-    changed.answer.payload = DecisionResponsePayload::Choose {
-        value: DecisionValue::Text("Different answer".into()),
-    };
-    assert!(
-        store
-            .answer_decision_from_host_run(changed, source, decision.owner)
-            .is_err()
-    );
-    let mut changed = input.clone();
-    changed.answer.origin = AnswerOrigin::Manual;
-    changed.answer.actor = Actor::User;
-    assert!(
-        store
-            .answer_decision_from_host_run(changed, source, decision.owner)
-            .is_err()
-    );
+/// A project seat with a live run.
+fn project_seat_run(store: &Store, directory: &TempDir) -> (ProjectId, SeatId, RunId) {
+    let project = create_project(store, directory.path());
+    let owner = seat(store, project, "Worker");
+    let (_, run) = start_work(store, project, owner);
+    (project, owner, run)
 }
 
-fn reject_project_authority(
+fn create_unrun_decision(
     store: &Store,
-    directory: &TempDir,
-    input: &hull_store::AnswerDecisionInput,
-    source: DecisionSource,
-) {
-    let project = super::super::create_project(store, directory.path());
-    let project_owner = SeatId::new();
-    let _ = super::super::create_run(store, project, project_owner);
-    let project_decision = hull_core::DecisionId::new();
-    let option = hull_core::DecisionOptionId::new();
-    let mut request = host_decision_request(project_decision, project_owner, option);
-    request.scope = hull_core::DecisionScope::Project(hull_core::Scope::of_project(project));
+    scope: DecisionScope,
+    owner: SeatId,
+) -> (DecisionId, DecisionOptionId) {
+    let request = decision_request(scope, owner, None);
+    let ids = (request.id, request.response_options[0].id);
     store
-        .create_decision(hull_store::CreateDecisionInput {
-            actor: Actor::Seat(project_owner),
-            owner: project_owner,
+        .create_decision(CreateDecisionInput {
+            actor: Actor::Seat(owner),
+            owner,
             request,
         })
         .unwrap();
-    let mut changed = input.clone();
-    changed.answer.decision = project_decision;
-    changed.answer.selected_option = option;
-    changed.continuation_wake = None;
-    assert!(
-        store
-            .answer_decision_from_host_run(changed, source, SeatId::HULL_LEAD)
-            .is_err()
-    );
-}
-
-fn another_host_question(
-    store: &Store,
-    first: &HostDecision,
-) -> (HostDecision, hull_core::DecisionOptionId) {
-    let id = hull_core::DecisionId::new();
-    let option = hull_core::DecisionOptionId::new();
-    let alternative = hull_core::DecisionOptionId::new();
-    let mut request = host_decision_request(id, first.owner, option);
-    let mut other = request.response_options[0].clone();
-    other.id = alternative;
-    request.response_options.push(other);
-    let source = host_tool_call_source(store, first.run, id);
-    store
-        .create_decision_for_run(hull_store::CreateDecisionForRunInput {
-            source,
-            actor: Actor::Seat(first.owner),
-            owner: first.owner,
-            request,
-            about_seat: None,
-        })
-        .unwrap();
-    (
-        HostDecision {
-            run: first.run,
-            id,
-            option,
-            owner: first.owner,
-        },
-        alternative,
-    )
+    ids
 }
 
 fn begin_triage(
     store: &Store,
     decision: &HostDecision,
     call: ToolCallId,
-    input: &hull_store::AnswerDecisionInput,
+    input: &AnswerDecisionInput,
 ) -> DecisionSource {
-    store
-        .finish_run(
-            decision.run,
-            hull_core::RunState::Completed,
-            decision.owner,
-            None,
-        )
-        .unwrap();
+    finish(store, decision, RunState::Completed);
     let triage = RunId::new();
     crate::begin_run(store, triage, RunTarget::Host, decision.owner);
-    append_answer_call(store, triage, call, input)
+    append_answer_call(store, triage, call, None, input)
 }
 
-fn enable_away(store: &Store) {
-    store
-        .set_presence(SetPresenceInput {
-            actor: Actor::User,
-            expected_revision: AwayPolicyRevision::FIRST,
-            mode: PresenceMode::Away,
-            interval: Some(AwayIntervalId::new()),
-        })
-        .unwrap();
+fn decision_state(directory: &TempDir, decision: DecisionId) -> String {
+    sql(directory)
+        .query_row(
+            "SELECT state FROM decisions WHERE decision_id=?1",
+            [decision.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap()
 }
 
 #[test]
@@ -216,26 +86,39 @@ fn host_answer_call_cannot_be_retargeted_to_another_valid_decision_or_option() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let first = create_host_tool_decision(&store);
-    let (second, alternative) = another_host_question(&store, &first);
+    let mut request = decision_request(DecisionScope::Host, first.owner, None);
+    let second = HostDecision {
+        id: request.id,
+        option: request.response_options[0].id,
+        ..first
+    };
+    let mut other = request.response_options[0].clone();
+    other.id = DecisionOptionId::new();
+    let alternative = other.id;
+    request.response_options.push(other);
+    store
+        .create_decision_for_run(hull_store::CreateDecisionForRunInput {
+            source: ask_user(&store, first.run, second.id),
+            actor: Actor::Seat(first.owner),
+            owner: first.owner,
+            request,
+            about_seat: None,
+        })
+        .unwrap();
     let call = ToolCallId::new();
     let input = automatic_answer(&second, call);
     let source = begin_triage(&store, &second, call, &input);
-    enable_away(&store);
-    let mut changed = input.clone();
-    changed.answer.decision = first.id;
-    changed.answer.selected_option = first.option;
-    assert!(
-        store
-            .answer_decision_from_host_run(changed, source, second.owner)
-            .is_err()
-    );
-    let mut changed = input.clone();
-    changed.answer.selected_option = alternative;
-    assert!(
-        store
-            .answer_decision_from_host_run(changed, source, second.owner)
-            .is_err()
-    );
+    go_away(&store);
+    for (decision, option) in [(first.id, first.option), (second.id, alternative)] {
+        let mut changed = input.clone();
+        changed.answer.decision = decision;
+        changed.answer.selected_option = option;
+        assert!(
+            store
+                .answer_decision_from_host_run(changed, source, second.owner)
+                .is_err()
+        );
+    }
     store
         .answer_decision_from_host_run(input, source, second.owner)
         .unwrap();
@@ -249,29 +132,10 @@ fn host_answer_authority_binds_current_assistant_message_not_earlier_reused_call
     let call = ToolCallId::new();
     let input = automatic_answer(&decision, call);
     let earlier = begin_triage(&store, &decision, call, &input);
-    enable_away(&store);
+    go_away(&store);
     let mut changed = input.clone();
     changed.answer.note = Some("Other basis".into());
-    let current_message =
-        Message::new(
-            MessageId::new(),
-            Role::Assistant,
-            vec![ContentBlock::ToolCall(
-        ToolCall::new(call, "answer_decision", serde_json::json!({
-            "project_id": null, "decision_id": decision.id, "option_id": decision.option,
-            "answer": "Use the proposed option", "basis": "Other basis"
-        })).unwrap(),
-    )],
-        );
-    store
-        .append_transcript(earlier.run(), AttemptId::FIRST, &current_message)
-        .unwrap();
-    let current = DecisionSource::ToolCall {
-        run: earlier.run(),
-        attempt: AttemptId::FIRST,
-        assistant_message: current_message.id(),
-        call,
-    };
+    let current = append_answer_call(&store, earlier.run(), call, None, &changed);
     assert!(
         store
             .answer_decision_from_host_run(input, current, decision.owner)
@@ -286,124 +150,74 @@ fn host_answer_authority_binds_current_assistant_message_not_earlier_reused_call
 fn project_automatic_answer_binds_recorded_call_to_decision_project() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
-    let project = super::super::create_project(&store, directory.path());
-    let other = super::super::create_project(&store, directory.path());
-    let owner = SeatId::new();
-    let (_, _, run) = super::super::create_run(&store, project, owner);
-    store.begin_run(&run).unwrap();
+    let (project, owner, run) = project_seat_run(&store, &directory);
+    let other = create_project(&store, directory.path());
+    let scope = DecisionScope::Project(Scope::of_project(project));
+    let (id, option) = create_unrun_decision(&store, scope, owner);
+    go_away(&store);
+    let call = ToolCallId::new();
     let decision = HostDecision {
-        run: run.id,
-        id: hull_core::DecisionId::new(),
-        option: hull_core::DecisionOptionId::new(),
+        run,
+        id,
+        option,
         owner,
     };
-    let mut request = host_decision_request(decision.id, owner, decision.option);
-    request.scope = hull_core::DecisionScope::Project(hull_core::Scope::of_project(project));
-    store
-        .create_decision(hull_store::CreateDecisionInput {
-            actor: Actor::Seat(owner),
-            owner,
-            request,
-        })
-        .unwrap();
-    enable_away(&store);
-    let call = ToolCallId::new();
     let mut input = automatic_answer(&decision, call);
     input.continuation_wake = None;
-    let append = |target| {
-        let message = Message::new(
-            MessageId::new(),
-            Role::Assistant,
-            vec![ContentBlock::ToolCall(
-            ToolCall::new(call, "answer_decision", serde_json::json!({
-                "project_id": target, "decision_id": decision.id, "option_id": decision.option,
-                "answer": "Use the proposed option", "basis": "User preference"
-            })).unwrap(),
-        )],
-        );
-        store
-            .append_transcript(run.id, AttemptId::FIRST, &message)
-            .unwrap();
-        DecisionSource::ToolCall {
-            run: run.id,
-            attempt: AttemptId::FIRST,
-            assistant_message: message.id(),
-            call,
-        }
-    };
-    let wrong = append(other);
+    let wrong = append_answer_call(&store, run, call, Some(other), &input);
     assert!(matches!(
         store.answer_project_decision_from_run(input.clone(), wrong, owner),
         Err(StoreError::Decision(
             hull_store::DecisionErrorKind::NotAuthorized
         ))
     ));
-    let correct = append(project);
+    let correct = append_answer_call(&store, run, call, Some(project), &input);
     store
         .answer_project_decision_from_run(input, correct, owner)
         .unwrap();
 }
 
 #[test]
-fn project_seat_answers_user_held_host_question_once_while_away() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let decision = create_host_tool_decision(&store);
-    let call = ToolCallId::new();
-    let input = automatic_answer(&decision, call);
-    let project = super::super::create_project(&store, directory.path());
-    let owner = SeatId::new();
-    let (_, _, run) = super::super::create_run(&store, project, owner);
-    store.begin_run(&run).unwrap();
-    let source = append_answer_call(&store, run.id, call, &input);
-    assert!(
-        store
-            .answer_decision_from_host_run(input.clone(), source, owner)
-            .is_err()
-    );
-    enable_away(&store);
-    assert!(
-        store
-            .answer_decision_from_host_run(input.clone(), source, SeatId::new())
-            .is_err()
-    );
-    let DecisionSource::ToolCall {
-        run,
-        assistant_message,
-        call,
-        ..
-    } = source
-    else {
-        panic!("tool call")
-    };
-    let stale = DecisionSource::ToolCall {
-        run,
-        assistant_message,
-        call,
-        attempt: AttemptId::FIRST.next().unwrap(),
-    };
-    assert!(
-        store
-            .answer_decision_from_host_run(input.clone(), stale, owner)
-            .is_err()
-    );
-    let mut changed = input.clone();
-    changed.answer.note = Some("Different basis".into());
-    assert!(
-        store
-            .answer_decision_from_host_run(changed, source, owner)
-            .is_err()
-    );
-    store
-        .answer_decision_from_host_run(input.clone(), source, owner)
-        .unwrap();
-    store
-        .answer_decision_from_host_run(input, source, owner)
-        .unwrap();
-    let wakes = store
-        .pending_host_wakes_due_page(hull_core::Timestamp::now(), None, 10)
-        .unwrap();
-    assert_eq!(wakes.wakes.len(), 1);
+fn project_seat_answers_host_question_once_while_away() {
+    // Asked by a Hull run that waits for a continuation, or held by the seat with no run.
+    for from_run in [true, false] {
+        let directory = TempDir::new().unwrap();
+        let store = open_store(&directory);
+        let decision = if from_run {
+            create_host_tool_decision(&store)
+        } else {
+            let (id, option) =
+                create_unrun_decision(&store, DecisionScope::Host, SeatId::HULL_LEAD);
+            HostDecision {
+                run: RunId::new(),
+                id,
+                option,
+                owner: SeatId::HULL_LEAD,
+            }
+        };
+        let (project, owner, run) = project_seat_run(&store, &directory);
+        assert_eq!(store.project_lead_designation(project).unwrap().seat, None);
+        let call = ToolCallId::new();
+        let mut input = automatic_answer(&decision, call);
+        if !from_run {
+            input.continuation_wake = None;
+        }
+        let source = append_answer_call(&store, run, call, None, &input);
+        let mut changed = input.clone();
+        changed.answer.note = Some("Different basis".into());
+        let answer = |input: &AnswerDecisionInput, source, seat| {
+            store.answer_decision_from_host_run(input.clone(), source, seat)
+        };
+        assert!(answer(&input, source, owner).is_err(), "Away off must fail");
+        go_away(&store);
+        assert!(answer(&input, source, SeatId::new()).is_err());
+        assert!(answer(&input, later_attempt(source), owner).is_err());
+        assert!(answer(&changed, source, owner).is_err());
+        answer(&input, source, owner).unwrap();
+        answer(&input, source, owner).unwrap();
+        assert_eq!(decision_state(&directory, decision.id), "answered");
+        assert_eq!(host_wakes(&store).len(), usize::from(from_run));
+    }
 }
 
 #[test]
@@ -413,15 +227,11 @@ fn project_seat_that_left_its_project_cannot_answer_host_question() {
     let decision = create_host_tool_decision(&store);
     let call = ToolCallId::new();
     let input = automatic_answer(&decision, call);
-    let project = super::super::create_project(&store, directory.path());
-    let other_project = super::super::create_project(&store, directory.path());
-    let owner = SeatId::new();
-    let (_, _, run) = super::super::create_run(&store, project, owner);
-    store.begin_run(&run).unwrap();
-    let source = append_answer_call(&store, run.id, call, &input);
-    enable_away(&store);
-    let connection = rusqlite::Connection::open(directory.path().join("hull.sqlite3")).unwrap();
-    connection
+    let (_, owner, run) = project_seat_run(&store, &directory);
+    let other_project = create_project(&store, directory.path());
+    let source = append_answer_call(&store, run, call, None, &input);
+    go_away(&store);
+    sql(&directory)
         .execute(
             "UPDATE seats SET project_id=?1 WHERE id=?2",
             rusqlite::params![other_project.to_string(), owner.to_string()],
@@ -429,82 +239,10 @@ fn project_seat_that_left_its_project_cannot_answer_host_question() {
         .unwrap();
     assert!(matches!(
         store.answer_decision_from_host_run(input, source, owner),
-        Err(hull_store::StoreError::Team(
-            hull_store::TeamErrorKind::SeatNotFound
-        ))
+        Err(StoreError::Team(hull_store::TeamErrorKind::SeatNotFound))
     ));
-    let state: String = connection
-        .query_row(
-            "SELECT state FROM decisions WHERE decision_id=?1",
-            [decision.id.to_string()],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(state, "open");
-    assert!(
-        store
-            .pending_host_wakes_due_page(hull_core::Timestamp::now(), None, 10)
-            .unwrap()
-            .wakes
-            .is_empty()
-    );
-}
-
-#[test]
-fn project_seat_answers_seat_held_host_question_once_while_away() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let project = super::super::create_project(&store, directory.path());
-    let owner = SeatId::new();
-    let (_, _, run) = super::super::create_run(&store, project, owner);
-    store.begin_run(&run).unwrap();
-    assert_eq!(store.project_lead_designation(project).unwrap().seat, None);
-    let decision = HostDecision {
-        run: RunId::new(),
-        id: hull_core::DecisionId::new(),
-        option: hull_core::DecisionOptionId::new(),
-        owner: SeatId::HULL_LEAD,
-    };
-    let request = host_decision_request(decision.id, decision.owner, decision.option);
-    store
-        .create_decision(hull_store::CreateDecisionInput {
-            actor: Actor::Seat(decision.owner),
-            owner: decision.owner,
-            request,
-        })
-        .unwrap();
-    let call = ToolCallId::new();
-    let mut input = automatic_answer(&decision, call);
-    input.continuation_wake = None;
-    let source = append_answer_call(&store, run.id, call, &input);
-    enable_away(&store);
-    assert!(
-        store
-            .answer_decision_from_host_run(input.clone(), source, SeatId::new())
-            .is_err()
-    );
-    store
-        .answer_decision_from_host_run(input.clone(), source, owner)
-        .unwrap();
-    store
-        .answer_decision_from_host_run(input, source, owner)
-        .unwrap();
-    let connection = rusqlite::Connection::open(directory.path().join("hull.sqlite3")).unwrap();
-    let state: String = connection
-        .query_row(
-            "SELECT state FROM decisions WHERE decision_id=?1",
-            [decision.id.to_string()],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(state, "answered");
-    assert!(
-        store
-            .pending_host_wakes_due_page(hull_core::Timestamp::now(), None, 10)
-            .unwrap()
-            .wakes
-            .is_empty()
-    );
+    assert_eq!(decision_state(&directory, decision.id), "open");
+    assert!(host_wakes(&store).is_empty());
 }
 
 #[test]
@@ -512,37 +250,56 @@ fn automatic_host_answer_requires_away_and_live_other_host_run_with_recorded_cal
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let decision = create_host_tool_decision(&store);
+    let owner = decision.owner;
     let call = ToolCallId::new();
     let input = automatic_answer(&decision, call);
-    let source = append_answer_call(&store, decision.run, call, &input);
+    let answer = |input: &AnswerDecisionInput, source, seat| {
+        store.answer_decision_from_host_run(input.clone(), source, seat)
+    };
+    let own = append_answer_call(&store, decision.run, call, None, &input);
     assert!(
         store.answer_decision(input.clone()).is_err(),
         "unbound system answer must fail"
     );
     assert!(
-        store
-            .answer_decision_from_host_run(input.clone(), source, decision.owner)
-            .is_err(),
+        answer(&input, own, owner).is_err(),
         "source cannot answer its own question"
     );
     let source = begin_triage(&store, &decision, call, &input);
-    assert!(
-        store
-            .answer_decision_from_host_run(input.clone(), source, decision.owner)
-            .is_err(),
-        "Away off must fail"
-    );
-    enable_away(&store);
-    reject_forged_authority(&store, &decision, source, &input);
-    reject_project_authority(&store, &directory, &input, source);
-    store
-        .answer_decision_from_host_run(input.clone(), source, decision.owner)
-        .unwrap();
-    store
-        .answer_decision_from_host_run(input, source, decision.owner)
-        .unwrap();
-    let wakes = store
-        .pending_host_wakes_due_page(hull_core::Timestamp::now(), None, 10)
-        .unwrap();
-    assert_eq!(wakes.wakes.len(), 1);
+    assert!(answer(&input, source, owner).is_err(), "Away off must fail");
+    go_away(&store);
+
+    assert!(answer(&input, source, SeatId::new()).is_err());
+    assert!(answer(&input, later_attempt(source), owner).is_err());
+    let mut note = input.clone();
+    note.answer.note = Some("Different basis".into());
+    let mut payload = input.clone();
+    payload.answer.payload = DecisionResponsePayload::Choose {
+        value: DecisionValue::Text("Different answer".into()),
+    };
+    let mut manual = input.clone();
+    manual.answer.origin = AnswerOrigin::Manual;
+    manual.answer.actor = Actor::User;
+    // A project question cannot borrow the Hull-wide authority.
+    let (project, project_owner, _) = project_seat_run(&store, &directory);
+    let scope = DecisionScope::Project(Scope::of_project(project));
+    let mut retargeted = input.clone();
+    (
+        retargeted.answer.decision,
+        retargeted.answer.selected_option,
+    ) = create_unrun_decision(&store, scope, project_owner);
+    retargeted.continuation_wake = None;
+    for forged in [
+        automatic_answer(&decision, ToolCallId::new()),
+        note,
+        payload,
+        manual,
+        retargeted,
+    ] {
+        assert!(answer(&forged, source, owner).is_err());
+    }
+
+    answer(&input, source, owner).unwrap();
+    answer(&input, source, owner).unwrap();
+    assert_eq!(host_wakes(&store).len(), 1);
 }

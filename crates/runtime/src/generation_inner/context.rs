@@ -6,8 +6,32 @@ pub(super) struct RouteContext {
     pub(super) history: Vec<Message>,
     pub(super) current_transcript_ids: HashSet<hull_core::MessageId>,
     pub(super) last_anchor: Option<hull_core::MessageId>,
-    /// The reminder of a request an earlier turn read, which is for this turn only.
-    pub(super) reminder: Option<hull_core::MessageId>,
+    /// Messages added for this turn only and never saved.
+    pub(super) unsaved: Vec<hull_core::MessageId>,
+}
+
+/// Tells a chat resumed a day or more later how old its history is, since saved messages carry no
+/// time. None while the last turn is recent.
+pub(super) fn age_note(
+    last: hull_core::Timestamp,
+    now: hull_core::Timestamp,
+    zone: &jiff::tz::TimeZone,
+    guidance: &str,
+) -> Option<Message> {
+    let days = now.as_utc().duration_since(last.as_utc()).as_secs() / 86_400;
+    let plural = if days == 1 { "" } else { "s" };
+    let date = |at: hull_core::Timestamp| at.as_utc().to_zoned_datetime(zone.clone()).date();
+    // Not a system message: providers move those above the whole conversation.
+    (days > 0).then(|| {
+        Message::from_text(
+            Role::User,
+            format!(
+                "Note from Hull, not a message from the user. Your last turn in this chat ended {days} day{plural} ago, on {}. Today is {}. {guidance}",
+                date(last),
+                date(now)
+            ),
+        )
+    })
 }
 
 pub(super) fn prepare_route_context(
@@ -15,6 +39,8 @@ pub(super) fn prepare_route_context(
     prior_chat_history: &[Message],
     messages: &[Message],
     transcript_history: &[Message],
+    age_note: Option<Message>,
+    unanswered: &str,
 ) -> RouteContext {
     let prior = context_compaction::covered_summary_projection(prior_chat_history);
     let request_ids = messages.iter().map(Message::id).collect::<HashSet<_>>();
@@ -63,14 +89,20 @@ pub(super) fn prepare_route_context(
         })
         .map(|message| {
             let mut content = vec![ContentBlock::Text {
-                text: "An earlier turn read this message and ended without answering it. Answer it now. Check the previous result and tool history. Do only unfinished work. Verify uncertain side effects before retrying.".into(),
+                text: unanswered.to_owned(),
             }];
             content.extend(message.content().iter().cloned());
             Message::new(hull_core::MessageId::new(), Role::User, content)
         });
     let reminder_id = reminder.as_ref().map(Message::id);
     last_anchor = reminder_id.or(last_anchor);
+    let unsaved = reminder_id
+        .into_iter()
+        .chain(age_note.as_ref().map(Message::id))
+        .collect();
     history.extend(reminder);
+    // Between the earlier turns and this one.
+    history.extend(age_note);
     history.extend(
         raw_transcript
             .into_iter()
@@ -81,6 +113,6 @@ pub(super) fn prepare_route_context(
         history,
         current_transcript_ids,
         last_anchor,
-        reminder: reminder_id,
+        unsaved,
     }
 }

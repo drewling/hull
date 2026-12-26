@@ -118,6 +118,12 @@ impl Runtime {
         }
     }
 
+    /// The login-shell environment as it is now; [`Self::shell_environment`] captures it.
+    #[must_use]
+    pub fn shell_environment_state(&self) -> &crate::ShellEnvironmentState {
+        &self.inner.shell_environment
+    }
+
     /// Opens local data without initializing providers, MCP servers or tools.
     /// Call [`Self::pin_project_roots`] before accepting work on saved projects.
     ///
@@ -150,8 +156,9 @@ impl Runtime {
         routes: Vec<Route>,
         providers: Vec<ProviderRegistration>,
         tools: Vec<ToolRegistration>,
-        shell_environment: Option<crate::ShellEnvironment>,
+        shell_environment: impl Into<crate::ShellEnvironmentState>,
     ) -> Result<Self, RuntimeError> {
+        let shell_environment = shell_environment.into();
         let data_dir = data_dir.to_path_buf();
         tokio::task::spawn_blocking(move || {
             let store =
@@ -217,7 +224,7 @@ impl Runtime {
         routes: Vec<Route>,
         providers: Vec<ProviderRegistration>,
         tools: Vec<ToolRegistration>,
-        shell_environment: Option<crate::ShellEnvironment>,
+        shell_environment: impl Into<ShellEnvironmentState>,
     ) -> Result<Self, RuntimeError> {
         Self::build_with_sessions(
             store,
@@ -246,7 +253,7 @@ impl Runtime {
         providers: Vec<ProviderRegistration>,
         tools: Vec<ToolRegistration>,
         servers: Vec<McpServerRegistration>,
-        shell_environment: Option<crate::ShellEnvironment>,
+        shell_environment: impl Into<ShellEnvironmentState>,
     ) -> Result<Self, RuntimeError> {
         let store_path = data_dir.join("hull.sqlite");
         let store = tokio::task::spawn_blocking(move || Store::open(store_path))

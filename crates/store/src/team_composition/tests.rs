@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::{add_project, add_seat, open_store};
 use hull_core::{CreateMissionInput, CreateSliceInput, PodId};
 
 fn create_project_with_seat(
@@ -49,29 +50,12 @@ fn create_test_mission(
 
 #[test]
 fn pod_membership_commands_persist_project_local_assignments() {
-    let directory = tempfile::tempdir().unwrap();
-    let database = directory.path().join("team-composition.sqlite3");
-    let store = Store::open(&database).unwrap();
-    let project = ProjectId::new();
-    let other_project = ProjectId::new();
-    let project_root = directory.path().join(format!("project-{project}"));
-    let other_project_root = directory.path().join(format!("project-{other_project}"));
-    std::fs::create_dir_all(&project_root).unwrap();
-    std::fs::create_dir_all(&other_project_root).unwrap();
-    store
-        .create_project(project, "Team project", &project_root)
-        .unwrap();
-    store
-        .create_project(other_project, "Other project", &other_project_root)
-        .unwrap();
-    let seat = SeatId::new();
-    let other_seat = SeatId::new();
-    store
-        .create_seat(project, seat, "Builder", "builder")
-        .unwrap();
-    store
-        .create_seat(other_project, other_seat, "Other", "builder")
-        .unwrap();
+    let (directory, store) = open_store();
+    let database = directory.path().join("store.sqlite3");
+    let project = add_project(&store);
+    let other_project = add_project(&store);
+    let seat = add_seat(&store, project, "Builder");
+    let other_seat = add_seat(&store, other_project, "Other");
 
     let first_pod = PodId::new();
     let second_pod = PodId::new();
@@ -98,87 +82,49 @@ fn pod_membership_commands_persist_project_local_assignments() {
         }),
         Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound))
     ));
-    store
-        .create_pod(CreatePodInput {
-            project,
-            pod: second_pod,
-            name: "Review".to_owned(),
-            actor: Actor::Seat(seat),
-        })
-        .unwrap();
-    store
-        .create_pod(CreatePodInput {
-            project: other_project,
-            pod: foreign_pod,
-            name: "Foreign".to_owned(),
-            actor: Actor::Seat(other_seat),
-        })
-        .unwrap();
-
-    let assignment = SetSeatPodInput {
-        project,
-        seat,
-        pod: Some(first_pod),
-        actor: Actor::Seat(seat),
+    let create_pod = |project, pod, name: &str, actor| {
+        store
+            .create_pod(CreatePodInput {
+                project,
+                pod,
+                name: name.to_owned(),
+                actor: Actor::Seat(actor),
+            })
+            .unwrap();
     };
-    store.set_seat_pod(assignment).unwrap();
-    let roster_before = store.project_roster(project, 10).unwrap();
-    store.set_seat_pod(assignment).unwrap();
-    assert_eq!(store.project_roster(project, 10).unwrap(), roster_before);
-    assert_eq!(
-        store.project_roster(project, 10).unwrap().seats[0].pod,
-        Some(first_pod)
-    );
-    store
-        .set_seat_pod(SetSeatPodInput {
-            project,
-            seat,
-            pod: Some(second_pod),
-            actor: Actor::Seat(seat),
-        })
-        .unwrap();
-    assert_eq!(
-        store.project_roster(project, 10).unwrap().seats[0].pod,
-        Some(second_pod)
-    );
-    store
-        .set_seat_pod(SetSeatPodInput {
-            project,
-            seat,
-            pod: None,
-            actor: Actor::Seat(seat),
-        })
-        .unwrap();
-    let before_refusals = store.project_roster(project, 10).unwrap();
-    assert!(matches!(
+    create_pod(project, second_pod, "Review", seat);
+    create_pod(other_project, foreign_pod, "Foreign", other_seat);
+
+    let assign = |seat, pod, actor| {
         store.set_seat_pod(SetSeatPodInput {
             project,
             seat,
-            pod: Some(foreign_pod),
-            actor: Actor::Seat(seat),
-        }),
+            pod,
+            actor: Actor::Seat(actor),
+        })
+    };
+    let pod_of_seat = || store.project_roster(project, 10).unwrap().seats[0].pod;
+    assign(seat, Some(first_pod), seat).unwrap();
+    let roster_before = store.project_roster(project, 10).unwrap();
+    assign(seat, Some(first_pod), seat).unwrap();
+    assert_eq!(store.project_roster(project, 10).unwrap(), roster_before);
+    assert_eq!(pod_of_seat(), Some(first_pod));
+    assign(seat, Some(second_pod), seat).unwrap();
+    assert_eq!(pod_of_seat(), Some(second_pod));
+    assign(seat, None, seat).unwrap();
+    let before_refusals = store.project_roster(project, 10).unwrap();
+    assert!(matches!(
+        assign(seat, Some(foreign_pod), seat),
         Err(StoreError::Team(crate::TeamErrorKind::Pod(
             crate::PodErrorKind::NotFound
         )))
     ));
-    assert!(matches!(
-        store.set_seat_pod(SetSeatPodInput {
-            project,
-            seat: other_seat,
-            pod: Some(first_pod),
-            actor: Actor::Seat(other_seat),
-        }),
-        Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound))
-    ));
-    assert!(matches!(
-        store.set_seat_pod(SetSeatPodInput {
-            project,
-            seat,
-            pod: Some(first_pod),
-            actor: Actor::Seat(other_seat),
-        }),
-        Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound))
-    ));
+    for (target, actor) in [(other_seat, other_seat), (seat, other_seat)] {
+        assert!(matches!(
+            assign(target, Some(first_pod), actor),
+            Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound))
+        ));
+    }
     assert_eq!(store.project_roster(project, 10).unwrap(), before_refusals);
 
     drop(store);
@@ -197,18 +143,9 @@ fn pod_membership_commands_persist_project_local_assignments() {
 
 #[test]
 fn roster_pages_keep_routes_with_their_seats() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = Store::open(directory.path().join("store.sqlite")).unwrap();
-    let project = ProjectId::new();
-    store
-        .create_project(project, "Roster", directory.path())
-        .unwrap();
-    let seats = [SeatId::new(), SeatId::new(), SeatId::new()];
-    for (index, seat) in seats.into_iter().enumerate() {
-        store
-            .create_seat(project, seat, &format!("Seat {index}"), "worker")
-            .unwrap();
-    }
+    let (_directory, store) = open_store();
+    let project = add_project(&store);
+    let seats = ["First", "Second", "Third"].map(|name| add_seat(&store, project, name));
     let route = hull_core::SeatModelRoute::new("saved-route").unwrap();
     store
         .set_seat_model(project, seats[1], route.clone())

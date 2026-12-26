@@ -6,7 +6,6 @@ mod task_scope;
 mod user_profile_api;
 
 mod away;
-mod briefing_authorization;
 mod completed_results;
 mod coordinator;
 mod decisions;
@@ -20,49 +19,272 @@ mod transaction_replay;
 mod transactions;
 mod workflows;
 
-use hull_core::{ProjectId, Scope, SeatId};
-use hull_store::{Store, StoreError};
+use hull_core::{
+    Actor, AnswerOrigin, AttemptId, BlockedWorkContext, CommandId, ContentBlock, CreateWorkInput,
+    DecisionAnswer, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
+    DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionResponsePayload,
+    DecisionRevision, DecisionScope, DecisionSource, DecisionState, DecisionUrgency, DecisionValue,
+    Message, MessageId, ProjectId, Role, RunId, RunTarget, Scope, SeatId, TaskId, Timestamp,
+    ToolCall, ToolCallId, ToolOutcome, ToolResult, WakeId,
+};
+use hull_store::{
+    AnswerDecisionInput, DecisionReadScope, DecisionRecord, NewRun, PendingMessage, Store,
+    StoreError, WakeIntent,
+};
 use tempfile::TempDir;
 
-fn pending_wakes(
-    store: &Store,
-    project: ProjectId,
-) -> Result<Vec<hull_core::WakeIntent>, StoreError> {
-    store.pending_wakes_due(
-        project,
-        hull_core::Timestamp::from_utc(jiff::Timestamp::MAX).unwrap(),
-        10_000,
-    )
+fn pending_wakes(store: &Store, project: ProjectId) -> Result<Vec<WakeIntent>, StoreError> {
+    let due = Timestamp::from_utc(jiff::Timestamp::MAX).unwrap();
+    store.pending_wakes_due(project, due, 10_000)
 }
 
-fn work_input() -> Vec<hull_core::Message> {
-    vec![hull_core::Message::from_text(
-        hull_core::Role::User,
-        "Do the requested work.",
-    )]
+fn host_wakes(store: &Store) -> Vec<WakeIntent> {
+    store
+        .pending_host_wakes_due_page(Timestamp::now(), None, 10)
+        .unwrap()
+        .wakes
+}
+
+fn work_input() -> Vec<Message> {
+    vec![Message::from_text(Role::User, "Do the requested work.")]
 }
 
 fn open_store(directory: &TempDir) -> Store {
     Store::open(directory.path().join("hull.sqlite3")).expect("Store opens")
 }
 
-fn ensure_test_seat(store: &Store, project: ProjectId, seat: SeatId) -> Result<(), StoreError> {
-    let snapshot = store.seat_view_snapshot(project, 500)?;
-    if !snapshot.seats.iter().any(|view| view.seat == seat) {
-        store.create_seat(project, seat, "Test worker", "worker")?;
+fn sql(directory: &TempDir) -> rusqlite::Connection {
+    rusqlite::Connection::open(directory.path().join("hull.sqlite3")).unwrap()
+}
+
+/// A new project with its own folder under `parent`.
+fn create_project(store: &Store, parent: &std::path::Path) -> ProjectId {
+    let project = ProjectId::new();
+    let root = parent.join(format!("project-{project}"));
+    std::fs::create_dir_all(&root).unwrap();
+    store.create_project(project, "Project", &root).unwrap();
+    project
+}
+
+fn seat(store: &Store, project: ProjectId, name: &str) -> SeatId {
+    let seat = SeatId::new();
+    store.create_seat(project, seat, name, "worker").unwrap();
+    seat
+}
+
+/// A store holding one project with one worker seat.
+fn team() -> (TempDir, Store, ProjectId, SeatId) {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store, directory.path());
+    let owner = seat(&store, project, "Worker");
+    (directory, store, project, owner)
+}
+
+fn work(project: ProjectId, task: TaskId, owner: SeatId) -> CreateWorkInput {
+    CreateWorkInput {
+        task,
+        scope: Scope::of_project(project),
+        title: "Work".into(),
+        outcome: "Outcome".into(),
+        done_condition: Some("Done".into()),
+        owner,
+        input: work_input(),
     }
-    Ok(())
+}
+
+fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> TaskId {
+    let task = TaskId::new();
+    store.create_work(work(project, task, owner)).unwrap();
+    task
+}
+
+fn new_run(target: RunTarget, seat: SeatId) -> NewRun {
+    NewRun {
+        id: RunId::new(),
+        target,
+        seat,
+        route_id: "route".into(),
+        model: "model".into(),
+    }
+}
+
+/// Starts `run` for `seat` on `target` with the fixture route and model.
+fn begin_run(store: &Store, run: RunId, target: RunTarget, seat: SeatId) {
+    store
+        .begin_run(&NewRun {
+            id: run,
+            ..new_run(target, seat)
+        })
+        .unwrap();
+}
+
+/// Starts a run on new work owned by `owner`.
+fn start_work(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, RunId) {
+    let task = create_work(store, project, owner);
+    let run = RunId::new();
+    begin_run(store, run, RunTarget::Project { project, task }, owner);
+    (task, run)
+}
+
+fn pending_message(seat: SeatId, from_seat: SeatId, text: &str) -> PendingMessage {
+    PendingMessage {
+        id: MessageId::new(),
+        seat,
+        work: None,
+        from_seat,
+        text: text.into(),
+        display_text: None,
+        created_at: Timestamp::now(),
+        user_message: None,
+    }
+}
+
+fn go_away(store: &Store) -> hull_core::AwayIntervalId {
+    let interval = hull_core::AwayIntervalId::new();
+    store
+        .set_presence(hull_core::SetPresenceInput {
+            actor: Actor::User,
+            expected_revision: store.away_policy().unwrap().revision,
+            mode: hull_core::PresenceMode::Away,
+            interval: Some(interval),
+        })
+        .unwrap();
+    interval
+}
+
+fn decision_request(
+    scope: DecisionScope,
+    requester: SeatId,
+    task: Option<TaskId>,
+) -> DecisionRequest {
+    DecisionRequest {
+        id: DecisionId::new(),
+        revision: DecisionRevision::FIRST,
+        scope,
+        created_at: Timestamp::now(),
+        origin: DecisionOrigin { task, requester },
+        state: DecisionState::Open,
+        urgency: DecisionUrgency::Normal,
+        blocked: BlockedWorkContext {
+            items: Vec::new(),
+            summary: String::new(),
+        },
+        question_kind: DecisionQuestionKind::Choose,
+        question: "Which option should we use?".into(),
+        response_options: vec![DecisionOption {
+            id: DecisionOptionId::new(),
+            response: DecisionResponseKind::Choose,
+            label: "Use the proposed option".into(),
+            constraints: Vec::new(),
+        }],
+        evidence: Vec::new(),
+        proposal: None,
+        review_links: Vec::new(),
+    }
+}
+
+fn manual_answer(
+    decision: DecisionId,
+    option: DecisionOptionId,
+    continuation_wake: Option<WakeId>,
+) -> AnswerDecisionInput {
+    AnswerDecisionInput {
+        answer: DecisionAnswer {
+            decision,
+            command: CommandId::new(),
+            actor: Actor::User,
+            origin: AnswerOrigin::Manual,
+            selected_option: option,
+            payload: DecisionResponsePayload::Choose {
+                value: DecisionValue::Text("Use the proposed option".into()),
+            },
+            proposal: None,
+            note: None,
+        },
+        owner: None,
+        continuation_wake,
+    }
+}
+
+/// Appends an assistant tool call to `run` and returns it as a decision source.
+fn append_call(store: &Store, run: RunId, call: ToolCall) -> DecisionSource {
+    let id = call.id();
+    let message = Message::new(
+        MessageId::new(),
+        Role::Assistant,
+        vec![ContentBlock::ToolCall(call)],
+    );
+    store
+        .append_transcript(run, AttemptId::FIRST, &message)
+        .unwrap();
+    DecisionSource::ToolCall {
+        run,
+        attempt: AttemptId::FIRST,
+        assistant_message: message.id(),
+        call: id,
+    }
+}
+
+/// The `ask_user` call that raises `decision`.
+fn ask_user(store: &Store, run: RunId, decision: DecisionId) -> DecisionSource {
+    let call = ToolCallId::from_uuid(decision.as_uuid());
+    let call = ToolCall::new(call, "project.ask_user", serde_json::json!({})).unwrap();
+    append_call(store, run, call)
+}
+
+fn append_success(store: &Store, run: RunId, call: ToolCallId) {
+    let result = ToolResult::new(call, ToolOutcome::Success { content: vec![] });
+    let message = Message::new(
+        MessageId::new(),
+        Role::Tool,
+        vec![ContentBlock::ToolResult(result)],
+    );
+    store
+        .append_transcript(run, AttemptId::FIRST, &message)
+        .unwrap();
+}
+
+/// The same source claimed for a later attempt than the one that recorded it.
+fn later_attempt(mut source: DecisionSource) -> DecisionSource {
+    let DecisionSource::ToolCall { attempt, .. } = &mut source else {
+        panic!("tool call source")
+    };
+    *attempt = attempt.next().unwrap();
+    source
+}
+
+fn decision_record(store: &Store, project: ProjectId, decision: DecisionId) -> DecisionRecord {
+    let scope = DecisionReadScope::new(std::slice::from_ref(&project), false, Some(project));
+    store.get_decision(scope, decision).unwrap()
+}
+
+/// Admits `run` as the continuation that answers `wake`.
+fn admit_wake(store: &Store, run: &NewRun, wake: &WakeIntent) -> Result<(), StoreError> {
+    let context = wake.continuation_context.as_deref().unwrap();
+    let message = Message::from_text(
+        Role::User,
+        format!(
+            "The user answered your earlier question for this task. Use this structured response to continue the same work:\n{context}"
+        ),
+    );
+    store
+        .admit_generate(
+            run,
+            hull_store::GenerateAdmissionOptions {
+                wake: Some((wake.id, Some(context))),
+                initial_user_turn: Some(&message),
+                ..Default::default()
+            },
+        )
+        .map(drop)
 }
 
 fn project_free_lead_fixture() -> (TempDir, Store, rusqlite::Connection, ProjectId, SeatId) {
     let directory = TempDir::new().unwrap();
-    let path = directory.path().join("hull.sqlite3");
-    let store = Store::open(&path).unwrap();
-    let project = ProjectId::new();
-    store
-        .create_project(project, "Project", std::path::Path::new("/project"))
-        .unwrap();
-    let database = rusqlite::Connection::open(&path).unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store, directory.path());
+    let database = sql(&directory);
     let lead = SeatId::new();
     database
         .execute(
@@ -84,24 +306,13 @@ fn project_free_lead_fixture() -> (TempDir, Store, rusqlite::Connection, Project
 #[test]
 fn project_free_lead_identity_controls_run_ownership() {
     let (_directory, store, _database, _project, lead) = project_free_lead_fixture();
-    let run = hull_store::NewRun {
-        id: hull_core::RunId::new(),
-        target: hull_core::RunTarget::Host,
-        seat: lead,
-        route_id: "route".into(),
-        model: "model".into(),
-    };
+    let run = new_run(RunTarget::Host, lead);
     store.begin_run(&run).unwrap();
     store
         .finish_run(run.id, hull_core::RunState::Completed, lead, None)
         .unwrap();
-    let wrong = hull_store::NewRun {
-        id: hull_core::RunId::new(),
-        seat: SeatId::new(),
-        ..run
-    };
     assert!(matches!(
-        store.begin_run(&wrong),
+        store.begin_run(&new_run(RunTarget::Host, SeatId::new())),
         Err(StoreError::Work(hull_store::WorkErrorKind::WrongOwner))
     ));
 }
@@ -125,13 +336,7 @@ fn project_free_lead_is_unique_without_a_reserved_id() {
             rusqlite::params![worker.to_string(), Option::<String>::None, "worker"],
         )
         .unwrap();
-    let worker_run = hull_store::NewRun {
-        id: hull_core::RunId::new(),
-        target: hull_core::RunTarget::Host,
-        seat: worker,
-        route_id: "route".into(),
-        model: "model".into(),
-    };
+    let worker_run = new_run(RunTarget::Host, worker);
     store.begin_run(&worker_run).unwrap();
     store
         .finish_run(worker_run.id, hull_core::RunState::Completed, worker, None)
@@ -177,38 +382,6 @@ fn opening_an_unrecognized_database_keeps_its_contents() {
 }
 
 #[test]
-fn portable_definition_schema_reset_preserves_old_mirror() {
-    let directory = TempDir::new().unwrap();
-    let path = directory.path().join("hull.sqlite3");
-    let store = Store::open(&path).unwrap();
-    drop(store);
-    let connection = rusqlite::Connection::open(&path).unwrap();
-    connection
-        .execute_batch(
-            "CREATE TABLE portable_project_definitions(project_id TEXT, source_hash TEXT);
-         INSERT INTO portable_project_definitions VALUES('original-project', 'original-hash');
-         PRAGMA user_version=80;",
-        )
-        .unwrap();
-    drop(connection);
-
-    let reopened = Store::open(&path).unwrap();
-    assert_eq!(reopened.moved_aside_as(), Some("hull.sqlite3.v80.bak"));
-    let backup = rusqlite::Connection::open(directory.path().join("hull.sqlite3.v80.bak")).unwrap();
-    let (project, hash): (String, String) = backup
-        .query_row(
-            "SELECT project_id,source_hash FROM portable_project_definitions",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .unwrap();
-    assert_eq!(
-        (project.as_str(), hash.as_str()),
-        ("original-project", "original-hash")
-    );
-}
-
-#[test]
 fn previous_schema_is_moved_aside_and_reported_without_losing_data() {
     let directory = TempDir::new().unwrap();
     let path = directory.path().join("hull.sqlite3");
@@ -234,6 +407,11 @@ fn previous_schema_is_moved_aside_and_reported_without_losing_data() {
     let reopened = Store::open(&path).unwrap();
     assert_eq!(reopened.moved_aside_as(), Some("hull.sqlite3.v77.bak"));
     assert!(reopened.list_projects(0, 10).unwrap().projects.is_empty());
+    drop(reopened);
+    let version: i64 = sql(&directory)
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, hull_store::CURRENT_SCHEMA_VERSION);
     let backup = rusqlite::Connection::open(directory.path().join("hull.sqlite3.v77.bak")).unwrap();
     let preserved: String = backup
         .query_row(
@@ -276,55 +454,22 @@ fn previous_backup_is_never_overwritten_by_another_reset() {
 
 #[test]
 fn pending_messages_keep_chronological_order_across_fractional_precision_and_reopen() {
-    let directory = TempDir::new().unwrap();
-    let path = directory.path().join("hull.sqlite3");
-    let store = Store::open(&path).unwrap();
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    store
-        .create_project(project, "Message order", std::path::Path::new("/project"))
-        .unwrap();
-    store
-        .create_seat(project, seat, "Worker", "worker")
-        .unwrap();
+    let (directory, store, project, seat) = team();
     for (text, timestamp) in [
         ("later", "2026-11-11T00:00:00.1Z"),
         ("earlier", "2026-11-11T00:00:00Z"),
         ("between", "2026-11-11T00:00:00.000000001Z"),
     ] {
-        let message = hull_store::PendingMessage {
-            id: hull_core::MessageId::new(),
-            seat,
-            work: None,
-            from_seat: seat,
-            text: text.into(),
-            display_text: None,
-            created_at: hull_core::Timestamp::from_utc(timestamp.parse().unwrap()).unwrap(),
-            user_message: None,
+        let message = PendingMessage {
+            created_at: Timestamp::from_utc(timestamp.parse().unwrap()).unwrap(),
+            ..pending_message(seat, seat, text)
         };
         store.insert_pending_message(&message, None).unwrap();
     }
     drop(store);
-    let reopened = Store::open(&path).unwrap();
-    let messages = reopened.pending_messages(Some(project)).unwrap();
-    assert_eq!(
-        messages
-            .iter()
-            .map(|message| message.text.as_str())
-            .collect::<Vec<_>>(),
-        ["earlier", "between", "later"]
-    );
-}
-
-/// Starts `run` for `seat` on `target` with the fixture route and model.
-fn begin_run(store: &Store, run: hull_core::RunId, target: hull_core::RunTarget, seat: SeatId) {
-    store
-        .begin_run(&hull_store::NewRun {
-            id: run,
-            target,
-            seat,
-            route_id: "route".into(),
-            model: "model".into(),
-        })
+    let messages = open_store(&directory)
+        .pending_messages(Some(project))
         .unwrap();
+    let order: Vec<_> = messages.iter().map(|row| row.text.as_str()).collect();
+    assert_eq!(order, ["earlier", "between", "later"]);
 }

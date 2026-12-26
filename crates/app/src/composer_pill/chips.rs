@@ -316,7 +316,7 @@ impl Composer {
         let theme = cx.hull_theme();
         let (config, status) = (&self.config, &self.status);
         let id = format!("{}.send", config.id_prefix);
-        let stop_action = !presentation.send_disabled && (status.stop_active || status.sending);
+        let stop_action = !presentation.send_disabled && (presentation.stop || status.sending);
         let spinner_ink = if presentation.send_disabled {
             theme.disabled_text
         } else {
@@ -324,6 +324,8 @@ impl Composer {
         };
         let tooltip = if status.stop_active {
             "Stop (Esc)".to_owned()
+        } else if presentation.stop {
+            "Stop background commands".to_owned()
         } else if config.id_prefix == "seat-chat" && !presentation.send_disabled {
             "Send message · ⌘↩ sends once with the other busy-seat delivery".to_owned()
         } else {
@@ -334,7 +336,7 @@ impl Composer {
         };
         let handler = Self::emit(
             cx,
-            if status.stop_active {
+            if presentation.stop {
                 ComposerEvent::Stop
             } else {
                 ComposerEvent::Send
@@ -353,7 +355,7 @@ impl Composer {
         .accessibility_id(id)
         .accessibility_label(presentation.send_accessibility_label.clone())
         .tooltip(tooltip)
-        .child(if status.stop_active {
+        .child(if presentation.stop {
             Icon::new(IconName::Square).into_any_element()
         } else if status.sending {
             hull_spinner_inked(

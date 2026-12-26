@@ -1,51 +1,29 @@
 use super::*;
-use std::{
-    io::{Read, Write},
-    net::TcpListener,
-    thread,
-};
+use crate::adapters::tests::http::{ok, reply, serve, serve_with};
 
-fn read_request(socket: &mut std::net::TcpStream) -> String {
-    let mut bytes = Vec::new();
-    let mut chunk = [0_u8; 4096];
-    while !bytes.windows(4).any(|window| window == b"\r\n\r\n") {
-        let count = socket.read(&mut chunk).unwrap();
-        assert!(count > 0, "request ended before headers");
-        bytes.extend_from_slice(&chunk[..count]);
-    }
-    String::from_utf8(bytes).unwrap()
+async fn compatible(
+    endpoint: &str,
+    secret: Option<&Secret>,
+) -> Result<ProviderModelList, ProviderError> {
+    let cancellation = CancellationToken::new();
+    list_compatible_models(&Client::new(), endpoint, secret, false, &cancellation).await
 }
 
-fn fixture(pages: Vec<(&'static str, &'static str)>) -> (String, thread::JoinHandle<()>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
-    let server = thread::spawn(move || {
-        for (path, body) in pages {
-            let (mut socket, _) = listener.accept().unwrap();
-            let request = read_request(&mut socket);
-            assert!(request.starts_with(path), "unexpected request: {request}");
-            write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
-        }
-    });
-    (endpoint, server)
+/// Lists a compatible catalog whose pages are `bodies`.
+async fn pages(
+    secret: Option<&Secret>,
+    bodies: &[&str],
+) -> (Result<ProviderModelList, ProviderError>, Vec<String>) {
+    let (endpoint, server) = serve(bodies.iter().map(|body| ok(body)).collect());
+    let result = compatible(&format!("{endpoint}/v1"), secret).await;
+    (result, server.join().unwrap())
 }
 
 #[tokio::test]
 async fn codex_catalog_uses_account_and_excludes_hidden_models() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let endpoint = format!(
-        "http://{}/codex/models?client_version=0.166.0",
-        listener.local_addr().unwrap()
-    );
-    let server = thread::spawn(move || {
-        let (mut socket, _) = listener.accept().unwrap();
-        let request = read_request(&mut socket).to_ascii_lowercase();
-        assert!(request.starts_with("get /codex/models?client_version=0.166.0 "));
-        assert!(request.contains("chatgpt-account-id: fixture-account\r\n"));
-        assert!(request.contains("authorization: bearer "));
-        let body = r#"{"models":[{"slug":"gpt-6.3-astra","display_name":"Astra","context_window":272000,"max_context_window":1050000,"input_modalities":["text","image"],"supported_reasoning_levels":[{"effort":"minimal"},{"effort":"xhigh"}]},{"id":"gpt-other","context_window":128000,"max_context_window":0},{"slug":"gpt-hidden","visibility":"hidden"}]}"#;
-        write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
-    });
+    let body = r#"{"models":[{"slug":"gpt-6.3-astra","display_name":"Astra","context_window":272000,"max_context_window":1050000,"input_modalities":["text","image"],"supported_reasoning_levels":[{"effort":"minimal"},{"effort":"xhigh"}]},{"id":"gpt-other","context_window":128000,"max_context_window":0},{"slug":"gpt-hidden","visibility":"hidden"}]}"#;
+    let (endpoint, server) = serve(vec![ok(body)]);
+    let endpoint = format!("{endpoint}/codex/models?client_version=0.166.0");
     let secret = Secret::new("opaque-access-token".to_owned());
     let result = list_codex_models(
         &Client::new(),
@@ -56,7 +34,10 @@ async fn codex_catalog_uses_account_and_excludes_hidden_models() {
     )
     .await
     .unwrap();
-    server.join().unwrap();
+    let request = server.join().unwrap().remove(0).to_ascii_lowercase();
+    assert!(request.starts_with("get /codex/models?client_version=0.166.0 "));
+    assert!(request.contains("chatgpt-account-id: fixture-account\r\n"));
+    assert!(request.contains("authorization: bearer "));
     assert_eq!(result.models.len(), 2);
     assert_eq!(result.source_host.as_deref(), Some("127.0.0.1"));
     assert_eq!(result.http_status, Some(200));
@@ -109,108 +90,63 @@ fn imprecise_numeric_prices_are_not_reported_as_exact() {
 }
 
 #[tokio::test]
-async fn catalog_response_budget_applies_across_pages() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
-    let server = thread::spawn(move || {
-        for page in 1..=2 {
-            let (mut socket, _) = listener.accept().unwrap();
-            read_request(&mut socket);
-            let next = if page == 1 {
-                serde_json::json!("/v1/models?offset=1")
-            } else {
-                serde_json::Value::Null
-            };
-            let body = serde_json::json!({"data":[{"id":"vendor/model", "description":"x".repeat(9 * 1024 * 1024)}], "links":{"next":next}}).to_string();
-            write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len()).unwrap();
-            if page == 1 {
-                socket.write_all(body.as_bytes()).unwrap();
-            }
-        }
+async fn catalog_byte_budget_applies_within_and_across_pages() {
+    let next = |page| format!(r#""links":{{"next":"/v1/models?offset={page}"}}"#);
+    // Two pages that together pass the budget, the second only by its declared length.
+    let (endpoint, server) = serve_with(2, move |page, _| {
+        let body = serde_json::json!({"data":[{"id":"vendor/model", "description":"x".repeat(9 * 1024 * 1024)}], "links":{"next":(page == 0).then_some("/v1/models?offset=1")}}).to_string();
+        let reply = ok(&body);
+        let sent = if page == 0 {
+            reply.len()
+        } else {
+            reply.len() - body.len()
+        };
+        reply[..sent].to_owned()
     });
-    let result = list_compatible_models(
-        &Client::new(),
-        &endpoint,
-        None,
-        false,
-        &CancellationToken::new(),
-    )
-    .await;
+    let result = compatible(&format!("{endpoint}/v1"), None).await;
+    server.join().unwrap();
+    assert!(matches!(result, Err(ProviderError::ModelCatalogLimit)));
+
+    // Many small entries over many pages.
+    let entry = format!(r#"{{"id":"{}"}}"#, "a".repeat(512));
+    let entries = vec![entry; 1000].join(",");
+    let (endpoint, server) = serve_with(33, move |page, _| {
+        ok(&format!(r#"{{"data":[{entries}],{}}}"#, next(page + 1)))
+    });
+    let result = compatible(&format!("{endpoint}/v1"), None).await;
     server.join().unwrap();
     assert!(matches!(result, Err(ProviderError::ModelCatalogLimit)));
 }
 
 #[tokio::test]
 async fn compatible_catalogs_keep_full_empty_and_cursor_responses() {
-    let (endpoint, server) = fixture(vec![
-        (
-            "GET /v1/models ",
+    let (result, requests) = pages(
+        None,
+        &[
             r#"{"data":[{"id":"a","created":1},{"id":"b"}],"has_more":true,"last_id":"b"}"#,
-        ),
-        (
-            "GET /v1/models?after=b ",
             r#"{"data":[{"id":"c","created":3}],"has_more":false}"#,
-        ),
-    ]);
-    let result = list_compatible_models(
-        &Client::new(),
-        &endpoint,
-        None,
-        false,
-        &CancellationToken::new(),
+        ],
     )
-    .await
-    .unwrap();
-    server.join().unwrap();
-    assert_eq!(
-        result
-            .models
-            .iter()
-            .map(|model| model.id.as_str())
-            .collect::<Vec<_>>(),
-        ["a", "b", "c"]
-    );
+    .await;
+    assert!(requests[1].starts_with("GET /v1/models?after=b "));
+    let result = result.unwrap();
+    let ids: Vec<_> = result
+        .models
+        .iter()
+        .map(|model| model.id.as_str())
+        .collect();
+    assert_eq!(ids, ["a", "b", "c"]);
     assert_eq!(result.completeness, ModelListCompleteness::Complete);
-    let (endpoint, server) = fixture(vec![("GET /v1/models ", r#"{"data":[]}"#)]);
-    let result = list_compatible_models(
-        &Client::new(),
-        &endpoint,
-        None,
-        false,
-        &CancellationToken::new(),
-    )
-    .await
-    .unwrap();
-    server.join().unwrap();
+    let result = pages(None, &[r#"{"data":[]}"#]).await.0.unwrap();
     assert!(result.models.is_empty());
     assert_eq!(result.completeness, ModelListCompleteness::Incomplete);
 }
 
 #[tokio::test]
 async fn interrupted_catalog_reports_the_failed_page_instead_of_partial_success() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
-    let server = thread::spawn(move || {
-        for (status, body) in [
-            (
-                "200 OK",
-                r#"{"data":[{"id":"a"}],"links":{"next":"/v1/models?offset=1"},"total_count":2}"#,
-            ),
-            ("401 Unauthorized", ""),
-        ] {
-            let (mut socket, _) = listener.accept().unwrap();
-            read_request(&mut socket);
-            write!(socket, "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
-        }
-    });
-    let result = list_compatible_models(
-        &Client::new(),
-        &endpoint,
-        None,
-        false,
-        &CancellationToken::new(),
-    )
-    .await;
+    let first = r#"{"data":[{"id":"a"}],"links":{"next":"/v1/models?offset=1"},"total_count":2}"#;
+    let (endpoint, server) = serve(vec![ok(first), reply("401 Unauthorized", "", "")]);
+    let result = compatible(&format!("{endpoint}/v1"), None).await;
     server.join().unwrap();
     assert!(matches!(
         result,
@@ -219,118 +155,60 @@ async fn interrupted_catalog_reports_the_failed_page_instead_of_partial_success(
 }
 
 #[tokio::test]
-async fn oversized_catalog_fails_with_an_explicit_limit_instead_of_partial_models() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
-    let server = thread::spawn(move || {
-        let entry = format!(r#"{{"id":"{}"}}"#, "a".repeat(512));
-        let entries = std::iter::repeat_n(entry, 1000)
-            .collect::<Vec<_>>()
-            .join(",");
-        for page in 1..=33 {
-            let (mut socket, _) = listener.accept().unwrap();
-            read_request(&mut socket);
-            let body =
-                format!(r#"{{"data":[{entries}],"links":{{"next":"/v1/models?offset={page}"}}}}"#);
-            write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
-        }
-    });
-    let result = list_compatible_models(
-        &Client::new(),
-        &endpoint,
-        None,
-        false,
-        &CancellationToken::new(),
+async fn unsafe_or_malformed_model_pages_fail_and_safe_cursors_are_kept() {
+    let secret = Secret::new("fixture-key");
+    for (keyed, body) in [
+        (false, r#"{"data":[{"id":"valid"},{}]}"#),
+        (false, r#"{"data":[{"id":" "}]}"#),
+        (false, r#"{"data":[{"id":"a"}],"has_more":true}"#),
+        (
+            false,
+            r#"{"data":[{"id":"a"}],"links":{"next":"https://other.example/v1/models"}}"#,
+        ),
+        (
+            true,
+            r#"{"data":[{"id":"model-a"}],"links":{"next":"/v1/models?api_key=fixture-key"}}"#,
+        ),
+        (
+            true,
+            r#"{"data":[{"id":"fixture-key"}],"links":{"next":"/v1/models?after=fixture%2Dkey"}}"#,
+        ),
+        (
+            true,
+            r#"{"data":[{"id":"Zml4dHVyZS1rZXk"}],"has_more":true,"last_id":"Zml4dHVyZS1rZXk"}"#,
+        ),
+        (
+            true,
+            r#"{"data":[{"id":"model-a"}],"links":{"next":"/v1/models?offset=1&unknown=2"}}"#,
+        ),
+    ] {
+        let (result, _) = pages(keyed.then_some(&secret), &[body]).await;
+        assert!(matches!(result, Err(ProviderError::Protocol)), "{body}");
+    }
+    let (result, requests) = pages(
+        Some(&secret),
+        &[
+            r#"{"data":[{"id":"vendor/model-a"}],"has_more":true,"last_id":"vendor/model-a"}"#,
+            r#"{"data":[{"id":"vendor/model-b"}],"has_more":false}"#,
+        ],
     )
     .await;
-    server.join().unwrap();
-    assert!(matches!(result, Err(ProviderError::ModelCatalogLimit)));
-}
-
-#[tokio::test]
-async fn authenticated_pagination_rejects_credential_queries_and_keeps_safe_cursors() {
-    let secret = Secret::new("fixture-key");
-    for body in [
-        r#"{"data":[{"id":"model-a"}],"links":{"next":"/v1/models?api_key=fixture-key"}}"#,
-        r#"{"data":[{"id":"fixture-key"}],"links":{"next":"/v1/models?after=fixture%2Dkey"}}"#,
-        r#"{"data":[{"id":"Zml4dHVyZS1rZXk"}],"has_more":true,"last_id":"Zml4dHVyZS1rZXk"}"#,
-        r#"{"data":[{"id":"model-a"}],"links":{"next":"/v1/models?offset=1&unknown=2"}}"#,
-    ] {
-        let (endpoint, server) = fixture(vec![("GET /v1/models ", body)]);
-        let result = list_compatible_models(
-            &Client::new(),
-            &endpoint,
-            Some(&secret),
-            false,
-            &CancellationToken::new(),
-        )
-        .await;
-        server.join().unwrap();
-        assert!(matches!(result, Err(ProviderError::Protocol)));
-    }
-    let (endpoint, server) = fixture(vec![
-        (
-            "GET /v1/models ",
-            r#"{"data":[{"id":"vendor/model-a"}],"has_more":true,"last_id":"vendor/model-a"}"#,
-        ),
-        (
-            "GET /v1/models?after=vendor%2Fmodel-a ",
-            r#"{"data":[{"id":"vendor/model-b"}],"has_more":false}"#,
-        ),
-    ]);
-    let result = list_compatible_models(
-        &Client::new(),
-        &endpoint,
-        Some(&secret),
-        false,
-        &CancellationToken::new(),
-    )
-    .await
-    .unwrap();
-    server.join().unwrap();
+    assert!(requests[1].starts_with("GET /v1/models?after=vendor%2Fmodel-a "));
+    let result = result.unwrap();
     assert_eq!(result.models.len(), 2);
     assert_eq!(result.completeness, ModelListCompleteness::Complete);
 }
 
-#[tokio::test]
-async fn malformed_or_unsafe_model_pages_fail_instead_of_hiding_models() {
-    for body in [
-        r#"{"data":[{"id":"valid"},{}]}"#,
-        r#"{"data":[{"id":" "}]}"#,
-        r#"{"data":[{"id":"a"}],"has_more":true}"#,
-        r#"{"data":[{"id":"a"}],"links":{"next":"https://other.example/v1/models"}}"#,
-    ] {
-        let (endpoint, server) = fixture(vec![("GET /v1/models ", body)]);
-        let result = list_compatible_models(
-            &Client::new(),
-            &endpoint,
-            None,
-            false,
-            &CancellationToken::new(),
-        )
-        .await;
-        server.join().unwrap();
-        assert!(matches!(result, Err(ProviderError::Protocol)));
-    }
-}
-
 #[test]
-fn effort_levels_are_listed_from_least_to_most() {
-    let levels = ["max", "high", "custom", "xhigh", "low"].map(str::to_owned);
-    assert_eq!(
-        super::ordered_efforts(levels.into()),
-        ["low", "high", "xhigh", "max", "custom"]
-    );
-}
-
-#[test]
-fn effort_levels_exclude_unsafe_duplicates() {
+fn effort_levels_are_listed_from_least_to_most_without_unsafe_or_duplicates() {
     let levels = [
         "",
+        "max",
         "ultra",
         "low",
         "turbo",
         "low",
+        "high",
         "ultra",
         "\u{202e}high",
         "xhigh",
@@ -338,6 +216,6 @@ fn effort_levels_exclude_unsafe_duplicates() {
     .map(str::to_owned);
     assert_eq!(
         super::ordered_efforts(levels.into()),
-        ["low", "xhigh", "ultra", "turbo"]
+        ["low", "high", "xhigh", "max", "ultra", "turbo"]
     );
 }

@@ -69,8 +69,7 @@ fn set_triage_route(runtime: &Runtime, enabled: bool) {
 #[tokio::test]
 async fn away_question_waits_for_host_route_and_recovers_after_restoration() {
     let root = tempfile::tempdir().unwrap();
-    let started = Arc::new(tokio::sync::Notify::new());
-    let release = Arc::new(tokio::sync::Notify::new());
+    let (started, release) = gate();
     let host = Arc::new(
         ScriptedProvider::new(vec![text_turn("Leave it in the Inbox")])
             .with_gate(started.clone(), release.clone()),
@@ -308,25 +307,7 @@ async fn away_transition_routes_waiting_question_when_drain_starts_after_commit(
     let host = Arc::new(ScriptedProvider::new(vec![]));
     let (runtime, project, lead) =
         open_route_fixture(root.path(), ProjectId::new(), host, lead_provider).await;
-    let task = hull_core::TaskId::new();
-    runtime
-        .create_task(project, task, "Decide".into(), lead)
-        .await
-        .unwrap();
-    runtime
-        .generate(
-            lead,
-            SeatMessageExecution {
-                run: RunId::new(),
-                work: Some((hull_core::Scope::of_project(project), task)),
-                max_output_tokens: None,
-            },
-            RouteId::from("lead-route"),
-            vec![Message::from_text(Role::User, "Proceed")],
-            None,
-        )
-        .await
-        .unwrap();
+    ask_for_triage(&runtime, project, lead).await;
     assert!(
         runtime
             .store_call(|store| store.pending_messages(None))

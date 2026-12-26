@@ -443,39 +443,22 @@ mod tests {
             .await
             .unwrap();
         let snapshot = runtime.project_active_work_snapshot(project).await.unwrap();
-        let item = snapshot
-            .items
-            .iter()
-            .find(|item| item.task == task)
-            .unwrap();
-        assert_eq!(item.recorded_running_seat_ids, Ok(vec![seat]));
-        assert_eq!(
-            item.observed_active_seat_ids,
-            Err(hull_core::ViewError::Unknown)
-        );
-        assert_eq!(
-            item.observed_active_seat_ids_coverage,
-            Err(hull_core::ViewError::Unknown)
-        );
         let view = runtime.seat_view_snapshot(project, 500).await.unwrap();
         let supplied = runtime
             .project_active_work_snapshot_with_seat_view(project, &view)
             .await
             .unwrap();
-        let item = supplied
-            .items
-            .iter()
-            .find(|item| item.task == task)
-            .unwrap();
-        assert_eq!(item.recorded_running_seat_ids, Ok(vec![seat]));
-        assert_eq!(
-            item.observed_active_seat_ids,
-            Err(hull_core::ViewError::Unknown)
-        );
-        assert_eq!(
-            item.observed_active_seat_ids_coverage,
-            Err(hull_core::ViewError::Unknown)
-        );
+        for snapshot in [snapshot, supplied] {
+            let item = snapshot.items.iter().find(|item| item.task == task);
+            let item = item.unwrap();
+            assert_eq!(item.recorded_running_seat_ids, Ok(vec![seat]));
+            let unknown = Err(hull_core::ViewError::Unknown);
+            assert_eq!(item.observed_active_seat_ids, unknown);
+            assert_eq!(
+                item.observed_active_seat_ids_coverage,
+                Err(hull_core::ViewError::Unknown)
+            );
+        }
         runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
 }

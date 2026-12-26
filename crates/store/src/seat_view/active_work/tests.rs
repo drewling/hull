@@ -1,5 +1,5 @@
 use super::*;
-use crate::NewRun;
+use crate::test_support::{add_seat, begin_run, commit_during_read};
 use hull_core::RunTarget;
 use tempfile::TempDir;
 
@@ -20,22 +20,10 @@ impl Fixture {
         store
             .create_project(project, "Scratch", directory.path())
             .unwrap();
-        let seat = SeatId::new();
-        store
-            .create_seat(project, seat, "Worker", "worker")
-            .unwrap();
+        let seat = add_seat(&store, project, "Worker");
         let task = TaskId::new();
         store.create_task(project, task, "Work", seat).unwrap();
-        let run = RunId::new();
-        store
-            .begin_run(&NewRun {
-                id: run,
-                target: RunTarget::Project { project, task },
-                seat,
-                route_id: "route".into(),
-                model: "model".into(),
-            })
-            .unwrap();
+        let run = begin_run(&store, RunTarget::Project { project, task }, seat);
         Self {
             directory,
             store,
@@ -50,11 +38,7 @@ impl Fixture {
 #[test]
 fn seat_projection_keeps_existing_roster_order() {
     let fixture = Fixture::new();
-    let second = SeatId::new();
-    fixture
-        .store
-        .create_seat(fixture.project, second, "Other", "worker")
-        .unwrap();
+    add_seat(&fixture.store, fixture.project, "Other");
     let narrow = fixture.store.active_work_seats(fixture.project).unwrap();
     let complete = fixture
         .store
@@ -125,11 +109,7 @@ fn seat_projection_rejects_malformed_ids_and_foreign_task() {
         .store
         .create_project(other_project, "Other", &root)
         .unwrap();
-    let other_seat = SeatId::new();
-    fixture
-        .store
-        .create_seat(other_project, other_seat, "Other", "worker")
-        .unwrap();
+    let other_seat = add_seat(&fixture.store, other_project, "Other");
     let other_task = TaskId::new();
     fixture
         .store
@@ -177,62 +157,21 @@ fn seat_projection_rejects_malformed_ids_and_foreign_task() {
 
 #[test]
 fn seat_projection_uses_one_snapshot_during_a_concurrent_run_completion() {
-    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
-    use std::{sync::mpsc, time::Duration};
     let fixture = Fixture::new();
-    let path = fixture.directory.path().join("store.sqlite");
     let run = fixture.run.to_string();
-    let (ready, wait) = mpsc::channel();
-    let (done, completed) = mpsc::channel();
-    let writer = std::thread::spawn(move || {
-        let connection = rusqlite::Connection::open(path).unwrap();
-        connection.busy_timeout(Duration::from_secs(5)).unwrap();
-        wait.recv_timeout(Duration::from_secs(5)).unwrap();
-        connection
-            .execute("UPDATE runs SET state='completed' WHERE id=?1", [run])
-            .unwrap();
-        done.send(()).unwrap();
-    });
-    let mut triggered = false;
-    fixture
-        .store
-        .with_connection(|connection| {
-            connection.authorizer(Some(move |context: AuthContext<'_>| {
-                if !triggered
-                    && matches!(
-                        context.action,
-                        AuthAction::Read {
-                            table_name: "runs",
-                            column_name: "seat_id"
-                        }
-                    )
-                {
-                    triggered = true;
-                    ready.send(()).unwrap();
-                    completed.recv_timeout(Duration::from_secs(5)).unwrap();
-                }
-                Authorization::Allow
-            }))?;
-            Ok(())
-        })
-        .unwrap();
-    let snapshot = fixture.store.active_work_seats(fixture.project).unwrap();
-    writer.join().unwrap();
-    fixture
-        .store
-        .with_connection(|connection| {
-            connection.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
-            Ok(())
-        })
-        .unwrap();
-    assert_eq!(snapshot.seats[0].running, Some((fixture.run, fixture.task)));
-    assert_eq!(
-        fixture
-            .store
-            .active_work_seats(fixture.project)
-            .unwrap()
-            .seats[0]
-            .running,
-        None
+    let finish_write = commit_during_read(
+        &fixture.store,
+        fixture.directory.path().join("store.sqlite"),
+        ("runs", "seat_id"),
+        move |transaction| {
+            transaction
+                .execute("UPDATE runs SET state='completed' WHERE id=?1", [run])
+                .unwrap();
+        },
     );
+    let snapshot = fixture.store.active_work_seats(fixture.project).unwrap();
+    finish_write();
+    assert_eq!(snapshot.seats[0].running, Some((fixture.run, fixture.task)));
+    let later = fixture.store.active_work_seats(fixture.project).unwrap();
+    assert_eq!(later.seats[0].running, None);
 }

@@ -72,30 +72,17 @@ fn package_tree_enforces_file_modes_and_aggregate_limits() {
         package_files(&[skill_file.clone(), oversized], "skills/demo"),
         Err(GitHubSkillScanIssue::PackageLimitExceeded)
     ));
-    let total_bytes_exceeded = (0..9)
-        .map(|index| {
-            tree_entry(
-                &format!("skills/demo/file-{index}"),
-                "100644",
-                "blob",
-                Some(SKILL_FILE_BYTE_LIMIT as u64),
-            )
-        })
-        .collect::<Vec<_>>();
+    let numbered = |count: usize, size: usize| {
+        (0..count)
+            .map(|index| blob(&format!("skills/demo/file-{index}"), size as u64))
+            .collect::<Vec<_>>()
+    };
+    let total_bytes_exceeded = numbered(9, SKILL_FILE_BYTE_LIMIT);
     assert!(matches!(
         package_files(&total_bytes_exceeded, "skills/demo"),
         Err(GitHubSkillScanIssue::PackageLimitExceeded)
     ));
-    let file_count_exceeded = (0..=PACKAGE_FILE_LIMIT)
-        .map(|index| {
-            tree_entry(
-                &format!("skills/demo/file-{index}"),
-                "100644",
-                "blob",
-                Some(1),
-            )
-        })
-        .collect::<Vec<_>>();
+    let file_count_exceeded = numbered(PACKAGE_FILE_LIMIT + 1, 1);
     assert!(matches!(
         package_files(&file_count_exceeded, "skills/demo"),
         Err(GitHubSkillScanIssue::PackageLimitExceeded)
@@ -104,51 +91,24 @@ fn package_tree_enforces_file_modes_and_aggregate_limits() {
 
 #[test]
 fn source_skill_entries_report_entry_and_metadata_limits_before_fetching() {
-    let within_limit = (0..SOURCE_SKILL_ENTRY_LIMIT)
-        .map(|index| {
-            tree_entry(
-                &format!("skills/skill-{index}/SKILL.md"),
-                "100644",
-                "blob",
-                Some(1),
-            )
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        source_skill_entries(&within_limit).unwrap().len(),
-        SOURCE_SKILL_ENTRY_LIMIT
-    );
-
-    let too_many = (0..=SOURCE_SKILL_ENTRY_LIMIT)
-        .map(|index| {
-            tree_entry(
-                &format!("skills/skill-{index}/SKILL.md"),
-                "100644",
-                "blob",
-                Some(1),
-            )
-        })
-        .collect::<Vec<_>>();
+    let skills = |count: usize| {
+        (0..count)
+            .map(|index| blob(&format!("skills/skill-{index}/SKILL.md"), 1))
+            .collect::<Vec<_>>()
+    };
+    let at_limit = skills(SOURCE_SKILL_ENTRY_LIMIT);
+    let within_limit = source_skill_entries(&at_limit);
+    assert_eq!(within_limit.unwrap().len(), SOURCE_SKILL_ENTRY_LIMIT);
     assert!(matches!(
-        source_skill_entries(&too_many),
+        source_skill_entries(&skills(SOURCE_SKILL_ENTRY_LIMIT + 1)),
         Err(GitHubSkillScanIssue::SkillEntryLimitExceeded)
     ));
 
-    let metadata_file_bytes = (SOURCE_METADATA_BYTE_LIMIT / 2) as u64;
-    let metadata_too_large = vec![
-        tree_entry(
-            "skills/a/SKILL.md",
-            "100644",
-            "blob",
-            Some(metadata_file_bytes),
-        ),
-        tree_entry(
-            "skills/b/SKILL.md",
-            "100644",
-            "blob",
-            Some(metadata_file_bytes),
-        ),
-        tree_entry("skills/c/SKILL.md", "100644", "blob", Some(1)),
+    let half = (SOURCE_METADATA_BYTE_LIMIT / 2) as u64;
+    let metadata_too_large = [
+        blob("skills/a/SKILL.md", half),
+        blob("skills/b/SKILL.md", half),
+        blob("skills/c/SKILL.md", 1),
     ];
     assert!(matches!(
         source_skill_entries(&metadata_too_large),
@@ -162,12 +122,7 @@ fn git_tree_provenance_rejects_mismatches_invalid_shas_and_duplicate_paths() {
     let valid_tree = TreeResponse {
         sha: tree_sha.clone(),
         truncated: false,
-        tree: vec![tree_entry(
-            "skills/demo/SKILL.md",
-            "100644",
-            "blob",
-            Some(1),
-        )],
+        tree: vec![blob("skills/demo/SKILL.md", 1)],
     };
     assert!(validate_tree_response(&valid_tree, &tree_sha).is_ok());
     assert!(matches!(
@@ -195,8 +150,8 @@ fn git_tree_provenance_rejects_mismatches_invalid_shas_and_duplicate_paths() {
         sha: tree_sha.clone(),
         truncated: false,
         tree: vec![
-            tree_entry("skills/demo/SKILL.md", "100644", "blob", Some(1)),
-            tree_entry("skills/demo/SKILL.md", "100644", "blob", Some(1)),
+            blob("skills/demo/SKILL.md", 1),
+            blob("skills/demo/SKILL.md", 1),
         ],
     };
     assert!(matches!(
@@ -213,6 +168,10 @@ fn remote_skill_metadata_requires_a_valid_definition() {
         ("demo-skill".into(), "A useful skill".into())
     );
     assert!(parse_skill_metadata(b"name: missing frontmatter").is_err());
+}
+
+fn blob(path: &str, size: u64) -> TreeEntry {
+    tree_entry(path, "100644", "blob", Some(size))
 }
 
 fn tree_entry(path: &str, mode: &str, object_type: &str, size: Option<u64>) -> TreeEntry {

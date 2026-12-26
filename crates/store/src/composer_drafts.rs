@@ -164,22 +164,40 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
-    use super::{ComposerDraft, Store};
+    use super::ComposerDraft;
+    use crate::test_support::open_store;
     use hull_core::SeatId;
 
     #[test]
-    fn drafts_are_saved_by_seat_and_clear_when_empty() {
-        let data = tempfile::tempdir().unwrap();
-        let store = Store::open(data.path().join("hull.sqlite")).unwrap();
+    fn drafts_are_saved_by_seat_and_clearing_preserves_a_newer_draft() {
+        let (_directory, store) = open_store();
         let seat = SeatId::HULL_LEAD;
-        let draft = ComposerDraft {
-            text: "keep this".into(),
+        let submitted = ComposerDraft {
+            text: "submitted".into(),
             schedule: true,
             token: Some((0, 4)),
         };
+        let newer = ComposerDraft {
+            text: "newer draft".into(),
+            ..ComposerDraft::default()
+        };
+        let clear_submitted = || {
+            store
+                .clear_composer_draft_if_matches(seat, &submitted)
+                .unwrap()
+        };
 
-        store.save_composer_draft(seat, &draft).unwrap();
-        assert_eq!(store.composer_draft(seat).unwrap(), Some(draft));
+        store.save_composer_draft(seat, &submitted).unwrap();
+        assert_eq!(
+            store.composer_draft(seat).unwrap().as_ref(),
+            Some(&submitted)
+        );
+        assert!(clear_submitted());
+        assert_eq!(store.composer_draft(seat).unwrap(), None);
+
+        store.save_composer_draft(seat, &newer).unwrap();
+        assert!(!clear_submitted());
+        assert_eq!(store.composer_draft(seat).unwrap(), Some(newer));
         store
             .save_composer_draft(seat, &ComposerDraft::default())
             .unwrap();
@@ -187,41 +205,8 @@ mod tests {
     }
 
     #[test]
-    fn conditional_clear_preserves_a_newer_draft() {
-        let data = tempfile::tempdir().unwrap();
-        let store = Store::open(data.path().join("hull.sqlite")).unwrap();
-        let seat = SeatId::HULL_LEAD;
-        let submitted = ComposerDraft {
-            text: "submitted".into(),
-            ..ComposerDraft::default()
-        };
-        let newer = ComposerDraft {
-            text: "newer draft".into(),
-            schedule: true,
-            token: Some((0, 5)),
-        };
-
-        store.save_composer_draft(seat, &submitted).unwrap();
-        assert!(
-            store
-                .clear_composer_draft_if_matches(seat, &submitted)
-                .unwrap()
-        );
-        assert_eq!(store.composer_draft(seat).unwrap(), None);
-
-        store.save_composer_draft(seat, &newer).unwrap();
-        assert!(
-            !store
-                .clear_composer_draft_if_matches(seat, &submitted)
-                .unwrap()
-        );
-        assert_eq!(store.composer_draft(seat).unwrap(), Some(newer));
-    }
-
-    #[test]
     fn legacy_import_keeps_newer_drafts_and_skips_deleted_seats() {
-        let data = tempfile::tempdir().unwrap();
-        let store = Store::open(data.path().join("hull.sqlite")).unwrap();
+        let (_directory, store) = open_store();
         let seat = SeatId::HULL_LEAD;
         let newer = ComposerDraft {
             text: "newer".into(),
@@ -249,8 +234,7 @@ mod tests {
 
     #[test]
     fn taking_back_a_message_merges_it_atomically_into_the_composer_draft() {
-        let data = tempfile::tempdir().unwrap();
-        let store = Store::open(data.path().join("hull.sqlite")).unwrap();
+        let (_directory, store) = open_store();
         let seat = SeatId::HULL_LEAD;
         store
             .save_composer_draft(

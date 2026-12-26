@@ -2,6 +2,21 @@ use super::*;
 
 const MESSAGE: &str = "Please run /release-notes for the alpha";
 
+fn write_skill(home: &std::path::Path, name: &str, front_matter: &str, body: &str) {
+    let directory = home.join(".agents/skills").join(name);
+    std::fs::create_dir_all(&directory).unwrap();
+    let skill = format!("---\nname: {name}\n{front_matter}\n---\n{body}");
+    std::fs::write(directory.join("SKILL.md"), skill).unwrap();
+}
+
+async fn skill_runtime(
+    root: &std::path::Path,
+    provider: Arc<ScriptedProvider>,
+    tools: Vec<ToolRegistration>,
+) -> Runtime {
+    test_runtime_with_hooks_and_tools(root, root, root, provider, tools).await
+}
+
 fn skill_result(request: &RecordedRequest) -> Option<String> {
     request
         .messages
@@ -37,13 +52,12 @@ fn system_text(request: &RecordedRequest) -> String {
 async fn inline_skill_mentions_load_in_hull_chat_and_seat_turns() {
     let root = tempfile::tempdir().unwrap();
     let home = root.path().join("home");
-    let skill_dir = home.join(".agents/skills/release-notes");
-    std::fs::create_dir_all(&skill_dir).unwrap();
-    std::fs::write(
-        skill_dir.join("SKILL.md"),
-        "---\nname: release-notes\ndescription: Draft release notes.\n---\nSKILL-BODY-MARKER",
-    )
-    .unwrap();
+    write_skill(
+        &home,
+        "release-notes",
+        "description: Draft release notes.",
+        "SKILL-BODY-MARKER",
+    );
     let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
     std::fs::write(root.path().join("notes.txt"), "READ-MARKER").unwrap();
     let provider = Arc::new(ScriptedProvider::new(vec![
@@ -55,9 +69,7 @@ async fn inline_skill_mentions_load_in_hull_chat_and_seat_turns() {
         ),
         text_turn("seat done"),
     ]));
-    let runtime = test_runtime_with_hooks_and_tools(
-        root.path(),
-        root.path(),
+    let runtime = skill_runtime(
         root.path(),
         provider.clone(),
         vec![
@@ -67,21 +79,7 @@ async fn inline_skill_mentions_load_in_hull_chat_and_seat_turns() {
     )
     .await;
 
-    let hull = runtime
-        .send_to_seat(crate::DeliverSeatMessageInput {
-            steer_busy: false,
-            seat: runtime.hull_seat_id(),
-            message: Message::from_text(Role::User, MESSAGE),
-            execution: crate::SeatMessageExecution {
-                run: RunId::new(),
-                work: None,
-                max_output_tokens: Some(64),
-            },
-        })
-        .await
-        .unwrap();
-    hull.admitted.await.unwrap().unwrap();
-    hull.completion.await.unwrap().unwrap();
+    hull_turn(&runtime, RunId::new(), MESSAGE).await.unwrap();
 
     runtime
         .create_project(project, "fixture".into(), root.path().to_owned())
@@ -171,38 +169,23 @@ async fn inline_skill_mentions_load_in_hull_chat_and_seat_turns() {
 async fn disabled_inline_skill_uses_the_model_turn_without_loading_it() {
     let root = tempfile::tempdir().unwrap();
     let home = root.path().join("home");
-    let skill_dir = home.join(".agents/skills/private");
-    std::fs::create_dir_all(&skill_dir).unwrap();
-    std::fs::write(
-        skill_dir.join("SKILL.md"),
-        "---\nname: private\ndescription: Private instructions.\ndisable-model-invocation: true\n---\nPRIVATE-SKILL-BODY",
-    )
-    .unwrap();
+    write_skill(
+        &home,
+        "private",
+        "description: Private instructions.\ndisable-model-invocation: true",
+        "PRIVATE-SKILL-BODY",
+    );
     let provider = Arc::new(ScriptedProvider::new(vec![text_turn("done")]));
-    let runtime = test_runtime_with_hooks_and_tools(
-        root.path(),
-        root.path(),
+    let runtime = skill_runtime(
         root.path(),
         provider.clone(),
         vec![ToolRegistration::skill(&home)],
     )
     .await;
 
-    let hull = runtime
-        .send_to_seat(crate::DeliverSeatMessageInput {
-            steer_busy: false,
-            seat: runtime.hull_seat_id(),
-            message: Message::from_text(Role::User, "Please run /private"),
-            execution: crate::SeatMessageExecution {
-                run: RunId::new(),
-                work: None,
-                max_output_tokens: Some(64),
-            },
-        })
+    hull_turn(&runtime, RunId::new(), "Please run /private")
         .await
         .unwrap();
-    hull.admitted.await.unwrap().unwrap();
-    hull.completion.await.unwrap().unwrap();
 
     provider.requests(|requests| {
         assert_eq!(requests.len(), 1);
@@ -220,13 +203,12 @@ async fn disabled_inline_skill_uses_the_model_turn_without_loading_it() {
 async fn output_limit_after_auto_skill_recovers_without_running_partial_call() {
     let root = tempfile::tempdir().unwrap();
     let home = root.path().join("home");
-    let skill_dir = home.join(".agents/skills/release-notes");
-    std::fs::create_dir_all(&skill_dir).unwrap();
-    std::fs::write(
-        skill_dir.join("SKILL.md"),
-        "---\nname: release-notes\ndescription: Draft release notes.\n---\nSKILL-BODY-MARKER",
-    )
-    .unwrap();
+    write_skill(
+        &home,
+        "release-notes",
+        "description: Draft release notes.",
+        "SKILL-BODY-MARKER",
+    );
     let mut cut_off = tool_turn(
         "partial",
         "skill",
@@ -246,30 +228,14 @@ async fn output_limit_after_auto_skill_recovers_without_running_partial_call() {
         cut_off,
         text_turn("Skill loaded; work remains."),
     ]));
-    let runtime = test_runtime_with_hooks_and_tools(
-        root.path(),
-        root.path(),
+    let runtime = skill_runtime(
         root.path(),
         provider.clone(),
         vec![ToolRegistration::skill(&home)],
     )
     .await;
     let run = RunId::new();
-    let hull = runtime
-        .send_to_seat(crate::DeliverSeatMessageInput {
-            steer_busy: false,
-            seat: runtime.hull_seat_id(),
-            message: Message::from_text(Role::User, MESSAGE),
-            execution: crate::SeatMessageExecution {
-                run,
-                work: None,
-                max_output_tokens: Some(64),
-            },
-        })
-        .await
-        .unwrap();
-    hull.admitted.await.unwrap().unwrap();
-    hull.completion.await.unwrap().unwrap();
+    hull_turn(&runtime, run, MESSAGE).await.unwrap();
     provider.requests(|requests| {
         assert_eq!(requests.len(), 2);
         assert!(
@@ -290,4 +256,35 @@ async fn output_limit_after_auto_skill_recovers_without_running_partial_call() {
     );
     assert!(transcript.iter().flat_map(Message::content).any(|block| matches!(block, ContentBlock::Text { text } if text == "Skill loaded; work remains.")));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+/// A seat asked "u good" reported ten-day-old work as its current state.
+#[tokio::test]
+async fn a_chat_resumed_days_later_is_told_how_old_its_history_is() {
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        text_turn("The build is failing."),
+        text_turn("still here"),
+        text_turn("yes"),
+    ]));
+    let runtime = skill_runtime(root.path(), provider.clone(), Vec::new()).await;
+    let ask = async |text: &str| hull_turn(&runtime, RunId::new(), text).await.unwrap();
+    ask("check the build").await;
+    rusqlite::Connection::open(root.path().join("store.sqlite"))
+        .unwrap()
+        .execute("UPDATE runs SET ended_at='2026-01-01T12:00:00Z'", [])
+        .unwrap();
+    ask("u good").await;
+    ask("sure?").await;
+
+    provider.requests(|requests| {
+        let notes = |index: usize| {
+            requests[index]
+                .messages
+                .iter()
+                .filter(|message| format!("{:?}", message.content()).contains("Note from Hull"))
+                .count()
+        };
+        assert_eq!([notes(0), notes(1), notes(2)], [0, 1, 0]);
+    });
 }

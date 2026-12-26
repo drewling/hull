@@ -63,71 +63,42 @@ fn openai_total_input_is_split_into_disjoint_cached_and_write_buckets() {
 
 #[test]
 fn unknown_models_and_ambiguous_cache_usage_have_no_cost() {
-    assert!(calculate_usage_cost("other", "unknown", usage(1, 1, 0, 0, None)).is_none());
-    assert!(
-        calculate_usage_cost(
+    let split = Some(CacheWriteDetails::OpenAi {
+        cache_write_30m: Some(1),
+        cache_write_12h: Some(1),
+    });
+    for (provider, model, usage) in [
+        ("other", "unknown", usage(1, 1, 0, 0, None)),
+        (
             "anthropic",
             super::DEFAULT_ANTHROPIC_MODEL,
             usage(20_000, 10_000, 150_000, 0, None),
-        )
-        .is_none()
-    );
-    assert!(
-        calculate_usage_cost("openai", "gpt-6-astra", usage(272_001, 0, 0, 0, None),).is_none()
-    );
-    assert!(
-        calculate_usage_cost("anthropic", "claude-sonnet-5-5", usage(10, 2, 0, 4, None),).is_none()
-    );
-    assert!(
-        calculate_usage_cost(
-            "openai",
-            "gpt-6-astra",
-            usage(
-                10,
-                2,
-                5,
-                4,
-                Some(CacheWriteDetails::OpenAi {
-                    cache_write_30m: Some(1),
-                    cache_write_12h: Some(1),
-                }),
-            ),
-        )
-        .is_none()
-    );
+        ),
+        ("openai", "gpt-6-astra", usage(272_001, 0, 0, 0, None)),
+        ("anthropic", "claude-sonnet-5-5", usage(10, 2, 0, 4, None)),
+        ("openai", "gpt-6-astra", usage(10, 2, 5, 4, split)),
+    ] {
+        assert!(
+            calculate_usage_cost(provider, model, usage).is_none(),
+            "{model}"
+        );
+    }
 }
 
 #[test]
 fn omitted_cache_counters_are_zero_only_for_cost_estimates() {
-    let anthropic = TokenUsage {
-        input: 1_000_000,
-        output: 0,
-        cache_read: None,
-        cache_write: None,
-        cache_write_details: None,
-        context_total: None,
-    };
-    let openai = TokenUsage {
-        input: 100_000,
-        output: 0,
-        cache_read: None,
-        cache_write: None,
-        cache_write_details: None,
-        context_total: None,
-    };
-
-    assert_eq!(
-        calculate_usage_cost("anthropic", "claude-sonnet-5-5", anthropic)
-            .unwrap()
-            .micros,
-        2_000_000
-    );
-    assert_eq!(
-        calculate_usage_cost("openai", "gpt-6.1-sol", openai)
-            .unwrap()
-            .micros,
-        200_000
-    );
+    for (provider, model, input, micros) in [
+        ("anthropic", "claude-sonnet-5-5", 1_000_000, 2_000_000),
+        ("openai", "gpt-6.1-sol", 100_000, 200_000),
+    ] {
+        let omitted = TokenUsage {
+            cache_read: None,
+            cache_write: None,
+            ..usage(input, 0, 0, 0, None)
+        };
+        let cost = calculate_usage_cost(provider, model, omitted).unwrap();
+        assert_eq!(cost.micros, micros);
+    }
 }
 
 #[test]

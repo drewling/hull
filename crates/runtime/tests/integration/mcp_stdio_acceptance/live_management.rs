@@ -17,6 +17,15 @@ fn stdio_edit(cwd: &Path, program: &str) -> HostMcpEdit {
     }
 }
 
+fn fixture_edit(cwd: &Path) -> HostMcpEdit {
+    let mut edit = stdio_edit(cwd, "python3");
+    edit.args = McpFieldChange::Replace(vec![
+        fixture().to_string_lossy().into_owned(),
+        "stdio".into(),
+    ]);
+    edit
+}
+
 #[tokio::test]
 async fn dropping_save_observer_does_not_abandon_registered_child() {
     use tokio::io::AsyncWriteExt as _;
@@ -27,11 +36,7 @@ async fn dropping_save_observer_does_not_abandon_registered_child() {
         .runtime;
     let gate = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let exit = root.path().join("exited");
-    let mut edit = stdio_edit(root.path(), "python3");
-    edit.args = McpFieldChange::Replace(vec![
-        fixture().to_string_lossy().into_owned(),
-        "stdio".into(),
-    ]);
+    let mut edit = fixture_edit(root.path());
     edit.env = McpFieldChange::Replace(
         [
             (
@@ -91,11 +96,7 @@ async fn a_switch_for_a_removed_builtin_is_not_listed_and_frees_its_name() {
         .runtime;
     assert!(runtime.host_mcp_servers().await.unwrap().is_empty());
 
-    let mut edit = stdio_edit(root.path(), "python3");
-    edit.args = McpFieldChange::Replace(vec![
-        fixture().to_string_lossy().into_owned(),
-        "stdio".into(),
-    ]);
+    let edit = fixture_edit(root.path());
     runtime
         .save_host_mcp_server(None, "browser-use".into(), edit, None)
         .await

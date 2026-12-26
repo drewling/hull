@@ -252,25 +252,16 @@ mod tests {
                 ..
             }
         ));
-        assert!(matches!(
-            resolve_nominal(&gap),
-            OccurrenceResolution::SkippedGap { .. }
-        ));
-    }
-
-    #[test]
-    fn dst_gap_becomes_due_only_after_the_nominal_local_time() {
-        let key = recurring_key(jiff::civil::date(2024, 3, 10).at(2, 30, 0, 0));
-        let resolution = resolve_nominal(&key);
-        let before_gap = Timestamp::from_utc("2024-03-10T06:59:00Z".parse().unwrap()).unwrap();
-        let after_gap = Timestamp::from_utc("2024-03-10T07:31:00Z".parse().unwrap()).unwrap();
-
-        assert!(matches!(
-            resolution,
-            OccurrenceResolution::SkippedGap { .. }
-        ));
-        assert!(!is_due(&key, &resolution, before_gap));
-        assert!(is_due(&key, &resolution, after_gap));
+        let skipped = resolve_nominal(&gap);
+        assert!(matches!(skipped, OccurrenceResolution::SkippedGap { .. }));
+        // A skipped time becomes due only after the nominal local time.
+        for (now, due) in [
+            ("2024-03-10T06:59:00Z", false),
+            ("2024-03-10T07:31:00Z", true),
+        ] {
+            let now = Timestamp::from_utc(now.parse().unwrap()).unwrap();
+            assert_eq!(is_due(&gap, &skipped, now), due);
+        }
     }
 
     fn routine_definition(recurrence: Recurrence) -> RoutineDefinition {

@@ -1,8 +1,6 @@
 use super::*;
-use crate::NewRun;
+use crate::test_support::{add_seat, begin_run, commit_during_read, sql};
 use hull_core::{RunState, RunTarget};
-use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
-use std::{sync::mpsc, time::Duration};
 
 struct Fixture {
     root: tempfile::TempDir,
@@ -23,32 +21,18 @@ impl Fixture {
             std::fs::create_dir(&path).unwrap();
             store.create_project(project, folder, &path).unwrap();
         }
-        let owner = SeatId::new();
+        let owner = add_seat(&store, source, "Worker");
         let source_task = TaskId::new();
-        store
-            .create_seat(source, owner, "Worker", "worker")
-            .unwrap();
         store
             .create_task(source, source_task, "Source work", owner)
             .unwrap();
-        let run = RunId::new();
-        store
-            .begin_run(&NewRun {
-                id: run,
-                target: RunTarget::Project {
-                    project: source,
-                    task: source_task,
-                },
-                seat: owner,
-                route_id: "route".into(),
-                model: "model".into(),
-            })
-            .unwrap();
-        let target_owner = SeatId::new();
+        let run_target = RunTarget::Project {
+            project: source,
+            task: source_task,
+        };
+        let run = begin_run(&store, run_target, owner);
+        let target_owner = add_seat(&store, target, "Target");
         let task = TaskId::new();
-        store
-            .create_seat(target, target_owner, "Target", "worker")
-            .unwrap();
         store
             .create_task(target, task, "Target work", target_owner)
             .unwrap();
@@ -81,115 +65,77 @@ fn targeted_project_requires_current_source_owner_and_active_project() {
             .active_project_work_page(project, None, 1, caller)
             .map(|_| ())
     };
-    validate(fixture.target, fixture.caller()).unwrap();
-    read_active(fixture.target, fixture.caller()).unwrap();
-    let rejected = [
-        (
-            "different seat",
-            (fixture.run, AttemptId::FIRST, SeatId::new()),
-            (|result: &Result<(), StoreError>| {
-                matches!(
-                    result,
-                    Err(StoreError::Work(crate::WorkErrorKind::WrongOwner))
-                )
-            }) as fn(&Result<(), StoreError>) -> bool,
-        ),
-        (
-            "stale attempt",
-            (fixture.run, AttemptId::FIRST.next().unwrap(), fixture.owner),
-            |result: &Result<(), StoreError>| {
-                matches!(
-                    result,
-                    Err(StoreError::Work(crate::WorkErrorKind::WrongOwner))
-                )
-            },
-        ),
-        (
-            "missing run",
-            (RunId::new(), AttemptId::FIRST, fixture.owner),
-            |result: &Result<(), StoreError>| {
-                matches!(result, Err(StoreError::Run(crate::RunErrorKind::NotFound)))
-            },
-        ),
-    ];
-    for (case, caller, expect_rejection) in rejected {
-        let validation = validate(fixture.target, caller);
-        let active_work = read_active(fixture.target, caller);
-        assert!(
-            expect_rejection(&validation),
-            "target validation rejects {case}"
-        );
-        assert!(
-            expect_rejection(&active_work),
-            "active-work read rejects {case}"
+    // Both the validation and the active-work read refuse for the same reason.
+    macro_rules! both_reject {
+        ($project:expr, $caller:expr, $error:pat) => {
+            assert!(matches!(validate($project, $caller), Err($error)));
+            assert!(matches!(read_active($project, $caller), Err($error)));
+        };
+    }
+    let caller = fixture.caller();
+    validate(fixture.target, caller).unwrap();
+    read_active(fixture.target, caller).unwrap();
+    for wrong in [
+        (fixture.run, AttemptId::FIRST, SeatId::new()),
+        (fixture.run, AttemptId::FIRST.next().unwrap(), fixture.owner),
+    ] {
+        both_reject!(
+            fixture.target,
+            wrong,
+            StoreError::Work(crate::WorkErrorKind::WrongOwner)
         );
     }
-    assert!(matches!(
-        validate(ProjectId::new(), fixture.caller()),
-        Err(StoreError::Project(crate::ProjectErrorKind::NotFound))
-    ));
-    assert!(matches!(
-        read_active(ProjectId::new(), fixture.caller()),
-        Err(StoreError::Project(crate::ProjectErrorKind::NotFound))
-    ));
+    both_reject!(
+        fixture.target,
+        (RunId::new(), AttemptId::FIRST, fixture.owner),
+        StoreError::Run(crate::RunErrorKind::NotFound)
+    );
+    both_reject!(
+        ProjectId::new(),
+        caller,
+        StoreError::Project(crate::ProjectErrorKind::NotFound)
+    );
     assert!(matches!(
         fixture
             .store
-            .active_project_work_page(fixture.target, None, 0, fixture.caller()),
+            .active_project_work_page(fixture.target, None, 0, caller),
         Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded))
     ));
-    let connection = rusqlite::Connection::open(fixture.root.path().join("store.sqlite")).unwrap();
-    connection
-        .execute(
-            "UPDATE projects SET archived_at='2026-01-01T00:00:00Z' WHERE id=?1",
-            [fixture.target.to_string()],
-        )
-        .unwrap();
-    assert!(matches!(
-        validate(fixture.target, fixture.caller()),
-        Err(StoreError::Project(crate::ProjectErrorKind::NotFound))
-    ));
-    assert!(matches!(
-        read_active(fixture.target, fixture.caller()),
-        Err(StoreError::Project(crate::ProjectErrorKind::NotFound))
-    ));
-    connection
-        .execute(
-            "UPDATE projects SET archived_at=NULL WHERE id=?1",
-            [fixture.target.to_string()],
-        )
-        .unwrap();
+    let archive = |at: Option<&str>| {
+        sql(
+            &fixture.store,
+            "UPDATE projects SET archived_at=?2 WHERE id=?1",
+            params![fixture.target.to_string(), at],
+        );
+    };
+    archive(Some("2026-01-01T00:00:00Z"));
+    both_reject!(
+        fixture.target,
+        caller,
+        StoreError::Project(crate::ProjectErrorKind::NotFound)
+    );
+    archive(None);
     fixture
         .store
         .finish_run(fixture.run, RunState::Completed, fixture.owner, None)
         .unwrap();
-    assert!(matches!(
-        validate(fixture.target, fixture.caller()),
-        Err(StoreError::Run(crate::RunErrorKind::InvalidTransition))
-    ));
-    assert!(matches!(
-        read_active(fixture.target, fixture.caller()),
-        Err(StoreError::Run(crate::RunErrorKind::InvalidTransition))
-    ));
+    both_reject!(
+        fixture.target,
+        caller,
+        StoreError::Run(crate::RunErrorKind::InvalidTransition)
+    );
 }
 
 #[test]
 fn project_free_live_seat_can_select_a_project_and_read_its_work() {
     let fixture = Fixture::new();
     let seat = SeatId::new();
-    let connection = rusqlite::Connection::open(fixture.root.path().join("store.sqlite")).unwrap();
-    connection.execute("INSERT INTO seats(id,project_id,name,role,created_at) VALUES(?1,NULL,'Host seat','worker',?2)", params![seat.to_string(), hull_core::Timestamp::now().to_string()]).unwrap();
-    let run = RunId::new();
-    fixture
-        .store
-        .begin_run(&NewRun {
-            id: run,
-            target: RunTarget::Host,
-            seat,
-            route_id: "route".into(),
-            model: "model".into(),
-        })
-        .unwrap();
+    sql(
+        &fixture.store,
+        "INSERT INTO seats(id,project_id,name,role,created_at) VALUES(?1,NULL,'Host seat','worker',?2)",
+        params![seat.to_string(), hull_core::Timestamp::now().to_string()],
+    );
+    let run = begin_run(&fixture.store, RunTarget::Host, seat);
     fixture
         .store
         .validate_project_target_for_run_owner(fixture.target, (run, AttemptId::FIRST, seat))
@@ -204,13 +150,11 @@ fn project_free_live_seat_can_select_a_project_and_read_its_work() {
 #[test]
 fn active_work_rejects_source_seat_that_left_its_run_project() {
     let fixture = Fixture::new();
-    let connection = rusqlite::Connection::open(fixture.root.path().join("store.sqlite")).unwrap();
-    connection
-        .execute(
-            "UPDATE seats SET project_id=?1 WHERE id=?2",
-            params![fixture.target.to_string(), fixture.owner.to_string()],
-        )
-        .unwrap();
+    sql(
+        &fixture.store,
+        "UPDATE seats SET project_id=?1 WHERE id=?2",
+        params![fixture.target.to_string(), fixture.owner.to_string()],
+    );
     assert!(matches!(
         fixture
             .store
@@ -219,78 +163,43 @@ fn active_work_rejects_source_seat_that_left_its_run_project() {
     ));
 }
 
-fn start_snapshot_writer(fixture: &Fixture) -> std::thread::JoinHandle<()> {
-    let path = fixture.root.path().join("store.sqlite");
-    let (ready, wait) = mpsc::channel();
-    let (done, completed) = mpsc::channel();
-    let target = fixture.target;
-    let run = fixture.run;
-    let writer = std::thread::spawn(move || {
-        let mut connection = rusqlite::Connection::open(path).unwrap();
-        connection.busy_timeout(Duration::from_secs(5)).unwrap();
-        wait.recv_timeout(Duration::from_secs(5)).unwrap();
-        let transaction = connection.transaction().unwrap();
-        transaction
-            .execute(
-                "UPDATE runs SET state='completed' WHERE id=?1",
-                [run.to_string()],
-            )
-            .unwrap();
-        transaction
-            .execute(
-                "UPDATE projects SET archived_at='2026-01-01T00:00:00Z' WHERE id=?1",
-                [target.to_string()],
-            )
-            .unwrap();
-        transaction.commit().unwrap();
-        done.send(()).unwrap();
-    });
-    let mut triggered = false;
-    fixture
-        .store
-        .with_connection(|connection| {
-            connection.authorizer(Some(move |context: AuthContext<'_>| {
-                if !triggered
-                    && matches!(
-                        context.action,
-                        AuthAction::Read {
-                            table_name: "projects",
-                            column_name: "archived_at"
-                        }
-                    )
-                {
-                    triggered = true;
-                    ready.send(()).unwrap();
-                    completed.recv_timeout(Duration::from_secs(5)).unwrap();
-                }
-                Authorization::Allow
-            }))?;
-            Ok(())
-        })
-        .unwrap();
-    writer
+/// Ends the caller's run and archives the target while the first read is under way.
+fn end_authority_during_read(fixture: &Fixture) -> impl FnOnce() {
+    let (run, target) = (fixture.run, fixture.target);
+    commit_during_read(
+        &fixture.store,
+        fixture.root.path().join("store.sqlite"),
+        ("projects", "archived_at"),
+        move |transaction| {
+            transaction
+                .execute(
+                    "UPDATE runs SET state='completed' WHERE id=?1",
+                    [run.to_string()],
+                )
+                .unwrap();
+            transaction
+                .execute(
+                    "UPDATE projects SET archived_at='2026-01-01T00:00:00Z' WHERE id=?1",
+                    [target.to_string()],
+                )
+                .unwrap();
+        },
+    )
 }
 
 #[test]
 fn target_validation_observes_source_and_project_in_one_snapshot() {
     let fixture = Fixture::new();
-    let writer = start_snapshot_writer(&fixture);
-    fixture
-        .store
-        .validate_project_target_for_run_owner(fixture.target, fixture.caller())
-        .unwrap();
-    writer.join().unwrap();
-    fixture
-        .store
-        .with_connection(|connection| {
-            connection.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
-            Ok(())
-        })
-        .unwrap();
-    assert!(matches!(
+    let finish_write = end_authority_during_read(&fixture);
+    let validate = || {
         fixture
             .store
-            .validate_project_target_for_run_owner(fixture.target, fixture.caller()),
+            .validate_project_target_for_run_owner(fixture.target, fixture.caller())
+    };
+    validate().unwrap();
+    finish_write();
+    assert!(matches!(
+        validate(),
         Err(StoreError::Run(crate::RunErrorKind::InvalidTransition))
     ));
 }
@@ -298,24 +207,17 @@ fn target_validation_observes_source_and_project_in_one_snapshot() {
 #[test]
 fn active_work_authority_and_target_visibility_share_one_snapshot() {
     let fixture = Fixture::new();
-    let writer = start_snapshot_writer(&fixture);
-    let page = fixture
-        .store
-        .active_project_work_page(fixture.target, None, 1, fixture.caller())
-        .unwrap();
-    writer.join().unwrap();
-    fixture
-        .store
-        .with_connection(|connection| {
-            connection.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
-            Ok(())
-        })
-        .unwrap();
-    assert_eq!(page.items[0].task, fixture.task);
-    assert!(matches!(
+    let finish_write = end_authority_during_read(&fixture);
+    let read = || {
         fixture
             .store
-            .active_project_work_page(fixture.target, None, 1, fixture.caller()),
+            .active_project_work_page(fixture.target, None, 1, fixture.caller())
+    };
+    let page = read().unwrap();
+    finish_write();
+    assert_eq!(page.items[0].task, fixture.task);
+    assert!(matches!(
+        read(),
         Err(StoreError::Run(crate::RunErrorKind::InvalidTransition))
     ));
 }

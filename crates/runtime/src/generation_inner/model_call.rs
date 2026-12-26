@@ -51,7 +51,9 @@ pub(super) async fn run(
                     files += layer.content.len()
                 }
                 PromptLayerKind::Skills => index += layer.content.len(),
-                PromptLayerKind::Base | PromptLayerKind::Environment => {}
+                PromptLayerKind::Base
+                | PromptLayerKind::Environment
+                | PromptLayerKind::ProjectLead => {}
             }
         }
         // Only the appended signatures travel to the model, not the full MCP schemas.

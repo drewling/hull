@@ -177,6 +177,29 @@ impl Store {
         })
     }
 
+    /// When the seat's latest finished turn still in its chat ended.
+    ///
+    /// # Errors
+    /// Returns a database error or a malformed saved timestamp.
+    pub fn last_turn_ended_at(
+        &self,
+        project: Option<ProjectId>,
+        seat: SeatId,
+    ) -> Result<Option<hull_core::Timestamp>, StoreError> {
+        self.with_connection(|connection| {
+            connection
+                .query_row(
+                    "SELECT ended_at FROM runs WHERE project_id IS ?1 AND seat_id=?2
+                        AND ended_at IS NOT NULL AND NOT rewound ORDER BY rowid DESC LIMIT 1",
+                    params![project.map(|project| project.to_string()), seat.to_string()],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?
+                .map(|at| crate::parse_timestamp(&at))
+                .transpose()
+        })
+    }
+
     fn chat_history(
         &self,
         project: Option<ProjectId>,

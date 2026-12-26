@@ -18,7 +18,7 @@ use super::{Active, SeatList, Sidebar, SidebarEvent, SidebarProps};
 use crate::components::error_state_with_button;
 use crate::hull_row::HullRow;
 use crate::sidebar::{
-    PROJECT_LIST_ROW_HEIGHT, SEAT_ROW_HEIGHT, SIDEBAR_ROW_PAD_X, SIDEBAR_STATUS_GAP,
+    SIDEBAR_EDGE, SIDEBAR_LABEL_EDGE, SIDEBAR_ROW_GAP, SIDEBAR_ROW_HEIGHT, SIDEBAR_STATUS_GAP,
     SIDEBAR_TRAILING_BUTTON_INSET, SIDEBAR_TRAILING_INSET,
 };
 use crate::theme::{
@@ -26,13 +26,7 @@ use crate::theme::{
     META_SIZE, spacing,
 };
 
-const SIDEBAR_DETAIL_ROW_HEIGHT: f32 = 28.0;
 const SIDEBAR_POD_LABEL_HEIGHT: f32 = 24.0;
-const SIDEBAR_GROUP_PAD_X: f32 = 12.0;
-pub(super) const SIDEBAR_SEAT_AVATAR_SIZE: f32 = 20.0;
-/// Where seat text and its status lines start, measured inside the inset row highlight.
-const SIDEBAR_TREE_PAD_LEFT: f32 =
-    SIDEBAR_ROW_PAD_X + spacing::MD + SIDEBAR_STATUS_GAP - crate::sidebar::SIDEBAR_ROW_INSET;
 
 impl Sidebar {
     pub(super) fn project_list(
@@ -90,6 +84,7 @@ impl Sidebar {
             .track_scroll(&self.list_scroll)
             .flex()
             .flex_col()
+            .gap(px(SIDEBAR_ROW_GAP))
             .child(project_header(
                 props.command_busy,
                 loading,
@@ -98,7 +93,7 @@ impl Sidebar {
                 cx,
             ))
             .children(empty);
-        for project in &self.projects {
+        for (index, project) in self.projects.iter().enumerate() {
             let row_focus = window
                 .use_keyed_state(format!("project-row-focus-{}", project.id), cx, |_, cx| {
                     cx.focus_handle()
@@ -124,7 +119,7 @@ impl Sidebar {
                     )
                 });
                 let now = cx.background_executor().now();
-                let tree = project_tree(
+                let mut tree = project_tree(
                     props,
                     ring,
                     |seat| self.seat_entering(seat, now),
@@ -132,6 +127,13 @@ impl Sidebar {
                     &weak,
                     cx,
                 );
+                // The open group ends with a break, so it reads as a group.
+                if index + 1 < self.projects.len()
+                    && let Some(last) = tree.pop()
+                {
+                    let last = div().w_full().mb(px(spacing::XS)).child(last);
+                    tree.push(last.into_any_element());
+                }
                 before += tree.len();
                 rows = rows.children(tree);
             }
@@ -172,8 +174,8 @@ impl Sidebar {
                 .into_iter()
                 .map(|width| {
                     div()
-                        .h(px(PROJECT_LIST_ROW_HEIGHT))
-                        .pl(px(SIDEBAR_TREE_PAD_LEFT))
+                        .h(px(SIDEBAR_ROW_HEIGHT))
+                        .pl(px(SIDEBAR_LABEL_EDGE))
                         .flex()
                         .items_center()
                         .child(
@@ -366,16 +368,16 @@ impl Sidebar {
             .selected(selected)
             .group(group.clone())
             .w(px(width))
-            .h(px(PROJECT_LIST_ROW_HEIGHT))
+            .h(px(SIDEBAR_ROW_HEIGHT))
             .items_center()
             .rounded(px(CONTROL_RADIUS))
             .child(
                 super::row_button(name_button, gpui::transparent_black().into(), cx)
                     .rounded(px(CONTROL_RADIUS))
-                    .h(px(PROJECT_LIST_ROW_HEIGHT))
+                    .h(px(SIDEBAR_ROW_HEIGHT))
                     .flex_1()
                     .min_w_0()
-                    .pl(px(SIDEBAR_ROW_PAD_X - spacing::XXXS / 2.0))
+                    .pl(px(SIDEBAR_EDGE))
                     .pr(px(spacing::XXS))
                     .justify_start()
                     .accessibility_label(label)
@@ -389,7 +391,12 @@ impl Sidebar {
                                     .relative()
                                     .flex_none()
                                     .size(px(ICON_SIZE))
-                                    .child(Icon::new(IconName::Folder).text_color(theme.text_faint))
+                                    // The open project's seats are listed under it.
+                                    .child(if current {
+                                        Icon::new(IconName::FolderOpen).text_color(theme.text_muted)
+                                    } else {
+                                        Icon::new(IconName::Folder).text_color(theme.text_faint)
+                                    })
                                     .when(working, |icon| icon.child(super::rows::running_dot(cx))),
                             )
                             .child(
@@ -436,7 +443,7 @@ impl Sidebar {
                 window.focus(&press_focus, cx);
             })
             .w(px(width))
-            .h(px(PROJECT_LIST_ROW_HEIGHT));
+            .h(px(SIDEBAR_ROW_HEIGHT));
         #[cfg(test)]
         let wrapper = wrapper.debug_selector({
             let name = project.name.clone();
@@ -462,17 +469,15 @@ fn project_header(
         .group("projects-header")
         .w_full()
         .h(px(spacing::XL))
-        .mt(px(spacing::XXS))
-        .mb(px(spacing::XXXS))
         .pt(px(spacing::XS))
-        .pl(px(SIDEBAR_GROUP_PAD_X))
+        .pl(px(SIDEBAR_EDGE))
         .pr(px(SIDEBAR_TRAILING_BUTTON_INSET))
         .items_center()
         .justify_between()
         .text_size(px(LABEL_SIZE))
         .font_weight(FontWeight::NORMAL)
         .text_color(cx.hull_theme().text_faint)
-        .child("PROJECTS")
+        .child("Projects")
         .when(!loading, |header| {
             let add = weak.clone();
             let button = crate::components::action_button(
@@ -527,8 +532,8 @@ fn project_tree(
                 .role(gpui::Role::Status)
                 .aria_label(message)
                 .w_full()
-                .h(px(SEAT_ROW_HEIGHT))
-                .pl(px(SIDEBAR_TREE_PAD_LEFT + spacing::XXXS))
+                .h(px(SIDEBAR_ROW_HEIGHT))
+                .pl(px(SIDEBAR_LABEL_EDGE))
                 .gap(px(SIDEBAR_STATUS_GAP))
                 .items_center()
                 .text_size(px(LABEL_SIZE))
@@ -562,14 +567,11 @@ fn project_tree(
                     unread: props.unread_seats.contains(&seat.seat),
                 };
                 let content = div().child(seat_row(seat, state, handle, icons, weak, cx));
-                let row = div()
-                    .w_full()
-                    .when(index + 1 < seats.len(), |row| row.mb(px(spacing::XXXS)))
-                    .child(if entering(seat.seat) {
-                        seat_entrance(content, seat.seat, cx)
-                    } else {
-                        content.into_any_element()
-                    });
+                let row = div().w_full().child(if entering(seat.seat) {
+                    seat_entrance(content, seat.seat, cx)
+                } else {
+                    content.into_any_element()
+                });
                 #[cfg(test)]
                 let row = row.debug_selector(move || format!("sidebar-seat-{index}"));
                 tree.push(row.into_any_element());
@@ -588,7 +590,7 @@ fn seat_entrance(row: gpui::Div, seat: hull_core::SeatId, cx: &gpui::App) -> Any
         .with_animation(
             ElementId::Name(format!("sidebar-seat-entrance-{seat}").into()),
             Animation::new(motion.duration_normal).with_easing(move |t| easing.sample(t)),
-            move |row, delta| row.h(px(SIDEBAR_DETAIL_ROW_HEIGHT * delta)).opacity(delta),
+            move |row, delta| row.h(px(SIDEBAR_ROW_HEIGHT * delta)).opacity(delta),
         )
         .into_any_element()
 }
@@ -636,8 +638,8 @@ fn seat_row(
         .keyboard_focused(state.keyboard_focused)
         .accessibility_label(label)
         .tooltip(tooltip)
-        .h(px(SIDEBAR_DETAIL_ROW_HEIGHT))
-        .pl(px(SIDEBAR_TREE_PAD_LEFT))
+        .h(px(SIDEBAR_ROW_HEIGHT))
+        .pl(px(SIDEBAR_LABEL_EDGE))
         .pr(px(SIDEBAR_TRAILING_INSET))
         .py_0()
         .rounded(px(CONTROL_RADIUS))
@@ -651,7 +653,7 @@ fn seat_row(
                 .min_w_0()
                 .items_center()
                 .gap(px(spacing::XS))
-                .child(icons.slot(seat, SIDEBAR_SEAT_AVATAR_SIZE, cx))
+                .child(icons.slot(seat, ICON_SIZE, cx))
                 .child(
                     div()
                         .min_w_0()
@@ -708,7 +710,7 @@ fn pod_label(name: &str, cx: &gpui::App) -> impl IntoElement {
         .w_full()
         .h(px(SIDEBAR_POD_LABEL_HEIGHT))
         .pt(px(spacing::XS))
-        .pl(px(SIDEBAR_TREE_PAD_LEFT))
+        .pl(px(SIDEBAR_LABEL_EDGE))
         .pr(px(spacing::XS))
         .flex()
         .items_center()
@@ -724,8 +726,8 @@ fn tree_status(message: &str, cx: &gpui::App) -> impl IntoElement {
         .aria_label(message.to_owned())
         .test_support()
         .w_full()
-        .h(px(SEAT_ROW_HEIGHT))
-        .pl(px(SIDEBAR_TREE_PAD_LEFT + spacing::XXXS))
+        .h(px(SIDEBAR_ROW_HEIGHT))
+        .pl(px(SIDEBAR_LABEL_EDGE))
         .flex()
         .items_center()
         .text_size(px(LABEL_SIZE))
@@ -738,7 +740,7 @@ fn status_line(text: &str, cx: &gpui::App) -> impl IntoElement {
         .id(format!("sidebar-status-{text}"))
         .role(gpui::Role::Label)
         .aria_label(text.to_owned())
-        .px(px(crate::sidebar::SIDEBAR_HEADER_INSET_X))
+        .px(px(SIDEBAR_EDGE))
         .py(px(8.))
         .text_size(px(META_SIZE))
         .text_color(cx.hull_theme().text_muted)

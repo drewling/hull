@@ -251,36 +251,6 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn parses_porcelain_statuses_relative_to_a_subdirectory() {
-        let changes = parse_status(
-            b" M project/modified\0A  project/added\0 D project/deleted\0?? project/new\0",
-            Path::new("project"),
-        )
-        .unwrap();
-        assert_eq!(
-            changes,
-            vec![
-                GitFileChange {
-                    path: "modified".into(),
-                    status: GitFileStatus::Modified
-                },
-                GitFileChange {
-                    path: "added".into(),
-                    status: GitFileStatus::Added
-                },
-                GitFileChange {
-                    path: "deleted".into(),
-                    status: GitFileStatus::Deleted
-                },
-                GitFileChange {
-                    path: "new".into(),
-                    status: GitFileStatus::Untracked
-                },
-            ]
-        );
-    }
-
     #[tokio::test]
     async fn reads_changes_and_diffs_from_a_real_subdirectory_worktree() {
         let repository = tempdir().unwrap();
@@ -305,20 +275,22 @@ mod tests {
         fs::write(project.join("modified.txt"), "after\n").unwrap();
         fs::remove_file(project.join("deleted.txt")).unwrap();
         fs::write(project.join("new.txt"), "new\n").unwrap();
+        fs::write(project.join("added.txt"), "added\n").unwrap();
+        run_git(repository.path(), ["add", "project/added.txt"]);
 
         let entries = changes(&project, Path::new(".")).await.unwrap();
-        assert!(entries.contains(&GitFileChange {
-            path: "modified.txt".into(),
-            status: GitFileStatus::Modified
-        }));
-        assert!(entries.contains(&GitFileChange {
-            path: "deleted.txt".into(),
-            status: GitFileStatus::Deleted
-        }));
-        assert!(entries.contains(&GitFileChange {
-            path: "new.txt".into(),
-            status: GitFileStatus::Untracked
-        }));
+        for (path, status) in [
+            ("modified.txt", GitFileStatus::Modified),
+            ("deleted.txt", GitFileStatus::Deleted),
+            ("added.txt", GitFileStatus::Added),
+            ("new.txt", GitFileStatus::Untracked),
+        ] {
+            let change = GitFileChange {
+                path: path.into(),
+                status,
+            };
+            assert!(entries.contains(&change), "{path}");
+        }
 
         let modified = git_file_diff(&project, &project.join("modified.txt"))
             .await

@@ -55,17 +55,9 @@ async fn runtime_reports_discovery_failure_and_closes_candidate() {
     let project = ProjectId::new();
     let runtime = start_runtime_with_blocked_candidate(scratch.path(), &gate, project).await;
     let failures = runtime.project_mcp_failures(project);
-    let (ready, released, marker, process_exited) =
-        release_blocked_candidate(&gate, scratch.path()).await;
+    release_blocked_candidate(&gate, scratch.path()).await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 
-    assert!(ready, "candidate should enter the cleanup gate");
-    assert!(released, "cleanup gate should be released");
-    assert!(marker, "candidate should write its exit marker");
-    assert!(
-        process_exited,
-        "blocked MCP child should exit after release"
-    );
     let failures = failures.unwrap();
     assert_eq!(failures.len(), 1);
     assert_eq!(failures[0].server, "fixture");
@@ -118,51 +110,35 @@ async fn start_runtime_with_blocked_candidate(
     .unwrap()
 }
 
-async fn release_blocked_candidate(gate: &TcpListener, root: &Path) -> (bool, bool, bool, bool) {
-    let Ok(Ok((mut connection, _))) =
-        tokio::time::timeout(Duration::from_secs(15), gate.accept()).await
-    else {
-        return (false, false, false, false);
-    };
-    let mut ready = [0_u8; 1];
-    let ready = tokio::time::timeout(Duration::from_secs(5), connection.read_exact(&mut ready))
+/// The closing candidate waits at the gate, then must write its exit marker and exit.
+async fn release_blocked_candidate(gate: &TcpListener, root: &Path) {
+    let (mut connection, _) = tokio::time::timeout(Duration::from_secs(15), gate.accept())
         .await
-        .is_ok()
-        && ready == *b"r";
-    let released = connection.write_all(b"1").await.is_ok();
-    let exit = root.join("candidate-exit");
-    let marker = if released {
-        super::eventually(
-            Duration::from_secs(10),
-            "candidate should write its exit marker",
-            || exit.exists(),
-        )
-        .await;
-        true
-    } else {
-        false
-    };
-    let process_id = fs::read_to_string(root.join("candidate-start"))
-        .ok()
-        .and_then(|value| value.trim().parse::<u32>().ok());
-    let process_exited = match process_id {
-        Some(process_id) if marker => {
-            super::eventually(
-                Duration::from_secs(10),
-                "blocked MCP child should exit after release",
-                || match std::process::Command::new("/bin/kill")
-                    .arg("-0")
-                    .arg(process_id.to_string())
-                    .status()
-                {
-                    Ok(status) => !status.success(),
-                    Err(_) => false,
-                },
-            )
-            .await;
-            true
-        }
-        _ => false,
-    };
-    (ready, released, marker, process_exited)
+        .expect("candidate should enter the cleanup gate")
+        .unwrap();
+    let mut ready = [0_u8; 1];
+    tokio::time::timeout(Duration::from_secs(5), connection.read_exact(&mut ready))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(ready, *b"r");
+    connection.write_all(b"1").await.unwrap();
+    super::eventually(
+        Duration::from_secs(10),
+        "candidate should write its exit marker",
+        || root.join("candidate-exit").exists(),
+    )
+    .await;
+    let process_id = fs::read_to_string(root.join("candidate-start")).unwrap();
+    super::eventually(
+        Duration::from_secs(10),
+        "blocked MCP child should exit after release",
+        || {
+            std::process::Command::new("/bin/kill")
+                .args(["-0", process_id.trim()])
+                .status()
+                .is_ok_and(|status| !status.success())
+        },
+    )
+    .await;
 }

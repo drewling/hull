@@ -2,25 +2,8 @@ use hull_core::{ProjectId, ProjectLeadState, RunId, SeatId};
 use hull_store::{Store, StoreError};
 
 fn live_run_fixture() -> (tempfile::TempDir, Store, ProjectId, SeatId, RunId) {
-    let directory = tempfile::tempdir().unwrap();
-    let store = Store::open(directory.path().join("store.sqlite")).unwrap();
-    let project = ProjectId::new();
-    let owner = SeatId::new();
-    let task = hull_core::TaskId::new();
-    let run = hull_core::RunId::new();
-    store
-        .create_project(project, "Project", directory.path())
-        .unwrap();
-    store
-        .create_seat(project, owner, "Worker", "worker")
-        .unwrap();
-    store.create_task(project, task, "Work", owner).unwrap();
-    crate::begin_run(
-        &store,
-        run,
-        hull_core::RunTarget::Project { project, task },
-        owner,
-    );
+    let (directory, store, project, owner) = crate::team();
+    let run = crate::start_work(&store, project, owner).1;
     (directory, store, project, owner, run)
 }
 
@@ -68,24 +51,8 @@ fn lead_transitions_reject_invalid_owner_run_target_and_revision() {
         ProjectLeadState::Uninitialized
     );
 
-    let source_task = hull_core::TaskId::new();
-    store
-        .create_task(project, source_task, "Another live run", owner)
-        .unwrap();
-    let live_source = RunId::new();
-    crate::begin_run(
-        &store,
-        live_source,
-        hull_core::RunTarget::Project {
-            project,
-            task: source_task,
-        },
-        owner,
-    );
-    let archived = ProjectId::new();
-    let root = directory.path().join("archived-target");
-    std::fs::create_dir(&root).unwrap();
-    store.create_project(archived, "Archived", &root).unwrap();
+    let live_source = crate::start_work(&store, project, owner).1;
+    let archived = crate::create_project(&store, directory.path());
     store.set_project_archived(archived, true).unwrap();
     assert!(matches!(
         store.ensure_project_lead_for_run_owner(

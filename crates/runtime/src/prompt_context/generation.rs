@@ -11,7 +11,7 @@ pub(super) fn truncation_warning(layer: &PromptContextLayer) -> String {
         PromptLayerKind::Seat | PromptLayerKind::SeatRole => "seat instructions",
         PromptLayerKind::GlobalInstructions => "global instructions",
         PromptLayerKind::ProjectInstructions => "project instructions",
-        PromptLayerKind::Base => "base instructions",
+        PromptLayerKind::Base | PromptLayerKind::ProjectLead => "base instructions",
         PromptLayerKind::Skills => "skills",
         PromptLayerKind::Environment => "environment",
     };
@@ -28,32 +28,11 @@ pub(crate) async fn prepare_generation_instructions(
     runtime: &Runtime,
     activation: &mut GenerationActivation,
 ) -> Result<Vec<PromptContextLayer>, RuntimeError> {
-    let (layers, warnings) = if let Some(scope) = activation.scope {
-        let instructions = runtime
-            .project_instruction_layers(
-                scope.project(),
-                activation.context.owner,
-                String::new(),
-                None,
-            )
-            .await?;
-        (instructions.layers, instructions.warnings)
-    } else {
-        let data_dir = runtime.global_instructions_dir();
-        let instructions =
-            super::load_prompt_instructions(None, None, data_dir.as_deref(), None).await?;
-        let skill_index = runtime
-            .skill_model_index(None)
-            .await
-            .filter(|value| !value.is_empty());
-        let layers = super::ordered_layers(
-            super::layer(PromptLayerKind::Base, None, String::new(), false),
-            instructions.layers,
-            skill_index,
-            None,
-        );
-        (layers, instructions.warnings)
-    };
+    let project = activation.scope.map(|scope| scope.project());
+    let instructions = runtime
+        .instruction_layers(project, activation.context.owner)
+        .await?;
+    let (layers, warnings) = (instructions.layers, instructions.warnings);
     let truncated = layers
         .iter()
         .filter(|layer| layer.truncated)
@@ -87,6 +66,7 @@ mod tests {
     fn warning_names_the_full_instruction_source() {
         let layer = PromptContextLayer {
             kind: PromptLayerKind::ProjectInstructions,
+            prompt: None,
             source: Some(PathBuf::from("/one/AGENTS.md")),
             content: String::new(),
             truncated: true,

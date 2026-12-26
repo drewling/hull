@@ -1,85 +1,14 @@
 use super::*;
-use crate::{AttemptId, NewRun};
+use crate::AttemptId;
+use crate::test_support::{add_project, begin_run, commit_during_read, open_store};
 use hull_core::{ContentBlock, Message, MessageId, Role, RunState, RunTarget};
-use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
-use std::{sync::mpsc, time::Duration};
 
 fn start_run(store: &Store, project: ProjectId, owner: SeatId, task: TaskId) -> RunId {
     store
         .create_seat(project, owner, &owner.to_string(), "worker")
         .unwrap();
     store.create_task(project, task, "Work", owner).unwrap();
-    let run = RunId::new();
-    store
-        .begin_run(&NewRun {
-            id: run,
-            target: RunTarget::Project { project, task },
-            seat: owner,
-            route_id: "route".into(),
-            model: "model".into(),
-        })
-        .unwrap();
-    run
-}
-
-fn start_snapshot_writer(
-    store: &Store,
-    path: std::path::PathBuf,
-    runs: (RunId, RunId),
-    newer_run: RunId,
-    replacement: String,
-) -> std::thread::JoinHandle<()> {
-    let (caller_run, target_run) = runs;
-    let (ready, wait) = mpsc::channel();
-    let (done, completed) = mpsc::channel();
-    let writer = std::thread::spawn(move || {
-        let mut connection = rusqlite::Connection::open(path).unwrap();
-        connection.busy_timeout(Duration::from_secs(5)).unwrap();
-        wait.recv_timeout(Duration::from_secs(5)).unwrap();
-        let transaction = connection.transaction().unwrap();
-        transaction
-            .execute(
-                "UPDATE runs SET state='completed' WHERE id=?1",
-                [caller_run.to_string()],
-            )
-            .unwrap();
-        transaction
-            .execute(
-                "UPDATE transcripts SET message_json=?1 WHERE run_id=?2 AND sequence=0",
-                params![replacement, target_run.to_string()],
-            )
-            .unwrap();
-        transaction.execute(
-            "INSERT INTO runs(id,project_id,task_id,seat_id,state,route_id,model,started_at,source_task_id)
-             SELECT ?1,project_id,task_id,seat_id,'completed',route_id,model,started_at,source_task_id
-             FROM runs WHERE id=?2", params![newer_run.to_string(), target_run.to_string()],
-        ).unwrap();
-        transaction.commit().unwrap();
-        done.send(()).unwrap();
-    });
-    let mut triggered = false;
-    store
-        .with_connection(|connection| {
-            connection.authorizer(Some(move |context: AuthContext<'_>| {
-                if !triggered
-                    && matches!(
-                        context.action,
-                        AuthAction::Read {
-                            table_name: "transcripts",
-                            column_name: "sequence"
-                        }
-                    )
-                {
-                    triggered = true;
-                    ready.send(()).unwrap();
-                    completed.recv_timeout(Duration::from_secs(5)).unwrap();
-                }
-                Authorization::Allow
-            }))?;
-            Ok(())
-        })
-        .unwrap();
-    writer
+    begin_run(store, RunTarget::Project { project, task }, owner)
 }
 
 fn assistant_message(id: MessageId, text: &str) -> Message {
@@ -90,131 +19,86 @@ fn assistant_message(id: MessageId, text: &str) -> Message {
     )
 }
 
-struct TaskResultSnapshot {
-    _root: tempfile::TempDir,
-    store: Store,
-    project: ProjectId,
-    caller: SeatId,
-    caller_run: RunId,
-    target_task: TaskId,
-    target_run: RunId,
-    message: MessageId,
-    newer_run: RunId,
-    writer: std::thread::JoinHandle<()>,
-}
-
-impl TaskResultSnapshot {
-    fn new() -> Self {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("store.sqlite");
-        let store = Store::open(&path).unwrap();
-        let project = ProjectId::new();
-        store
-            .create_project(project, "Project", root.path())
-            .unwrap();
-        let (caller, worker) = (SeatId::new(), SeatId::new());
-        let (caller_task, target_task) = (TaskId::new(), TaskId::new());
-        let caller_run = start_run(&store, project, caller, caller_task);
-        let target_run = start_run(&store, project, worker, target_task);
-        let message = MessageId::new();
-        store
-            .append_transcript(
-                target_run,
-                AttemptId::FIRST,
-                &assistant_message(message, "Original result"),
-            )
-            .unwrap();
-        store
-            .finish_run(target_run, RunState::Completed, worker, None)
-            .unwrap();
-        let replacement =
-            serde_json::to_string(&assistant_message(message, "Concurrent replacement")).unwrap();
-        let newer_run = RunId::new();
-        let writer = start_snapshot_writer(
-            &store,
-            path,
-            (caller_run, target_run),
-            newer_run,
-            replacement,
-        );
-        Self {
-            _root: root,
-            store,
-            project,
-            caller,
-            caller_run,
-            target_task,
-            target_run,
-            message,
-            newer_run,
-            writer,
-        }
-    }
-}
-
 #[test]
 fn task_result_page_authorization_and_transcript_use_one_snapshot() {
-    let fixture = TaskResultSnapshot::new();
-    let page = fixture
-        .store
-        .latest_task_result_page_for_owner(
-            fixture.caller_run,
-            fixture.caller,
-            fixture.project,
-            fixture.target_task,
+    let (directory, store) = open_store();
+    let project = add_project(&store);
+    let (caller, worker) = (SeatId::new(), SeatId::new());
+    let (caller_task, target_task) = (TaskId::new(), TaskId::new());
+    let caller_run = start_run(&store, project, caller, caller_task);
+    let target_run = start_run(&store, project, worker, target_task);
+    let message = MessageId::new();
+    let original = assistant_message(message, "Original result");
+    store
+        .append_transcript(target_run, AttemptId::FIRST, &original)
+        .unwrap();
+    store
+        .finish_run(target_run, RunState::Completed, worker, None)
+        .unwrap();
+    let replacement =
+        serde_json::to_string(&assistant_message(message, "Concurrent replacement")).unwrap();
+    let newer_run = RunId::new();
+    let finish_write = commit_during_read(
+        &store,
+        directory.path().join("store.sqlite3"),
+        ("transcripts", "sequence"),
+        move |transaction| {
+            transaction
+                .execute(
+                    "UPDATE runs SET state='completed' WHERE id=?1",
+                    [caller_run.to_string()],
+                )
+                .unwrap();
+            transaction
+                .execute(
+                    "UPDATE transcripts SET message_json=?1 WHERE run_id=?2 AND sequence=0",
+                    params![replacement, target_run.to_string()],
+                )
+                .unwrap();
+            transaction
+                .execute(
+                    "INSERT INTO runs(id,project_id,task_id,seat_id,state,route_id,model,started_at,source_task_id)
+                     SELECT ?1,project_id,task_id,seat_id,'completed',route_id,model,started_at,source_task_id
+                     FROM runs WHERE id=?2",
+                    params![newer_run.to_string(), target_run.to_string()],
+                )
+                .unwrap();
+        },
+    );
+    let read = || {
+        store.latest_task_result_page_for_owner(
+            caller_run,
+            caller,
+            project,
+            target_task,
             TaskResultPageRequest::Start,
         )
-        .unwrap()
-        .unwrap();
-    fixture.writer.join().unwrap();
-    fixture
-        .store
-        .with_connection(|connection| {
-            connection.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
-            Ok(())
-        })
-        .unwrap();
+    };
+    let page = read().unwrap().unwrap();
+    finish_write();
     assert!(matches!(
         page,
         TaskResultPage::Text {
             run,
-            message,
+            message: read_message,
             text,
             next_cursor: None
-        } if run.context.run == fixture.target_run
-            && message == fixture.message
+        } if run.context.run == target_run
+            && read_message == message
             && text == "Original result"
     ));
-    assert_eq!(
-        fixture
-            .store
-            .latest_run_for_task(fixture.project, fixture.target_task)
-            .unwrap()
-            .unwrap()
-            .context
-            .run,
-        fixture.newer_run
-    );
+    let latest = store.latest_run_for_task(project, target_task).unwrap();
+    assert_eq!(latest.unwrap().context.run, newer_run);
     assert!(matches!(
-        fixture.store.latest_task_result_page_for_owner(
-            fixture.caller_run,
-            fixture.caller,
-            fixture.project,
-            fixture.target_task,
-            TaskResultPageRequest::Start,
-        ),
+        read(),
         Err(StoreError::Run(crate::RunErrorKind::InvalidTransition))
     ));
 }
 
 #[test]
 fn hull_task_result_page_requires_hull_live_attempt_and_binds_cursor() {
-    let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
-    let project = ProjectId::new();
-    store
-        .create_project(project, "Project", root.path())
-        .unwrap();
+    let (_directory, store) = open_store();
+    let project = add_project(&store);
     let worker = SeatId::new();
     let task = TaskId::new();
     let worker_run = start_run(&store, project, worker, task);
@@ -229,16 +113,7 @@ fn hull_task_result_page_requires_hull_live_attempt_and_binds_cursor() {
     store
         .finish_run(worker_run, RunState::Completed, worker, None)
         .unwrap();
-    let hull_run = RunId::new();
-    store
-        .begin_run(&NewRun {
-            id: hull_run,
-            target: RunTarget::Host,
-            seat: store.hull_seat_id(),
-            route_id: "route".into(),
-            model: "model".into(),
-        })
-        .unwrap();
+    let hull_run = begin_run(&store, RunTarget::Host, store.hull_seat_id());
 
     let first = store
         .latest_task_result_page_for_hull_owner(

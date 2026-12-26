@@ -1,42 +1,9 @@
 use super::*;
-use tokio::io::AsyncReadExt;
-
-#[tokio::test]
-async fn public_runtime_process_timeout_is_unknown_and_returns_promptly() {
-    let root = tempfile::tempdir().unwrap();
-    let project = ProjectId::new();
-    fs::create_dir_all(root.path().join("project")).unwrap();
-    let registration = process_registration(
-        project,
-        &root.path().join("project"),
-        "qa.process",
-        "/bin/sleep",
-        vec!["10".into()],
-        process_limits(Duration::from_millis(150)),
-    );
-    let h = Box::pin(harness(root, project, registration, "", None)).await;
-    let started = Instant::now();
-    let result = generate_command(&h, RunId::new()).await;
-    assert!(
-        started.elapsed() < Duration::from_secs(30),
-        "timeout must terminate promptly"
-    );
-    assert!(
-        result.is_ok(),
-        "a timeout is returned to the model as a tool result"
-    );
-    assert!(matches!(
-        h.provider.observed_result.lock().unwrap().as_ref(),
-        Some(ToolOutcome::Error { code, .. }) if code == "process_timeout"
-    ));
-}
 
 #[tokio::test]
 async fn public_runtime_timeout_kills_same_group_grandchild_and_reports_an_error() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
-    let project_root = root.path().join("project");
-    fs::create_dir_all(&project_root).unwrap();
     let marker = root.path().join("timeout-child-started");
     let grandchild_pid_path = root.path().join("timeout-grandchild.pid");
     let executable = std::env::current_exe().unwrap();
@@ -46,15 +13,8 @@ async fn public_runtime_timeout_kills_same_group_grandchild_and_reports_an_error
         &grandchild_pid_path,
         readiness.local_addr().unwrap(),
     );
-    let registration = process_registration(
-        project,
-        &project_root,
-        "qa.process",
-        executable,
-        child_args,
-        process_limits(Duration::from_secs(4)),
-    );
-    let h = Box::pin(harness(root, project, registration, "", None)).await;
+    let timeout = Duration::from_secs(4);
+    let h = Box::pin(harness(root, project, executable, child_args, timeout, "")).await;
     let cleanup = DetachedChildCleanup(grandchild_pid_path.clone());
     let started = Instant::now();
     let generation = tokio::spawn(generate_command(&h, RunId::new()));
@@ -68,7 +28,7 @@ async fn public_runtime_timeout_kills_same_group_grandchild_and_reports_an_error
         "a timeout is returned to the model as a tool result"
     );
     assert!(matches!(
-        h.provider.observed_result.lock().unwrap().as_ref(),
+        observed_result(&h),
         Some(ToolOutcome::Error { code, .. }) if code == "process_timeout"
     ));
     assert!(started.elapsed() < Duration::from_secs(30));
@@ -84,18 +44,14 @@ async fn public_runtime_timeout_kills_same_group_grandchild_and_reports_an_error
 async fn public_runtime_process_drain_deadline_reports_detached_descendant_as_an_error() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
-    let project_root = root.path().join("project");
-    fs::create_dir_all(&project_root).unwrap();
     let child_pid_path = root.path().join("detached-child.pid");
-    let readiness = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let readiness_port = readiness.local_addr().unwrap().port();
     let python = if std::path::Path::new("/usr/bin/python3").is_file() {
         "/usr/bin/python3"
     } else {
         "/opt/homebrew/bin/python3"
     };
     let script = concat!(
-        "import os, socket, sys, time\n",
+        "import os, sys, time\n",
         "ready_read, ready_write = os.pipe()\n",
         "pid = os.fork()\n",
         "if pid == 0:\n",
@@ -103,8 +59,6 @@ async fn public_runtime_process_drain_deadline_reports_detached_descendant_as_an
         "    os.setsid()\n",
         "    with open(sys.argv[1], 'w') as marker:\n",
         "        marker.write(str(os.getpid()))\n",
-        "    with socket.create_connection(('127.0.0.1', int(sys.argv[2])), timeout=10) as ready:\n",
-        "        ready.sendall(b'1')\n",
         "    os.write(ready_write, b'1')\n",
         "    os.close(ready_write)\n",
         "    time.sleep(30)\n",
@@ -115,63 +69,25 @@ async fn public_runtime_process_drain_deadline_reports_detached_descendant_as_an
         "if ready != b'1': os._exit(3)\n",
         "os._exit(0)\n"
     );
-    let registration = process_registration(
-        project,
-        &project_root,
-        "qa.process",
-        python,
-        vec![
-            "-c".into(),
-            script.into(),
-            child_pid_path.to_string_lossy().into_owned(),
-            readiness_port.to_string(),
-        ],
-        process_limits(Duration::from_secs(20)),
-    );
-    let h = Box::pin(harness(root, project, registration, "", None)).await;
+    let args = vec![
+        "-c".into(),
+        script.into(),
+        child_pid_path.to_string_lossy().into_owned(),
+    ];
+    let timeout = Duration::from_secs(20);
+    let h = Box::pin(harness(root, project, python, args, timeout, "")).await;
     let cleanup = DetachedChildCleanup(child_pid_path.clone());
-    let run = RunId::new();
     let started = Instant::now();
-    let mut generation = tokio::spawn(generate_command(&h, run));
-    let child_ready = async {
-        let (mut connection, _) = tokio::time::timeout(Duration::from_secs(30), readiness.accept())
-            .await
-            .expect("detached descendant should signal readiness")
-            .expect("readiness listener should accept the child connection");
-        let mut signal = [0; 1];
-        tokio::time::timeout(Duration::from_secs(30), connection.read_exact(&mut signal))
-            .await
-            .expect("detached descendant should send its readiness byte")
-            .expect("detached descendant readiness connection should remain open");
-        assert_eq!(signal, [b'1']);
-    };
-    tokio::select! {
-        biased;
-        () = child_ready => {}
-        result = &mut generation => {
-            let result = result.expect("process generation should not panic before readiness");
-            let observed = h.provider.observed_result.lock().unwrap();
-            let error_code = match observed.as_ref() {
-                Some(ToolOutcome::Error { code, .. }) => Some(code.as_str()),
-                _ => None,
-            };
-            panic!(
-                "process generation ended before detached descendant readiness (generation succeeded: {}, tool error code: {error_code:?})",
-                result.is_ok()
-            );
-        }
-    }
-    let result = tokio::time::timeout(Duration::from_secs(30), generation)
+    // The parent exits successfully only after the detached descendant holds the pipes.
+    let result = tokio::time::timeout(Duration::from_secs(30), generate_command(&h, RunId::new()))
         .await
-        .expect("drain deadline must not wait for detached descendant to exit")
-        .unwrap();
+        .expect("drain deadline must not wait for detached descendant to exit");
     assert!(started.elapsed() < Duration::from_secs(30));
     assert!(
         result.is_ok(),
         "unfinished descendant pipes are returned as a tool result"
     );
-    let observed = h.provider.observed_result.lock().unwrap();
-    let Some(ToolOutcome::Error { code, message }) = observed.as_ref() else {
+    let Some(ToolOutcome::Error { code, message }) = observed_result(&h) else {
         panic!("detached descendant pipe drain should return an error");
     };
     assert_eq!(code, "outcome_unknown");

@@ -39,24 +39,10 @@ async fn malformed_tool_argument_fragments_never_dispatch_the_tool() {
     let provider = Arc::new(ScriptedProvider::new(vec![malformed, text_turn("done")]));
     let tool_calls = Arc::new(AtomicUsize::new(0));
     let project = ProjectId::new();
-    let schema_value = serde_json::json!({
-        "type": "object",
-        "properties": {"text": {"type": "string"}},
-        "required": ["text"],
-        "additionalProperties": false
-    });
     let runtime = test_runtime_with_tools(
         root.path(),
         provider.clone(),
-        vec![ToolRegistration::new(Arc::new(EchoTool {
-            schema: ToolSchema {
-                name: "echo".into(),
-                version: 1,
-                schema_hash: ContentHash::sha256(&serde_json::to_vec(&schema_value).unwrap()),
-                schema: schema_value,
-            },
-            calls: tool_calls.clone(),
-        }))],
+        vec![echo_tool(tool_calls.clone())],
     );
     let seat = SeatId::new();
     let task = TaskId::new();
@@ -94,24 +80,10 @@ async fn unknown_tool_call_returns_error_and_continues() {
         text_turn("recovered"),
     ]));
     let project = ProjectId::new();
-    let schema_value = serde_json::json!({
-        "type": "object",
-        "properties": {"text": {"type": "string"}},
-        "required": ["text"],
-        "additionalProperties": false
-    });
     let runtime = test_runtime_with_tools(
         root.path(),
         provider.clone(),
-        vec![ToolRegistration::new(Arc::new(EchoTool {
-            schema: ToolSchema {
-                name: "echo".into(),
-                version: 1,
-                schema_hash: ContentHash::sha256(&serde_json::to_vec(&schema_value).unwrap()),
-                schema: schema_value,
-            },
-            calls: Arc::new(AtomicUsize::new(0)),
-        }))],
+        vec![echo_tool(Arc::default())],
     );
     let seat = SeatId::new();
     let task = TaskId::new();
@@ -159,24 +131,10 @@ async fn duplicate_provider_call_ids_reject_the_complete_proposal_set_before_dis
     ])]));
     let tool_calls = Arc::new(AtomicUsize::new(0));
     let project = ProjectId::new();
-    let schema_value = serde_json::json!({
-        "type": "object",
-        "properties": {"text": {"type": "string"}},
-        "required": ["text"],
-        "additionalProperties": false
-    });
     let runtime = test_runtime_with_tools(
         root.path(),
         provider.clone(),
-        vec![ToolRegistration::new(Arc::new(EchoTool {
-            schema: ToolSchema {
-                name: "echo".into(),
-                version: 1,
-                schema_hash: ContentHash::sha256(&serde_json::to_vec(&schema_value).unwrap()),
-                schema: schema_value,
-            },
-            calls: tool_calls.clone(),
-        }))],
+        vec![echo_tool(tool_calls.clone())],
     );
     let seat = SeatId::new();
     let task = TaskId::new();
@@ -244,24 +202,10 @@ async fn run_after_echo(
     turns.extend(following);
     let provider = Arc::new(ScriptedProvider::new(turns));
     let tool_calls = Arc::new(AtomicUsize::new(0));
-    let schema_value = serde_json::json!({
-        "type": "object",
-        "properties": {"text": {"type": "string"}},
-        "required": ["text"],
-        "additionalProperties": false
-    });
     let runtime = test_runtime_with_tools(
         root.path(),
         provider.clone(),
-        vec![ToolRegistration::new(Arc::new(EchoTool {
-            schema: ToolSchema {
-                name: "echo".into(),
-                version: 1,
-                schema_hash: ContentHash::sha256(&serde_json::to_vec(&schema_value).unwrap()),
-                schema: schema_value,
-            },
-            calls: tool_calls.clone(),
-        }))],
+        vec![echo_tool(tool_calls.clone())],
     );
     let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
     create_project_and_task(&runtime, project, seat, task).await;

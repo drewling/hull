@@ -453,3 +453,58 @@ fn a_selection_copies_the_same_text_whether_or_not_it_scrolled_off_screen(
         assert_eq!(copies[1], copies[0], "{gesture:?}");
     }
 }
+
+/// A turn that ends on empty text drew a bare author heading above the next reply.
+#[gpui::test]
+fn an_empty_reply_draws_no_author_row(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let root = tempfile::tempdir().unwrap();
+    let messages = ["Starting it.", "", "Started it."]
+        .map(|text| Message::from_text(Role::Assistant, text.to_owned()))
+        .to_vec();
+    let (_executor, view, window) =
+        super::tool_cards::mount_tool_history(test_cx, root.path(), messages);
+    draw_frames(window);
+    view.read_with(window, |view, _| {
+        let height = |row| view.list.bounds_for_item(row).unwrap().size.height;
+        assert_eq!(height(1), gpui::px(0.));
+        assert!(height(2) > gpui::px(0.));
+    });
+}
+
+/// Week-old errors read as current when nothing said the history was days old.
+#[gpui::test]
+fn a_chat_from_earlier_days_breaks_at_each_date(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let root = tempfile::tempdir().unwrap();
+    let messages = ["old", "same day", "now"]
+        .map(|text| Message::from_text(Role::Assistant, text.to_owned()))
+        .to_vec();
+    let (_executor, view, window) =
+        super::tool_cards::mount_tool_history(test_cx, root.path(), messages);
+    let old: hull_core::Timestamp = serde_json::from_str("\"2020-01-05T12:00:00Z\"").unwrap();
+    view.update(window, |view, cx| {
+        let times = [old, old, hull_core::Timestamp::now()];
+        view.edit_rows(|rows| {
+            for (row, at) in rows.iter_mut().zip(times) {
+                if let TranscriptRowKind::Block(block) = &mut row.kind {
+                    block.committed_at = Some(at);
+                }
+            }
+        });
+        cx.notify();
+    });
+    draw_frames(window);
+    let mut labels = super::tool_cards::visible_labels(window);
+    labels.sort_by(|(_, a), (_, b)| a.top().partial_cmp(&b.top()).unwrap());
+    let breaks: Vec<_> = labels
+        .into_iter()
+        .map(|(label, _)| label)
+        .filter(|label| label == "Today" || label.ends_with("2020"))
+        .collect();
+    assert_eq!(breaks, ["5 Jan 2020", "Today"]);
+}

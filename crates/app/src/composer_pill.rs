@@ -225,6 +225,8 @@ pub(crate) struct ComposerStatus {
     pub notice: Option<String>,
     pub send_disabled_reason: Option<String>,
     pub stop_active: bool,
+    /// No turn is running but commands are, which Stop ends while the composer is empty.
+    pub stop_commands: bool,
     pub stop_disabled: bool,
     pub editor_disabled: bool,
     pub host_unavailable: bool,
@@ -263,6 +265,8 @@ impl EventEmitter<ComposerEvent> for Composer {}
 struct ComposerPillPresentation {
     send_disabled: bool,
     send_accessibility_label: String,
+    /// The send button stops instead.
+    stop: bool,
 }
 
 fn presentation(ask: &str, status: &ComposerStatus, voice_busy: bool) -> ComposerPillPresentation {
@@ -286,6 +290,7 @@ fn presentation(ask: &str, status: &ComposerStatus, voice_busy: bool) -> Compose
         "Send message".to_owned()
     };
     ComposerPillPresentation {
+        stop: status.stop_active || (status.stop_commands && ask_is_empty),
         send_disabled,
         send_accessibility_label,
     }
@@ -421,6 +426,8 @@ impl Composer {
         let (config, status) = (&self.config, &self.status);
         presentation.send_accessibility_label = if status.stop_active {
             "Stop response".to_owned()
+        } else if presentation.stop {
+            "Stop background commands".to_owned()
         } else if status.sending {
             format!("Sending {}", config.send_label.to_lowercase())
         } else if let Some(reason) = status.send_disabled_reason.as_deref() {
@@ -444,7 +451,7 @@ impl Render for Composer {
         let voice_busy = self.voice_state(cx).is_busy();
         let status = &self.status;
         let mut presentation = presentation(&ask, status, voice_busy);
-        if status.stop_active {
+        if presentation.stop {
             presentation.send_disabled = status.stop_disabled;
         }
         self.configure_send_accessibility_label(&ask, &mut presentation);

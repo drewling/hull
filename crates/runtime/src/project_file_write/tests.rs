@@ -4,81 +4,18 @@ use std::{
     os::unix::fs::{PermissionsExt, symlink},
 };
 
-struct ParentSwapReader {
-    parent: PathBuf,
-    moved: PathBuf,
-    outside: PathBuf,
+/// Runs a filesystem change before yielding the first byte, in the middle of a write.
+struct SwapReader<F> {
+    swap: Option<F>,
     content: &'static [u8],
-    swapped: bool,
 }
 
-struct TemporaryEntrySwapReader {
-    parent: PathBuf,
-    substitute: PathBuf,
-    content: &'static [u8],
-    swapped: bool,
-}
-
-impl Read for TemporaryEntrySwapReader {
+impl<F: FnOnce() -> io::Result<()>> Read for SwapReader<F> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        if !self.swapped {
-            let temporary = fs::read_dir(&self.parent)?
-                .filter_map(Result::ok)
-                .map(|entry| entry.path())
-                .find(|path| {
-                    path.file_name().is_some_and(|name| {
-                        let name = name.to_string_lossy();
-                        name.starts_with(".hull-") && name.ends_with(".tmp")
-                    })
-                })
-                .ok_or_else(|| io::Error::other("temporary project file missing"))?;
-            fs::rename(&self.substitute, temporary)?;
-            self.swapped = true;
+        if let Some(swap) = self.swap.take() {
+            swap()?;
         }
-        let count = self.content.len().min(buffer.len());
-        if count == 0 {
-            return Ok(0);
-        }
-        let source = self
-            .content
-            .get(..count)
-            .ok_or_else(|| io::Error::other("invalid source range"))?;
-        let destination = buffer
-            .get_mut(..count)
-            .ok_or_else(|| io::Error::other("invalid destination range"))?;
-        destination.copy_from_slice(source);
-        self.content = self
-            .content
-            .get(count..)
-            .ok_or_else(|| io::Error::other("invalid remaining range"))?;
-        Ok(count)
-    }
-}
-
-impl Read for ParentSwapReader {
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        if !self.swapped {
-            fs::rename(&self.parent, &self.moved)?;
-            symlink(&self.outside, &self.parent)?;
-            self.swapped = true;
-        }
-        let count = self.content.len().min(buffer.len());
-        if count == 0 {
-            return Ok(0);
-        }
-        let source = self
-            .content
-            .get(..count)
-            .ok_or_else(|| io::Error::other("invalid source range"))?;
-        let destination = buffer
-            .get_mut(..count)
-            .ok_or_else(|| io::Error::other("invalid destination range"))?;
-        destination.copy_from_slice(source);
-        self.content = self
-            .content
-            .get(count..)
-            .ok_or_else(|| io::Error::other("invalid remaining range"))?;
-        Ok(count)
+        self.content.read(buffer)
     }
 }
 
@@ -194,11 +131,17 @@ fn replacement_rejects_a_replaced_temporary_entry() {
     fs::write(&substitute, b"substituted").unwrap();
     fs::set_permissions(&substitute, fs::Permissions::from_mode(0o4751)).unwrap();
     let target = resolve_project_mutation_target(root.path(), "file", false).unwrap();
-    let reader = TemporaryEntrySwapReader {
-        parent: root.path().to_path_buf(),
-        substitute,
+    let swap = || {
+        let temporary = fs::read_dir(root.path())?
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|path| path.extension().is_some_and(|extension| extension == "tmp"))
+            .ok_or_else(|| io::Error::other("temporary project file missing"))?;
+        fs::rename(&substitute, temporary)
+    };
+    let reader = SwapReader {
+        swap: Some(swap),
         content: b"intended",
-        swapped: false,
     };
 
     let result =
@@ -210,12 +153,7 @@ fn replacement_rejects_a_replaced_temporary_entry() {
         .unwrap()
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .filter(|path| {
-            path.file_name().is_some_and(|name| {
-                let name = name.to_string_lossy();
-                name.starts_with(".hull-") && name.ends_with(".tmp")
-            })
-        })
+        .filter(|path| path.extension().is_some_and(|extension| extension == "tmp"))
         .collect();
     assert_eq!(remaining_temporary_entries.len(), 1);
     assert_eq!(
@@ -242,12 +180,13 @@ fn opened_parent_anchors_writes_after_a_symlink_swap() {
     fs::write(parent.join("file"), b"before").unwrap();
     fs::write(outside.path().join("file"), b"outside").unwrap();
     let target = resolve_project_mutation_target(root.path(), "parent/file", false).unwrap();
-    let reader = ParentSwapReader {
-        parent: parent.clone(),
-        moved: moved.clone(),
-        outside: outside.path().to_path_buf(),
+    let swap = || {
+        fs::rename(&parent, &moved)?;
+        symlink(outside.path(), &parent)
+    };
+    let reader = SwapReader {
+        swap: Some(swap),
         content: b"after",
-        swapped: false,
     };
 
     let result =

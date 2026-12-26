@@ -1,6 +1,6 @@
 use hull_core::{
-    AttemptId, Message, MissionId, ProjectId, ResponseUsage, Role, RunId, SeatId, TaskId,
-    TokenUsage, TranscriptCursor,
+    AttemptId, Message, MissionId, ProjectId, ResponseUsage, Role, RunId, SeatId, TokenUsage,
+    TranscriptCursor,
 };
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
@@ -22,19 +22,7 @@ fn create_roster(
 }
 
 fn start_usage_attempt(store: &Store, project: ProjectId, seat: SeatId) -> (RunId, AttemptId) {
-    let task = TaskId::new();
-    store
-        .create_task(project, task, "Usage projection", seat)
-        .unwrap();
-    let run = RunId::new();
-    crate::begin_run(
-        store,
-        run,
-        hull_core::RunTarget::Project { project, task },
-        seat,
-    );
-    let attempt = AttemptId::FIRST;
-    (run, attempt)
+    (crate::start_work(store, project, seat).1, AttemptId::FIRST)
 }
 
 #[test]
@@ -92,17 +80,7 @@ fn seat_view_snapshot_is_complete_coherent_and_read_only_across_reopen() {
 }
 
 fn begin_seat_run(store: &Store, project: ProjectId, seat: SeatId) -> Result<RunId, StoreError> {
-    let task = TaskId::new();
-    store.create_task(project, task, "Execution state", seat)?;
-    let run = RunId::new();
-    store.begin_run(&hull_store::NewRun {
-        id: run,
-        target: hull_core::RunTarget::Project { project, task },
-        seat,
-        route_id: "route".to_owned(),
-        model: "model".to_owned(),
-    })?;
-    Ok(run)
+    Ok(crate::start_work(store, project, seat).1)
 }
 
 #[test]

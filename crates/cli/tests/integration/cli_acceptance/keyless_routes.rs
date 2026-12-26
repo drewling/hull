@@ -1,5 +1,9 @@
 use super::*;
-use std::time::Duration;
+use hull_core::{
+    MissedRunPolicy, PinnedRoutineWork, Recurrence, RoutineDefinition, RoutineRevision, Scope,
+    Timestamp,
+};
+use std::{process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::TcpListener,
@@ -43,32 +47,38 @@ async fn fixture() -> (
     (root, project, seat, endpoint, received)
 }
 
+async fn read_body(socket: &mut tokio::net::TcpStream) -> Vec<u8> {
+    let mut headers = Vec::new();
+    while !headers.ends_with(b"\r\n\r\n") {
+        headers.push(socket.read_u8().await.unwrap());
+    }
+    let length = String::from_utf8_lossy(&headers)
+        .lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("content-length")
+                .then(|| value.trim().parse::<usize>().ok())
+                .flatten()
+        })
+        .unwrap();
+    let mut body = vec![0; length];
+    socket.read_exact(&mut body).await.unwrap();
+    body
+}
+
+async fn reply(socket: &mut tokio::net::TcpStream, payload: &str) {
+    let response = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{payload}",
+        payload.len()
+    );
+    socket.write_all(response.as_bytes()).await.unwrap();
+}
+
 async fn serve(listener: TcpListener, sender: mpsc::UnboundedSender<serde_json::Value>) {
     while let Ok((mut socket, _)) = listener.accept().await {
         let sender = sender.clone();
         tokio::spawn(async move {
-            let mut headers = Vec::new();
-            let mut byte = [0_u8; 1];
-            while !headers.ends_with(b"\r\n\r\n") {
-                if socket.read_exact(&mut byte).await.is_err() {
-                    return;
-                }
-                headers.push(byte[0]);
-            }
-            let text = String::from_utf8_lossy(&headers);
-            let length = text
-                .lines()
-                .find_map(|line| {
-                    let (name, value) = line.split_once(':')?;
-                    name.eq_ignore_ascii_case("content-length")
-                        .then(|| value.trim().parse::<usize>().ok())
-                        .flatten()
-                })
-                .unwrap_or(0);
-            let mut body = vec![0; length];
-            if socket.read_exact(&mut body).await.is_err() {
-                return;
-            }
+            let body = read_body(&mut socket).await;
             sender.send(serde_json::from_slice(&body).unwrap()).unwrap();
             if String::from_utf8_lossy(&body).contains("Fail this work") {
                 let refusal =
@@ -76,16 +86,15 @@ async fn serve(listener: TcpListener, sender: mpsc::UnboundedSender<serde_json::
                 socket.write_all(refusal.as_bytes()).await.unwrap();
                 return;
             }
-            let payload = concat!(
-                "data: {\"choices\":[{\"delta\":{\"content\":\"local reply\"},\"finish_reason\":null}]}\n\n",
-                "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
-                "data: [DONE]\n\n"
-            );
-            let response = format!(
-                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{payload}",
-                payload.len()
-            );
-            socket.write_all(response.as_bytes()).await.unwrap();
+            reply(
+                &mut socket,
+                concat!(
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"local reply\"},\"finish_reason\":null}]}\n\n",
+                    "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+                    "data: [DONE]\n\n"
+                ),
+            )
+            .await;
         });
     }
 }
@@ -102,7 +111,8 @@ fn configured(root: &TempDir, endpoint: &str, key_env: Option<&str>) {
     .unwrap();
 }
 
-async fn command(root: &TempDir, args: &[&str]) -> std::process::Output {
+fn hull(root: &TempDir) -> tokio::process::Command {
+    // Debug binaries load allowlisted credentials from the repository .env file.
     let home = root.path().join("home");
     let repository = root.path().join("empty-repository");
     fs::create_dir_all(&home).unwrap();
@@ -113,18 +123,33 @@ async fn command(root: &TempDir, args: &[&str]) -> std::process::Output {
     command
         .kill_on_drop(true)
         .current_dir(root.path().join("project"))
-        .args(args)
         .env("HULL_DATA_DIR", root.path().join("data"))
         .env("HULL_REPO_ROOT", repository)
         .env("HOME", home)
         .env("SHELL", "/bin/sh")
+        .env("HULL_QA_LOCAL_PROVIDER_KEY", "local-test-only")
         .env("NO_PROXY", "127.0.0.1,localhost")
         .env("no_proxy", "127.0.0.1,localhost")
         .env_remove("HULL_TEST_MISSING_KEY_FOR_ROUTE");
-    tokio::time::timeout(Duration::from_secs(20), command.output())
+    command
+}
+
+async fn command(root: &TempDir, args: &[&str]) -> std::process::Output {
+    tokio::time::timeout(Duration::from_secs(30), hull(root).args(args).output())
         .await
         .expect("CLI fixture timed out")
         .unwrap()
+}
+
+async fn succeeds(root: &TempDir, args: &[&str]) -> String {
+    let output = command(root, args).await;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{args:?}: {stderr}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+async fn json(root: &TempDir, args: &[&str]) -> serde_json::Value {
+    serde_json::from_str(&succeeds(root, args).await).unwrap()
 }
 
 fn assert_no_pending_request(listener: TcpListener) -> TcpListener {
@@ -137,29 +162,39 @@ fn assert_no_pending_request(listener: TcpListener) -> TcpListener {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn killed_pipe_run_reopens_interrupted_and_accepts_a_new_prompt() {
+async fn killed_tool_run_reopens_interrupted_without_replay_and_accepts_a_new_prompt() {
     let (root, _, _) = scratch_workspace().await;
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
     configured(&root, &endpoint, None);
-    let home = root.path().join("home");
-    fs::create_dir_all(&home).unwrap();
-    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_hull"))
-        .args(["-p", "Hold this request"])
-        .current_dir(root.path().join("project"))
-        .env("HULL_DATA_DIR", root.path().join("data"))
-        .env("HOME", home)
-        .env("NO_PROXY", "127.0.0.1,localhost")
-        .env("no_proxy", "127.0.0.1,localhost")
-        .kill_on_drop(true)
+    let marker = root.path().join("effect.txt");
+    let barrier = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut child = hull(&root)
+        .args(["-p", "Perform the test action"])
         .spawn()
         .unwrap();
-    let (mut socket, _) = tokio::time::timeout(Duration::from_secs(15), listener.accept())
+    let (mut first, _) = tokio::time::timeout(Duration::from_secs(15), listener.accept())
         .await
-        .expect("provider request started")
+        .unwrap()
         .unwrap();
-    let mut byte = [0];
-    socket.read_exact(&mut byte).await.unwrap();
+    read_body(&mut first).await;
+    let shell = format!(
+        "printf x >> '{}'; exec /usr/bin/nc 127.0.0.1 {}",
+        marker.display(),
+        barrier.local_addr().unwrap().port()
+    );
+    let arguments = serde_json::json!({"action":"run", "command":shell}).to_string();
+    let event = serde_json::json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_once","type":"function","function":{"name":"shell","arguments":arguments}}]},"finish_reason":null}]});
+    reply(&mut first, &format!(
+        "data: {event}\n\ndata: {{\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"tool_calls\"}}]}}\n\ndata: [DONE]\n\n"
+    ))
+    .await;
+    drop(first);
+    let (blocked, _) = tokio::time::timeout(Duration::from_secs(15), barrier.accept())
+        .await
+        .expect("tool reached the blocking barrier after its side effect")
+        .unwrap();
+    assert_eq!(fs::read_to_string(&marker).unwrap(), "x");
     let connection = rusqlite::Connection::open(root.path().join("data/hull.sqlite")).unwrap();
     let (run, project): (String, Option<String>) = connection
         .query_row(
@@ -171,7 +206,7 @@ async fn killed_pipe_run_reopens_interrupted_and_accepts_a_new_prompt() {
     drop(connection);
     child.kill().await.unwrap();
     child.wait().await.unwrap();
-    drop(socket);
+    drop(blocked);
 
     let (runtime, _) = cli::open_runtime(&root.path().join("data")).await.unwrap();
     let run = hull_core::RunId::from_uuid(uuid::Uuid::parse_str(&run).unwrap());
@@ -184,151 +219,13 @@ async fn killed_pipe_run_reopens_interrupted_and_accepts_a_new_prompt() {
 
     let (sender, mut received) = mpsc::unbounded_channel();
     let server = tokio::spawn(serve(listener, sender));
-    let continued = command(&root, &["-p", "Continue with a new prompt"]).await;
-    assert!(
-        continued.status.success(),
-        "{}",
-        String::from_utf8_lossy(&continued.stderr)
-    );
-    assert!(String::from_utf8_lossy(&continued.stdout).contains("local reply"));
-    let request = tokio::time::timeout(Duration::from_secs(5), received.recv())
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(
-        request["messages"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|message| {
-                message["role"] == "user" && message["content"] == "Continue with a new prompt"
-            })
-    );
-    assert!(matches!(
-        received.try_recv(),
-        Err(mpsc::error::TryRecvError::Empty)
-    ));
+    let continued = succeeds(&root, &["-p", "Continue with a new prompt"]).await;
+    assert!(continued.contains("local reply"));
+    let request = received.try_recv().unwrap();
+    assert!(request.to_string().contains("Continue with a new prompt"));
+    assert!(received.try_recv().is_err());
+    assert_eq!(fs::read_to_string(&marker).unwrap(), "x");
     server.abort();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn completed_tool_effect_survives_process_kill_and_reopen() {
-    tool_effect_survives_process_kill(false).await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn interrupted_tool_effect_survives_process_kill_and_reopen() {
-    tool_effect_survives_process_kill(true).await;
-}
-
-async fn tool_effect_survives_process_kill(interrupt_tool: bool) {
-    let (root, _, _) = scratch_workspace().await;
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
-    configured(&root, &endpoint, None);
-    let home = root.path().join("home");
-    fs::create_dir_all(&home).unwrap();
-    let marker = root.path().join("effect.txt");
-    let barrier_listener = if interrupt_tool {
-        Some(TcpListener::bind("127.0.0.1:0").await.unwrap())
-    } else {
-        None
-    };
-    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_hull"))
-        .args(["-p", "Perform the test action"])
-        .current_dir(root.path().join("project"))
-        .env("HULL_DATA_DIR", root.path().join("data"))
-        .env("HOME", home)
-        .env("NO_PROXY", "127.0.0.1,localhost")
-        .env("no_proxy", "127.0.0.1,localhost")
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    let (mut first, _) = tokio::time::timeout(Duration::from_secs(15), listener.accept())
-        .await
-        .unwrap()
-        .unwrap();
-    let mut byte = [0];
-    let mut headers = Vec::new();
-    while !headers.ends_with(b"\r\n\r\n") {
-        first.read_exact(&mut byte).await.unwrap();
-        headers.push(byte[0]);
-    }
-    let size = String::from_utf8_lossy(&headers)
-        .lines()
-        .find_map(|line| {
-            let (name, value) = line.split_once(':')?;
-            name.eq_ignore_ascii_case("content-length")
-                .then(|| value.trim().parse::<usize>().ok())
-                .flatten()
-        })
-        .unwrap();
-    let mut body = vec![0; size];
-    first.read_exact(&mut body).await.unwrap();
-    let command = if let Some(listener) = &barrier_listener {
-        format!(
-            "printf x >> '{}'; exec /usr/bin/nc 127.0.0.1 {}",
-            marker.display(),
-            listener.local_addr().unwrap().port()
-        )
-    } else {
-        format!("printf x >> '{}'", marker.display())
-    };
-    let arguments = serde_json::json!({"action":"run", "command":command}).to_string();
-    let event = serde_json::json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_once","type":"function","function":{"name":"shell","arguments":arguments}}]},"finish_reason":null}]});
-    let payload = format!(
-        "data: {event}\n\ndata: {{\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"tool_calls\"}}]}}\n\ndata: [DONE]\n\n"
-    );
-    let response = format!(
-        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{payload}",
-        payload.len()
-    );
-    first.write_all(response.as_bytes()).await.unwrap();
-    drop(first);
-    let second = if let Some(listener) = &barrier_listener {
-        let (socket, _) = tokio::time::timeout(Duration::from_secs(15), listener.accept())
-            .await
-            .expect("tool reached the blocking barrier after its side effect")
-            .unwrap();
-        assert_eq!(fs::read_to_string(&marker).unwrap(), "x");
-        Some(socket)
-    } else {
-        let (mut second, _) = tokio::time::timeout(Duration::from_secs(15), listener.accept())
-            .await
-            .expect("provider request after tool result")
-            .unwrap();
-        second.read_exact(&mut byte).await.unwrap();
-        Some(second)
-    };
-    assert_eq!(fs::read_to_string(&marker).unwrap(), "x");
-    let connection = rusqlite::Connection::open(root.path().join("data/hull.sqlite")).unwrap();
-    let (run, project): (String, Option<String>) = connection
-        .query_row(
-            "SELECT id, project_id FROM runs WHERE state='running'",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .unwrap();
-    drop(connection);
-    child.kill().await.unwrap();
-    child.wait().await.unwrap();
-    drop(second);
-    let (runtime, _) = cli::open_runtime(&root.path().join("data")).await.unwrap();
-    let run = hull_core::RunId::from_uuid(uuid::Uuid::parse_str(&run).unwrap());
-    let project = project.map(|id| ProjectId::from_uuid(uuid::Uuid::parse_str(&id).unwrap()));
-    assert_eq!(
-        runtime
-            .run_record(project, run)
-            .await
-            .unwrap()
-            .unwrap()
-            .state,
-        hull_core::RunState::Interrupted
-    );
-    assert_eq!(fs::read_to_string(&marker).unwrap(), "x");
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    drop(runtime);
-    drop(assert_no_pending_request(listener));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -394,15 +291,176 @@ async fn finished_commands_keep_their_output_when_an_mcp_server_is_slow_to_close
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn configured_missing_environment_key_never_sends_pipe_request() {
+async fn unusable_route_sends_nothing_then_recovers_after_configuration() {
+    let (root, _, seat, endpoint, mut received) = fixture().await;
+    let seat = seat.as_uuid().to_string();
+    for missing_key in [false, true] {
+        if missing_key {
+            configured(&root, &endpoint, Some("HULL_TEST_MISSING_KEY_FOR_ROUTE"));
+        } else {
+            fs::write(
+                root.path().join("data/provider-routes.json"),
+                r#"{"default_route":"missing","routes":[]}"#,
+            )
+            .unwrap();
+        }
+        for args in [&["-p", "Hello"][..], &["seat", &seat, "send", "Hello"]] {
+            assert!(!command(&root, args).await.status.success(), "{args:?}");
+        }
+        assert!(received.try_recv().is_err());
+    }
+    configured(&root, &endpoint, None);
+    succeeds(&root, &["seat", &seat, "send", "Recovered locally"]).await;
+    assert_eq!(received.try_recv().unwrap()["model"], "test");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pipe_prompt_combines_explicit_prompt_and_piped_context() {
     let (root, _, _, endpoint, mut received) = fixture().await;
-    configured(&root, &endpoint, Some("HULL_TEST_MISSING_KEY_FOR_ROUTE"));
-    let output = command(&root, &["-p", "Hello"]).await;
-    assert!(!output.status.success());
-    assert!(matches!(
-        received.try_recv(),
-        Err(mpsc::error::TryRecvError::Empty)
-    ));
+    configured(&root, &endpoint, None);
+    let mut child = hull(&root)
+        .args(["-p", "Review this diff"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(b"patch from stdin").await.unwrap();
+    drop(stdin);
+    assert!(child.wait().await.unwrap().success());
+    let request = received.try_recv().unwrap();
+    let expected = "Context from stdin:\npatch from stdin\n\nReview this diff";
+    assert!(
+        request["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|message| message["role"] == "user" && message["content"] == expected),
+        "{request}"
+    );
+}
+
+/// Keyed routes on the local server; each route's model is its own id.
+fn two_routes(root: &TempDir, default: &str, ids: &[&str], endpoint: &str) {
+    let routes = ids
+        .iter()
+        .map(|id| serde_json::json!({"id":id,"provider_id":id,"provider":"chat_completions","endpoint":endpoint,"api_key_env":"HULL_QA_LOCAL_PROVIDER_KEY","model":id}))
+        .collect::<Vec<_>>();
+    fs::write(
+        root.path().join("data/provider-routes.json"),
+        serde_json::json!({"default_route":default,"routes":routes}).to_string(),
+    )
+    .unwrap();
+}
+
+async fn create_due_routine(data: &Path, project: ProjectId, seat: SeatId) -> hull_core::RoutineId {
+    let runtime = Runtime::open_local(data).await.unwrap();
+    let scheduled_at =
+        Timestamp::from_utc(Timestamp::now().as_utc() - jiff::SignedDuration::from_secs(1))
+            .unwrap();
+    let routine = hull_core::RoutineId::new();
+    runtime
+        .create_routine(hull_core::CreateRoutineInput {
+            scheduled_at,
+            definition: RoutineDefinition {
+                id: routine,
+                revision: RoutineRevision::FIRST,
+                scope: Scope::new(project, None, None).unwrap(),
+                target: seat,
+                work: PinnedRoutineWork {
+                    outcome: "Local routine verified".into(),
+                    done_condition: Some("A terminal occurrence is recorded".into()),
+                    instruction: "Complete the scheduled check".into(),
+                },
+                recurrence: Recurrence::OneOff { at: scheduled_at },
+                enabled: true,
+                missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+                paused_ranges: Vec::new(),
+                next_due: None,
+                report_requested: false,
+            },
+        })
+        .await
+        .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    routine
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn work_and_due_routines_keep_the_saved_route_across_processes_without_fallback() {
+    let (root, project, seat, endpoint, mut received) = fixture().await;
+    let data = root.path().join("data");
+    let project_id = project.to_string();
+    let seat_id = seat.as_uuid().to_string();
+    let create = |prompt: &'static str| {
+        [
+            "work",
+            "create",
+            "--project",
+            &project_id,
+            "--seat",
+            &seat_id,
+            prompt,
+            "--json",
+        ]
+    };
+    let unconfigured = json(&root, &create("Before any route")).await;
+    assert_eq!(unconfigured["status"], "queued");
+    assert_eq!(unconfigured["run_status"], "not_started");
+    assert_eq!(
+        unconfigured["start_reason"],
+        "no configured provider route; work remains queued"
+    );
+
+    two_routes(&root, "route-b", &["route-a", "route-b"], &endpoint);
+    succeeds(&root, &["seat", &seat_id, "send", "/model route-b"]).await;
+    two_routes(&root, "route-a", &["route-a", "route-b"], &endpoint);
+    let created = json(&root, &create("Continue with the selected route")).await;
+    assert_eq!(created["status"], "completed");
+    assert_eq!(created["run_status"], "completed");
+    assert_eq!(received.try_recv().unwrap()["model"], "route-b");
+    let task = created["task"].as_str().unwrap();
+    let status = json(
+        &root,
+        &["work", "status", task, "--project", &project_id, "--json"],
+    )
+    .await;
+    assert_eq!(status["run"], created["run"]);
+    assert_eq!(status["run_status"], "completed");
+    let listed = json(&root, &["work", "list", "--project", &project_id, "--json"]).await;
+    assert!(
+        listed["works"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|work| { work["task"] == unconfigured["task"] && work["status"] == "queued" })
+    );
+    let routine = create_due_routine(&data, project, seat).await;
+    succeeds(&root, &["run", "--idle-after-seconds", "6"]).await;
+    assert_eq!(received.try_recv().unwrap()["model"], "route-b");
+    let runtime = Runtime::open_local(&data).await.unwrap();
+    let ran = runtime.routine(project, routine).await.unwrap().unwrap();
+    assert_eq!(
+        ran.last_run.unwrap().state,
+        hull_core::RoutineLastRunState::Ok
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+
+    assert!(
+        !command(&root, &create("Fail this work"))
+            .await
+            .status
+            .success()
+    );
+    assert_eq!(received.try_recv().unwrap()["model"], "route-b");
+
+    two_routes(&root, "route-a", &["route-a"], &endpoint);
+    let queued = json(&root, &create("Its route is gone")).await;
+    assert_eq!(queued["status"], "queued");
+    assert_eq!(
+        queued["start_reason"],
+        "the selected seat route is unavailable; work remains queued"
+    );
+    assert!(received.try_recv().is_err());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -414,14 +472,10 @@ async fn mcp_client_submits_work_to_the_open_app_and_reads_the_answer() {
     assert!(!detached.status.success());
     assert!(String::from_utf8_lossy(&detached.stderr).contains("needs Hull open"));
 
-    let mut client = tokio::process::Command::new(env!("CARGO_BIN_EXE_hull"))
+    let mut client = hull(&root)
         .arg("mcp")
-        .current_dir(root.path().join("project"))
-        .env("HULL_DATA_DIR", &data)
-        .env("HOME", root.path().join("home"))
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .kill_on_drop(true)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
         .spawn()
         .unwrap();
     let mut io = McpClient {

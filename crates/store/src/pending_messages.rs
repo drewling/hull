@@ -1479,139 +1479,67 @@ pub(crate) fn work_is_out(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::NewRun;
-    use hull_core::{RunTarget, SeatId, TaskId, TaskState};
-
-    use tempfile::TempDir;
-
-    fn open_store() -> (TempDir, Store) {
-        let directory = TempDir::new().unwrap();
-        let store = Store::open(directory.path().join("store.sqlite")).unwrap();
-        (directory, store)
-    }
+    use crate::test_support::{
+        add_project, add_seat, begin_run, framed_work, open_store, pending, scalar, sql,
+    };
+    use hull_core::{NewRun, RunTarget, SeatId, TaskId, TaskState};
 
     #[test]
     fn one_way_work_needs_no_answer_without_settling_itself() {
         let (_directory, store) = open_store();
-        let project = ProjectId::new();
-        let recipient = SeatId::new();
+        let project = add_project(&store);
+        let recipient = add_seat(&store, project, "Worker");
         let task = TaskId::new();
-        let run = RunId::new();
+        let run = begin_run(&store, RunTarget::Host, SeatId::HULL_LEAD);
+        let message = pending(
+            recipient,
+            SeatId::HULL_LEAD,
+            Some((project, task)),
+            "Do the work",
+        );
+        let work = framed_work(&store, &message);
         store
-            .create_project(project, "Project", std::path::Path::new("/project"))
-            .unwrap();
-        store
-            .create_seat(project, recipient, "Worker", "role")
-            .unwrap();
-        store
-            .begin_run(&NewRun {
-                id: run,
-                target: RunTarget::Host,
-                seat: SeatId::HULL_LEAD,
-                route_id: "route".into(),
-                model: "model".into(),
-            })
-            .unwrap();
-        let pending = PendingMessage {
-            id: MessageId::new(),
-            seat: recipient,
-            work: Some((project, task)),
-            from_seat: SeatId::HULL_LEAD,
-            text: "Do the work".into(),
-            display_text: None,
-            created_at: Timestamp::now(),
-            user_message: None,
-        };
-        let (text, label) = store
-            .with_connection(|connection| framed_pending_text(&connection.transaction()?, &pending))
-            .unwrap();
-        let input = Message::new(pending.id, Role::User, vec![ContentBlock::Text { text }])
-            .with_sender_label(label);
-        let work = CreateWorkInput {
-            task,
-            scope: hull_core::Scope::of_project(project),
-            title: "Work".into(),
-            outcome: pending.text.clone(),
-            done_condition: Some("Done".into()),
-            owner: recipient,
-            input: vec![input],
-        };
-        store
-            .insert_pending_message_for_run(&pending, Some((&work, None)), (run, None), true)
+            .insert_pending_message_for_run(&message, Some((&work, None)), (run, None), true)
             .unwrap();
         assert!(store.open_request(task, recipient).unwrap().is_none());
-        store
-            .with_connection(|connection| {
-                let (no_answer, reply): (bool, Option<String>) = connection.query_row(
-                    "SELECT needs_no_answer,reply_message_id FROM tasks WHERE id=?1",
-                    [task.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )?;
-                assert!(no_answer);
-                assert!(reply.is_none());
-                Ok(())
-            })
-            .unwrap();
+        let settled = "SELECT needs_no_answer AND reply_message_id IS NULL FROM tasks WHERE id=?1";
+        assert!(scalar::<bool>(&store, settled, [task.to_string()]));
     }
 
     #[test]
     fn host_user_message_marks_only_its_delegated_project_work_for_delivery() {
         let (_directory, store) = open_store();
-        let project = ProjectId::new();
-        let recipient = SeatId::new();
-        store
-            .create_project(project, "Project", std::path::Path::new("/project"))
-            .unwrap();
-        store
-            .create_seat(project, recipient, "Lead", "lead")
-            .unwrap();
+        let project = add_project(&store);
+        let recipient = add_seat(&store, project, "Lead");
+        let host_run = |id| NewRun {
+            id,
+            target: RunTarget::Host,
+            seat: SeatId::HULL_LEAD,
+            route_id: "route".into(),
+            model: "model".into(),
+        };
+        let delegate = |run, text| {
+            let task = TaskId::new();
+            let message = pending(recipient, SeatId::HULL_LEAD, Some((project, task)), text);
+            let work = framed_work(&store, &message);
+            store
+                .insert_pending_message_for_run(&message, Some((&work, None)), (run, None), false)
+                .unwrap();
+            task
+        };
 
         let user_run = RunId::new();
         let user_turn = Message::from_text(Role::User, "Ask the project lead for a weekly report.");
         store
             .admit_generate(
-                &NewRun {
-                    id: user_run,
-                    target: RunTarget::Host,
-                    seat: SeatId::HULL_LEAD,
-                    route_id: "route".into(),
-                    model: "model".into(),
-                },
+                &host_run(user_run),
                 crate::GenerateAdmissionOptions {
                     initial_user_turn: Some(&user_turn),
                     ..Default::default()
                 },
             )
             .unwrap();
-
-        let delegated = TaskId::new();
-        let pending = PendingMessage {
-            id: MessageId::new(),
-            seat: recipient,
-            work: Some((project, delegated)),
-            from_seat: SeatId::HULL_LEAD,
-            text: "Create the requested report routine.".into(),
-            display_text: None,
-            created_at: Timestamp::now(),
-            user_message: None,
-        };
-        let (text, label) = store
-            .with_connection(|connection| framed_pending_text(&connection.transaction()?, &pending))
-            .unwrap();
-        let input = Message::new(pending.id, Role::User, vec![ContentBlock::Text { text }])
-            .with_sender_label(label);
-        let work = CreateWorkInput {
-            task: delegated,
-            scope: hull_core::Scope::of_project(project),
-            title: "Requested report".into(),
-            outcome: pending.text.clone(),
-            done_condition: Some("Done".into()),
-            owner: recipient,
-            input: vec![input],
-        };
-        store
-            .insert_pending_message_for_run(&pending, Some((&work, None)), (user_run, None), false)
-            .unwrap();
+        let delegated = delegate(user_run, "Create the requested report routine.");
         store
             .reserve_shell_completion_wake(None, None, SeatId::HULL_LEAD, user_run, "build")
             .unwrap();
@@ -1639,13 +1567,7 @@ mod tests {
         let wake_turn = Message::from_text(Role::User, "Background command finished.");
         store
             .admit_generate(
-                &NewRun {
-                    id: wake_run,
-                    target: RunTarget::Host,
-                    seat: SeatId::HULL_LEAD,
-                    route_id: "route".into(),
-                    model: "model".into(),
-                },
+                &host_run(wake_run),
                 crate::GenerateAdmissionOptions {
                     initial_user_turn: Some(&wake_turn),
                     wake: Some((wake, Some(context))),
@@ -1653,101 +1575,24 @@ mod tests {
                 },
             )
             .unwrap();
-        let internal = TaskId::new();
-        let internal_pending = PendingMessage {
-            id: MessageId::new(),
-            seat: recipient,
-            work: Some((project, internal)),
-            from_seat: SeatId::HULL_LEAD,
-            text: "Perform internal housekeeping.".into(),
-            display_text: None,
-            created_at: Timestamp::now(),
-            user_message: None,
-        };
-        let (text, label) = store
-            .with_connection(|connection| {
-                framed_pending_text(&connection.transaction()?, &internal_pending)
-            })
-            .unwrap();
-        let internal_work = CreateWorkInput {
-            task: internal,
-            scope: hull_core::Scope::of_project(project),
-            title: "Housekeeping".into(),
-            outcome: internal_pending.text.clone(),
-            done_condition: Some("Done".into()),
-            owner: recipient,
-            input: vec![
-                Message::new(
-                    internal_pending.id,
-                    Role::User,
-                    vec![ContentBlock::Text { text }],
-                )
-                .with_sender_label(label),
-            ],
-        };
-        store
-            .insert_pending_message_for_run(
-                &internal_pending,
-                Some((&internal_work, None)),
-                (wake_run, None),
-                false,
-            )
-            .unwrap();
+        let internal = delegate(wake_run, "Perform internal housekeeping.");
 
-        store
-            .with_connection(|connection| {
-                let rows = [delegated, internal]
-                    .into_iter()
-                    .map(|task| {
-                        connection.query_row(
-                            "SELECT delivery_requested,requester_run FROM tasks WHERE id=?1",
-                            [task.to_string()],
-                            |row| Ok((row.get::<_, bool>(0)?, row.get::<_, Option<String>>(1)?)),
-                        )
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                assert_eq!(rows[0], (true, Some(user_run.to_string())));
-                assert_eq!(rows[1], (false, Some(wake_run.to_string())));
-                Ok(())
-            })
-            .unwrap();
+        for (task, requested, run) in [(delegated, true, user_run), (internal, false, wake_run)] {
+            let marked = "SELECT delivery_requested=?2 AND requester_run=?3 FROM tasks WHERE id=?1";
+            let row = params![task.to_string(), requested, run.to_string()];
+            assert!(scalar::<bool>(&store, marked, row));
+        }
     }
 
     #[test]
     fn notice_is_queued_or_appended_without_work() {
         let (directory, store) = open_store();
-        let project = ProjectId::new();
-        let sender = SeatId::new();
-        let recipient = SeatId::new();
-        store
-            .create_project(project, "Project", std::path::Path::new("/project"))
-            .unwrap();
-        store
-            .create_seat(project, sender, "Sender", "role")
-            .unwrap();
-        store
-            .create_seat(project, recipient, "Recipient", "role")
-            .unwrap();
-        let run = RunId::new();
-        store
-            .begin_run(&NewRun {
-                id: run,
-                target: RunTarget::Host,
-                seat: SeatId::HULL_LEAD,
-                route_id: "route".into(),
-                model: "model".into(),
-            })
-            .unwrap();
-        let notice = PendingMessage {
-            id: MessageId::new(),
-            seat: recipient,
-            work: None,
-            from_seat: SeatId::HULL_LEAD,
-            text: "update".into(),
-            display_text: None,
-            created_at: Timestamp::now(),
-            user_message: None,
-        };
+        let database = directory.path().join("store.sqlite3");
+        let project = add_project(&store);
+        let sender = add_seat(&store, project, "Sender");
+        let recipient = add_seat(&store, project, "Recipient");
+        let run = begin_run(&store, RunTarget::Host, SeatId::HULL_LEAD);
+        let notice = pending(recipient, SeatId::HULL_LEAD, None, "update");
         assert_eq!(
             store
                 .insert_notice(&notice, Some(project), Some((run, None)), &[])
@@ -1756,45 +1601,15 @@ mod tests {
         );
         assert!(store.pending_messages(Some(project)).unwrap().is_empty());
         drop(store);
-        let store = Store::open(directory.path().join("store.sqlite")).unwrap();
-        store
-            .with_connection(|connection| {
-                let count: i64 = connection.query_row(
-                    "SELECT count(*) FROM pending_messages WHERE id=?1 AND is_notice=1",
-                    [notice.id.to_string()],
-                    |row| row.get(0),
-                )?;
-                assert_eq!(count, 1);
-                Ok(())
-            })
-            .unwrap();
+        let store = Store::open(&database).unwrap();
+        let queued = "SELECT count(*) FROM pending_messages WHERE id=?1 AND is_notice=1";
+        assert_eq!(scalar::<i64>(&store, queued, [notice.id.to_string()]), 1);
         let task = TaskId::new();
-        let pending = PendingMessage {
-            id: MessageId::new(),
-            seat: recipient,
-            work: Some((project, task)),
-            from_seat: sender,
-            text: "start work".into(),
-            display_text: None,
-            created_at: Timestamp::now(),
-            user_message: None,
-        };
-        let (text, label) = store
-            .with_connection(|connection| framed_pending_text(&connection.transaction()?, &pending))
-            .unwrap();
-        let initial = Message::new(pending.id, Role::User, vec![ContentBlock::Text { text }])
-            .with_sender_label(label);
-        let work = CreateWorkInput {
-            task,
-            scope: hull_core::Scope::of_project(project),
-            title: "Work".into(),
-            outcome: "Finish".into(),
-            done_condition: Some("Done".into()),
-            owner: recipient,
-            input: vec![initial.clone()],
-        };
+        let message = pending(recipient, sender, Some((project, task)), "start work");
+        let work = framed_work(&store, &message);
+        let initial = work.input[0].clone();
         store
-            .insert_pending_message(&pending, Some((&work, None)))
+            .insert_pending_message(&message, Some((&work, None)))
             .unwrap();
         let admitted = NewRun {
             id: RunId::new(),
@@ -1808,7 +1623,7 @@ mod tests {
                 &admitted,
                 crate::GenerateAdmissionOptions {
                     initial_user_turn: Some(&initial),
-                    pending_message: Some(&pending),
+                    pending_message: Some(&message),
                     ..Default::default()
                 },
             )
@@ -1873,22 +1688,13 @@ mod tests {
                 .is_empty()
         );
         drop(store);
-        let store = Store::open(directory.path().join("store.sqlite")).unwrap();
+        let store = Store::open(&database).unwrap();
         assert_eq!(store.transcripts_for_run(admitted.id).unwrap().len(), 3);
         assert_eq!(
             store.pending_messages(Some(project)).unwrap()[0].id,
             urgent.id
         );
-        let run = RunId::new();
-        store
-            .begin_run(&NewRun {
-                id: run,
-                target: RunTarget::Host,
-                seat: SeatId::HULL_LEAD,
-                route_id: "route".into(),
-                model: "model".into(),
-            })
-            .unwrap();
+        let run = begin_run(&store, RunTarget::Host, SeatId::HULL_LEAD);
         store
             .finish_run(run, RunState::Completed, SeatId::HULL_LEAD, None)
             .unwrap();
@@ -1908,55 +1714,27 @@ mod tests {
     #[test]
     fn hull_reads_each_saved_answer_once() {
         let (_directory, store) = open_store();
-        let project = ProjectId::new();
-        let sender = SeatId::new();
-        store
-            .create_project(project, "Project", std::path::Path::new("/project"))
-            .unwrap();
-        store.create_seat(project, sender, "Seat", "role").unwrap();
+        let project = add_project(&store);
+        let sender = add_seat(&store, project, "Seat");
         let seat = SeatId::HULL_LEAD;
-        let run = RunId::new();
-        store
-            .begin_run(&NewRun {
-                id: run,
-                target: RunTarget::Host,
-                seat,
-                route_id: "route".into(),
-                model: "model".into(),
-            })
-            .unwrap();
+        let run = begin_run(&store, RunTarget::Host, seat);
         let tasks = [TaskId::new(), TaskId::new(), TaskId::new(), TaskId::new()];
         let replies = tasks.map(|task| {
-            let input = Message::from_text(Role::User, "check");
             store
                 .create_task_with_input(crate::CreateTaskWithInput {
                     project,
                     task,
                     title: "Task".into(),
                     owner: sender,
-                    input: vec![input],
+                    input: vec![Message::from_text(Role::User, "check")],
                 })
                 .unwrap();
-            let reply = PendingMessage {
-                id: MessageId::new(),
-                seat,
-                work: None,
-                from_seat: sender,
-                text: "result".into(),
-                display_text: None,
-                created_at: Timestamp::now(),
-                user_message: None,
-            };
-            store
-                .with_connection(|connection| {
-                    connection.execute(
-                        "UPDATE tasks SET requester_seat=?1 WHERE id=?2",
-                        params![seat.to_string(), task.to_string()],
-                    )?;
-                    Ok(())
-                })
-                .unwrap();
-            reply
+            sql(
+                &store,
+                "UPDATE tasks SET requester_seat=?1 WHERE id=?2",
+                params![seat.to_string(), task.to_string()],
+            );
+            pending(seat, sender, None, "result")
         });
         for i in [0, 1, 3] {
             assert!(
@@ -2001,73 +1779,26 @@ mod tests {
     #[test]
     fn unrelated_requests_join_the_running_turn_and_are_each_completed() {
         let (_directory, store) = open_store();
-        let project = ProjectId::new();
-        let [lead, teammate, other] = [SeatId::new(), SeatId::new(), SeatId::new()];
-        store
-            .create_project(project, "Project", std::path::Path::new("/project"))
-            .unwrap();
-        for (seat, name) in [(lead, "Lead"), (teammate, "Teammate"), (other, "Other")] {
-            store.create_seat(project, seat, name, "role").unwrap();
-        }
+        let project = add_project(&store);
+        let [lead, teammate, other] =
+            ["Lead", "Teammate", "Other"].map(|name| add_seat(&store, project, name));
         let ask = |from: SeatId, to: SeatId| {
             let task = TaskId::new();
-            let pending = PendingMessage {
-                id: MessageId::new(),
-                seat: to,
-                work: Some((project, task)),
-                from_seat: from,
-                text: "text".into(),
-                display_text: None,
-                created_at: Timestamp::now(),
-                user_message: None,
-            };
-            let (text, label) = store
-                .with_connection(|connection| {
-                    framed_pending_text(&connection.transaction()?, &pending)
-                })
-                .unwrap();
-            let work = CreateWorkInput {
-                task,
-                scope: hull_core::Scope::of_project(project),
-                title: "Title".into(),
-                outcome: "text".into(),
-                done_condition: Some("Done".into()),
-                owner: to,
-                input: vec![
-                    Message::new(pending.id, Role::User, vec![ContentBlock::Text { text }])
-                        .with_sender_label(label),
-                ],
-            };
+            let message = pending(to, from, Some((project, task)), "text");
+            let work = framed_work(&store, &message);
             store
-                .insert_pending_message_inner(&pending, Some((&work, None)), None, &[], false)
+                .insert_pending_message_inner(&message, Some((&work, None)), None, &[], false)
                 .unwrap();
             task
         };
-        let start = |task| {
-            let run = RunId::new();
-            store
-                .begin_run(&NewRun {
-                    id: run,
-                    target: RunTarget::Project { project, task },
-                    seat: lead,
-                    route_id: "route".into(),
-                    model: "model".into(),
-                })
-                .unwrap();
-            run
-        };
+        let start = |task| begin_run(&store, RunTarget::Project { project, task }, lead);
         let claim = |run| {
             store
                 .claim_waiting_messages(run, crate::AttemptId::FIRST)
                 .unwrap()
         };
         let own = ask(teammate, lead);
-        store
-            .with_connection(|connection| {
-                connection.execute("DELETE FROM pending_messages", [])?;
-                Ok(())
-            })
-            .unwrap();
+        sql(&store, "DELETE FROM pending_messages", []);
         let run = start(own);
         assert!(!store.has_waiting_messages(run).unwrap());
         let joined = [
@@ -2116,15 +1847,11 @@ mod tests {
         let own = ask(teammate, lead);
         let run = start(own);
         let passed_on = ask(lead, other);
-        store
-            .with_connection(|connection| {
-                connection.execute(
-                    "UPDATE tasks SET origin_task=?2,requester_run=?3 WHERE id=?1",
-                    params![passed_on.to_string(), own.to_string(), run.to_string()],
-                )?;
-                Ok(())
-            })
-            .unwrap();
+        sql(
+            &store,
+            "UPDATE tasks SET origin_task=?2,requester_run=?3 WHERE id=?1",
+            params![passed_on.to_string(), own.to_string(), run.to_string()],
+        );
         store
             .finish_run(run, RunState::Cancelled, lead, None)
             .unwrap();
@@ -2154,16 +1881,7 @@ mod tests {
         store
             .finish_run(first, RunState::Completed, seat, None)
             .unwrap();
-        let notice = PendingMessage {
-            id: MessageId::new(),
-            seat,
-            work: None,
-            from_seat: seat,
-            text: "Remember this".into(),
-            display_text: None,
-            created_at: Timestamp::now(),
-            user_message: None,
-        };
+        let notice = pending(seat, seat, None, "Remember this");
         assert_eq!(
             store.insert_notice(&notice, None, None, &[]).unwrap(),
             Some(first)
@@ -2194,94 +1912,61 @@ mod tests {
     #[test]
     fn claiming_a_matching_message_records_it_once_in_the_running_request() {
         let (_directory, store) = open_store();
-        let project = ProjectId::new();
-        let seat = SeatId::new();
-        let task = TaskId::new();
-        store
-            .create_project(project, "Project", std::path::Path::new("/project"))
-            .unwrap();
-        store.create_seat(project, seat, "Seat", "role").unwrap();
-        store
-            .create_task_with_input(crate::CreateTaskWithInput {
-                project,
-                task,
-                title: "Task".into(),
-                owner: seat,
-                input: vec![Message::from_text(Role::User, "start")],
-            })
-            .unwrap();
-        let run = RunId::new();
-        store
-            .begin_run(&NewRun {
-                id: run,
-                target: RunTarget::Project { project, task },
-                seat,
-                route_id: "route".into(),
-                model: "model".into(),
-            })
-            .unwrap();
-        let sender = SeatId::new();
-        store
-            .create_seat(project, sender, "Sender", "role")
-            .unwrap();
-        let pending = PendingMessage {
-            id: MessageId::new(),
-            seat,
-            work: Some((project, TaskId::new())),
-            from_seat: sender,
-            text: "follow up".into(),
-            display_text: None,
-            created_at: Timestamp::now(),
-            user_message: None,
-        };
-        store
-            .create_task_with_input(crate::CreateTaskWithInput {
-                project,
-                task: pending.work.unwrap().1,
-                title: "Reply".into(),
-                owner: seat,
-                input: vec![Message::new(
-                    pending.id,
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: pending.text.clone(),
-                    }],
-                )],
-            })
-            .unwrap();
-        store.insert_pending_message(&pending, None).unwrap();
-        let delivery = pending.work.unwrap().1;
+        let project = add_project(&store);
+        let seat = add_seat(&store, project, "Seat");
+        let sender = add_seat(&store, project, "Sender");
+        let (task, delivery) = (TaskId::new(), TaskId::new());
+        let message = pending(seat, sender, Some((project, delivery)), "follow up");
+        let follow_up = Message::new(
+            message.id,
+            Role::User,
+            vec![ContentBlock::Text {
+                text: message.text.clone(),
+            }],
+        );
+        for (task, input) in [
+            (task, Message::from_text(Role::User, "start")),
+            (delivery, follow_up),
+        ] {
+            store
+                .create_task_with_input(crate::CreateTaskWithInput {
+                    project,
+                    task,
+                    title: "Task".into(),
+                    owner: seat,
+                    input: vec![input],
+                })
+                .unwrap();
+        }
+        let run = begin_run(&store, RunTarget::Project { project, task }, seat);
+        store.insert_pending_message(&message, None).unwrap();
         let claim = || {
             store
                 .claim_waiting_messages(run, crate::AttemptId::FIRST)
                 .unwrap()
         };
         // A final answer to an earlier turn's request joins this one too.
-        store
-            .with_connection(|connection| {
-                connection.execute(
-                    "UPDATE tasks SET reply_message_id=?1 WHERE id=?2",
-                    params![pending.id.to_string(), delivery.to_string()],
-                )?;
-                Ok(())
-            })
-            .unwrap();
+        sql(
+            &store,
+            "UPDATE tasks SET reply_message_id=?1 WHERE id=?2",
+            params![message.id.to_string(), delivery.to_string()],
+        );
         let has_waiting_messages = || store.has_waiting_messages(run).unwrap();
         assert!(has_waiting_messages());
-        assert_eq!(claim()[0].id(), pending.id);
+        assert_eq!(claim()[0].id(), message.id);
         assert!(!has_waiting_messages());
         assert!(claim().is_empty());
         assert!(store.pending_messages(Some(project)).unwrap().is_empty());
         assert_eq!(
             store.transcripts_for_run(run).unwrap()[0].message.id(),
-            pending.id
+            message.id
         );
         assert_eq!(
             store
                 .finish_run(run, hull_core::RunState::Cancelled, seat, None)
                 .unwrap(),
-            std::slice::from_ref(&pending)
+            std::slice::from_ref(&message)
         );
-        assert_eq!(store.pending_messages(Some(project)).unwrap(), [pending]);
+        assert_eq!(store.pending_messages(Some(project)).unwrap(), [message]);
     }
 }

@@ -117,7 +117,7 @@ fn unix_now() -> u64 {
 #[cfg(test)]
 mod tests;
 
-pub use anthropic::AnthropicAdapter;
+pub use anthropic::{AnthropicAdapter, SUBSCRIPTION_BILLING_HEADER};
 pub use anthropic_oauth::{
     AnthropicOAuthSessionManager, AnthropicOAuthSignInAttempt, PastedCodeSender,
 };
@@ -129,5 +129,5 @@ pub use credentials::{
 pub use model_list::{ordered_efforts, valid_effort};
 
 pub use oauth_common::{CredentialCommit, OAuthError};
-pub use openai::OpenAiAdapter;
+pub use openai::{CHATGPT_FALLBACK_INSTRUCTIONS, OpenAiAdapter};
 pub use openai_siwc::{OpenAiSiwcSessionManager, OpenAiSiwcSignInAttempt, RevocationOutcome};

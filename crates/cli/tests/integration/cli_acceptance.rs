@@ -26,4 +26,3 @@ fn route() -> Route {
 }
 
 mod auth;
-mod routes_routines;

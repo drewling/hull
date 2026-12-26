@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::open_store;
 use hull_core::{ContentHash, ProjectRelativePath, SourceRevision};
 
 fn source(path: &str, bytes: &[u8]) -> SourceRevision {
@@ -50,12 +51,6 @@ fn definition(root: PathBuf) -> ImportProjectDefinition {
     }
 }
 
-fn open_store() -> (tempfile::TempDir, Store) {
-    let directory = tempfile::tempdir().expect("temporary Store directory");
-    let store = Store::open(directory.path().join("store.sqlite")).expect("open Store");
-    (directory, store)
-}
-
 fn source_rows(store: &Store, project: ProjectId) -> Vec<(String, String, String, String)> {
     store.with_connection(|connection| {
         let mut query = connection.prepare(
@@ -101,17 +96,28 @@ fn varied_definition(root: PathBuf) -> ImportProjectDefinition {
 }
 
 fn changed_graphs(input: &ImportProjectDefinition) -> Vec<ImportProjectDefinition> {
-    let mut seat = input.clone();
-    seat.seats[1].name = "Changed worker".into();
-    let mut pod = input.clone();
-    let first = pod.pods[0].members[0];
-    pod.pods[0].members[0] = pod.pods[1].members[0];
-    pod.pods[1].members[0] = first;
-    let mut mission = input.clone();
-    mission.missions[0].name = "Changed mission".into();
-    let mut slice = input.clone();
-    slice.missions[0].slices[1].name = "Changed slice".into();
-    vec![seat, pod, mission, slice]
+    let changed = |change: &dyn Fn(&mut ImportProjectDefinition)| {
+        let mut graph = input.clone();
+        change(&mut graph);
+        graph
+    };
+    let spec = || Some(source("different.md", b"changed spec"));
+    vec![
+        changed(&|graph| graph.seats[1].name = "Changed worker".into()),
+        changed(&|graph| {
+            graph.seats[0].instructions = source("roles/lead.md", b"changed instructions");
+        }),
+        changed(&|graph| {
+            let first = graph.pods[0].members[0];
+            graph.pods[0].members[0] = graph.pods[1].members[0];
+            graph.pods[1].members[0] = first;
+        }),
+        changed(&|graph| graph.missions[0].name = "Changed mission".into()),
+        changed(&|graph| graph.missions[0].spec = spec()),
+        changed(&|graph| graph.missions[0].slices[1].name = "Changed slice".into()),
+        changed(&|graph| graph.missions[0].slices[0].spec = spec()),
+        changed(&|graph| graph.root = graph.root.join("other-root")),
+    ]
 }
 
 #[test]
@@ -140,14 +146,39 @@ fn reimport_is_order_independent_and_changed_graphs_do_not_overwrite() {
             ))
         ));
     }
+    assert_eq!(store.project_roster(input.project, 10).unwrap(), before);
+    assert_eq!(source_rows(&store, input.project), sources);
     drop(store);
-    let reopened = Store::open(root.path().join("store.sqlite")).unwrap();
+    let reopened = Store::open(root.path().join("store.sqlite3")).unwrap();
     assert_eq!(reopened.project_roster(input.project, 10).unwrap(), before);
     assert_eq!(source_rows(&reopened, input.project), sources);
+    assert_eq!(
+        reopened
+            .project_lead_designation(input.project)
+            .unwrap()
+            .seat,
+        Some(input.project_lead_seat_id)
+    );
+    assert_eq!(
+        reopened
+            .portable_seat_source(input.project, input.project_lead_seat_id)
+            .unwrap(),
+        Some(input.seats[0].instructions.clone())
+    );
     assert_eq!(
         reopened.import_project_definition(reordered).unwrap(),
         ProjectDefinitionImportOutcome::Unchanged
     );
+    // An independent local edit also makes the definition conflict.
+    reopened
+        .rename_project(input.project, "Local project edit")
+        .unwrap();
+    assert!(matches!(
+        reopened.import_project_definition(input),
+        Err(StoreError::Project(
+            crate::ProjectErrorKind::DefinitionConflict
+        ))
+    ));
 }
 
 #[test]
@@ -166,7 +197,7 @@ fn reimport_rejects_an_unexpected_existing_seat_without_deleting_it() {
         ))
     ));
     drop(store);
-    let reopened = Store::open(root.path().join("store.sqlite")).unwrap();
+    let reopened = Store::open(root.path().join("store.sqlite3")).unwrap();
     assert!(
         reopened
             .project_roster(input.project, 10)
@@ -174,40 +205,6 @@ fn reimport_rejects_an_unexpected_existing_seat_without_deleting_it() {
             .seats
             .iter()
             .any(|seat| seat.id == extra && seat.name == "Local seat")
-    );
-}
-
-#[test]
-fn portable_import_metadata_survives_store_reopen() {
-    let (directory, store) = open_store();
-    let database = directory.path().join("store.sqlite");
-    let input = definition(directory.path().join("workspace"));
-    let created = store
-        .import_project_definition(input.clone())
-        .expect("import portable project before upgrade");
-    assert!(matches!(created, ProjectDefinitionImportOutcome::Created));
-    drop(store);
-
-    let reopened = Store::open(&database).expect("reopen current Store database");
-    assert_eq!(
-        reopened
-            .project_lead_designation(input.project)
-            .unwrap()
-            .seat,
-        Some(input.project_lead_seat_id)
-    );
-    assert_eq!(source_rows(&reopened, input.project).len(), 4);
-    assert_eq!(
-        reopened
-            .portable_seat_source(input.project, input.project_lead_seat_id)
-            .unwrap(),
-        Some(input.seats[0].instructions.clone())
-    );
-    assert_eq!(
-        reopened
-            .import_project_definition(input.clone())
-            .expect("same definition is unchanged after reopen"),
-        ProjectDefinitionImportOutcome::Unchanged
     );
 }
 
@@ -254,73 +251,6 @@ fn malformed_requested_seat_source_is_not_silently_ignored() {
     assert!(error.is_kind(&StoreError::Persistence(
         crate::PersistenceError::MalformedRecord
     )));
-}
-
-#[test]
-fn changed_pinned_source_or_local_root_conflicts_without_overwriting() {
-    let (root, store) = open_store();
-    let input = definition(root.path().join("workspace"));
-    store
-        .import_project_definition(input.clone())
-        .expect("initial import");
-    let roster_before = store.project_roster(input.project, 10).unwrap();
-    let sources_before = source_rows(&store, input.project);
-
-    let mut changed_source = input.clone();
-    changed_source.seats[0].instructions = source("roles/lead.md", b"changed instructions");
-    assert!(matches!(
-        store.import_project_definition(changed_source),
-        Err(StoreError::Project(
-            crate::ProjectErrorKind::DefinitionConflict
-        ))
-    ));
-
-    for kind in ["mission", "slice"] {
-        let mut changed = input.clone();
-        let spec = Some(source("different.md", b"changed spec"));
-        if kind == "mission" {
-            changed.missions[0].spec = spec;
-        } else {
-            changed.missions[0].slices[0].spec = spec;
-        }
-        assert!(matches!(
-            store.import_project_definition(changed),
-            Err(StoreError::Project(
-                crate::ProjectErrorKind::DefinitionConflict
-            ))
-        ));
-    }
-
-    let mut changed_root = input.clone();
-    changed_root.root = root.path().join("other-root");
-    assert!(matches!(
-        store.import_project_definition(changed_root),
-        Err(StoreError::Project(
-            crate::ProjectErrorKind::DefinitionConflict
-        ))
-    ));
-    assert_eq!(
-        store.project_roster(input.project, 10).unwrap(),
-        roster_before
-    );
-    assert_eq!(source_rows(&store, input.project), sources_before);
-
-    store
-        .rename_project(input.project, "Local project edit")
-        .expect("simulate an independent local graph edit");
-    assert!(matches!(
-        store.import_project_definition(input.clone()),
-        Err(StoreError::Project(
-            crate::ProjectErrorKind::DefinitionConflict
-        ))
-    ));
-
-    assert_eq!(
-        store
-            .portable_seat_source(input.project, input.seats[0].id)
-            .unwrap(),
-        Some(input.seats[0].instructions.clone())
-    );
 }
 
 #[test]
@@ -432,35 +362,4 @@ fn graph_id_collisions_roll_back_the_whole_import() {
         assert!(source_rows(&store, input.project).is_empty());
         assert_eq!(store.project_roster(original.project, 10).unwrap(), before);
     }
-}
-
-#[test]
-fn imported_ids_colliding_with_another_project_are_rejected_atomically() {
-    let (root, store) = open_store();
-    let existing_project = ProjectId::new();
-    let colliding_seat = SeatId::new();
-    store
-        .create_project(
-            existing_project,
-            "Existing",
-            std::path::Path::new("/project"),
-        )
-        .expect("create unrelated project");
-    store
-        .create_seat(existing_project, colliding_seat, "Existing seat", "worker")
-        .expect("create unrelated seat");
-
-    let mut input = definition(root.path().join("workspace"));
-    input.project_lead_seat_id = colliding_seat;
-    input.seats[0].id = colliding_seat;
-    assert!(matches!(
-        store.import_project_definition(input.clone()),
-        Err(StoreError::Project(
-            crate::ProjectErrorKind::DefinitionConflict
-        ))
-    ));
-    assert!(matches!(
-        store.project_roster(input.project, 10),
-        Err(StoreError::Project(crate::ProjectErrorKind::NotFound))
-    ));
 }

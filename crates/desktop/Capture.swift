@@ -310,9 +310,6 @@ final class Capture {
   func point(_ args: [String: Any], _ point: CGPoint) throws -> CGPoint {
     let fromZoom = args["from_zoom"] as? Bool == true
     let found = frame(of: args)
-    if let id = args["capture_id"] as? String, id != found?.0 {
-      throw ToolError("That capture_id is not this window's latest screenshot. Leave capture_id out.")
-    }
     guard let (id, frame) = found else {
       if fromZoom { throw ToolError("Screenshot and zoom this window before using from_zoom") }
       return point

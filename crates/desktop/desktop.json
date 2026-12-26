@@ -37,20 +37,10 @@
   },
   {
     "name": "get_window_state",
-    "description": "Read a window and its fresh tree[].element_token handles. Pass since:latest after an earlier read to receive only changed rows. Returns the tree only; set include_screenshot:true when you need to see pixels, or capture_mode:vision for pixels only. Screenshots are scaled to fit 1568 px and about 1.1 megapixels, the space pixel coordinates use. max_image_dimension overrides the size; 0 is full resolution, which models may shrink and then misplace clicks.",
+    "description": "Read a window and its fresh tree[].element_token handles. Pass since:latest after an earlier read to receive only changed rows. Returns the tree only; set include_screenshot:true when you need to see pixels. A window Accessibility cannot read still returns its screenshot. Screenshots are scaled to fit 1568 px and about 1.1 megapixels, the space pixel coordinates use. max_image_dimension overrides the size; 0 is full resolution, which models may shrink and then misplace clicks.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
-        "capture_mode": {
-          "enum": [
-            "ax",
-            "vision"
-          ],
-          "type": "string"
-        },
-        "include_accessibility_tree": {
-          "type": "boolean"
-        },
         "include_screenshot": {
           "type": "boolean"
         },
@@ -112,17 +102,8 @@
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
-        "additional_arguments": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
         "bundle_id": {
           "type": "string"
-        },
-        "creates_new_application_instance": {
-          "type": "boolean"
         },
         "name": {
           "type": "string"
@@ -199,26 +180,6 @@
     }
   },
   {
-    "name": "set_agent_cursor_enabled",
-    "description": "Show or hide the session cursor.",
-    "inputSchema": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "type": "boolean"
-        },
-        "session": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "session",
-        "enabled"
-      ],
-      "type": "object"
-    }
-  },
-  {
     "name": "get_agent_cursor_state",
     "description": "Check the session cursor window visibility and position in global points.",
     "inputSchema": {
@@ -231,19 +192,6 @@
       "required": [
         "session"
       ],
-      "type": "object"
-    }
-  },
-  {
-    "name": "check_permissions",
-    "description": "Read Accessibility and Screen Recording grants without prompting.",
-    "inputSchema": {
-      "additionalProperties": false,
-      "properties": {
-        "session": {
-          "type": "string"
-        }
-      },
       "type": "object"
     }
   }

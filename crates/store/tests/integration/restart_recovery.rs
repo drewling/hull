@@ -1,29 +1,15 @@
 use hull_core::{
-    AttemptId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, RunState, RunTarget,
-    SeatId, TaskId, ToolCall, ToolCallId, ToolOutcome, ToolResult,
+    AttemptId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, RunState, SeatId,
+    ToolCall, ToolCallId, ToolOutcome, ToolResult,
 };
 use hull_store::Store;
 use serde_json::json;
 use tempfile::TempDir;
 
-fn setup(store: &Store) -> (ProjectId, RunId, SeatId) {
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    store
-        .create_project(
-            project,
-            "Restart recovery",
-            std::path::Path::new("/project"),
-        )
-        .unwrap();
-    store
-        .create_seat(project, seat, "Worker", "worker")
-        .unwrap();
-    store.create_task(project, task, "Work", seat).unwrap();
-    let run = RunId::new();
-    crate::begin_run(store, run, RunTarget::Project { project, task }, seat);
-    (project, run, seat)
+fn setup(store: &Store, directory: &TempDir) -> (ProjectId, RunId, SeatId) {
+    let project = crate::create_project(store, directory.path());
+    let seat = crate::seat(store, project, "Worker");
+    (project, crate::start_work(store, project, seat).1, seat)
 }
 
 #[test]
@@ -31,7 +17,7 @@ fn restart_mid_tool_marks_run_interrupted_without_changing_transcript() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let store = Store::open(&database).unwrap();
-    let (project, run, seat) = setup(&store);
+    let (project, run, seat) = setup(&store, &directory);
     let attempt = AttemptId::FIRST;
     let finished_call = ToolCallId::new();
     let interrupted_call = ToolCallId::new();
@@ -93,7 +79,7 @@ fn restart_does_not_replay_unconfirmed_rename_over_a_newer_edit() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let store = Store::open(&database).unwrap();
-    let (project, run, seat) = setup(&store);
+    let (project, run, seat) = setup(&store, &directory);
     let call_id = ToolCallId::new();
     let call = ToolCall::new(
         call_id,

@@ -167,7 +167,8 @@ impl Runtime {
         if seen && !seen_too {
             return Ok(None);
         }
-        let nudge = crate::todo_nudge::unfinished_plan_nudge(&plan);
+        let guidance = self.prompt_text(crate::PromptId::PlanReminder).await?;
+        let nudge = crate::todo_nudge::unfinished_plan_nudge(&plan, &guidance);
         if nudge.is_some() {
             self.inner
                 .displayed_todo_revisions
