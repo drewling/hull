@@ -237,10 +237,7 @@ fn hooks_select_and_load_as_in_claude_code() {
     };
     let running = |user: bool, project: bool| {
         load_hook_files(&[
-            (
-                HookSource::UserClaudeSettings,
-                settings("user.json", user),
-            ),
+            (HookSource::UserClaudeSettings, settings("user.json", user)),
             (
                 HookSource::ProjectLocalClaudeSettings,
                 settings("local.json", project),

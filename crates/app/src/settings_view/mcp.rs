@@ -28,9 +28,9 @@ use crate::{
 fn icon_image(bytes: Vec<u8>) -> Option<std::sync::Arc<gpui::Image>> {
     let format = if bytes.trim_ascii_start().starts_with(b"<") {
         // An embedded image would be decoded at whatever size it claims.
-        let embeds = bytes.windows(6).any(|tag| {
-            tag.eq_ignore_ascii_case(b"<image") || tag.eq_ignore_ascii_case(b":image")
-        });
+        let embeds = bytes
+            .windows(6)
+            .any(|tag| tag.eq_ignore_ascii_case(b"<image") || tag.eq_ignore_ascii_case(b":image"));
         if bytes.len() > 64 * 1024 || embeds {
             return None;
         }

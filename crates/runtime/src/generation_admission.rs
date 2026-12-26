@@ -123,9 +123,11 @@ pub(super) async fn prepare(
         routes.route.service_tier = chosen.speed;
     }
     // A quick reply runs as this turn does.
-    let _ = active_run
-        .request
-        .set((routes.route.clone(), routes.defaults.effort.clone()));
+    drop(
+        active_run
+            .request
+            .set((routes.route.clone(), routes.defaults.effort.clone())),
+    );
 
     let ((admission, fresh), transcript_history) =
         prepare_first_admission(runtime, &input, &routes, wake_admission).await?;

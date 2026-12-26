@@ -63,7 +63,7 @@ impl Runtime {
 fn pick(icons: &[Icon], theme: IconTheme) -> Option<&Icon> {
     icons
         .iter()
-        .find(|icon| icon.theme == Some(theme.clone()))
+        .find(|icon| icon.theme == Some(theme))
         .or_else(|| icons.iter().find(|icon| icon.theme.is_none()))
         .or_else(|| icons.first())
 }

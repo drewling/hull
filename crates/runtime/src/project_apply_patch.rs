@@ -41,7 +41,10 @@ pub(crate) fn map_patch_targets(patch: &str, resolve: impl Fn(&str) -> String) -
 pub(crate) enum PatchedFile {
     Added(String),
     /// The lines the patch expects and the lines it leaves, context included.
-    Updated { old: String, new: String },
+    Updated {
+        old: String,
+        new: String,
+    },
     Deleted,
 }
 
