@@ -227,6 +227,12 @@ pub struct MessagePathContext {
     pub working_directory: PathBuf,
 }
 
+/// The sender of a message about a background command.
+pub const COMMAND_SENDER: &str = "Background command";
+/// How the message that brings a finished command's result starts.
+pub const COMMAND_FINISHED: &str = "Background command finished.";
+const COMMAND_STOPPED: &str = "Background command stopped.";
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(from = "MessageRepr", into = "MessageRepr")]
 pub struct Message {
@@ -329,6 +335,30 @@ impl Message {
             role,
             vec![ContentBlock::Text { text: text.into() }],
         )
+    }
+
+    /// Tells a seat that quitting stopped its background command, so no result will come.
+    #[must_use]
+    pub fn command_stopped_by_quit(id: MessageId, shell_task: &str) -> Self {
+        Self::new(
+            id,
+            Role::User,
+            vec![ContentBlock::Text {
+                text: format!(
+                    "{COMMAND_STOPPED} Hull quit while command {shell_task} was still running. It has no exit status and will send no result, and any output it printed is partial. Do not run it again unless the user asks."
+                ),
+            }],
+        )
+        .with_sender_label(COMMAND_SENDER.to_owned())
+    }
+
+    /// Whether Hull added this to tell a seat how its background command ended. The chat shows
+    /// that on the command instead.
+    #[must_use]
+    pub fn is_command_result(&self) -> bool {
+        self.sender_label() == Some(COMMAND_SENDER)
+            && matches!(self.content(), [ContentBlock::Text { text }]
+                if text.starts_with(COMMAND_FINISHED) || text.starts_with(COMMAND_STOPPED))
     }
 
     #[must_use]

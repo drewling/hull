@@ -814,6 +814,44 @@ async fn source_read_retires_a_durable_shell_wake_before_restart() {
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+/// The next turn after a relaunch hears that the quit stopped its command, and only that one.
+#[tokio::test]
+async fn a_command_stopped_by_quit_is_reported_to_the_next_turn() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let provider = Arc::new(
+        ScriptedProvider::new(Vec::new()).with_responder(move |call, _| match call {
+            0 => shell(json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"sleep 60"})),
+            _ => text_turn("Pending"),
+        }),
+    );
+    let (runtime, seat, task) = seat_runtime(root.path(), project, provider).await;
+    let run = run_shell_turn(&runtime, project, seat, task).await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("It was stopped")]));
+    let reopened = scripted_runtime(root.path(), project, provider.clone()).await;
+    assert!(no_wake_due(&reopened, project).await);
+    assert_eq!(provider.request_count(), 0, "quitting starts nothing");
+    let stopped = reopened.shell_activity(Some(project), run).await.unwrap();
+    assert!(stopped.results.is_empty() && stopped.running.is_empty());
+    run_shell_turn(&reopened, project, seat, task).await;
+    provider.requests(|requests| {
+        let notes: Vec<_> = requests[0]
+            .messages
+            .iter()
+            .filter(|message| message.is_command_result())
+            .map(message_text)
+            .collect();
+        assert!(
+            matches!(notes.as_slice(), [note] if note.contains("Hull quit while command")),
+            "{notes:?}"
+        );
+    });
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 #[tokio::test]
 async fn commands_that_exit_while_their_turn_runs_reach_its_next_step() {
     let root = tempfile::tempdir().unwrap();
@@ -827,7 +865,7 @@ async fn commands_that_exit_while_their_turn_runs_reach_its_next_step() {
                 3 => shell(json!({"project_id":project,"action":"run","command":"sleep 1"})),
                 _ => {
                     *recorded.lock().unwrap() =
-                        messages.iter().filter(|message| hull_runtime::is_command_result(message)).map(message_text).collect::<Vec<_>>().join("\n");
+                        messages.iter().filter(|message| message.is_command_result()).map(message_text).collect::<Vec<_>>().join("\n");
                     text_turn("Saw them")
                 }
             }),

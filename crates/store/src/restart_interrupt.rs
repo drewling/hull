@@ -22,6 +22,7 @@ pub(crate) fn interrupt_unfinished(transaction: &Transaction<'_>) -> Result<(), 
     }
     // Shell workers never survive the process, so a reservation still waiting on one is over.
     // Saved results are kept and still wake their seat.
+    crate::wake_commands::note_commands_stopped_by_quit(transaction)?;
     crate::wake_commands::stop_shell_completion_wake(transaction, None)?;
     // Repair older databases with the same rule, settling children before their requesters.
     let pending = {

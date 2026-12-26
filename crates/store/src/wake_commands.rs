@@ -569,6 +569,38 @@ pub(crate) fn stop_shell_completion_wake(
     Ok(())
 }
 
+/// Records in each source run that quitting stopped its command, so the next turn does not
+/// wait for a result. The note carries the wake's id, like a delivered result.
+pub(crate) fn note_commands_stopped_by_quit(
+    transaction: &rusqlite::Transaction<'_>,
+) -> Result<(), StoreError> {
+    let stopped = {
+        let mut statement = transaction.prepare(
+            "SELECT id,source_run_id,shell_task_id FROM wake_intents
+             WHERE shell_task_id IS NOT NULL AND state='pending' AND stop_reason IS NULL
+               AND continuation_context IS NULL ORDER BY rowid",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    for (wake, run, shell_task) in stopped {
+        let record = crate::runs::load_run(transaction, parse_id::<RunId>(&run)?)?;
+        crate::transcript::insert_transcript(
+            transaction,
+            &record.context,
+            record.attempt,
+            &Message::command_stopped_by_quit(parse_id(&wake)?, &shell_task),
+        )?;
+    }
+    Ok(())
+}
+
 /// The live continuation of `shell_task`'s source run that holds its result, if any.
 fn aggregate_containing(
     transaction: &rusqlite::Transaction<'_>,
