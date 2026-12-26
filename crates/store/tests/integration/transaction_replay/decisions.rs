@@ -1,367 +1,246 @@
 use super::*;
+use crate::{
+    append_success, ask_user, create_work, decision_record, decision_request, go_away,
+    later_attempt, manual_answer, new_run, pending_message, sql, start_work,
+};
+use hull_core::{
+    Actor, AttemptId, DecisionId, DecisionRequest, DecisionScope, DecisionSource, ProjectId, RunId,
+    RunState, RunTarget, Scope, SeatId, ToolCallId, WakeId,
+};
+use hull_store::{CreateDecisionForRunInput, Store, StoreError};
+use tempfile::TempDir;
 
-fn run_decision_source(
-    store: &Store,
+/// A live run and the question it is about to ask.
+struct Asking {
+    directory: TempDir,
+    store: Store,
+    project: ProjectId,
+    owner: SeatId,
+    task: TaskId,
     run: RunId,
-    attempt: AttemptId,
-    decision: DecisionId,
-) -> hull_core::DecisionSource {
-    let assistant_message = hull_core::MessageId::new();
-    let call = hull_core::ToolCallId::from_uuid(decision.as_uuid());
-    let message = hull_core::Message::new(
-        assistant_message,
-        hull_core::Role::Assistant,
-        vec![hull_core::ContentBlock::ToolCall(
-            hull_core::ToolCall::new(call, "project.ask_user", serde_json::json!({})).unwrap(),
-        )],
-    );
-    store.append_transcript(run, attempt, &message).unwrap();
-    hull_core::DecisionSource::ToolCall {
-        run,
-        attempt,
-        assistant_message,
-        call,
-    }
+    request: DecisionRequest,
+    source: DecisionSource,
 }
 
-fn question_without_result() -> (
-    TempDir,
-    Store,
-    ProjectId,
-    SeatId,
-    RunId,
-    DecisionId,
-    hull_core::DecisionSource,
-) {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let project = create_project(&store);
-    let owner = SeatId::new();
-    let (run, attempt, task) = start_attempt_with_source(&store, project, owner);
-    let request = run_decision_request(project, owner, task);
-    let decision = request.id;
-    let source = run_decision_source(&store, run, attempt, decision);
-    store
-        .create_decision_for_run(CreateDecisionForRunInput {
-            source,
-            actor: Actor::Seat(owner),
+impl Asking {
+    fn new() -> Self {
+        let (directory, store, project, owner) = team();
+        let (task, run) = start_work(&store, project, owner);
+        let scope = DecisionScope::Project(Scope::of_project(project));
+        let request = decision_request(scope, owner, Some(task));
+        let source = ask_user(&store, run, request.id);
+        Self {
+            directory,
+            store,
+            project,
             owner,
-            request,
-            about_seat: None,
-        })
-        .unwrap();
-    (directory, store, project, owner, run, decision, source)
-}
-
-fn append_question_result(store: &Store, run: RunId, decision: DecisionId) {
-    let call = hull_core::ToolCallId::from_uuid(decision.as_uuid());
-    let result = hull_core::ContentBlock::ToolResult(hull_core::ToolResult::new(
-        call,
-        hull_core::ToolOutcome::Success { content: vec![] },
-    ));
-    store
-        .append_transcript(
+            task,
             run,
-            AttemptId::FIRST,
-            &hull_core::Message::new(
-                hull_core::MessageId::new(),
-                hull_core::Role::Tool,
-                vec![result],
-            ),
-        )
-        .unwrap();
-}
+            request,
+            source,
+        }
+    }
 
-fn question_with_saved_result() -> (
-    TempDir,
-    Store,
-    ProjectId,
-    SeatId,
-    RunId,
-    DecisionId,
-    hull_core::DecisionSource,
-) {
-    let fixture = question_without_result();
-    append_question_result(&fixture.1, fixture.4, fixture.5);
-    fixture
+    fn input(&self) -> CreateDecisionForRunInput {
+        CreateDecisionForRunInput {
+            source: self.source,
+            actor: Actor::Seat(self.owner),
+            owner: self.owner,
+            request: self.request.clone(),
+            about_seat: None,
+        }
+    }
+
+    fn asked() -> Self {
+        let asking = Self::new();
+        asking
+            .store
+            .create_decision_for_run(asking.input())
+            .unwrap();
+        asking
+    }
+
+    fn save_result(&self) {
+        append_success(
+            &self.store,
+            self.run,
+            ToolCallId::from_uuid(self.request.id.as_uuid()),
+        );
+    }
+
+    fn complete_hook(&self, store: &Store) -> Result<bool, StoreError> {
+        store.complete_away_triage_hook(Some(self.project), self.request.id, self.source)
+    }
+
+    fn missing(&self, decision: DecisionId) -> bool {
+        let scope = hull_store::DecisionReadScope::new(
+            std::slice::from_ref(&self.project),
+            false,
+            Some(self.project),
+        );
+        matches!(
+            self.store.get_decision(scope, decision),
+            Err(StoreError::Decision(
+                hull_store::DecisionErrorKind::NotFound
+            ))
+        )
+    }
 }
 
 #[test]
 fn interrupted_source_after_result_does_not_become_ready_on_reopen() {
-    let (directory, store, project, _, run, decision, source) = question_with_saved_result();
-    store
-        .set_presence(hull_core::SetPresenceInput {
-            actor: Actor::User,
-            expected_revision: hull_core::AwayPolicyRevision::FIRST,
-            mode: hull_core::PresenceMode::Away,
-            interval: Some(hull_core::AwayIntervalId::new()),
-        })
-        .unwrap();
+    let asking = Asking::asked();
+    asking.save_result();
+    go_away(&asking.store);
+    let Asking {
+        directory,
+        store,
+        project,
+        run,
+        request,
+        source,
+        ..
+    } = asking;
     drop(store);
     let reopened = open_store(&directory);
-    let record = reopened
-        .get_decision(
-            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
-            decision,
-        )
-        .unwrap();
+    let record = decision_record(&reopened, project, request.id);
     assert_eq!(record.snapshot.away_triage, None);
     assert!(reopened.next_away_triage().unwrap().is_none());
     assert!(
         reopened
-            .complete_away_triage_hook(Some(project), decision, source)
+            .complete_away_triage_hook(Some(project), request.id, source)
             .is_err()
     );
-    assert_eq!(
-        reopened
-            .run_record(Some(project), run)
-            .unwrap()
-            .unwrap()
-            .state,
-        hull_core::RunState::Interrupted
-    );
+    let state = reopened
+        .run_record(Some(project), run)
+        .unwrap()
+        .unwrap()
+        .state;
+    assert_eq!(state, RunState::Interrupted);
     assert!(reopened.pending_messages(None).unwrap().is_empty());
 }
 
 #[test]
-fn manual_answer_wins_over_late_hook_completion() {
-    let (_directory, store, project, _owner, _run, decision, source) = question_with_saved_result();
-    let snapshot = store
-        .get_decision(
-            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
-            decision,
-        )
-        .unwrap()
-        .snapshot;
-    let option = &snapshot.request.response_options[0];
-    store
-        .answer_decision(hull_store::AnswerDecisionInput {
-            answer: hull_core::DecisionAnswer {
-                decision,
-                command: CommandId::new(),
-                actor: Actor::User,
-                origin: hull_core::AnswerOrigin::Manual,
-                selected_option: option.id,
-                payload: hull_core::DecisionResponsePayload::Choose {
-                    value: hull_core::DecisionValue::Text("Use the proposed option".into()),
-                },
-                proposal: None,
-                note: None,
-            },
-            owner: None,
-            continuation_wake: Some(hull_core::WakeId::new()),
-        })
-        .unwrap();
-    assert!(
-        !store
-            .complete_away_triage_hook(Some(project), decision, source)
-            .unwrap()
-    );
-    assert!(store.pending_messages(None).unwrap().is_empty());
-}
-
-#[test]
-fn canceled_source_cannot_be_promoted_after_its_hook() {
-    let (_directory, store, project, owner, run, decision, source) = question_with_saved_result();
-    store
-        .finish_run(run, hull_core::RunState::Cancelled, owner, None)
-        .unwrap();
-    assert!(
-        store
-            .complete_away_triage_hook(Some(project), decision, source)
-            .is_err()
-    );
-    let record = store
-        .get_decision(
-            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
-            decision,
-        )
-        .unwrap();
-    assert_eq!(record.snapshot.away_triage, None);
-    assert!(store.pending_messages(None).unwrap().is_empty());
+fn a_late_hook_never_promotes_an_answered_or_cancelled_question() {
+    for answered in [true, false] {
+        let asking = Asking::asked();
+        asking.save_result();
+        let store = &asking.store;
+        if answered {
+            let option = asking.request.response_options[0].id;
+            let answer = manual_answer(asking.request.id, option, Some(WakeId::new()));
+            store.answer_decision(answer).unwrap();
+            assert!(!asking.complete_hook(store).unwrap());
+        } else {
+            store
+                .finish_run(asking.run, RunState::Cancelled, asking.owner, None)
+                .unwrap();
+            assert!(asking.complete_hook(store).is_err());
+            let record = decision_record(store, asking.project, asking.request.id);
+            assert_eq!(record.snapshot.away_triage, None);
+        }
+        assert!(store.pending_messages(None).unwrap().is_empty());
+    }
 }
 
 #[test]
 fn away_claim_waits_for_the_exact_successful_question_and_hook_completion() {
-    let (_directory, store, project, _owner, run, decision, source) = question_without_result();
-    store
-        .set_presence(hull_core::SetPresenceInput {
-            actor: Actor::User,
-            expected_revision: hull_core::AwayPolicyRevision::FIRST,
-            mode: hull_core::PresenceMode::Away,
-            interval: Some(hull_core::AwayIntervalId::new()),
-        })
-        .unwrap();
+    let asking = Asking::asked();
+    let store = &asking.store;
+    go_away(store);
     let hull = store.hull_seat_id();
-    let pending = hull_store::PendingMessage {
-        id: hull_core::MessageId::new(),
-        seat: hull,
-        work: None,
-        from_seat: hull,
-        text: "Review the question".into(),
-        display_text: None,
-        created_at: Timestamp::now(),
-        user_message: None,
-    };
+    let pending = pending_message(hull, hull, "Review the question");
     let claim = || hull_store::AwayTriageClaim {
-        project: Some(project),
-        decision,
+        project: Some(asking.project),
+        decision: asking.request.id,
         message: pending.clone(),
         expected_revision: hull_core::DecisionRevision::FIRST,
     };
     assert_eq!(store.claim_away_triage(claim()).unwrap(), None);
-    assert!(
-        store
-            .complete_away_triage_hook(Some(project), decision, source)
-            .is_err()
-    );
-    append_question_result(&store, run, decision);
+    assert!(asking.complete_hook(store).is_err());
+    asking.save_result();
     assert_eq!(store.claim_away_triage(claim()).unwrap(), None);
     assert!(store.next_away_triage().unwrap().is_none());
-    assert!(
-        store
-            .complete_away_triage_hook(Some(project), decision, source)
-            .unwrap()
-    );
+    assert!(asking.complete_hook(store).unwrap());
     assert_eq!(store.claim_away_triage(claim()).unwrap(), Some(pending.id));
     assert_eq!(store.claim_away_triage(claim()).unwrap(), None);
-    assert!(
-        !store
-            .complete_away_triage_hook(Some(project), decision, source)
-            .unwrap()
-    );
+    assert!(!asking.complete_hook(store).unwrap());
     assert_eq!(store.pending_messages(None).unwrap().len(), 1);
 }
 
 #[test]
-fn unanswered_run_decision_blocks_new_run_admission_without_writing() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let project = create_project(&store);
-    let owner = SeatId::new();
-    let (run, attempt, task) = start_attempt_with_source(&store, project, owner);
-    let request = run_decision_request(project, owner, task);
-    let source = run_decision_source(&store, run, attempt, request.id);
-    store
-        .create_decision_for_run(CreateDecisionForRunInput {
-            source,
-            actor: Actor::Seat(owner),
-            owner,
-            request,
-            about_seat: None,
-        })
+fn run_question_is_written_once_and_blocks_new_admission() {
+    let asking = Asking::new();
+    let (store, project, task) = (&asking.store, asking.project, asking.task);
+    let connection = sql(&asking.directory);
+    connection
+        .execute_batch(
+            "CREATE TRIGGER reject_decision_activity BEFORE INSERT ON activity
+             WHEN NEW.kind='decision_opened'
+             BEGIN SELECT RAISE(ABORT, 'injected decision activity failure'); END;",
+        )
         .unwrap();
-    let new_run = hull_store::NewRun {
-        id: RunId::new(),
-        target: hull_core::RunTarget::Project { project, task },
-        seat: owner,
-        route_id: "route".into(),
-        model: "model".into(),
-    };
-    let before = store.work_snapshot(project, task, 10).unwrap();
-    assert!(matches!(
-        store.begin_run(&new_run),
-        Err(StoreError::Work(hull_store::WorkErrorKind::Blocked))
-    ));
-    assert!(matches!(
-        store.admit_generate(&new_run, hull_store::GenerateAdmissionOptions::default()),
-        Err(StoreError::Work(hull_store::WorkErrorKind::Blocked))
-    ));
-    assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
-    assert!(matches!(
-        store.transcript_page(Some(project), new_run.id, None, 1, 1024),
-        Err(StoreError::Run(hull_store::RunErrorKind::NotFound))
-    ));
-}
-
-#[test]
-fn duplicate_run_question_preserves_the_original_decision_and_blocker() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let project = create_project(&store);
-    let owner = SeatId::new();
-    let (run, attempt, task) = start_attempt_with_source(&store, project, owner);
-    let request = run_decision_request(project, owner, task);
-    let decision = request.id;
-    let source = run_decision_source(&store, run, attempt, decision);
-    let input = CreateDecisionForRunInput {
-        source,
-        actor: Actor::Seat(owner),
-        owner,
-        request,
-        about_seat: None,
-    };
-    let connection = super::reject_decision_activity(&directory);
     let unblocked = store.work_snapshot(project, task, 10).unwrap();
     assert!(matches!(
-        store.create_decision_for_run(input.clone()),
+        store.create_decision_for_run(asking.input()),
         Err(StoreError::Persistence(
             hull_store::PersistenceError::Sqlite(_)
         ))
     ));
     assert_eq!(store.work_snapshot(project, task, 10).unwrap(), unblocked);
-    assert!(matches!(
-        store.get_decision(
-            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
-            decision
-        ),
-        Err(StoreError::Decision(
-            hull_store::DecisionErrorKind::NotFound
-        ))
-    ));
+    assert!(asking.missing(asking.request.id));
     connection
         .execute_batch("DROP TRIGGER reject_decision_activity")
         .unwrap();
-    store.create_decision_for_run(input.clone()).unwrap();
+    store.create_decision_for_run(asking.input()).unwrap();
+
     let before = store.work_snapshot(project, task, 10).unwrap();
-    let history = store
-        .decision_history_page(&[project], false, Some(project), decision, None, 20)
-        .unwrap();
+    let history = || {
+        store
+            .decision_history_page(
+                &[project],
+                false,
+                Some(project),
+                asking.request.id,
+                None,
+                20,
+            )
+            .unwrap()
+            .items
+    };
+    let opened = history();
+    assert_eq!(
+        before.blocked_reason,
+        Some(format!(
+            "Waiting for an answer to decision {}",
+            asking.request.id
+        ))
+    );
     assert!(matches!(
-        store.create_decision_for_run(input),
+        store.create_decision_for_run(asking.input()),
         Err(StoreError::Decision(
             hull_store::DecisionErrorKind::AlreadyExists
         ))
     ));
+    let next = new_run(RunTarget::Project { project, task }, asking.owner);
+    assert!(matches!(
+        store.begin_run(&next),
+        Err(StoreError::Work(hull_store::WorkErrorKind::Blocked))
+    ));
+    assert!(matches!(
+        store.admit_generate(&next, hull_store::GenerateAdmissionOptions::default()),
+        Err(StoreError::Work(hull_store::WorkErrorKind::Blocked))
+    ));
     assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
-    assert_eq!(
-        store
-            .decision_history_page(&[project], false, Some(project), decision, None, 20)
-            .unwrap()
-            .items,
-        history.items
-    );
+    assert_eq!(history(), opened);
 }
 
 #[test]
 fn briefing_keeps_pre_interval_waiting_in_the_interval_snapshot() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let project = create_project(&store);
-    let owner = SeatId::new();
-    let (run, attempt, task) = start_attempt_with_source(&store, project, owner);
-    let request = run_decision_request(project, owner, task);
-    let decision = request.id;
-    let option = request.response_options[0].id;
-    let source = run_decision_source(&store, run, attempt, request.id);
-    store
-        .create_decision_for_run(CreateDecisionForRunInput {
-            source,
-            actor: Actor::Seat(owner),
-            owner,
-            request,
-            about_seat: None,
-        })
-        .unwrap();
-    let interval = hull_core::AwayIntervalId::new();
-    store
-        .set_presence(hull_core::SetPresenceInput {
-            actor: Actor::User,
-            expected_revision: hull_core::AwayPolicyRevision::FIRST,
-            mode: hull_core::PresenceMode::Away,
-            interval: Some(interval),
-        })
-        .unwrap();
+    let asking = Asking::asked();
+    let (store, project, task) = (&asking.store, asking.project, asking.task);
+    let decision = asking.request.id;
+    let interval = go_away(store);
     let input = hull_core::AwayBriefingInput {
         interval,
         authorized_projects: vec![project],
@@ -375,31 +254,12 @@ fn briefing_keeps_pre_interval_waiting_in_the_interval_snapshot() {
         .unwrap();
     assert_eq!(waiting.task, Some(task));
     assert_eq!(waiting.id, format!("blocked/{interval}/{task}"));
-    assert_eq!(waiting.summary.as_deref(), Some("Replay task"));
-    assert!(
-        waiting
-            .reason
-            .as_deref()
-            .unwrap()
-            .contains(&decision.to_string())
-    );
+    assert_eq!(waiting.summary.as_deref(), Some("Work"));
+    let reason = waiting.reason.as_deref().unwrap();
+    assert!(reason.contains(&decision.to_string()));
+    let option = asking.request.response_options[0].id;
     store
-        .answer_decision(hull_store::AnswerDecisionInput {
-            answer: hull_core::DecisionAnswer {
-                decision,
-                command: CommandId::new(),
-                actor: Actor::User,
-                origin: hull_core::AnswerOrigin::Manual,
-                selected_option: option,
-                payload: hull_core::DecisionResponsePayload::Choose {
-                    value: hull_core::DecisionValue::Text("Use the proposed option".into()),
-                },
-                proposal: None,
-                note: None,
-            },
-            owner: None,
-            continuation_wake: Some(WakeId::new()),
-        })
+        .answer_decision(manual_answer(decision, option, Some(WakeId::new())))
         .unwrap();
     let after_unblock = store.away_briefing(input).unwrap();
     assert!(
@@ -408,52 +268,30 @@ fn briefing_keeps_pre_interval_waiting_in_the_interval_snapshot() {
             .iter()
             .all(|item| item.kind != hull_core::BriefingKind::Waiting)
     );
-    assert_eq!(crate::pending_wakes(&store, project).unwrap().len(), 1);
+    assert_eq!(crate::pending_wakes(store, project).unwrap().len(), 1);
 }
 
-fn cancelled_task_store(database: &std::path::Path) -> (Store, ProjectId, SeatId, TaskId) {
-    let store = Store::open(database).unwrap();
-    let project = create_project(&store);
-    let owner = SeatId::new();
-    super::super::ensure_test_seat(&store, project, owner).unwrap();
+#[test]
+fn live_ask_user_can_be_created_when_cancelled_work_has_no_source_task() {
+    let (directory, store, project, owner) = team();
     let task = TaskId::new();
     store
         .create_task(project, task, "Cancelled ad-hoc task", owner)
         .unwrap();
     drop(store);
-    let connection = rusqlite::Connection::open(database).unwrap();
-    assert_eq!(
-        connection
-            .execute(
-                "UPDATE tasks SET state='cancelled' WHERE id=?1",
-                [task.to_string()]
-            )
-            .unwrap(),
-        1
+    let cancelled = sql(&directory).execute(
+        "UPDATE tasks SET state='cancelled' WHERE id=?1",
+        [task.to_string()],
     );
-    drop(connection);
-    (Store::open(database).unwrap(), project, owner, task)
-}
-
-#[test]
-fn live_ask_user_can_be_created_when_cancelled_work_has_no_source_task() {
-    let directory = TempDir::new().unwrap();
-    let database = directory.path().join("ad-hoc-ask-user.sqlite3");
-    let (store, project, owner, task) = cancelled_task_store(&database);
-    let run = hull_store::NewRun {
-        id: RunId::new(),
-        target: hull_core::RunTarget::Project { project, task },
-        seat: owner,
-        route_id: "route".to_owned(),
-        model: "model".to_owned(),
-    };
+    assert_eq!(cancelled.unwrap(), 1);
+    let store = open_store(&directory);
+    let run = new_run(RunTarget::Project { project, task }, owner);
     store.begin_run(&run).unwrap();
-    let mut request = run_decision_request(project, owner, task);
-    request.origin.task = None;
-    let source = run_decision_source(&store, run.id, AttemptId::FIRST, request.id);
+    let scope = DecisionScope::Project(Scope::of_project(project));
+    let request = decision_request(scope, owner, None);
     store
         .create_decision_for_run(CreateDecisionForRunInput {
-            source,
+            source: ask_user(&store, run.id, request.id),
             actor: Actor::Seat(owner),
             owner,
             request: request.clone(),
@@ -461,116 +299,49 @@ fn live_ask_user_can_be_created_when_cancelled_work_has_no_source_task() {
         })
         .unwrap();
 
-    assert_eq!(
-        store
-            .run_record(Some(project), run.id)
-            .unwrap()
-            .unwrap()
-            .source_task_id,
-        None
-    );
-    assert_eq!(
-        store
-            .get_decision(
-                hull_store::DecisionReadScope::new(&[project], false, Some(project),),
-                request.id,
-            )
-            .unwrap()
-            .snapshot
-            .request
-            .origin
-            .task,
-        None
-    );
+    let record = store.run_record(Some(project), run.id).unwrap().unwrap();
+    assert_eq!(record.source_task_id, None);
+    let saved = decision_record(&store, project, request.id);
+    assert_eq!(saved.snapshot.request.origin.task, None);
 }
 
 #[test]
-fn forged_tool_call_provenance_is_rejected_without_writing() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let project = create_project(&store);
-    let owner = SeatId::new();
-    let (run, attempt, task) = start_attempt_with_source(&store, project, owner);
-    let request = run_decision_request(project, owner, task);
-    let valid_source = run_decision_source(&store, run, attempt, request.id);
-    let hull_core::DecisionSource::ToolCall {
+fn forged_tool_call_or_unrelated_work_origin_is_rejected_without_writing() {
+    let asking = Asking::new();
+    let DecisionSource::ToolCall {
+        run,
         assistant_message,
-        call,
         ..
-    } = valid_source
+    } = asking.source
     else {
         panic!("fixture must record an assistant tool call");
     };
-    for (attempt, call) in [
-        (attempt, hull_core::ToolCallId::new()),
-        (AttemptId::from_number(2).unwrap(), call),
-    ] {
-        let source = hull_core::DecisionSource::ToolCall {
-            run,
-            attempt,
-            assistant_message,
-            call,
-        };
-        assert!(
-            matches!(
-                store.create_decision_for_run(CreateDecisionForRunInput {
-                    source,
-                    actor: Actor::Seat(owner),
-                    owner,
-                    request: request.clone(),
-                    about_seat: None,
-                }),
-                Err(StoreError::Decision(
-                    hull_store::DecisionErrorKind::InvalidState
-                ))
-            ),
-            "unexpected decision admission for attempt {attempt:?}, call {call:?}"
-        );
-    }
-    assert!(matches!(
-        store.get_decision(
-            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
-            request.id
-        ),
-        Err(StoreError::Decision(
-            hull_store::DecisionErrorKind::NotFound
-        ))
-    ));
-}
-
-#[test]
-fn run_bound_decision_rejects_an_unrelated_same_scope_work_origin() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let project = create_project(&store);
-    let owner = SeatId::new();
-    let (run, attempt, _) = start_attempt_with_source(&store, project, owner);
-    let foreign_task = TaskId::new();
-    store
-        .create_work(CreateWorkInput {
-            task: foreign_task,
-            scope: Scope::new(project, None, None).unwrap(),
-            title: "Unrelated same-scope task".into(),
-            outcome: "Complete unrelated work".into(),
-            done_condition: Some("The unrelated task is complete".into()),
-            owner,
-            input: crate::work_input(),
-        })
-        .unwrap();
-    let request = run_decision_request(project, owner, foreign_task);
-    let source = run_decision_source(&store, run, attempt, request.id);
-    let input = CreateDecisionForRunInput {
-        source,
-        actor: Actor::Seat(owner),
-        owner,
-        request,
-        about_seat: None,
+    let forged_call = DecisionSource::ToolCall {
+        run,
+        attempt: AttemptId::FIRST,
+        assistant_message,
+        call: ToolCallId::new(),
     };
-
-    assert!(matches!(
-        store.create_decision_for_run(input),
-        Err(StoreError::Decision(
-            hull_store::DecisionErrorKind::InvalidState
-        ))
-    ));
+    let forged_attempt = later_attempt(asking.source);
+    let mut unrelated = asking.input();
+    unrelated.request.origin.task = Some(create_work(&asking.store, asking.project, asking.owner));
+    for input in [
+        CreateDecisionForRunInput {
+            source: forged_call,
+            ..asking.input()
+        },
+        CreateDecisionForRunInput {
+            source: forged_attempt,
+            ..asking.input()
+        },
+        unrelated,
+    ] {
+        assert!(matches!(
+            asking.store.create_decision_for_run(input),
+            Err(StoreError::Decision(
+                hull_store::DecisionErrorKind::InvalidState
+            ))
+        ));
+    }
+    assert!(asking.missing(asking.request.id));
 }

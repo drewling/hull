@@ -1,9 +1,42 @@
-use hull_core::CreateWorkInput;
+use crate::{create_project, create_work, seat, start_work, team};
 use hull_core::{
-    ArtifactRef, AttemptId, ContentHash, ProjectId, ProjectRelativePath, RunId, Scope, SeatId,
+    ArtifactRef, AttemptId, ContentHash, ProjectId, ProjectRelativePath, RunId, RunTarget, SeatId,
     TaskId, WorkEvidenceArtifactSelection,
 };
 use hull_store::{Store, StoreError};
+
+fn complete(
+    store: &Store,
+    run: RunId,
+    owner: SeatId,
+    task: TaskId,
+    evidence: &[ArtifactRef],
+) -> Result<(), StoreError> {
+    store
+        .finish_run_completing_work(
+            run,
+            owner,
+            AttemptId::FIRST,
+            task,
+            "Completed".into(),
+            evidence,
+            None,
+        )
+        .map(drop)
+}
+
+fn run_context(
+    project: ProjectId,
+    run: RunId,
+    task: TaskId,
+    owner: SeatId,
+) -> hull_core::RunContext {
+    hull_core::RunContext {
+        run,
+        owner,
+        target: RunTarget::Project { project, task },
+    }
+}
 
 fn replace_outcome_evidence(
     connection: &rusqlite::Connection,
@@ -28,64 +61,16 @@ fn replace_outcome_evidence(
 
 #[test]
 fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
-    let directory = tempfile::tempdir().unwrap();
-    let database = directory.path().join("hull.sqlite3");
-    let store = Store::open(&database).unwrap();
-    let project = ProjectId::new();
-    let foreign_project = ProjectId::new();
-    let owner = SeatId::new();
-    let reader = SeatId::new();
-    let task = TaskId::new();
-    let project_root = directory.path().join("project");
-    let foreign_root = directory.path().join("foreign");
-    std::fs::create_dir_all(&project_root).unwrap();
-    std::fs::create_dir_all(&foreign_root).unwrap();
-    store
-        .create_project(project, "Artifact pages", &project_root)
-        .unwrap();
-    store
-        .create_project(foreign_project, "Foreign", &foreign_root)
-        .unwrap();
-    store
-        .create_seat(project, owner, "Worker", "worker")
-        .unwrap();
-    store
-        .create_seat(project, reader, "Reader", "worker")
-        .unwrap();
+    let (directory, store, project, owner) = team();
+    let foreign_project = create_project(&store, directory.path());
+    let reader = seat(&store, project, "Reader");
+    let (task, run) = start_work(&store, project, owner);
     let evidence = vec![ArtifactRef {
         path: ProjectRelativePath::new("outputs/large.json").unwrap(),
         content_hash: ContentHash::sha256(b"raw artifact bytes"),
         media_type: Some("application/json".into()),
     }];
-    store
-        .create_work(CreateWorkInput {
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            title: "Result".into(),
-            outcome: "Complete".into(),
-            done_condition: Some("Recorded".into()),
-            owner,
-            input: crate::work_input(),
-        })
-        .unwrap();
-    let run = RunId::new();
-    crate::begin_run(
-        &store,
-        run,
-        hull_core::RunTarget::Project { project, task },
-        owner,
-    );
-    store
-        .finish_run_completing_work(
-            run,
-            owner,
-            AttemptId::FIRST,
-            task,
-            "Completed".into(),
-            &evidence,
-            None,
-        )
-        .unwrap();
+    complete(&store, run, owner, task, &evidence).unwrap();
     let outcome = store
         .get_work_outcome_page_for_user(&[project], project, task, None)
         .unwrap()
@@ -129,18 +114,14 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
     assert!(
         store
             .get_work_outcome_page_for_run_owner(
-                &hull_core::RunContext {
-                    run,
-                    owner: reader,
-                    target: hull_core::RunTarget::Project { project, task },
-                },
+                &run_context(project, run, task, reader),
                 AttemptId::FIRST,
                 task,
                 None,
             )
             .is_err()
     );
-    let connection = rusqlite::Connection::open(&database).unwrap();
+    let connection = crate::sql(&directory);
     let mut many = vec![evidence[0].clone(); 9];
     many[8].path = ProjectRelativePath::new("outputs/ninth.json").unwrap();
     replace_outcome_evidence(
@@ -187,37 +168,9 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
 
 #[test]
 fn work_completion_rolls_back_on_activity_failure_and_rejects_a_second_outcome() {
-    let directory = tempfile::tempdir().unwrap();
-    let database = directory.path().join("hull.sqlite3");
-    let store = Store::open(&database).unwrap();
-    let project = ProjectId::new();
-    let owner = SeatId::new();
-    let task = TaskId::new();
-    store
-        .create_project(project, "Result", directory.path())
-        .unwrap();
-    store
-        .create_seat(project, owner, "Worker", "worker")
-        .unwrap();
-    store
-        .create_work(CreateWorkInput {
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            title: "Result".into(),
-            outcome: "Complete".into(),
-            done_condition: Some("Result is recorded".into()),
-            owner,
-            input: crate::work_input(),
-        })
-        .unwrap();
-    let run = RunId::new();
-    crate::begin_run(
-        &store,
-        run,
-        hull_core::RunTarget::Project { project, task },
-        owner,
-    );
-    let connection = rusqlite::Connection::open(&database).unwrap();
+    let (directory, store, project, owner) = team();
+    let (task, run) = start_work(&store, project, owner);
+    let connection = crate::sql(&directory);
     connection
         .execute_batch(
             "CREATE TRIGGER fail_activity BEFORE INSERT ON activity
@@ -235,17 +188,7 @@ fn work_completion_rolls_back_on_activity_failure_and_rejects_a_second_outcome()
     };
     let revision = read_revision();
     let before = store.work_snapshot(project, task, 10).unwrap();
-    let complete = || {
-        store.finish_run_completing_work(
-            run,
-            owner,
-            AttemptId::FIRST,
-            task,
-            "Completed".into(),
-            &[],
-            None,
-        )
-    };
+    let complete = || complete(&store, run, owner, task, &[]);
     let error = complete().unwrap_err();
     assert!(format!("{error:?}").contains("test activity failure"));
     assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
@@ -259,95 +202,19 @@ fn work_completion_rolls_back_on_activity_failure_and_rejects_a_second_outcome()
         recorded.completion.as_ref().unwrap().revision,
         u64::try_from(revision + 1).unwrap(),
     );
-    assert!(
-        store
-            .finish_run_completing_work(
-                run,
-                owner,
-                AttemptId::FIRST,
-                task,
-                "Repeated completion".into(),
-                &[],
-                None
-            )
-            .is_err()
-    );
+    assert!(complete().is_err());
     assert_eq!(store.work_snapshot(project, task, 10).unwrap(), recorded);
 }
 
 #[test]
 fn outcome_page_rejects_a_declaration_for_a_different_source_task() {
-    let directory = tempfile::tempdir().unwrap();
-    let database = directory.path().join("hull.sqlite3");
-    let store = Store::open(&database).unwrap();
-    let project = ProjectId::new();
-    let owner = SeatId::new();
-    let task = TaskId::new();
-    let other_task = TaskId::new();
-    store
-        .create_project(project, "Source binding", directory.path())
-        .unwrap();
-    store
-        .create_seat(project, owner, "Worker", "worker")
-        .unwrap();
-    let reader = SeatId::new();
-    store
-        .create_seat(project, reader, "Reader", "worker")
-        .unwrap();
-    for (id, title) in [(task, "Task"), (other_task, "Other task")] {
-        store
-            .create_work(CreateWorkInput {
-                task: id,
-                scope: Scope::new(project, None, None).unwrap(),
-                title: title.into(),
-                outcome: "Done".into(),
-                done_condition: Some("Recorded".into()),
-                owner,
-                input: crate::work_input(),
-            })
-            .unwrap();
-    }
-    let reader_task = TaskId::new();
-    store
-        .create_work(CreateWorkInput {
-            task: reader_task,
-            scope: Scope::new(project, None, None).unwrap(),
-            title: "Reader task".into(),
-            outcome: "Read".into(),
-            done_condition: Some("Outcome is read".into()),
-            owner: reader,
-            input: crate::work_input(),
-        })
-        .unwrap();
-    let reader_run = RunId::new();
-    crate::begin_run(
-        &store,
-        reader_run,
-        hull_core::RunTarget::Project {
-            project,
-            task: reader_task,
-        },
-        reader,
-    );
-    let run = RunId::new();
-    crate::begin_run(
-        &store,
-        run,
-        hull_core::RunTarget::Project { project, task },
-        owner,
-    );
-    store
-        .finish_run_completing_work(
-            run,
-            owner,
-            AttemptId::FIRST,
-            task,
-            "Completed".into(),
-            &[],
-            None,
-        )
-        .unwrap();
-    let connection = rusqlite::Connection::open(&database).unwrap();
+    let (directory, store, project, owner) = team();
+    let reader = seat(&store, project, "Reader");
+    let other_task = create_work(&store, project, owner);
+    let (reader_task, reader_run) = start_work(&store, project, reader);
+    let (task, run) = start_work(&store, project, owner);
+    complete(&store, run, owner, task, &[]).unwrap();
+    let connection = crate::sql(&directory);
     connection
         .execute(
             "UPDATE tasks SET outcome_source_task_id=?1 WHERE id=?2",
@@ -356,25 +223,18 @@ fn outcome_page_rejects_a_declaration_for_a_different_source_task() {
         .unwrap();
     assert!(matches!(
         store.get_work_outcome_page_for_user(&[project], project, task, None),
-        Err(hull_store::StoreError::Persistence(
+        Err(StoreError::Persistence(
             hull_store::PersistenceError::MalformedRecord
         ))
     ));
     assert!(matches!(
         store.get_work_outcome_page_for_run_owner(
-            &hull_core::RunContext {
-                run: reader_run,
-                owner: reader,
-                target: hull_core::RunTarget::Project {
-                    project,
-                    task: reader_task,
-                },
-            },
+            &run_context(project, reader_run, reader_task, reader),
             AttemptId::FIRST,
             task,
             None,
         ),
-        Err(hull_store::StoreError::Persistence(
+        Err(StoreError::Persistence(
             hull_store::PersistenceError::MalformedRecord
         ))
     ));
@@ -382,46 +242,11 @@ fn outcome_page_rejects_a_declaration_for_a_different_source_task() {
 
 #[test]
 fn outcome_reads_distinguish_authorization_and_missing_tasks() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
-    let project = ProjectId::new();
-    let foreign_project = ProjectId::new();
-    let owner = SeatId::new();
-    let foreign_owner = SeatId::new();
-    let task = TaskId::new();
-    let foreign_task = TaskId::new();
-    let project_root = directory.path().join("project");
-    let foreign_root = directory.path().join("foreign");
-    std::fs::create_dir_all(&project_root).unwrap();
-    std::fs::create_dir_all(&foreign_root).unwrap();
-    store
-        .create_project(project, "Read scope", &project_root)
-        .unwrap();
-    store
-        .create_project(foreign_project, "Foreign", &foreign_root)
-        .unwrap();
-    store
-        .create_seat(project, owner, "Worker", "worker")
-        .unwrap();
-    store
-        .create_seat(foreign_project, foreign_owner, "Foreign worker", "worker")
-        .unwrap();
-    for (project_id, seat, id, title) in [
-        (project, owner, task, "Task without result"),
-        (foreign_project, foreign_owner, foreign_task, "Foreign task"),
-    ] {
-        store
-            .create_work(CreateWorkInput {
-                task: id,
-                scope: Scope::new(project_id, None, None).unwrap(),
-                title: title.into(),
-                outcome: "Done".into(),
-                done_condition: Some("Recorded".into()),
-                owner: seat,
-                input: crate::work_input(),
-            })
-            .unwrap();
-    }
+    let (directory, store, project, owner) = team();
+    let foreign_project = create_project(&store, directory.path());
+    let foreign_owner = seat(&store, foreign_project, "Foreign worker");
+    let task = create_work(&store, project, owner);
+    let foreign_task = create_work(&store, foreign_project, foreign_owner);
     assert!(
         store
             .get_work_outcome_page_for_user(&[project], project, task, None)
@@ -430,20 +255,14 @@ fn outcome_reads_distinguish_authorization_and_missing_tasks() {
     );
     assert!(matches!(
         store.get_work_outcome_page_for_user(&[], project, task, None),
-        Err(hull_store::StoreError::Work(
-            hull_store::WorkErrorKind::NotAuthorized
-        ))
+        Err(StoreError::Work(hull_store::WorkErrorKind::NotAuthorized))
     ));
     assert!(matches!(
         store.get_work_outcome_page_for_user(&[project], project, TaskId::new(), None),
-        Err(hull_store::StoreError::Work(
-            hull_store::WorkErrorKind::TaskNotFound
-        ))
+        Err(StoreError::Work(hull_store::WorkErrorKind::TaskNotFound))
     ));
     assert!(matches!(
         store.get_work_outcome_page_for_user(&[project], project, foreign_task, None),
-        Err(hull_store::StoreError::Project(
-            hull_store::ProjectErrorKind::NotFound
-        ))
+        Err(StoreError::Project(hull_store::ProjectErrorKind::NotFound))
     ));
 }

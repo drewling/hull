@@ -3,15 +3,7 @@ use super::*;
 #[test]
 fn scheduled_nominal_key_creates_only_one_atomic_run() {
     let fixture = fixture();
-    let due = fixture
-        .store
-        .routine_with_project(fixture.input.routine)
-        .unwrap()
-        .unwrap()
-        .1
-        .definition
-        .next_due
-        .unwrap();
+    let due = fixture.due();
     let input = scheduled_input(&fixture, due, Timestamp::now());
 
     assert!(matches!(
@@ -47,25 +39,8 @@ fn scheduled_nominal_key_creates_only_one_atomic_run() {
 
     let committed = fixture.admit_scheduled(input.clone()).unwrap().unwrap();
     assert_eq!(committed.task, input.occurrence.as_ref().unwrap().task);
-    assert_eq!(
-        fixture
-            .store
-            .routine_with_project(fixture.input.routine)
-            .unwrap()
-            .unwrap()
-            .1
-            .definition
-            .next_due,
-        None
-    );
-    assert!(
-        fixture
-            .store
-            .list_routines(fixture.project, 0, 1)
-            .unwrap()
-            .routines[0]
-            .has_scheduled_occurrence
-    );
+    assert_eq!(fixture.item().definition.next_due, None);
+    assert!(fixture.listed().has_scheduled_occurrence);
 
     assert!(matches!(
         fixture.admit_scheduled(input.clone()),
@@ -100,15 +75,7 @@ fn scheduled_nominal_key_creates_only_one_atomic_run() {
 fn scheduled_overlap_advances_without_creating_a_second_task_or_wake() {
     let fixture = fixture();
     let active = fixture.run_now(fixture.input.clone()).unwrap();
-    let due = fixture
-        .store
-        .routine_with_project(fixture.input.routine)
-        .unwrap()
-        .unwrap()
-        .1
-        .definition
-        .next_due
-        .unwrap();
+    let due = fixture.due();
     let input = scheduled_input(&fixture, due, Timestamp::now());
 
     let held = fixture.admit_scheduled(input).unwrap();
@@ -137,22 +104,13 @@ fn scheduled_overlap_advances_without_creating_a_second_task_or_wake() {
 fn interrupted_routine_run_survives_reopen_and_allows_the_next_time_to_start() {
     let fixture = fixture_with_report_requested(true);
     let (run_now, run, seat) = start_routine_run(&fixture);
-    let routine = fixture
-        .store
-        .routine_with_project(fixture.input.routine)
-        .unwrap()
-        .unwrap()
-        .1;
+    let due = fixture.due();
     let task = run_now.task.unwrap();
     fixture
         .store
         .finish_run(run, RunState::Interrupted, seat, None)
         .unwrap();
-    let scheduled = scheduled_input(
-        &fixture,
-        routine.definition.next_due.unwrap(),
-        Timestamp::now(),
-    );
+    let scheduled = scheduled_input(&fixture, due, Timestamp::now());
 
     drop(fixture.store);
     let reopened = Store::open(&fixture.database).unwrap();
@@ -201,11 +159,7 @@ fn interrupted_routine_run_survives_reopen_and_allows_the_next_time_to_start() {
         2
     );
     assert_eq!(
-        reopened
-            .list_routines(fixture.project, 0, 1)
-            .unwrap()
-            .routines[0]
-            .last_run,
+        listed(&reopened, fixture.project).last_run,
         Some(RoutineLastRun {
             project: fixture.project,
             routine: fixture.input.routine,
@@ -226,12 +180,7 @@ fn completed_and_cancelled_runs_keep_distinct_occurrence_outcomes() {
         (RunState::Cancelled, OccurrenceDisposition::Cancelled),
     ] {
         let fixture = fixture();
-        let project = fixture
-            .store
-            .routine_with_project(fixture.input.routine)
-            .unwrap()
-            .unwrap()
-            .0;
+        let project = fixture.project;
         let (_, run, seat) = start_routine_run(&fixture);
         fixture
             .store
@@ -240,9 +189,8 @@ fn completed_and_cancelled_runs_keep_distinct_occurrence_outcomes() {
         let stored_run_now = persisted_occurrence(&fixture.store, fixture.input.id);
         assert_eq!(stored_run_now.run, Some(run));
         assert_eq!(stored_run_now.disposition, expected);
-        let listed = fixture.store.list_routines(project, 0, 1).unwrap();
         assert_eq!(
-            listed.routines[0].last_run,
+            fixture.listed().last_run,
             Some(RoutineLastRun {
                 project,
                 routine: fixture.input.routine,
@@ -339,23 +287,7 @@ fn schedule_only_routine_terminal_runs_and_reschedules_do_not_deliver() {
     );
 
     let rescheduled = fixture_with_report_requested(true);
-    let mut definition = rescheduled
-        .store
-        .routine(rescheduled.project, rescheduled.input.routine)
-        .unwrap()
-        .unwrap()
-        .definition;
-    definition.revision = RoutineRevision::new(2).unwrap();
-    definition.next_due = None;
-    rescheduled
-        .store
-        .edit_routine(EditRoutineInput {
-            routine: rescheduled.input.routine,
-            expected_revision: RoutineRevision::FIRST,
-            scheduled_at: Timestamp::now(),
-            definition,
-        })
-        .unwrap();
+    rescheduled.edit(|_| {});
     assert!(
         rescheduled
             .store
@@ -369,30 +301,12 @@ fn schedule_only_routine_terminal_runs_and_reschedules_do_not_deliver() {
 #[test]
 fn a_due_time_that_does_not_run_advances_the_schedule_without_a_record() {
     let fixture = fixture();
-    let due = fixture
-        .store
-        .routine_with_project(fixture.input.routine)
-        .unwrap()
-        .unwrap()
-        .1
-        .definition
-        .next_due
-        .unwrap();
+    let due = fixture.due();
     let mut input = scheduled_input(&fixture, due, Timestamp::now());
     input.occurrence = None;
 
     assert!(fixture.admit_scheduled(input.clone()).unwrap().is_none());
-    assert_eq!(
-        fixture
-            .store
-            .routine_with_project(fixture.input.routine)
-            .unwrap()
-            .unwrap()
-            .1
-            .definition
-            .next_due,
-        None
-    );
+    assert_eq!(fixture.item().definition.next_due, None);
     assert_eq!(
         persisted_count(
             &fixture.store,

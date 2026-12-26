@@ -13,82 +13,32 @@ use tempfile::TempDir;
 const BEFORE: &[u8] = b"before instructions";
 const AFTER: &[u8] = b"after instructions";
 
-struct ParentSwapReader {
-    parent: PathBuf,
-    moved: PathBuf,
-    outside: PathBuf,
+/// Serves `content`, running `before` once ahead of the first read.
+struct HookReader<F: FnOnce() -> std::io::Result<()>> {
+    before: Option<F>,
     content: &'static [u8],
-    swapped: bool,
 }
 
-struct TemporaryEntrySwapReader {
-    parent: PathBuf,
-    substitute: PathBuf,
-    content: &'static [u8],
-    swapped: bool,
-}
-
-impl std::io::Read for TemporaryEntrySwapReader {
+impl<F: FnOnce() -> std::io::Result<()>> std::io::Read for HookReader<F> {
     fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
-        if !self.swapped {
-            let temporary = std::fs::read_dir(&self.parent)?
-                .filter_map(Result::ok)
-                .map(|entry| entry.path())
-                .find(|path| {
-                    path.file_name().is_some_and(|name| {
-                        let name = name.to_string_lossy();
-                        name.starts_with(".hull-") && name.ends_with(".tmp")
-                    })
-                })
-                .ok_or_else(|| std::io::Error::other("temporary project file missing"))?;
-            std::fs::rename(&self.substitute, temporary)?;
-            self.swapped = true;
+        if let Some(before) = self.before.take() {
+            before()?;
         }
-        let count = self.content.len().min(buffer.len());
-        if count == 0 {
-            return Ok(0);
-        }
-        let source = self
-            .content
-            .get(..count)
-            .ok_or_else(|| std::io::Error::other("invalid source range"))?;
-        let destination = buffer
-            .get_mut(..count)
-            .ok_or_else(|| std::io::Error::other("invalid destination range"))?;
-        destination.copy_from_slice(source);
-        self.content = self
-            .content
-            .get(count..)
-            .ok_or_else(|| std::io::Error::other("invalid remaining range"))?;
-        Ok(count)
+        self.content.read(buffer)
     }
 }
 
-impl std::io::Read for ParentSwapReader {
-    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
-        if !self.swapped {
-            std::fs::rename(&self.parent, &self.moved)?;
-            symlink(&self.outside, &self.parent)?;
-            self.swapped = true;
-        }
-        let count = self.content.len().min(buffer.len());
-        if count == 0 {
-            return Ok(0);
-        }
-        let source = self
-            .content
-            .get(..count)
-            .ok_or_else(|| std::io::Error::other("invalid source range"))?;
-        let destination = buffer
-            .get_mut(..count)
-            .ok_or_else(|| std::io::Error::other("invalid destination range"))?;
-        destination.copy_from_slice(source);
-        self.content = self
-            .content
-            .get(count..)
-            .ok_or_else(|| std::io::Error::other("invalid remaining range"))?;
-        Ok(count)
-    }
+fn temporary_entries(directory: &std::path::Path) -> Vec<PathBuf> {
+    std::fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.file_name().is_some_and(|name| {
+                let name = name.to_string_lossy();
+                name.starts_with(".hull-") && name.ends_with(".tmp")
+            })
+        })
+        .collect()
 }
 
 struct Fixture {
@@ -174,6 +124,25 @@ fn request(fixture: &Fixture, owner: SeatId) -> ReplaceLeadSeatInstruction {
         bytes: AFTER.to_vec(),
         owner,
     }
+}
+
+/// Replaces the instructions while `hook` runs at the metadata commit; `true` fails it.
+fn replace_with_commit_hook(
+    fixture: &Fixture,
+    hook: impl FnMut() -> bool + Send + 'static,
+) -> Result<ContentHash, StoreError> {
+    fixture
+        .store
+        .with_connection(|connection| Ok(connection.commit_hook(Some(hook))?))
+        .unwrap();
+    let result = fixture
+        .store
+        .replace_lead_seat_instruction(request(fixture, fixture.owner));
+    fixture
+        .store
+        .with_connection(|connection| Ok(connection.commit_hook(None::<fn() -> bool>)?))
+        .unwrap();
+    result
 }
 
 fn assert_source_unchanged(fixture: &Fixture) {
@@ -311,11 +280,10 @@ fn portable_instruction_rejects_a_replaced_temporary_entry() {
         .expect("set replacement file mode");
     let path = ProjectRelativePath::new("file").expect("valid source path");
     let target = open_project_file_target(root.path(), &path, false).unwrap();
-    let reader = TemporaryEntrySwapReader {
-        parent: root.path().to_path_buf(),
-        substitute,
+    let parent = root.path().to_path_buf();
+    let reader = HookReader {
+        before: Some(move || std::fs::rename(substitute, &temporary_entries(&parent)[0])),
         content: AFTER,
-        swapped: false,
     };
 
     let result = replace_in_directory(
@@ -327,17 +295,7 @@ fn portable_instruction_rejects_a_replaced_temporary_entry() {
 
     assert_eq!(result, Err(ProjectFileWriteError::Conflict));
     assert_eq!(std::fs::read(file).unwrap(), BEFORE);
-    let remaining_temporary_entries: Vec<_> = std::fs::read_dir(root.path())
-        .unwrap()
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.file_name().is_some_and(|name| {
-                let name = name.to_string_lossy();
-                name.starts_with(".hull-") && name.ends_with(".tmp")
-            })
-        })
-        .collect();
+    let remaining_temporary_entries = temporary_entries(root.path());
     assert_eq!(remaining_temporary_entries.len(), 1);
     assert_eq!(
         std::fs::read(&remaining_temporary_entries[0]).unwrap(),
@@ -363,12 +321,14 @@ fn portable_instruction_write_stays_in_the_open_parent_after_symlink_swap() {
     std::fs::write(parent.join("file"), BEFORE).expect("write target file");
     std::fs::write(outside.path().join("file"), b"outside").expect("write outside file");
     let path = ProjectRelativePath::new("parent/file").expect("valid source path");
-    let reader = ParentSwapReader {
-        parent: parent.clone(),
-        moved: moved.clone(),
-        outside: outside.path().to_path_buf(),
+    let (swapped_parent, swapped_to) = (parent.clone(), moved.clone());
+    let outside_parent = outside.path().to_path_buf();
+    let reader = HookReader {
+        before: Some(move || {
+            std::fs::rename(&swapped_parent, swapped_to)?;
+            symlink(outside_parent, swapped_parent)
+        }),
         content: AFTER,
-        swapped: false,
     };
 
     let target = open_project_file_target(root.path(), &path, true).unwrap();
@@ -422,34 +382,17 @@ fn failed_metadata_commit_does_not_overwrite_a_newer_external_edit() {
     let external_path = fixture.file_path.clone();
     let wrote_external = Arc::new(AtomicBool::new(false));
     let hook_wrote_external = wrote_external.clone();
-    fixture
-        .store
-        .with_connection(|connection| {
-            connection.commit_hook(Some(move || {
-                if std::fs::read(&external_path).is_ok_and(|bytes| bytes == AFTER) {
-                    hook_wrote_external.store(
-                        std::fs::write(&external_path, external).is_ok(),
-                        Ordering::SeqCst,
-                    );
-                    true
-                } else {
-                    false
-                }
-            }))?;
-            Ok(())
-        })
-        .expect("install deterministic commit hook");
-
-    let result = fixture
-        .store
-        .replace_lead_seat_instruction(request(&fixture, fixture.owner));
-    fixture
-        .store
-        .with_connection(|connection| {
-            connection.commit_hook(None::<fn() -> bool>)?;
-            Ok(())
-        })
-        .expect("remove commit hook");
+    let result = replace_with_commit_hook(&fixture, move || {
+        if std::fs::read(&external_path).is_ok_and(|bytes| bytes == AFTER) {
+            hook_wrote_external.store(
+                std::fs::write(&external_path, external).is_ok(),
+                Ordering::SeqCst,
+            );
+            true
+        } else {
+            false
+        }
+    });
 
     assert!(wrote_external.load(Ordering::SeqCst));
     assert!(matches!(
@@ -468,41 +411,21 @@ fn compensation_restores_the_opened_parent_after_a_root_symlink_swap() {
     std::fs::create_dir(&outside_root).expect("create outside project");
     std::fs::write(outside_root.join("lead.md"), b"outside").expect("write outside file");
     let project_root = fixture.project_root.clone();
-    let hook_project_root = project_root.clone();
-    let hook_moved_root = moved_root.clone();
-    let hook_outside_root = outside_root.clone();
+    let (hook_moved_root, hook_outside_root) = (moved_root.clone(), outside_root.clone());
     let root_swapped = Arc::new(AtomicBool::new(false));
     let hook_root_swapped = root_swapped.clone();
-    fixture
-        .store
-        .with_connection(|connection| {
-            connection.commit_hook(Some(move || {
-                if std::fs::read(hook_project_root.join("lead.md"))
-                    .is_ok_and(|bytes| bytes == AFTER)
-                {
-                    let swapped = std::fs::rename(&hook_project_root, &hook_moved_root)
-                        .and_then(|()| symlink(&hook_outside_root, &hook_project_root))
-                        .is_ok();
-                    hook_root_swapped.store(swapped, Ordering::SeqCst);
-                    true
-                } else {
-                    false
-                }
-            }))?;
-            Ok(())
-        })
-        .expect("install root-swap commit hook");
 
-    let result = fixture
-        .store
-        .replace_lead_seat_instruction(request(&fixture, fixture.owner));
-    fixture
-        .store
-        .with_connection(|connection| {
-            connection.commit_hook(None::<fn() -> bool>)?;
-            Ok(())
-        })
-        .expect("remove root-swap commit hook");
+    let result = replace_with_commit_hook(&fixture, move || {
+        if std::fs::read(project_root.join("lead.md")).is_ok_and(|bytes| bytes == AFTER) {
+            let swapped = std::fs::rename(&project_root, &hook_moved_root)
+                .and_then(|()| symlink(&hook_outside_root, &project_root))
+                .is_ok();
+            hook_root_swapped.store(swapped, Ordering::SeqCst);
+            true
+        } else {
+            false
+        }
+    });
 
     assert!(root_swapped.load(Ordering::SeqCst));
     assert!(matches!(

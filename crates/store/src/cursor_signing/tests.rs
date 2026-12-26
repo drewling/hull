@@ -15,6 +15,17 @@ fn database_and_signer(directory: &Path) -> (PathBuf, CursorKeyFile) {
     (database, signer)
 }
 
+/// A synced private temporary key, ready for `install_temporary_key`.
+fn staged_key(signer: &CursorKeyFile, key: &[u8; KEY_LENGTH]) -> (std::ffi::CString, fs::File) {
+    let (name, mut temporary) = signer.create_temporary_file().unwrap();
+    temporary.write_all(key).unwrap();
+    temporary
+        .set_permissions(fs::Permissions::from_mode(0o600))
+        .unwrap();
+    temporary.sync_all().unwrap();
+    (name, temporary)
+}
+
 fn key_path(database: &Path) -> PathBuf {
     let mut path = database.as_os_str().to_os_string();
     path.push(KEY_SUFFIX);
@@ -94,13 +105,7 @@ fn exclusive_install_uses_the_valid_existing_winner() {
     let (database, signer) = database_and_signer(directory.path());
     let expected_mac = signer.sign(b"winner payload").unwrap();
     let competing_key = [0x3d; KEY_LENGTH];
-    let (temporary_name, temporary) = signer.create_temporary_file().unwrap();
-    let mut temporary = temporary;
-    temporary.write_all(&competing_key).unwrap();
-    temporary
-        .set_permissions(fs::Permissions::from_mode(0o600))
-        .unwrap();
-    temporary.sync_all().unwrap();
+    let (temporary_name, temporary) = staged_key(&signer, &competing_key);
 
     signer
         .install_temporary_key(&temporary_name, &temporary, &competing_key, |parent| {
@@ -125,13 +130,7 @@ fn exclusive_install_does_not_replace_a_symlink_destination() {
     let path = key_path(&database);
     std::os::unix::fs::symlink(&target, &path).unwrap();
     let competing_key = [0x3e; KEY_LENGTH];
-    let (temporary_name, temporary) = signer.create_temporary_file().unwrap();
-    let mut temporary = temporary;
-    temporary.write_all(&competing_key).unwrap();
-    temporary
-        .set_permissions(fs::Permissions::from_mode(0o600))
-        .unwrap();
-    temporary.sync_all().unwrap();
+    let (temporary_name, temporary) = staged_key(&signer, &competing_key);
 
     assert!(
         signer
@@ -152,13 +151,7 @@ fn read_only_directories_cannot_install_or_publish_a_cursor_key() {
     let directory = tempdir().unwrap();
     let (database, signer) = database_and_signer(directory.path());
     let proposed_key = [0x3f; KEY_LENGTH];
-    let (temporary_name, temporary) = signer.create_temporary_file().unwrap();
-    let mut temporary = temporary;
-    temporary.write_all(&proposed_key).unwrap();
-    temporary
-        .set_permissions(fs::Permissions::from_mode(0o600))
-        .unwrap();
-    temporary.sync_all().unwrap();
+    let (temporary_name, temporary) = staged_key(&signer, &proposed_key);
 
     fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o500)).unwrap();
     let rename_result =
@@ -191,13 +184,7 @@ fn directory_sync_failure_does_not_claim_a_new_key_was_installed_durably() {
     let directory = tempdir().unwrap();
     let (database, signer) = database_and_signer(directory.path());
     let new_key = [0x4c; KEY_LENGTH];
-    let (temporary_name, temporary) = signer.create_temporary_file().unwrap();
-    let mut temporary = temporary;
-    temporary.write_all(&new_key).unwrap();
-    temporary
-        .set_permissions(fs::Permissions::from_mode(0o600))
-        .unwrap();
-    temporary.sync_all().unwrap();
+    let (temporary_name, temporary) = staged_key(&signer, &new_key);
 
     assert!(
         signer

@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::{add_project, add_seat};
 use hull_core::{
     Actor, AwayIntervalId, AwayPolicyRevision, ContentHash, PresenceMode, ProjectId,
     ProjectRelativePath, Scope, SeatId, TaskId,
@@ -34,15 +35,7 @@ fn large_unrelated_task_does_not_truncate_later_briefing_activity() {
         .unwrap();
     let completed_task = create_work(&store, project, owner);
     let newer_completed_task = create_work(&store, project, owner);
-    let interval = AwayIntervalId::new();
-    store
-        .set_presence(hull_core::SetPresenceInput {
-            actor: Actor::User,
-            expected_revision: AwayPolicyRevision::FIRST,
-            mode: PresenceMode::Away,
-            interval: Some(interval),
-        })
-        .unwrap();
+    let interval = go_away(&store);
     complete_work(&store, completed_task, owner);
     let large_task = create_work(&store, project, owner);
 
@@ -57,13 +50,7 @@ fn large_unrelated_task_does_not_truncate_later_briefing_activity() {
 
     complete_work(&store, newer_completed_task, owner);
 
-    let briefing = store
-        .away_briefing(AwayBriefingInput {
-            interval,
-            authorized_projects: vec![project],
-            include_host: false,
-        })
-        .unwrap();
+    let briefing = briefing(&store, project, interval);
 
     assert_eq!(briefing.items.len(), 2);
     assert_eq!(briefing.items[0].task, Some(newer_completed_task));
@@ -79,6 +66,15 @@ fn large_unrelated_task_does_not_truncate_later_briefing_activity() {
         (briefing.items[0].occurred_at, &briefing.items[0].id)
             > (briefing.items[1].occurred_at, &briefing.items[1].id)
     );
+}
+
+/// A Store with one project, one seat and one pending task.
+fn seeded() -> (tempfile::TempDir, Store, ProjectId, SeatId, TaskId) {
+    let (directory, store) = crate::test_support::open_store();
+    let project = add_project(&store);
+    let owner = add_seat(&store, project, "owner");
+    let task = create_work(&store, project, owner);
+    (directory, store, project, owner, task)
 }
 
 fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> TaskId {
@@ -100,35 +96,49 @@ fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> TaskId {
     task
 }
 
-fn complete_work(store: &Store, task: TaskId, owner: SeatId) {
-    let evidence = ArtifactRef {
-        path: ProjectRelativePath::new("proof/done.txt").unwrap(),
-        content_hash: ContentHash::sha256(b"done"),
+fn proof(path: &str) -> ArtifactRef {
+    ArtifactRef {
+        path: ProjectRelativePath::new(path).unwrap(),
+        content_hash: ContentHash::sha256(path.as_bytes()),
         media_type: None,
-    };
+    }
+}
+
+fn complete_work(store: &Store, task: TaskId, owner: SeatId) {
     store
-        .complete_work_with_evidence(task, owner, vec![evidence])
+        .complete_work_with_evidence(task, owner, vec![proof("proof/done.txt")])
         .unwrap();
+}
+
+fn go_away(store: &Store) -> AwayIntervalId {
+    let interval = AwayIntervalId::new();
+    set_interval_presence(
+        store,
+        interval,
+        AwayPolicyRevision::FIRST,
+        PresenceMode::Away,
+    );
+    interval
+}
+
+fn briefing(
+    store: &Store,
+    project: ProjectId,
+    interval: AwayIntervalId,
+) -> hull_core::AwayBriefing {
+    store
+        .away_briefing(AwayBriefingInput {
+            interval,
+            authorized_projects: vec![project],
+            include_host: false,
+        })
+        .unwrap()
 }
 
 #[test]
 fn completion_rejects_wrong_owner_and_repeated_completion_without_mutation() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = Store::open(directory.path().join("completion.sqlite3")).unwrap();
-    let project = ProjectId::new();
-    let owner = SeatId::new();
-    store
-        .create_project(project, "Completion", directory.path())
-        .unwrap();
-    store
-        .create_seat(project, owner, "Owner", "worker")
-        .unwrap();
-    let task = create_work(&store, project, owner);
-    let evidence = ArtifactRef {
-        path: ProjectRelativePath::new("proof/done.txt").unwrap(),
-        content_hash: ContentHash::sha256(b"done"),
-        media_type: None,
-    };
+    let (_directory, store, project, owner, task) = seeded();
+    let evidence = proof("proof/done.txt");
     let before = store.work_snapshot(project, task, 10).unwrap();
     assert!(matches!(
         store.complete_work_with_evidence(task, SeatId::new(), vec![evidence.clone()]),
@@ -147,34 +157,14 @@ fn completion_rejects_wrong_owner_and_repeated_completion_without_mutation() {
 }
 
 #[test]
-fn evidence_above_prior_count_limit_reaches_snapshot_and_briefing() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = Store::open(directory.path().join("evidence-count.sqlite3")).unwrap();
-    let project = ProjectId::new();
-    store
-        .create_project(project, "evidence count", "/project".as_ref())
-        .unwrap();
-    let owner = SeatId::new();
-    store
-        .create_seat(project, owner, "owner", "worker")
-        .unwrap();
-    let task = create_work(&store, project, owner);
-    let interval = AwayIntervalId::new();
-    store
-        .set_presence(hull_core::SetPresenceInput {
-            actor: Actor::User,
-            expected_revision: AwayPolicyRevision::FIRST,
-            mode: PresenceMode::Away,
-            interval: Some(interval),
-        })
-        .unwrap();
-    let evidence = (0..40)
-        .map(|index| ArtifactRef {
-            path: ProjectRelativePath::new(format!("proof/{index:03}.txt")).unwrap(),
-            content_hash: ContentHash::sha256(index.to_string().as_bytes()),
-            media_type: None,
-        })
+fn completed_work_keeps_all_linked_evidence_in_snapshot_and_briefing() {
+    let (_directory, store, project, owner, task) = seeded();
+    let interval = go_away(&store);
+    // More references than the earlier count limit allowed.
+    let mut evidence = (0..40)
+        .map(|index| proof(&format!("proof/{index:03}.txt")))
         .collect::<Vec<_>>();
+    evidence[0].media_type = Some("text/plain".to_owned());
 
     store
         .complete_work_with_evidence(task, owner, evidence.clone())
@@ -182,34 +172,22 @@ fn evidence_above_prior_count_limit_reaches_snapshot_and_briefing() {
 
     let snapshot = store.work_snapshot(project, task, 100).unwrap();
     assert_eq!(snapshot.evidence.len(), evidence.len());
-    let briefing = store
-        .away_briefing(AwayBriefingInput {
-            interval,
-            authorized_projects: vec![project],
-            include_host: false,
-        })
-        .unwrap();
-    let item = briefing
+    let briefing = briefing(&store, project, interval);
+    let completed = briefing
         .items
         .iter()
-        .find(|item| item.task == Some(task))
+        .find(|entry| entry.kind == BriefingKind::WorkCompleted)
         .expect("completed task appears in briefing");
-    assert_eq!(item.evidence, evidence);
+    assert_eq!(completed.task, Some(task));
+    assert_eq!(completed.evidence, evidence);
+    assert_eq!(completed.summary.as_deref(), Some("briefing task"));
+    assert_eq!(completed.reason.as_deref(), Some("completed"));
+    assert_eq!(completed.detail, None);
 }
 
 #[test]
 fn completion_rejects_oversized_evidence_before_mutating_task() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = Store::open(directory.path().join("evidence-bytes.sqlite3")).unwrap();
-    let project = ProjectId::new();
-    store
-        .create_project(project, "evidence bytes", "/project".as_ref())
-        .unwrap();
-    let owner = SeatId::new();
-    store
-        .create_seat(project, owner, "owner", "worker")
-        .unwrap();
-    let task = create_work(&store, project, owner);
+    let (_directory, store, project, owner, task) = seeded();
     let before = store.work_snapshot(project, task, 100).unwrap();
     let evidence = (0..2)
         .map(|index| ArtifactRef {
@@ -234,27 +212,9 @@ fn completion_rejects_oversized_evidence_before_mutating_task() {
 
 #[test]
 fn oversized_persisted_evidence_is_rejected_before_read_or_completion() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("oversized-evidence.sqlite3");
-    let store = Store::open(&path).unwrap();
-    let project = ProjectId::new();
-    let owner = SeatId::new();
-    store
-        .create_project(project, "evidence bounds", "/project".as_ref())
-        .unwrap();
-    store
-        .create_seat(project, owner, "Evidence seat", "Worker")
-        .unwrap();
-    let task = create_work(&store, project, owner);
-    let interval = AwayIntervalId::new();
-    store
-        .set_presence(hull_core::SetPresenceInput {
-            actor: Actor::User,
-            expected_revision: AwayPolicyRevision::FIRST,
-            mode: PresenceMode::Away,
-            interval: Some(interval),
-        })
-        .unwrap();
+    let (directory, store, project, owner, task) = seeded();
+    let path = directory.path().join("store.sqlite3");
+    let interval = go_away(&store);
     complete_work(&store, task, owner);
 
     let oversized_evidence = format!("[\"{}\"]", "x".repeat(MAX_WORK_EVIDENCE_BYTES + 1));
@@ -287,13 +247,8 @@ fn oversized_persisted_evidence_is_rejected_before_read_or_completion() {
             params![oversized_evidence, pending_task.to_string()],
         )
         .unwrap();
-    let evidence = ArtifactRef {
-        path: ProjectRelativePath::new("proof/done.txt").unwrap(),
-        content_hash: ContentHash::sha256(b"done"),
-        media_type: None,
-    };
     assert!(matches!(
-        store.complete_work_with_evidence(pending_task, owner, vec![evidence]),
+        store.complete_work_with_evidence(pending_task, owner, vec![proof("proof/done.txt")]),
         Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded))
     ));
     let state: String = rusqlite::Connection::open(&path)
@@ -308,90 +263,10 @@ fn oversized_persisted_evidence_is_rejected_before_read_or_completion() {
 }
 
 #[test]
-fn briefing_includes_evidence_linked_to_the_completed_obligation() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = Store::open(directory.path().join("evidence.sqlite3")).unwrap();
-    let project = ProjectId::new();
-    let owner = SeatId::new();
-    store
-        .create_project(project, "evidence", "/project".as_ref())
-        .unwrap();
-    store
-        .create_seat(project, owner, "owner", "worker")
-        .unwrap();
-    let task = TaskId::new();
-    store
-        .create_work(crate::CreateWorkInput {
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            title: "evidence task".to_owned(),
-            outcome: "completed".to_owned(),
-            done_condition: Some("verified".to_owned()),
-            owner,
-            input: vec![hull_core::Message::from_text(
-                hull_core::Role::User,
-                "Do the requested work.",
-            )],
-        })
-        .unwrap();
-    let evidence = ArtifactRef {
-        path: ProjectRelativePath::new("proof/result.txt").unwrap(),
-        content_hash: ContentHash::sha256(b"verified result"),
-        media_type: Some("text/plain".to_owned()),
-    };
-    let interval = AwayIntervalId::new();
-    store
-        .set_presence(hull_core::SetPresenceInput {
-            actor: Actor::User,
-            expected_revision: AwayPolicyRevision::FIRST,
-            mode: PresenceMode::Away,
-            interval: Some(interval),
-        })
-        .unwrap();
-    store
-        .complete_work_with_evidence(task, owner, vec![evidence.clone()])
-        .unwrap();
-
-    let briefing = store
-        .away_briefing(AwayBriefingInput {
-            interval,
-            authorized_projects: vec![project],
-            include_host: false,
-        })
-        .unwrap();
-    let completed = briefing
-        .items
-        .iter()
-        .find(|entry| entry.kind == BriefingKind::WorkCompleted)
-        .unwrap();
-    assert_eq!(completed.task, Some(task));
-    assert_eq!(completed.evidence, vec![evidence]);
-    assert_eq!(completed.summary.as_deref(), Some("evidence task"));
-    assert_eq!(completed.reason.as_deref(), Some("completed"));
-    assert_eq!(completed.detail, None);
-}
-
-#[test]
 fn returned_briefing_marks_truncated_blocker_and_keeps_its_interval_preview() {
-    let directory = tempfile::tempdir().unwrap();
-    let database = directory.path().join("truncated-blocker.sqlite3");
-    let store = Store::open(&database).unwrap();
-    let project = ProjectId::new();
-    let owner = SeatId::new();
-    store
-        .create_project(project, "waiting", "/project".as_ref())
-        .unwrap();
-    store
-        .create_seat(project, owner, "owner", "worker")
-        .unwrap();
-    let task = create_work(&store, project, owner);
-    let interval = AwayIntervalId::new();
-    set_interval_presence(
-        &store,
-        interval,
-        AwayPolicyRevision::FIRST,
-        PresenceMode::Away,
-    );
+    let (directory, store, project, owner, task) = seeded();
+    let database = directory.path().join("store.sqlite3");
+    let interval = go_away(&store);
     store
         .set_task_blocked(task, owner, Some("x".repeat(700)))
         .unwrap();
@@ -404,13 +279,7 @@ fn returned_briefing_marks_truncated_blocker_and_keeps_its_interval_preview() {
     store.set_task_blocked(task, owner, None).unwrap();
     drop(store);
     let store = Store::open(&database).unwrap();
-    let briefing = store
-        .away_briefing(AwayBriefingInput {
-            interval,
-            authorized_projects: vec![project],
-            include_host: false,
-        })
-        .unwrap();
+    let briefing = briefing(&store, project, interval);
     let item = briefing
         .items
         .iter()
@@ -424,17 +293,7 @@ fn returned_briefing_marks_truncated_blocker_and_keeps_its_interval_preview() {
 
 #[test]
 fn reopened_briefing_keeps_interval_start_blockers_and_excludes_later_ones() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = Store::open(directory.path().join("waiting.sqlite3")).unwrap();
-    let project = ProjectId::new();
-    store
-        .create_project(project, "waiting", "/project".as_ref())
-        .unwrap();
-    let owner = SeatId::new();
-    store
-        .create_seat(project, owner, "owner", "worker")
-        .unwrap();
-    let task = create_work(&store, project, owner);
+    let (directory, store, project, owner, task) = seeded();
     let later_task = create_work(&store, project, owner);
     let interval_task = create_work(&store, project, owner);
     store
@@ -447,20 +306,8 @@ fn reopened_briefing_keeps_interval_start_blockers_and_excludes_later_ones() {
     store
         .set_task_blocked(task, owner, Some("waiting again".into()))
         .unwrap();
-    let interval = AwayIntervalId::new();
-    set_interval_presence(
-        &store,
-        interval,
-        AwayPolicyRevision::FIRST,
-        PresenceMode::Away,
-    );
-    let briefing = store
-        .away_briefing(AwayBriefingInput {
-            interval,
-            authorized_projects: vec![project],
-            include_host: false,
-        })
-        .unwrap();
+    let interval = go_away(&store);
+    let briefing = briefing(&store, project, interval);
     assert_eq!(briefing.items.len(), 2);
     let carried = briefing
         .items
@@ -490,14 +337,8 @@ fn reopened_briefing_keeps_interval_start_blockers_and_excludes_later_ones() {
         .set_task_blocked(later_task, owner, Some("blocked later".into()))
         .unwrap();
     drop(store);
-    let store = Store::open(directory.path().join("waiting.sqlite3")).unwrap();
-    let reopened = store
-        .away_briefing(AwayBriefingInput {
-            interval,
-            authorized_projects: vec![project],
-            include_host: false,
-        })
-        .unwrap();
+    let store = Store::open(directory.path().join("store.sqlite3")).unwrap();
+    let reopened = self::briefing(&store, project, interval);
     assert_eq!(reopened.items.len(), 1);
     assert_eq!(reopened.items[0].task, Some(task));
     assert_eq!(reopened.items[0].id, carried_id);

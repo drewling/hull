@@ -1,17 +1,20 @@
 use super::*;
+use crate::test_support::{add_project, add_seat, commit_during_read, open_store, sql};
 use crate::{AttemptId, CreateTaskWithInput, RunState};
 use hull_core::{ContentBlock, Message, MessageId, Role, SeatAttention, TaskId};
 use tempfile::TempDir;
 
-fn begin_run(store: &Store, run: RunId, target: hull_core::RunTarget, seat: SeatId) {
+fn start(store: &Store, target: hull_core::RunTarget, seat: SeatId) -> RunId {
+    crate::test_support::begin_run(store, target, seat)
+}
+
+fn finish(store: &Store, run: RunId, state: RunState, seat: SeatId) {
+    store.finish_run(run, state, seat, None).unwrap();
+}
+
+fn append(store: &Store, run: RunId, message: &Message) {
     store
-        .begin_run(&crate::NewRun {
-            id: run,
-            target,
-            seat,
-            route_id: "route".to_owned(),
-            model: "model".to_owned(),
-        })
+        .append_transcript(run, AttemptId::FIRST, message)
         .unwrap();
 }
 
@@ -25,23 +28,20 @@ struct SourceFixture {
     messages: Vec<Message>,
 }
 
-fn source_fixture(completed: bool) -> SourceFixture {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("store.sqlite3")).unwrap();
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    store
-        .create_project(
-            project,
-            "Manual compaction",
-            std::path::Path::new("/project"),
-        )
-        .unwrap();
-    store
-        .create_seat(project, seat, "Worker", "worker")
-        .unwrap();
+impl SourceFixture {
+    fn target(&self, task: TaskId) -> hull_core::RunTarget {
+        hull_core::RunTarget::Project {
+            project: self.project,
+            task,
+        }
+    }
+}
 
+fn source_fixture(completed: bool) -> SourceFixture {
+    let (directory, store) = open_store();
+    let project = add_project(&store);
+    let seat = add_seat(&store, project, "Worker");
+    let task = TaskId::new();
     let input = vec![Message::from_text(Role::User, "the authored chat prompt")];
     store
         .create_task_with_input(CreateTaskWithInput {
@@ -53,27 +53,21 @@ fn source_fixture(completed: bool) -> SourceFixture {
         })
         .unwrap();
 
-    let run = RunId::new();
-    begin_run(
+    let run = start(
         &store,
-        run,
         hull_core::RunTarget::Project { project, task },
         seat,
     );
-    let attempt = AttemptId::FIRST;
-
     let messages = vec![
         Message::from_text(Role::User, "Please explain the change."),
         Message::from_text(Role::Assistant, "The change updates the queue-less chat."),
     ];
     for message in &messages {
-        store.append_transcript(run, attempt, message).unwrap();
+        append(&store, run, message);
     }
 
     if completed {
-        store
-            .finish_run(run, RunState::Completed, seat, None)
-            .unwrap();
+        finish(&store, run, RunState::Completed, seat);
     }
 
     SourceFixture {
@@ -90,16 +84,7 @@ fn source_fixture(completed: bool) -> SourceFixture {
 #[test]
 fn rewound_runs_do_not_drive_seat_attention_or_hide_a_rerun_task_input() {
     let fixture = source_fixture(true);
-    let failed = RunId::new();
-    begin_run(
-        &fixture.store,
-        failed,
-        hull_core::RunTarget::Project {
-            project: fixture.project,
-            task: fixture.task,
-        },
-        fixture.seat,
-    );
+    let failed = start(&fixture.store, fixture.target(fixture.task), fixture.seat);
     fixture
         .store
         .finish_run(
@@ -128,16 +113,7 @@ fn rewound_runs_do_not_drive_seat_attention_or_hide_a_rerun_task_input() {
         SeatAttention::None
     );
 
-    let rerun = RunId::new();
-    begin_run(
-        &fixture.store,
-        rerun,
-        hull_core::RunTarget::Project {
-            project: fixture.project,
-            task: fixture.task,
-        },
-        fixture.seat,
-    );
+    let rerun = start(&fixture.store, fixture.target(fixture.task), fixture.seat);
     fixture
         .store
         .finish_run(rerun, RunState::Completed, fixture.seat, None)
@@ -156,124 +132,43 @@ fn rewound_runs_do_not_drive_seat_attention_or_hide_a_rerun_task_input() {
 #[test]
 fn chat_history_reads_one_snapshot_during_a_concurrent_commit() {
     let fixture = source_fixture(true);
-    assert_history_snapshot(
+    let history = || {
+        fixture
+            .store
+            .completed_chat_history(fixture.project, fixture.seat)
+            .unwrap()
+    };
+    let replacement = Message::from_text(Role::Assistant, "Committed concurrently");
+    let database = fixture._directory.path().join("store.sqlite3");
+    let run = fixture.run.to_string();
+    let encoded = serde_json::to_string(&replacement).unwrap();
+    let finish_write = commit_during_read(
         &fixture.store,
-        fixture._directory.path(),
-        fixture.run,
-        &fixture.messages[0],
-        || {
-            fixture
-                .store
-                .completed_chat_history(fixture.project, fixture.seat)
-                .unwrap()
+        database,
+        ("transcripts", "sequence"),
+        move |transaction| {
+            transaction
+                .execute(
+                    "UPDATE transcripts SET message_json=?1 WHERE run_id=?2 AND sequence=0",
+                    params![encoded, run],
+                )
+                .unwrap();
         },
     );
-}
-
-#[test]
-fn host_history_reads_one_snapshot_during_a_concurrent_commit() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("store.sqlite3")).unwrap();
-    let run = RunId::new();
-    begin_run(&store, run, hull_core::RunTarget::Host, SeatId::HULL_LEAD);
-    assert!(matches!(
-        store.manual_compaction_target(None, SeatId::HULL_LEAD),
-        Err(StoreError::Run(crate::RunErrorKind::InvalidTransition))
-    ));
-    let message = Message::from_text(Role::User, "Before commit");
-    store
-        .append_transcript(run, AttemptId::FIRST, &message)
-        .unwrap();
-    store
-        .finish_run(run, RunState::Completed, SeatId::HULL_LEAD, None)
-        .unwrap();
-    assert_eq!(
-        store
-            .manual_compaction_target(None, SeatId::HULL_LEAD)
-            .unwrap()
-            .context
-            .run,
-        run
-    );
-    assert_history_snapshot(&store, directory.path(), run, &message, || {
-        store.host_chat_history().unwrap()
-    });
-}
-
-fn assert_history_snapshot(
-    store: &Store,
-    directory: &std::path::Path,
-    run: RunId,
-    original: &Message,
-    history: impl Fn() -> Vec<ChatHistory>,
-) {
-    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
-    use std::sync::mpsc;
-    use std::time::Duration;
-    let replacement = Message::from_text(Role::Assistant, "Committed concurrently");
-    let database = directory.join("store.sqlite3");
-    let run = run.to_string();
-    let encoded = serde_json::to_string(&replacement).unwrap();
-    let (start_tx, start_rx) = mpsc::channel();
-    let (done_tx, done_rx) = mpsc::channel();
-    let writer = std::thread::spawn(move || {
-        let connection = rusqlite::Connection::open(database).unwrap();
-        connection.busy_timeout(Duration::from_secs(5)).unwrap();
-        start_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        connection
-            .execute(
-                "UPDATE transcripts SET message_json=?1 WHERE run_id=?2 AND sequence=0",
-                params![encoded, run],
-            )
-            .unwrap();
-        done_tx.send(()).unwrap();
-    });
-    let mut triggered = false;
-    store
-        .with_connection(|connection| {
-            connection.authorizer(Some(move |context: AuthContext<'_>| {
-                if !triggered
-                    && matches!(
-                        context.action,
-                        AuthAction::Read {
-                            table_name: "transcripts",
-                            column_name: "sequence"
-                        }
-                    )
-                {
-                    triggered = true;
-                    start_tx.send(()).unwrap();
-                    done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-                }
-                Authorization::Allow
-            }))?;
-            Ok(())
-        })
-        .unwrap();
     let before = history();
-    writer.join().unwrap();
-    store
-        .with_connection(|connection| {
-            connection.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
-            Ok(())
-        })
-        .unwrap();
-    assert_eq!(&before[0].1[0].message, original);
-    let later = history();
-    assert_eq!(later[0].1[0].message, replacement);
+    finish_write();
+    assert_eq!(before[0].1[0].message, fixture.messages[0]);
+    assert_eq!(history()[0].1[0].message, replacement);
 }
 
 #[test]
 fn chat_history_rejects_malformed_persisted_messages() {
     let fixture = source_fixture(true);
-    let connection =
-        rusqlite::Connection::open(fixture._directory.path().join("store.sqlite3")).unwrap();
-    connection
-        .execute(
-            "UPDATE transcripts SET message_json='not json' WHERE run_id=?1 AND sequence=0",
-            [fixture.run.to_string()],
-        )
-        .unwrap();
+    sql(
+        &fixture.store,
+        "UPDATE transcripts SET message_json='not json' WHERE run_id=?1 AND sequence=0",
+        [fixture.run.to_string()],
+    );
     assert!(
         fixture
             .store
@@ -297,19 +192,28 @@ fn clearing_or_compacting_waits_for_an_active_run() {
             .clear_transcript_context(Some(fixture.project), fixture.seat),
         Err(StoreError::Run(crate::RunErrorKind::InvalidTransition))
     ));
+    // The Hull chat waits for its own active run the same way.
+    start(
+        &fixture.store,
+        hull_core::RunTarget::Host,
+        SeatId::HULL_LEAD,
+    );
+    assert!(matches!(
+        fixture
+            .store
+            .manual_compaction_target(None, SeatId::HULL_LEAD),
+        Err(StoreError::Run(crate::RunErrorKind::InvalidTransition))
+    ));
 }
 
 #[test]
 fn positive_context_marker_still_hides_earlier_transcripts() {
     let fixture = source_fixture(true);
-    let connection =
-        rusqlite::Connection::open(fixture._directory.path().join("store.sqlite3")).unwrap();
-    connection
-        .execute(
-            "UPDATE seats SET context_start_id=?1 WHERE id=?2",
-            params![i64::MAX, fixture.seat.to_string()],
-        )
-        .unwrap();
+    sql(
+        &fixture.store,
+        "UPDATE seats SET context_start_id=?1 WHERE id=?2",
+        params![i64::MAX, fixture.seat.to_string()],
+    );
 
     assert!(
         fixture
@@ -330,27 +234,10 @@ fn positive_context_marker_still_hides_earlier_transcripts() {
 
 #[test]
 fn clearing_the_hull_chat_hides_earlier_runs_and_keeps_them_stored() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("store.sqlite3")).unwrap();
-    let run = RunId::new();
-    begin_run(&store, run, hull_core::RunTarget::Host, SeatId::HULL_LEAD);
+    let (_directory, store) = open_store();
     let message = Message::from_text(Role::User, "Before the clear");
-    store
-        .append_transcript(run, AttemptId::FIRST, &message)
-        .unwrap();
-    store
-        .finish_run(run, RunState::Completed, SeatId::HULL_LEAD, None)
-        .unwrap();
-    let empty_run = RunId::new();
-    begin_run(
-        &store,
-        empty_run,
-        hull_core::RunTarget::Host,
-        SeatId::HULL_LEAD,
-    );
-    store
-        .finish_run(empty_run, RunState::Completed, SeatId::HULL_LEAD, None)
-        .unwrap();
+    let run = host_run(&store, &[&message]);
+    host_run(&store, &[]);
     assert_eq!(
         store
             .seat_transcript_run_sources(None, SeatId::HULL_LEAD)
@@ -390,17 +277,13 @@ fn text(role: Role, text: &str) -> Message {
 }
 
 /// Completes one Hull chat run holding `messages`.
-fn host_run(store: &Store, messages: &[&Message]) {
-    let run = RunId::new();
-    begin_run(store, run, hull_core::RunTarget::Host, SeatId::HULL_LEAD);
+fn host_run(store: &Store, messages: &[&Message]) -> RunId {
+    let run = start(store, hull_core::RunTarget::Host, SeatId::HULL_LEAD);
     for message in messages {
-        store
-            .append_transcript(run, AttemptId::FIRST, message)
-            .unwrap();
+        append(store, run, message);
     }
-    store
-        .finish_run(run, RunState::Completed, SeatId::HULL_LEAD, None)
-        .unwrap();
+    finish(store, run, RunState::Completed, SeatId::HULL_LEAD);
+    run
 }
 
 fn history_messages(history: Vec<ChatHistory>) -> Vec<Message> {
@@ -412,8 +295,7 @@ fn history_messages(history: Vec<ChatHistory>) -> Vec<Message> {
 
 #[test]
 fn history_resumes_from_the_newest_summary_across_run_boundaries() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("store.sqlite3")).unwrap();
+    let (_directory, store) = open_store();
     let old = text(Role::User, "old");
     let covered = text(Role::Assistant, "covered");
     let summary = text(Role::Assistant, "summary").with_covered_up_to(covered.id());
@@ -441,8 +323,7 @@ fn history_resumes_from_the_newest_summary_across_run_boundaries() {
 
 #[test]
 fn history_ignores_summaries_whose_target_is_outside_the_context() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("store.sqlite3")).unwrap();
+    let (_directory, store) = open_store();
     let covered = text(Role::Assistant, "covered");
     let summary = text(Role::Assistant, "summary").with_covered_up_to(covered.id());
     host_run(&store, &[&covered]);
@@ -483,24 +364,9 @@ fn project_history_resumes_without_the_covered_task_input() {
             input: vec![text(Role::User, "second task input")],
         })
         .unwrap();
-    let run = RunId::new();
-    begin_run(
-        &fixture.store,
-        run,
-        hull_core::RunTarget::Project {
-            project: fixture.project,
-            task,
-        },
-        fixture.seat,
-    );
-    fixture
-        .store
-        .append_transcript(run, AttemptId::FIRST, &summary)
-        .unwrap();
-    fixture
-        .store
-        .finish_run(run, RunState::Completed, fixture.seat, None)
-        .unwrap();
+    let run = start(&fixture.store, fixture.target(task), fixture.seat);
+    append(&fixture.store, run, &summary);
+    finish(&fixture.store, run, RunState::Completed, fixture.seat);
 
     let (_, _, history) = fixture
         .store
@@ -518,8 +384,7 @@ fn project_history_resumes_without_the_covered_task_input() {
 
 #[test]
 fn rewinding_ends_the_chat_at_a_message_and_a_later_summary_stays_contiguous() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("store.sqlite3")).unwrap();
+    let (_directory, store) = open_store();
     let (first, reply, wrong, wrong_reply) = (
         text(Role::User, "first"),
         text(Role::Assistant, "reply"),
@@ -664,31 +529,17 @@ fn manual_compaction_uses_latest_finished_run_and_projects_across_terminal_state
                 (
                     Some(fixture.project),
                     fixture.seat,
-                    hull_core::RunTarget::Project {
-                        project: fixture.project,
-                        task: fixture.task,
-                    },
+                    fixture.target(fixture.task),
                 )
             };
             let older = text(Role::User, "older completed history");
-            let older_run = RunId::new();
-            begin_run(&fixture.store, older_run, target, seat);
-            fixture
-                .store
-                .append_transcript(older_run, AttemptId::FIRST, &older)
-                .unwrap();
-            fixture
-                .store
-                .finish_run(older_run, RunState::Completed, seat, None)
-                .unwrap();
-            let run = RunId::new();
-            begin_run(&fixture.store, run, target, seat);
+            let older_run = start(&fixture.store, target, seat);
+            append(&fixture.store, older_run, &older);
+            finish(&fixture.store, older_run, RunState::Completed, seat);
+            let run = start(&fixture.store, target, seat);
             let covered = text(Role::User, "newer finished history");
-            fixture
-                .store
-                .append_transcript(run, AttemptId::FIRST, &covered)
-                .unwrap();
-            fixture.store.finish_run(run, state, seat, None).unwrap();
+            append(&fixture.store, run, &covered);
+            finish(&fixture.store, run, state, seat);
             assert_eq!(
                 fixture
                     .store
@@ -699,10 +550,7 @@ fn manual_compaction_uses_latest_finished_run_and_projects_across_terminal_state
                 run
             );
             let summary = text(Role::Assistant, "summary").with_covered_up_to(covered.id());
-            fixture
-                .store
-                .append_transcript(run, AttemptId::FIRST, &summary)
-                .unwrap();
+            append(&fixture.store, run, &summary);
             assert!(
                 fixture
                     .store

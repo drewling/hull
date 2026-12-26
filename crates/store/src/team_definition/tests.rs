@@ -83,13 +83,7 @@ fn folder_definitions_update_authored_fields_without_touching_runtime_state() {
 
 #[test]
 fn team_file_import_preserves_existing_seat_identity() {
-    let data = tempfile::tempdir().unwrap();
-    let root = tempfile::tempdir().unwrap();
-    let store = Store::open(data.path().join("store.sqlite")).unwrap();
-    let mut definition = team_definition();
-    store
-        .sync_project_team_definition(root.path(), &definition)
-        .unwrap();
+    let (_data, root, store, mut definition) = synced();
     definition.seats[1].icon = Some("hammer".into());
     definition.seats[1].role_prompt = None;
     store
@@ -108,13 +102,7 @@ fn team_file_import_preserves_existing_seat_identity() {
 
 #[test]
 fn team_model_import_keeps_the_saved_route_when_omitted_and_replaces_it_when_set() {
-    let data = tempfile::tempdir().unwrap();
-    let root = tempfile::tempdir().unwrap();
-    let store = Store::open(data.path().join("store.sqlite")).unwrap();
-    let mut definition = team_definition();
-    store
-        .sync_project_team_definition(root.path(), &definition)
-        .unwrap();
+    let (_data, root, store, mut definition) = synced();
     let seat = definition.seats[1].id;
     let mut fast = SeatModelRoute::new("route-a").unwrap();
     fast.speed = Some("priority".to_owned());
@@ -160,13 +148,7 @@ fn team_model_import_keeps_the_saved_route_when_omitted_and_replaces_it_when_set
 
 #[test]
 fn folder_definition_without_lead_preserves_runtime_designation() {
-    let data = tempfile::tempdir().expect("temporary Store data");
-    let project_root = tempfile::tempdir().expect("project folder");
-    let store = Store::open(data.path().join("store.sqlite")).expect("open Store");
-    let definition = team_definition();
-    store
-        .sync_project_team_definition(project_root.path(), &definition)
-        .unwrap();
+    let (_data, project_root, store, definition) = synced();
 
     let mut without_file_lead = definition.clone();
     without_file_lead.project_lead_seat_id = None;
@@ -180,13 +162,7 @@ fn folder_definition_without_lead_preserves_runtime_designation() {
 
 #[test]
 fn folder_definitions_preserve_omitted_rows_and_reject_roots_owned_by_another_project() {
-    let data = tempfile::tempdir().expect("temporary Store data");
-    let project_root = tempfile::tempdir().expect("project folder");
-    let store = Store::open(data.path().join("store.sqlite")).expect("open Store");
-    let definition = team_definition();
-    store
-        .sync_project_team_definition(project_root.path(), &definition)
-        .unwrap();
+    let (_data, project_root, store, definition) = synced();
 
     let extra_seat = ProjectTeamSeat {
         id: SeatId::new(),
@@ -285,6 +261,23 @@ fn foreign_pod_id_conflict_rolls_back_team_import_even_when_name_also_exists() {
         store.project_team_definition(second.project).unwrap(),
         second_before
     );
+}
+
+/// A Store holding `team_definition` imported from its own folder.
+fn synced() -> (
+    tempfile::TempDir,
+    tempfile::TempDir,
+    Store,
+    ProjectTeamDefinition,
+) {
+    let data = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(data.path().join("store.sqlite")).unwrap();
+    let definition = team_definition();
+    store
+        .sync_project_team_definition(root.path(), &definition)
+        .unwrap();
+    (data, root, store, definition)
 }
 
 fn team_definition() -> ProjectTeamDefinition {

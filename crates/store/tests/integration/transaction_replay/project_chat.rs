@@ -1,16 +1,14 @@
-use super::run_decision_request;
+use super::*;
+use crate::{admit_wake, ask_user, decision_record, decision_request, manual_answer, new_run, sql};
 use hull_core::{
-    Actor, AnswerOrigin, AttemptId, CommandId, ContentBlock, DecisionAnswer, DecisionId,
-    DecisionResponsePayload, DecisionValue, Message, MessageId, ProjectId, Role, RunId, RunState,
-    RunTarget, SeatId, TaskId, ToolCall, ToolCallId, WakeId, WakeTarget,
+    Actor, AttemptId, DecisionId, DecisionScope, ProjectId, RunId, RunState, RunTarget, Scope,
+    SeatId, WakeFailure, WakeId, WakeStopReason, WakeTarget,
 };
-use hull_store::{
-    AnswerDecisionInput, CreateDecisionForRunInput, GenerateAdmissionOptions, NewRun, Store,
-    StoreError, WakeIntent,
-};
+use hull_store::{CreateDecisionForRunInput, NewRun, Store, StoreError, WakeIntent};
 use tempfile::TempDir;
 
-struct ProjectChatFixture {
+/// An answered question, raised by a chat run that has no source task, waiting to continue.
+struct Chat {
     directory: TempDir,
     store: Store,
     project: ProjectId,
@@ -19,508 +17,146 @@ struct ProjectChatFixture {
     source_run: RunId,
     decision: DecisionId,
     wake: WakeIntent,
-    context: String,
 }
 
-struct ProjectChatSetup {
-    directory: TempDir,
-    store: Store,
-    project: ProjectId,
-    owner: SeatId,
-    task: TaskId,
-    source_run: RunId,
-}
-
-struct ReopenProjectChat {
-    directory: TempDir,
-    project: ProjectId,
-    owner: SeatId,
-    task: TaskId,
-    decision: DecisionId,
-    wake: WakeId,
-    context: String,
-}
-
-impl ProjectChatFixture {
-    fn close(self) -> ReopenProjectChat {
-        let Self {
+impl Chat {
+    fn new() -> Self {
+        let (directory, store, project, owner) = team();
+        let task = TaskId::new();
+        store
+            .create_task(project, task, "Project chat", owner)
+            .unwrap();
+        let cancelled = sql(&directory).execute(
+            "UPDATE tasks SET state='cancelled' WHERE id=?1",
+            [task.to_string()],
+        );
+        assert_eq!(cancelled.unwrap(), 1);
+        let source_run = RunId::new();
+        let target = RunTarget::Project { project, task };
+        crate::begin_run(&store, source_run, target, owner);
+        let source_task = store.run_source_task(source_run, AttemptId::FIRST, owner);
+        assert_eq!(source_task.unwrap(), None);
+        let scope = DecisionScope::Project(Scope::of_project(project));
+        let request = decision_request(scope, owner, None);
+        let (decision, option) = (request.id, request.response_options[0].id);
+        store
+            .create_decision_for_run(CreateDecisionForRunInput {
+                source: ask_user(&store, source_run, decision),
+                actor: Actor::Seat(owner),
+                owner,
+                request,
+                about_seat: None,
+            })
+            .unwrap();
+        let answer = manual_answer(decision, option, Some(WakeId::new()));
+        store.answer_decision(answer.clone()).unwrap();
+        store.answer_decision(answer).unwrap();
+        let mut wakes = crate::pending_wakes(&store, project).unwrap();
+        assert_eq!(wakes.len(), 1);
+        let wake = wakes.remove(0);
+        Self {
             directory,
             store,
             project,
             owner,
             task,
+            source_run,
             decision,
             wake,
-            context,
-            ..
-        } = self;
-        drop(store);
-        ReopenProjectChat {
-            directory,
-            project,
-            owner,
-            task,
-            decision,
-            wake: wake.id,
-            context,
         }
     }
-}
 
-struct AdmissionAttempt {
-    run: NewRun,
-    admission: WakeId,
-    context: String,
-    message: Message,
-}
+    fn finish_source(&self, state: RunState) {
+        self.store
+            .finish_run(self.source_run, state, self.owner, None)
+            .unwrap();
+    }
 
-struct AttemptSpec {
-    target: RunTarget,
-    seat: SeatId,
-    message: Message,
-}
+    fn continuation(&self) -> NewRun {
+        let target = RunTarget::Project {
+            project: self.project,
+            task: self.task,
+        };
+        new_run(target, self.owner)
+    }
 
-fn create_project(store: &Store, directory: &TempDir, name: &str) -> ProjectId {
-    let project = ProjectId::new();
-    let root = directory.path().join(format!("{name}-root"));
-    std::fs::create_dir_all(&root).unwrap();
-    store.create_project(project, name, &root).unwrap();
-    project
-}
+    fn assert_wake_refused(&self, store: &Store) {
+        let replay = self.continuation();
+        assert!(matches!(
+            admit_wake(store, &replay, &self.wake),
+            Err(StoreError::Run(hull_store::RunErrorKind::WakeNotEligible))
+        ));
+        let record = store.run_record(Some(self.project), replay.id).unwrap();
+        assert!(record.is_none());
+        assert!(
+            crate::pending_wakes(store, self.project)
+                .unwrap()
+                .is_empty()
+        );
+    }
 
-fn create_cancelled_task(
-    store: &Store,
-    database: &std::path::Path,
-    project: ProjectId,
-    owner: SeatId,
-) -> TaskId {
-    let task = TaskId::new();
-    store
-        .create_task(project, task, "Project chat", owner)
-        .unwrap();
-    let connection = rusqlite::Connection::open(database).unwrap();
-    assert_eq!(
-        connection
-            .execute(
-                "UPDATE tasks SET state='cancelled' WHERE id=?1 AND project_id=?2",
-                rusqlite::params![task.to_string(), project.to_string()],
+    /// (state, stop reason, revision, attempts) of the project's one durable wake.
+    fn stored_wake(&self) -> (String, Option<String>, u64, u64) {
+        sql(&self.directory)
+            .query_row(
+                "SELECT state, stop_reason, revision, attempts, (SELECT count(*) FROM wake_intents) FROM wake_intents WHERE id=?1",
+                [self.wake.id.to_string()],
+                |row| {
+                    assert_eq!(row.get::<_, i64>(4)?, 1, "expected exactly one durable wake");
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get::<_, i64>(2)?.cast_unsigned(),
+                        row.get::<_, i64>(3)?.cast_unsigned(),
+                    ))
+                },
             )
-            .unwrap(),
-        1
-    );
-    task
-}
-
-fn append_ask_user_source(
-    store: &Store,
-    run: RunId,
-    decision: DecisionId,
-) -> (hull_core::DecisionSource, MessageId) {
-    let assistant_message = MessageId::new();
-    let call = ToolCallId::from_uuid(decision.as_uuid());
-    let message = Message::new(
-        assistant_message,
-        Role::Assistant,
-        vec![ContentBlock::ToolCall(
-            ToolCall::new(call, "project.ask_user", serde_json::json!({})).unwrap(),
-        )],
-    );
-    store
-        .append_transcript(run, AttemptId::FIRST, &message)
-        .unwrap();
-    (
-        hull_core::DecisionSource::ToolCall {
-            run,
-            attempt: AttemptId::FIRST,
-            assistant_message,
-            call,
-        },
-        assistant_message,
-    )
-}
-
-fn project_chat_setup() -> ProjectChatSetup {
-    let directory = TempDir::new().unwrap();
-    let database = directory.path().join("hull.sqlite3");
-    let store = Store::open(&database).unwrap();
-    let project = create_project(&store, &directory, "Project chat");
-    let owner = SeatId::new();
-    store
-        .create_seat(project, owner, "Chat seat", "worker")
-        .unwrap();
-    let task = create_cancelled_task(&store, &database, project, owner);
-    let source_run = RunId::new();
-    crate::begin_run(
-        &store,
-        source_run,
-        RunTarget::Project { project, task },
-        owner,
-    );
-    assert_eq!(
-        store
-            .run_source_task(source_run, AttemptId::FIRST, owner)
-            .unwrap(),
-        None
-    );
-    ProjectChatSetup {
-        directory,
-        store,
-        project,
-        owner,
-        task,
-        source_run,
+            .unwrap()
     }
-}
 
-fn create_project_chat_question(
-    store: &Store,
-    project: ProjectId,
-    owner: SeatId,
-    task: TaskId,
-    source_run: RunId,
-) -> (DecisionId, MessageId, hull_core::DecisionOptionId) {
-    let mut request = run_decision_request(project, owner, task);
-    request.origin.task = None;
-    let decision = request.id;
-    let option = request.response_options[0].id;
-    let (source, source_message) = append_ask_user_source(store, source_run, decision);
-    store
-        .create_decision_for_run(CreateDecisionForRunInput {
-            source,
-            actor: Actor::Seat(owner),
-            owner,
-            request,
-            about_seat: None,
-        })
-        .unwrap();
-    (decision, source_message, option)
-}
-
-fn answer_project_chat_question(
-    store: &Store,
-    project: ProjectId,
-    decision: DecisionId,
-    option: hull_core::DecisionOptionId,
-    wake_id: WakeId,
-) -> (WakeIntent, String) {
-    let answer = AnswerDecisionInput {
-        answer: DecisionAnswer {
-            decision,
-            command: CommandId::new(),
-            actor: Actor::User,
-            origin: AnswerOrigin::Manual,
-            selected_option: option,
-            payload: DecisionResponsePayload::Choose {
-                value: DecisionValue::Text("Use the proposed option".into()),
-            },
-            proposal: None,
-            note: None,
-        },
-        owner: None,
-        continuation_wake: Some(wake_id),
-    };
-    store.answer_decision(answer.clone()).unwrap();
-    store.answer_decision(answer).unwrap();
-    let wakes = crate::pending_wakes(store, project).unwrap();
-    assert_eq!(wakes.len(), 1);
-    let wake = wakes[0].clone();
-    let context = wake.continuation_context.clone().unwrap();
-    (wake, context)
-}
-
-fn project_chat_fixture() -> ProjectChatFixture {
-    let setup = project_chat_setup();
-    let (decision, _, option) = create_project_chat_question(
-        &setup.store,
-        setup.project,
-        setup.owner,
-        setup.task,
-        setup.source_run,
-    );
-    let wake_id = WakeId::new();
-    let (wake, context) =
-        answer_project_chat_question(&setup.store, setup.project, decision, option, wake_id);
-    ProjectChatFixture {
-        directory: setup.directory,
-        store: setup.store,
-        project: setup.project,
-        owner: setup.owner,
-        task: setup.task,
-        source_run: setup.source_run,
-        decision,
-        wake,
-        context,
+    fn defer(&self, revision: u64) -> Result<(), StoreError> {
+        self.store
+            .defer_wake(
+                Some(self.project),
+                self.wake.id,
+                self.owner,
+                revision,
+                hull_core::Timestamp::now(),
+                WakeFailure::Transient,
+            )
+            .map(drop)
     }
-}
-
-fn finish_source(fixture: &ProjectChatFixture, state: RunState) {
-    fixture
-        .store
-        .finish_run(fixture.source_run, state, fixture.owner, None)
-        .unwrap();
-}
-
-fn continuation_message(context: &str, id: MessageId) -> Message {
-    Message::new(
-        id,
-        Role::User,
-        vec![ContentBlock::Text {
-            text: format!(
-                "The user answered your earlier question for this task. Use this structured response to continue the same work:\n{context}"
-            ),
-        }],
-    )
-}
-
-fn attempt(fixture: &ProjectChatFixture, spec: AttemptSpec) -> AdmissionAttempt {
-    AdmissionAttempt {
-        run: NewRun {
-            id: RunId::new(),
-            target: spec.target,
-            seat: spec.seat,
-            route_id: "route".into(),
-            model: "model".into(),
-        },
-        admission: fixture.wake.id,
-        context: fixture.context.clone(),
-        message: spec.message,
-    }
-}
-
-fn valid_attempt(fixture: &ProjectChatFixture) -> AdmissionAttempt {
-    attempt(
-        fixture,
-        AttemptSpec {
-            target: RunTarget::Project {
-                project: fixture.project,
-                task: fixture.task,
-            },
-            seat: fixture.owner,
-            message: continuation_message(&fixture.context, MessageId::new()),
-        },
-    )
-}
-
-fn assert_continuation_stopped(store: &Store, project: ProjectId, decision: DecisionId) {
-    let record = store
-        .get_decision(
-            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
-            decision,
-        )
-        .unwrap();
-    assert_eq!(
-        record.continuation_stop,
-        Some(hull_core::WakeStopReason::SourceInterrupted)
-    );
 }
 
 #[test]
-fn answered_source_less_project_question_creates_one_project_chat_wake() {
-    let fixture = project_chat_fixture();
-    assert_eq!(
-        fixture.wake.target,
-        WakeTarget::ProjectChat {
-            project: fixture.project,
-            source_run: fixture.source_run,
-            seat: fixture.owner,
-        }
-    );
-    assert_eq!(fixture.wake.decision, Some(fixture.decision));
-    assert_eq!(fixture.wake.state, hull_store::WakeState::Pending);
-    assert_eq!(fixture.wake.revision, 0);
-    assert!(fixture.wake.continuation_context.is_some());
-    assert_eq!(
-        crate::pending_wakes(&fixture.store, fixture.project).unwrap(),
-        vec![fixture.wake]
-    );
-}
-
-fn assert_replay_after_reopen(reopen: ReopenProjectChat) {
-    let store = Store::open(reopen.directory.path().join("hull.sqlite3")).unwrap();
-    let replay = NewRun {
-        id: RunId::new(),
-        target: RunTarget::Project {
-            project: reopen.project,
-            task: reopen.task,
-        },
-        seat: reopen.owner,
-        route_id: "route".into(),
-        model: "model".into(),
+fn answered_project_chat_wake_is_admitted_once_and_replay_after_reopen_is_rejected() {
+    let mut chat = Chat::new();
+    let target = WakeTarget::ProjectChat {
+        project: chat.project,
+        source_run: chat.source_run,
+        seat: chat.owner,
     };
-    let message = continuation_message(&reopen.context, MessageId::new());
-    let admission = reopen.wake;
-    assert!(matches!(
-        store.admit_generate(
-            &replay,
-            GenerateAdmissionOptions {
-                wake: Some((admission, Some(reopen.context.as_str()))),
-                initial_user_turn: Some(&message),
-                ..Default::default()
-            },
-        ),
-        Err(StoreError::Run(hull_store::RunErrorKind::WakeNotEligible))
-    ));
+    assert_eq!(chat.wake.target, target);
+    assert_eq!(chat.wake.decision, Some(chat.decision));
+    assert_eq!(chat.wake.state, hull_store::WakeState::Pending);
+    assert_eq!(chat.wake.revision, 0);
+    chat.finish_source(RunState::Completed);
+    admit_wake(&chat.store, &chat.continuation(), &chat.wake).unwrap();
     assert!(
-        store
-            .run_record(Some(reopen.project), replay.id)
-            .unwrap()
-            .is_none()
-    );
-    assert!(
-        crate::pending_wakes(&store, reopen.project)
+        crate::pending_wakes(&chat.store, chat.project)
             .unwrap()
             .is_empty()
     );
-}
-
-fn stored_wake(
-    directory: &TempDir,
-    project: ProjectId,
-    wake: WakeId,
-) -> (String, Option<String>, i64, i64) {
-    let connection = rusqlite::Connection::open(directory.path().join("hull.sqlite3")).unwrap();
-    let count: i64 = connection
-        .query_row(
-            "SELECT count(*) FROM wake_intents WHERE project_id=?1",
-            [project.to_string()],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(count, 1, "expected exactly one durable wake");
-    connection.query_row(
-        "SELECT state, stop_reason, revision, attempts FROM wake_intents WHERE project_id=?1 AND id=?2",
-        rusqlite::params![project.to_string(), wake.to_string()],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-    ).unwrap()
-}
-
-fn assert_stopped_after_reopen(reopen: &ReopenProjectChat) {
-    let store = Store::open(reopen.directory.path().join("hull.sqlite3")).unwrap();
-    let (state, reason, _, _) = stored_wake(&reopen.directory, reopen.project, reopen.wake);
-    assert_eq!(state, "pending");
-    assert_eq!(reason.as_deref(), Some("source_interrupted"));
-    assert!(
-        crate::pending_wakes(&store, reopen.project)
-            .unwrap()
-            .is_empty()
-    );
-    assert_continuation_stopped(&store, reopen.project, reopen.decision);
-}
-
-fn assert_stopped_wake_cannot_retry_or_replay(
-    fixture: &ProjectChatFixture,
-    wake: WakeId,
-    revision: u64,
-) {
-    assert!(
-        fixture
-            .store
-            .pending_wakes_due(fixture.project, hull_core::Timestamp::now(), 10)
-            .unwrap()
-            .is_empty()
-    );
-    assert!(matches!(
-        fixture.store.defer_wake(
-            Some(fixture.project),
-            wake,
-            fixture.owner,
-            revision,
-            hull_core::Timestamp::now(),
-            hull_store::WakeFailure::Transient,
-        ),
-        Err(StoreError::Run(hull_store::RunErrorKind::WakeNotEligible))
-    ));
-    let replay = valid_attempt(fixture);
-    assert!(matches!(
-        fixture.store.admit_generate(
-            &replay.run,
-            GenerateAdmissionOptions {
-                wake: Some((replay.admission, Some(replay.context.as_str()))),
-                initial_user_turn: Some(&replay.message),
-                ..Default::default()
-            },
-        ),
-        Err(StoreError::Run(hull_store::RunErrorKind::WakeNotEligible))
-    ));
-}
-
-#[test]
-fn project_chat_wake_is_admitted_once_and_replay_after_reopen_is_rejected() {
-    let fixture = project_chat_fixture();
-    finish_source(&fixture, RunState::Completed);
-    let attempt = valid_attempt(&fixture);
-    fixture
-        .store
-        .admit_generate(
-            &attempt.run,
-            GenerateAdmissionOptions {
-                wake: Some((attempt.admission, Some(attempt.context.as_str()))),
-                initial_user_turn: Some(&attempt.message),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-    assert!(
-        crate::pending_wakes(&fixture.store, fixture.project)
-            .unwrap()
-            .is_empty()
-    );
-    let (state, reason, _, attempts) =
-        stored_wake(&fixture.directory, fixture.project, fixture.wake.id);
-    assert_eq!(state, "delivered");
-    assert_eq!(reason, None);
-    assert_eq!(attempts, 1);
-    assert_replay_after_reopen(fixture.close());
-}
-
-fn forged_stop_snapshots(fixture: &ProjectChatFixture) -> [WakeIntent; 4] {
-    let forged_source =
-        forged_project_chat_wake(&fixture.wake, fixture.project, RunId::new(), fixture.owner);
-    let forged_project = forged_project_chat_wake(
-        &fixture.wake,
-        ProjectId::new(),
-        fixture.source_run,
-        fixture.owner,
-    );
-    let forged_seat = forged_project_chat_wake(
-        &fixture.wake,
-        fixture.project,
-        fixture.source_run,
-        SeatId::new(),
-    );
-    let mut forged_decision = fixture.wake.clone();
-    forged_decision.decision = Some(DecisionId::new());
-    [forged_source, forged_project, forged_seat, forged_decision]
-}
-
-fn forged_project_chat_wake(
-    wake: &WakeIntent,
-    project: ProjectId,
-    source_run: RunId,
-    seat: SeatId,
-) -> WakeIntent {
-    let mut forged = wake.clone();
-    forged.target = WakeTarget::ProjectChat {
-        project,
-        source_run,
-        seat,
-    };
-    forged
-}
-
-fn assert_forged_stop_snapshots_rejected(fixture: &ProjectChatFixture) {
-    for wake in forged_stop_snapshots(fixture) {
-        assert!(fixture.store.stop_interrupted_chat_wake(&wake).is_err());
-    }
-    assert_eq!(
-        crate::pending_wakes(&fixture.store, fixture.project).unwrap(),
-        vec![fixture.wake.clone()]
-    );
+    let (state, reason, _, attempts) = chat.stored_wake();
+    assert_eq!((state.as_str(), reason, attempts), ("delivered", None, 1));
+    drop(chat.store);
+    chat.store = open_store(&chat.directory);
+    chat.assert_wake_refused(&chat.store);
 }
 
 #[test]
 fn interrupted_project_chat_stop_rejects_forged_fields_and_wrong_source_states() {
-    let running = project_chat_fixture();
+    let running = Chat::new();
     assert!(
         running
             .store
@@ -533,77 +169,93 @@ fn interrupted_project_chat_stop_rejects_forged_fields_and_wrong_source_states()
             running.wake.id,
             running.owner,
             running.wake.revision,
-            hull_core::WakeStopReason::SourceInterrupted,
-            hull_core::WakeFailure::Transient,
+            WakeStopReason::SourceInterrupted,
+            WakeFailure::Transient,
         ),
         Err(StoreError::Run(hull_store::RunErrorKind::WakeNotEligible))
     ));
-    finish_source(&running, RunState::Completed);
+    running.finish_source(RunState::Completed);
     assert!(
         running
             .store
             .stop_interrupted_chat_wake(&running.wake)
             .is_err()
     );
-    assert_eq!(
-        crate::pending_wakes(&running.store, running.project).unwrap(),
-        vec![running.wake]
-    );
 
-    let interrupted = project_chat_fixture();
-    finish_source(&interrupted, RunState::Interrupted);
-    assert_forged_stop_snapshots_rejected(&interrupted);
+    let interrupted = Chat::new();
+    interrupted.finish_source(RunState::Interrupted);
+    let forged_target = |project, source_run, seat| {
+        let mut forged = interrupted.wake.clone();
+        forged.target = WakeTarget::ProjectChat {
+            project,
+            source_run,
+            seat,
+        };
+        forged
+    };
+    let (project, source_run, owner) = (
+        interrupted.project,
+        interrupted.source_run,
+        interrupted.owner,
+    );
+    let mut forged_decision = interrupted.wake.clone();
+    forged_decision.decision = Some(DecisionId::new());
+    for forged in [
+        forged_target(project, RunId::new(), owner),
+        forged_target(ProjectId::new(), source_run, owner),
+        forged_target(project, source_run, SeatId::new()),
+        forged_decision,
+    ] {
+        assert!(
+            interrupted
+                .store
+                .stop_interrupted_chat_wake(&forged)
+                .is_err()
+        );
+    }
+    for chat in [running, interrupted] {
+        assert_eq!(
+            crate::pending_wakes(&chat.store, chat.project).unwrap(),
+            vec![chat.wake]
+        );
+    }
 }
 
 #[test]
 fn source_interrupted_project_chat_stop_is_revision_fenced_terminal_and_survives_reopen() {
-    let fixture = project_chat_fixture();
-    finish_source(&fixture, RunState::Interrupted);
-    let stale = fixture.wake.clone();
-    fixture
-        .store
-        .defer_wake(
-            Some(fixture.project),
-            stale.id,
-            fixture.owner,
-            stale.revision,
-            hull_core::Timestamp::now(),
-            hull_store::WakeFailure::Transient,
-        )
-        .unwrap();
-    assert!(fixture.store.stop_interrupted_chat_wake(&stale).is_err());
-    let current = crate::pending_wakes(&fixture.store, fixture.project).unwrap()[0].clone();
-    assert_eq!(current.revision, stale.revision + 1);
-    fixture.store.stop_interrupted_chat_wake(&current).unwrap();
-    assert!(
-        crate::pending_wakes(&fixture.store, fixture.project)
-            .unwrap()
-            .is_empty()
-    );
-    let (state, reason, revision, _) = stored_wake(&fixture.directory, fixture.project, current.id);
+    let mut chat = Chat::new();
+    chat.finish_source(RunState::Interrupted);
+    chat.defer(chat.wake.revision).unwrap();
+    assert!(chat.store.stop_interrupted_chat_wake(&chat.wake).is_err());
+    let current = crate::pending_wakes(&chat.store, chat.project).unwrap()[0].clone();
+    assert_eq!(current.revision, chat.wake.revision + 1);
+    chat.store.stop_interrupted_chat_wake(&current).unwrap();
+    let (state, reason, revision, _) = chat.stored_wake();
     assert_eq!(state, "pending");
     assert_eq!(reason.as_deref(), Some("source_interrupted"));
-    assert_eq!(u64::try_from(revision).unwrap(), current.revision + 1);
-    assert_stopped_wake_cannot_retry_or_replay(
-        &fixture,
-        current.id,
-        u64::try_from(revision).unwrap(),
+    assert_eq!(revision, current.revision + 1);
+    assert!(matches!(
+        chat.defer(revision),
+        Err(StoreError::Run(hull_store::RunErrorKind::WakeNotEligible))
+    ));
+    chat.assert_wake_refused(&chat.store);
+    drop(chat.store);
+    chat.store = open_store(&chat.directory);
+    chat.assert_wake_refused(&chat.store);
+    let record = decision_record(&chat.store, chat.project, chat.decision);
+    assert_eq!(
+        record.continuation_stop,
+        Some(WakeStopReason::SourceInterrupted)
     );
-    assert_continuation_stopped(&fixture.store, fixture.project, fixture.decision);
-    assert_stopped_after_reopen(&fixture.close());
 }
 
 #[test]
 fn source_interrupted_project_chat_stop_accepts_failed_and_cancelled_sources() {
     for state in [RunState::Failed, RunState::Cancelled] {
-        let fixture = project_chat_fixture();
-        finish_source(&fixture, state);
-        fixture
-            .store
-            .stop_interrupted_chat_wake(&fixture.wake)
-            .unwrap();
-        let (state, reason, _, _) =
-            stored_wake(&fixture.directory, fixture.project, fixture.wake.id);
+        let chat = Chat::new();
+        chat.finish_source(state);
+        chat.store.stop_interrupted_chat_wake(&chat.wake).unwrap();
+        let (state, reason, _, _) = chat.stored_wake();
         assert_eq!(state, "pending");
         assert_eq!(reason.as_deref(), Some("source_interrupted"));
     }

@@ -1,9 +1,7 @@
-use hull_core::CreateWorkInput;
+use crate::{decision_request, manual_answer, work};
 use hull_core::{
-    Actor, BlockedWorkContext, CommandId, CreateMissionInput, CreateSliceInput, DecisionId,
-    DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
-    DecisionResponseKind, DecisionRevision, DecisionState, DecisionUrgency, DecisionValue,
-    ProjectId, Scope, SeatId, SliceId, TaskId, Timestamp,
+    Actor, CreateMissionInput, CreateSliceInput, DecisionId, DecisionOptionId, DecisionScope,
+    ProjectId, Scope, SeatId, SliceId, TaskId,
 };
 use hull_store::{CreateDecisionInput, Store};
 use tempfile::TempDir;
@@ -45,7 +43,9 @@ fn mission_tree_counts_latest_user_decisions_and_survives_reopen() {
         reopened.project_mission_snapshot(project).unwrap(),
         before_reopen
     );
-    answer_decision(&reopened, decision, option);
+    reopened
+        .answer_decision(manual_answer(decision, option, None))
+        .unwrap();
     assert_eq!(
         reopened.project_mission_snapshot(project).unwrap().missions[0].needs_you_count,
         1
@@ -105,93 +105,26 @@ fn create_slice_decisions(
     slice: SliceId,
 ) -> (DecisionId, DecisionOptionId) {
     let task = TaskId::new();
-    let item = TaskId::new();
     let scope = Scope::new(project, Some(mission), Some(slice)).unwrap();
     store
-        .create_work(CreateWorkInput {
-            task,
+        .create_work(hull_core::CreateWorkInput {
             scope,
-            title: "Implement projection".to_owned(),
-            outcome: "Sidebar has durable tree data".to_owned(),
-            done_condition: Some("Projection returns counts".to_owned()),
-            owner: seat,
-            input: crate::work_input(),
+            ..work(project, task, seat)
         })
         .unwrap();
-    let request = decision_request(scope, seat, task, item);
-    let decision = request.id;
-    let option = request.response_options[0].id;
-    store
-        .create_decision(CreateDecisionInput {
-            actor: Actor::Seat(seat),
-            owner: seat,
-            request,
-        })
-        .unwrap();
-    let second = decision_request(scope, seat, task, item);
-    store
-        .create_decision(CreateDecisionInput {
-            actor: Actor::Seat(seat),
-            owner: seat,
-            request: second,
-        })
-        .unwrap();
+    let ask = || {
+        let request = decision_request(DecisionScope::Project(scope), seat, Some(task));
+        let ids = (request.id, request.response_options[0].id);
+        store
+            .create_decision(CreateDecisionInput {
+                actor: Actor::Seat(seat),
+                owner: seat,
+                request,
+            })
+            .unwrap();
+        ids
+    };
+    let (decision, option) = ask();
+    ask();
     (decision, option)
-}
-
-fn answer_decision(store: &Store, decision: DecisionId, option: DecisionOptionId) {
-    store
-        .answer_decision(hull_store::AnswerDecisionInput {
-            answer: hull_core::DecisionAnswer {
-                decision,
-                command: CommandId::new(),
-                actor: Actor::User,
-                origin: hull_core::AnswerOrigin::Manual,
-                selected_option: option,
-                payload: hull_core::DecisionResponsePayload::Choose {
-                    value: DecisionValue::Text("ship".to_owned()),
-                },
-                proposal: None,
-                note: None,
-            },
-            owner: None,
-            continuation_wake: None,
-        })
-        .unwrap();
-}
-
-fn decision_request(
-    scope: Scope,
-    requester: SeatId,
-    task: TaskId,
-    _item: TaskId,
-) -> DecisionRequest {
-    let now = Timestamp::now();
-    DecisionRequest {
-        id: DecisionId::new(),
-        revision: DecisionRevision::FIRST,
-        scope: hull_core::DecisionScope::Project(scope),
-        created_at: now,
-        origin: DecisionOrigin {
-            task: Some(task),
-            requester,
-        },
-        state: DecisionState::Open,
-        urgency: DecisionUrgency::Normal,
-        blocked: BlockedWorkContext {
-            items: Vec::new(),
-            summary: String::new(),
-        },
-        question_kind: DecisionQuestionKind::Choose,
-        question: "Which implementation should ship?".to_owned(),
-        response_options: vec![DecisionOption {
-            id: DecisionOptionId::new(),
-            response: DecisionResponseKind::Choose,
-            label: "Ship it".to_owned(),
-            constraints: Vec::new(),
-        }],
-        evidence: Vec::new(),
-        proposal: None,
-        review_links: Vec::new(),
-    }
 }

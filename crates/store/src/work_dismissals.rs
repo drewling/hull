@@ -211,85 +211,56 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{add_project, open_store};
 
     #[test]
     fn dismissals_keep_host_and_project_revisions_distinct() {
-        let root = tempfile::tempdir().unwrap();
-        let store = Store::open(root.path().join("store.sqlite")).unwrap();
-        let project = ProjectId::new();
-        store
-            .create_project(project, "Project", root.path())
-            .unwrap();
-        let dismissal = |revision| {
+        let (_directory, store) = open_store();
+        let project = add_project(&store);
+        let dismissal = |work_id: &str, revision| {
             HashSet::from([WorkDismissalIdentity {
-                work_id: "decision".into(),
+                work_id: work_id.into(),
                 revision,
             }])
         };
-        store
-            .set_work_dismissals(None, &dismissal(1), WorkDismissalKind::Inbox, true)
-            .unwrap();
-        store
-            .set_work_dismissals(Some(project), &dismissal(2), WorkDismissalKind::Inbox, true)
-            .unwrap();
-
-        assert_eq!(
+        let saved = |project, kind| store.work_dismissals(project, kind).unwrap();
+        let set = |project, work: &HashSet<_>, kind, dismissed| {
             store
-                .work_dismissals(None, WorkDismissalKind::Inbox)
-                .unwrap(),
-            HashSet::from([WorkDismissalIdentity {
-                work_id: "decision".into(),
-                revision: 1,
-            }])
-        );
-        assert_eq!(
-            store
-                .work_dismissals(Some(project), WorkDismissalKind::Inbox)
-                .unwrap(),
-            HashSet::from([WorkDismissalIdentity {
-                work_id: "decision".into(),
-                revision: 2,
-            }])
-        );
+                .set_work_dismissals(project, work, kind, dismissed)
+                .unwrap();
+        };
+        let scopes = [(None, 1), (Some(project), 2)];
+        for (scope, revision) in scopes {
+            let decision = dismissal("decision", revision);
+            set(scope, &decision, WorkDismissalKind::Inbox, true);
+        }
+        for (scope, revision) in scopes {
+            assert_eq!(
+                saved(scope, WorkDismissalKind::Inbox),
+                dismissal("decision", revision)
+            );
+        }
 
-        let delivered = HashSet::from([WorkDismissalIdentity {
-            work_id: "delivery".into(),
-            revision: 3,
-        }]);
-        store
-            .set_work_dismissals(
+        let delivered = dismissal("delivery", 3);
+        for dismissed in [true, false] {
+            set(
                 Some(project),
                 &delivered,
                 WorkDismissalKind::Delivered,
-                true,
-            )
-            .unwrap();
-        assert_eq!(
-            store
-                .work_dismissals(Some(project), WorkDismissalKind::Delivered)
-                .unwrap(),
-            delivered
-        );
-        store
-            .set_work_dismissals(
-                Some(project),
-                &delivered,
-                WorkDismissalKind::Delivered,
-                false,
-            )
-            .unwrap();
-        assert!(
-            store
-                .work_dismissals(Some(project), WorkDismissalKind::Delivered)
-                .unwrap()
-                .is_empty()
-        );
+                dismissed,
+            );
+            let expected = if dismissed {
+                delivered.clone()
+            } else {
+                HashSet::new()
+            };
+            assert_eq!(saved(Some(project), WorkDismissalKind::Delivered), expected);
+        }
     }
 
     #[test]
     fn legacy_import_ignores_work_from_deleted_projects() {
-        let root = tempfile::tempdir().unwrap();
-        let store = Store::open(root.path().join("store.sqlite")).unwrap();
+        let (_directory, store) = open_store();
         let cleared = HashMap::from([(
             ProjectId::new(),
             ClearedResults {
@@ -304,8 +275,7 @@ mod tests {
 
     #[test]
     fn legacy_import_keeps_urgent_and_blocked_decisions_visible() {
-        let root = tempfile::tempdir().unwrap();
-        let store = Store::open(root.path().join("store.sqlite")).unwrap();
+        let (_directory, store) = open_store();
         let normal = DecisionId::new();
         let urgent = DecisionId::new();
         let blocked = DecisionId::new();

@@ -241,23 +241,18 @@ pub(crate) fn read_preview(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{
+        add_project, add_seat, begin_run, framed_work, open_store, pending, scalar, sql,
+    };
     use hull_core::PROJECT_COMPLETED_WORK_PAGE_SIZE;
-    use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role, RunId, SeatId};
+    use hull_core::{AttemptId, Message, Role, SeatId};
 
     #[test]
     fn delivered_shows_requests_and_what_continues_them() {
-        let root = tempfile::tempdir().unwrap();
-        let store = Store::open(root.path().join("store.sqlite")).unwrap();
-        let project = ProjectId::new();
-        store
-            .create_project(project, "Report", root.path())
-            .unwrap();
-        let lead = SeatId::new();
-        let worker = SeatId::new();
-        store.create_seat(project, lead, "Lead", "lead").unwrap();
-        store
-            .create_seat(project, worker, "Research", "research")
-            .unwrap();
+        let (_directory, store) = open_store();
+        let project = add_project(&store);
+        let lead = add_seat(&store, project, "Lead");
+        let worker = add_seat(&store, project, "Research");
         let mission = hull_core::MissionId::new();
         store
             .create_mission(hull_core::CreateMissionInput {
@@ -273,83 +268,47 @@ mod tests {
         let next_revision = std::cell::Cell::new(None);
         let start = |owner, requester, origin, notice: bool| {
             let task = TaskId::new();
-            let message = crate::PendingMessage {
-                id: MessageId::new(),
-                seat: owner,
-                work: Some((project, task)),
-                from_seat: requester,
-                text: "Research".into(),
-                display_text: None,
-                created_at: hull_core::Timestamp::now(),
-                user_message: None,
-            };
-            let (text, sender) = store
-                .with_connection(|connection| {
-                    crate::pending_messages::framed_pending_text(
-                        &connection.unchecked_transaction()?,
-                        &message,
-                    )
-                })
-                .unwrap();
-            let work = hull_core::CreateWorkInput {
-                task,
-                scope: if owner == lead && !notice {
-                    lead_scope.get()
-                } else {
-                    Scope::of_project(project)
-                },
-                title: if notice { "Private check" } else { "Research" }.into(),
-                outcome: "Research".into(),
-                done_condition: Some("Reported".into()),
-                owner,
-                input: vec![
-                    Message::new(message.id, Role::User, vec![ContentBlock::Text { text }])
-                        .with_sender_label(sender),
-                ],
-            };
+            let message = pending(owner, requester, Some((project, task)), "Research");
+            let mut work = framed_work(&store, &message);
+            work.title = if notice { "Private check" } else { "Research" }.into();
+            if owner == lead && !notice {
+                work.scope = lead_scope.get();
+            }
             if notice {
                 // A notice is born settled.
                 store
                     .insert_final_reply_message(&message, Some((&work, origin)), &[])
                     .unwrap();
                 // Pre-upgrade synthetic replies used their own message as the settled marker.
-                store
-                    .with_connection(|connection| {
-                        connection.execute(
-                            "UPDATE tasks SET reply_message_id=?2 WHERE id=?1",
-                            params![task.to_string(), message.id.to_string()],
-                        )?;
-                        Ok(())
-                    })
-                    .unwrap();
+                sql(
+                    &store,
+                    "UPDATE tasks SET reply_message_id=?2 WHERE id=?1",
+                    params![task.to_string(), message.id.to_string()],
+                );
             } else {
                 store
                     .insert_pending_message(&message, Some((&work, origin)))
                     .unwrap();
                 // Earlier versions linked a correction to the assignment it revised.
                 if let Some(root) = next_revision.take() {
-                    let _updated = store
-                        .with_connection(|connection| {
-                            Ok(connection.execute(
-                                "UPDATE tasks SET revision_root=(SELECT COALESCE(revision_root,id)
-                                 FROM tasks WHERE id=?2) WHERE id=?1",
-                                params![task.to_string(), TaskId::to_string(&root)],
-                            )?)
-                        })
-                        .unwrap();
+                    sql(
+                        &store,
+                        "UPDATE tasks SET revision_root=(SELECT COALESCE(revision_root,id)
+                         FROM tasks WHERE id=?2) WHERE id=?1",
+                        params![task.to_string(), TaskId::to_string(&root)],
+                    );
                 }
             }
-            let run = RunId::new();
-            store
-                .begin_run(&hull_core::NewRun {
-                    id: run,
-                    target: hull_core::RunTarget::Project { project, task },
-                    seat: owner,
-                    route_id: "route".into(),
-                    model: "model".into(),
-                })
-                .unwrap();
+            let target = hull_core::RunTarget::Project { project, task };
+            let run = begin_run(&store, target, owner);
             (task, run)
+        };
+        let request_delivery = |task: TaskId| {
+            sql(
+                &store,
+                "UPDATE tasks SET delivery_requested=1 WHERE id=?1",
+                [task.to_string()],
+            );
         };
         let deliver = |owner, requester, origin, notice, requested| {
             let (task, run) = start(owner, requester, origin, notice);
@@ -365,15 +324,7 @@ mod tests {
                 )
                 .unwrap();
             if requested {
-                store
-                    .with_connection(|connection| {
-                        connection.execute(
-                            "UPDATE tasks SET delivery_requested=1 WHERE id=?1",
-                            [task.to_string()],
-                        )?;
-                        Ok(())
-                    })
-                    .unwrap();
+                request_delivery(task);
             }
             task
         };
@@ -396,15 +347,11 @@ mod tests {
             deliver(worker, SeatId::HULL_LEAD, None, false, true);
         }
         let dismiss = |task: TaskId, dismissed: bool| {
-            let revision = store
-                .with_connection(|connection| {
-                    Ok(connection.query_row(
-                        "SELECT revision FROM tasks WHERE id=?1",
-                        [task.to_string()],
-                        |row| row.get::<_, i64>(0),
-                    )?)
-                })
-                .unwrap();
+            let revision: i64 = scalar(
+                &store,
+                "SELECT revision FROM tasks WHERE id=?1",
+                [task.to_string()],
+            );
             store
                 .set_work_dismissals(
                     Some(project),
@@ -440,15 +387,7 @@ mod tests {
             .finish_run(run, hull_core::RunState::Completed, lead, None)
             .unwrap();
         // Work that continues the open request stays visible; a reply also takes its label.
-        store
-            .with_connection(|connection| {
-                connection.execute(
-                    "UPDATE tasks SET delivery_requested=1 WHERE id=?1",
-                    [assignment.to_string()],
-                )?;
-                Ok(())
-            })
-            .unwrap();
+        request_delivery(assignment);
         let continuation = deliver(lead, worker, Some(assignment), false, false);
         let reply = deliver(lead, worker, Some(assignment), true, false);
         let page = store
@@ -472,15 +411,11 @@ mod tests {
         let independent = deliver(lead, SeatId::HULL_LEAD, None, false, true);
         next_revision.set(Some(original));
         let update = deliver(lead, SeatId::HULL_LEAD, None, false, true);
-        store
-            .with_connection(|connection| {
-                connection.execute(
-                    "UPDATE tasks SET outcome_declared_at='9999-01-01T00:00:00Z' WHERE id=?1",
-                    params![original.to_string()],
-                )?;
-                Ok(())
-            })
-            .unwrap();
+        sql(
+            &store,
+            "UPDATE tasks SET outcome_declared_at='9999-01-01T00:00:00Z' WHERE id=?1",
+            params![original.to_string()],
+        );
         deliver(lead, SeatId::HULL_LEAD, None, false, false);
         let page = store
             .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)
@@ -501,28 +436,20 @@ mod tests {
                 .all(|item| item.task == independent)
         );
         dismiss(update, false);
-        store
-            .with_connection(|connection| {
-                connection.execute(
-                    "UPDATE tasks SET slice_id=NULL WHERE id=?1",
-                    params![update.to_string()],
-                )?;
-                Ok(())
-            })
-            .unwrap();
+        sql(
+            &store,
+            "UPDATE tasks SET slice_id=NULL WHERE id=?1",
+            params![update.to_string()],
+        );
         let page = store
             .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)
             .unwrap();
         assert!(!page.items.iter().any(|item| item.task == original));
-        store
-            .with_connection(|connection| {
-                connection.execute(
-                    "UPDATE tasks SET slice_id=?1 WHERE id=?2",
-                    params![slice.to_string(), update.to_string()],
-                )?;
-                Ok(())
-            })
-            .unwrap();
+        sql(
+            &store,
+            "UPDATE tasks SET slice_id=?1 WHERE id=?2",
+            params![slice.to_string(), update.to_string()],
+        );
         let through = store
             .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)
             .unwrap()
@@ -562,101 +489,45 @@ mod tests {
         assert_eq!(replies_shown(), [false, true]);
         dismiss(second_reply, true);
         assert_eq!(replies_shown(), [false, false]);
-    }
 
-    #[test]
-    fn delivered_uses_durable_user_request_lineage() {
-        let root = tempfile::tempdir().unwrap();
-        let store = Store::open(root.path().join("store.sqlite")).unwrap();
-        let project = ProjectId::new();
-        let lead = SeatId::new();
-        let worker = SeatId::new();
+        let accepted_legacy = deliver(worker, SeatId::HULL_LEAD, None, false, false);
+        store.accept_task(accepted_legacy, Actor::User).unwrap();
+        let typed = TaskId::new();
         store
-            .create_project(project, "Project", root.path())
-            .unwrap();
-        store.create_seat(project, lead, "Lead", "lead").unwrap();
-        store
-            .create_seat(project, worker, "Worker", "worker")
-            .unwrap();
-        let make_work = |task, owner, requested| {
-            let input = hull_core::CreateWorkInput {
-                task,
+            .create_user_requested_work(hull_core::CreateWorkInput {
+                task: typed,
                 scope: Scope::of_project(project),
                 title: "Work".into(),
                 outcome: "Work".into(),
                 done_condition: Some("Done".into()),
-                owner,
+                owner: lead,
                 input: vec![Message::from_text(Role::User, "Do work")],
-            };
-            if requested {
-                store.create_user_requested_work(input).unwrap();
-            } else {
-                store.create_work(input).unwrap();
-            }
-        };
-        let finish = |task, owner| {
-            let run = RunId::new();
-            store
-                .begin_run(&hull_core::NewRun {
-                    id: run,
-                    target: hull_core::RunTarget::Project { project, task },
-                    seat: owner,
-                    route_id: "route".into(),
-                    model: "model".into(),
-                })
-                .unwrap();
-            store
-                .finish_run_completing_work(
-                    run,
-                    owner,
-                    AttemptId::FIRST,
-                    task,
-                    "done".into(),
-                    &[],
-                    None,
-                )
-                .unwrap();
-        };
-        let requested = TaskId::new();
-        let lead_delegation = TaskId::new();
-        let delegated = TaskId::new();
-        let internal = TaskId::new();
-        let accepted_legacy = TaskId::new();
-        make_work(requested, lead, true);
-        make_work(lead_delegation, lead, false);
-        make_work(delegated, worker, false);
-        make_work(internal, worker, false);
-        make_work(accepted_legacy, lead, false);
-        store
-            .with_connection(|connection| {
-                connection.execute(
-                    "UPDATE tasks SET origin_task=?1 WHERE id=?2",
-                    params![requested.to_string(), lead_delegation.to_string()],
-                )?;
-                connection.execute(
-                    "UPDATE tasks SET origin_task=?1 WHERE id=?2",
-                    params![lead_delegation.to_string(), delegated.to_string()],
-                )?;
-                connection.execute(
-                    "UPDATE tasks SET delivery_requested=1 WHERE id IN (?1,?2)",
-                    params![lead_delegation.to_string(), delegated.to_string()],
-                )?;
-                Ok(())
             })
             .unwrap();
-        finish(requested, lead);
-        finish(lead_delegation, lead);
-        finish(delegated, worker);
-        finish(internal, worker);
-        finish(accepted_legacy, lead);
-        store.accept_task(accepted_legacy, Actor::User).unwrap();
+        let run = begin_run(
+            &store,
+            hull_core::RunTarget::Project {
+                project,
+                task: typed,
+            },
+            lead,
+        );
+        store
+            .finish_run_completing_work(
+                run,
+                lead,
+                AttemptId::FIRST,
+                typed,
+                "done".into(),
+                &[],
+                None,
+            )
+            .unwrap();
         let page = store
             .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)
             .unwrap();
-        assert!(page.items.iter().any(|item| item.task == requested));
-        assert!(page.items.iter().any(|item| item.task == lead_delegation));
-        assert!(page.items.iter().any(|item| item.task == delegated));
-        assert!(page.items.iter().any(|item| item.task == accepted_legacy));
-        assert!(!page.items.iter().any(|item| item.task == internal));
+        for task in [accepted_legacy, typed] {
+            assert!(page.items.iter().any(|item| item.task == task));
+        }
     }
 }

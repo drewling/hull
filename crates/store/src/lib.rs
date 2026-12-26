@@ -723,3 +723,5 @@ fn parse_id<T: for<'de> Deserialize<'de>>(value: &str) -> Result<T, StoreError> 
 
 #[cfg(test)]
 mod store_error_display_tests;
+#[cfg(test)]
+mod test_support;

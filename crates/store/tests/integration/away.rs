@@ -1,19 +1,9 @@
 use hull_core::{
-    Actor, AwayIntervalId, AwayPolicy, AwayPolicyRevision, PresenceMode, ProjectId,
+    Actor, AwayBriefingInput, AwayIntervalId, AwayPolicy, AwayPolicyRevision, PresenceMode,
     SetPresenceInput,
 };
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
-
-fn create_project(store: &Store, root_parent: &std::path::Path, name: &str) -> ProjectId {
-    let project = ProjectId::new();
-    let root = root_parent.join(format!("project-{project}"));
-    std::fs::create_dir_all(&root).unwrap();
-    store
-        .create_project(project, name, &root)
-        .expect("public Store project creation succeeds");
-    project
-}
 
 #[test]
 fn public_store_presence_is_revisioned_and_durable() {
@@ -125,6 +115,23 @@ fn public_store_presence_is_revisioned_and_durable() {
             _
         )))
     ));
+}
+
+#[test]
+fn briefing_rejects_empty_authorized_scope_without_changing_policy() {
+    let directory = TempDir::new().unwrap();
+    let store = crate::open_store(&directory);
+    let interval = crate::go_away(&store);
+    let policy_before = store.away_policy().unwrap();
+    assert!(matches!(
+        store.away_briefing(AwayBriefingInput {
+            interval,
+            authorized_projects: Vec::new(),
+            include_host: false,
+        }),
+        Err(StoreError::Read(hull_store::ReadErrorKind::LimitExceeded))
+    ));
+    assert_eq!(store.away_policy().unwrap(), policy_before);
 }
 
 mod work_outcome_cancellation;

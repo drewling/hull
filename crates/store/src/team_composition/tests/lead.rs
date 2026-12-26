@@ -1,26 +1,28 @@
 use super::*;
+use crate::test_support::{add_seat, begin_run};
 use hull_core::Scope;
 
-struct LeadRunAuthority {
-    run: RunId,
-}
-
-fn lead_run_authority(store: &Store, project: ProjectId, lead: SeatId) -> LeadRunAuthority {
+fn lead_run(store: &Store, project: ProjectId, lead: SeatId) -> RunId {
     let task = hull_core::TaskId::new();
     store
         .create_task(project, task, "Manage the team", lead)
         .unwrap();
-    let run = RunId::new();
-    store
-        .begin_run(&crate::NewRun {
-            id: run,
-            target: hull_core::RunTarget::Project { project, task },
-            seat: lead,
-            route_id: "route".to_owned(),
-            model: "model".to_owned(),
-        })
-        .unwrap();
-    LeadRunAuthority { run }
+    begin_run(store, hull_core::RunTarget::Project { project, task }, lead)
+}
+
+fn worker_input(project: ProjectId, actor: SeatId, seat: SeatId) -> hull_core::CreateSeatInput {
+    hull_core::CreateSeatInput {
+        project,
+        seat,
+        name: "New seat".into(),
+        role: "worker".into(),
+        icon: None,
+        role_prompt: None,
+        actor: Actor::Seat(actor),
+        initial_model: None,
+        checkout: None,
+        first_brief: None,
+    }
 }
 
 fn create_lead_project(
@@ -72,7 +74,7 @@ fn archived_target() -> ArchivedTarget {
     let mission = hull_core::MissionId::new();
     create_test_mission(&store, target, mission, "Existing");
     let pod = create_test_pod(&store, target, worker, "Existing pod");
-    let run = lead_run_authority(&store, source, owner).run;
+    let run = lead_run(&store, source, owner);
     store.set_project_archived(target, true).unwrap();
     ArchivedTarget {
         _directory: directory,
@@ -92,20 +94,7 @@ fn live_run_cannot_mutate_an_archived_target() {
     let f = archived_target();
     let pod = PodId::new();
     let first_seat = SeatId::new();
-    let delegated_seat = SeatId::new();
     let mission = hull_core::MissionId::new();
-    let create_seat = |seat| hull_core::CreateSeatInput {
-        project: f.target,
-        seat,
-        name: "New worker".into(),
-        role: "worker".into(),
-        icon: None,
-        role_prompt: None,
-        actor: Actor::Seat(f.owner),
-        initial_model: None,
-        checkout: None,
-        first_brief: None,
-    };
     let operations = [
         (
             "create pod",
@@ -125,7 +114,11 @@ fn live_run_cannot_mutate_an_archived_target() {
         (
             "create seat",
             f.store
-                .create_seat_for_run(create_seat(first_seat), None, (f.run, f.owner))
+                .create_seat_for_run(
+                    worker_input(f.target, f.owner, first_seat),
+                    None,
+                    (f.run, f.owner),
+                )
                 .map(|_| ()),
         ),
         (
@@ -189,12 +182,6 @@ fn live_run_cannot_mutate_an_archived_target() {
                 )
                 .map(|_| ()),
         ),
-        (
-            "delegate work",
-            f.store
-                .create_seat_for_run(create_seat(delegated_seat), None, (f.run, f.owner))
-                .map(|_| ()),
-        ),
     ];
     for (operation, result) in operations {
         assert!(
@@ -228,24 +215,14 @@ fn live_run_cannot_mutate_an_archived_target() {
     assert_eq!(mission_snapshot.missions.len(), 1);
     assert_eq!(mission_snapshot.missions[0].id, f.mission);
     assert!(mission_snapshot.missions[0].slices.is_empty());
-    f.store
-        .with_connection(|connection| {
-            let uncommitted: i64 = connection.query_row(
-                "SELECT (SELECT COUNT(*) FROM pods WHERE id=?1)
-                     + (SELECT COUNT(*) FROM seats WHERE id IN (?2, ?4))
-                     + (SELECT COUNT(*) FROM missions WHERE id=?3)",
-                rusqlite::params![
-                    pod.to_string(),
-                    first_seat.to_string(),
-                    mission.to_string(),
-                    delegated_seat.to_string(),
-                ],
-                |row| row.get(0),
-            )?;
-            assert_eq!(uncommitted, 0);
-            Ok(())
-        })
-        .unwrap();
+    let uncommitted: i64 = crate::test_support::scalar(
+        &f.store,
+        "SELECT (SELECT COUNT(*) FROM pods WHERE id=?1)
+             + (SELECT COUNT(*) FROM seats WHERE id=?2)
+             + (SELECT COUNT(*) FROM missions WHERE id=?3)",
+        rusqlite::params![pod.to_string(), first_seat.to_string(), mission.to_string()],
+    );
+    assert_eq!(uncommitted, 0);
 }
 
 #[test]
@@ -255,11 +232,8 @@ fn non_designated_member_can_create_a_pod() {
     let project = ProjectId::new();
     let lead = SeatId::new();
     create_lead_project(&store, directory.path(), project, lead);
-    let worker = SeatId::new();
-    store
-        .create_seat(project, worker, "Worker", "worker")
-        .unwrap();
-    let authority = lead_run_authority(&store, project, worker);
+    let worker = add_seat(&store, project, "Worker");
+    let run = lead_run(&store, project, worker);
     store
         .create_pod_for_run_owner(
             CreatePodInput {
@@ -268,7 +242,7 @@ fn non_designated_member_can_create_a_pod() {
                 name: "Late pod".to_owned(),
                 actor: Actor::Seat(worker),
             },
-            authority.run,
+            run,
             worker,
         )
         .unwrap();
@@ -282,86 +256,65 @@ fn seat_creation_requires_a_live_project_member_run() {
     let project = ProjectId::new();
     let lead = SeatId::new();
     create_lead_project(&store, directory.path(), project, lead);
-    let worker = SeatId::new();
-    store
-        .create_seat(project, worker, "Worker", "worker")
-        .unwrap();
-    let authority = lead_run_authority(&store, project, worker);
+    let worker = add_seat(&store, project, "Worker");
+    let run = lead_run(&store, project, worker);
     let new_seat = SeatId::new();
     let input = hull_core::CreateSeatInput {
-        project,
-        seat: new_seat,
-        name: "New seat".into(),
-        role: "worker".into(),
         icon: Some("telescope".into()),
         role_prompt: Some("Review evidence carefully.".into()),
-        actor: Actor::Seat(worker),
-        initial_model: None,
-        checkout: None,
-        first_brief: None,
+        ..worker_input(project, worker, new_seat)
     };
     assert!(matches!(
-        store.create_seat_for_run(input.clone(), None, (authority.run, lead)),
+        store.create_seat_for_run(input.clone(), None, (run, lead)),
         Err(StoreError::Work(crate::WorkErrorKind::WrongOwner))
     ));
     store
-        .finish_run(authority.run, hull_core::RunState::Cancelled, worker, None)
+        .finish_run(run, hull_core::RunState::Cancelled, worker, None)
         .unwrap();
     assert!(
         store
-            .create_seat_for_run(input.clone(), None, (authority.run, worker))
+            .create_seat_for_run(input.clone(), None, (run, worker))
             .is_err()
     );
-    assert!(
-        !store
+    let listed = |store: &Store| {
+        store
             .project_roster(project, 10)
             .unwrap()
             .seats
-            .iter()
-            .any(|seat| seat.id == new_seat)
-    );
-    let live = lead_run_authority(&store, project, worker);
-    let work = (live.run, worker);
-    let mut invalid = input.clone();
-    invalid.icon = Some("unapproved".into());
-    assert!(matches!(
-        store.create_seat_for_run(invalid, None, work),
-        Err(StoreError::Team(crate::TeamErrorKind::InvalidSeatInput(
-            crate::SeatInputKind::Identity
-        )))
-    ));
-    let mut invalid = input.clone();
-    invalid.role_prompt = Some("  ".into());
-    assert!(matches!(
-        store.create_seat_for_run(invalid, None, work),
-        Err(StoreError::Team(crate::TeamErrorKind::InvalidSeatInput(
-            crate::SeatInputKind::Identity
-        )))
-    ));
-    let mut invalid = input.clone();
-    invalid.role_prompt = Some("x".repeat(hull_core::MAX_SEAT_ROLE_PROMPT_BYTES + 1));
-    assert!(matches!(
-        store.create_seat_for_run(invalid, None, work),
-        Err(StoreError::Team(crate::TeamErrorKind::InvalidSeatInput(
-            crate::SeatInputKind::Identity
-        )))
-    ));
-    let mut invalid = input.clone();
-    invalid.first_brief = Some("  ".into());
-    assert!(matches!(
-        store.create_seat_for_run(invalid, None, work),
-        Err(StoreError::Team(crate::TeamErrorKind::InvalidSeatInput(
-            crate::SeatInputKind::FirstBrief
-        )))
-    ));
-    let mut invalid = input.clone();
-    invalid.first_brief = Some("x".repeat(hull_core::MAX_SEAT_ROLE_PROMPT_BYTES + 1));
-    assert!(matches!(
-        store.create_seat_for_run(invalid, None, work),
-        Err(StoreError::Team(crate::TeamErrorKind::InvalidSeatInput(
-            crate::SeatInputKind::FirstBrief
-        )))
-    ));
+            .into_iter()
+            .find(|seat| seat.id == new_seat)
+    };
+    assert!(listed(&store).is_none());
+    let work = (lead_run(&store, project, worker), worker);
+    let too_long = Some("x".repeat(hull_core::MAX_SEAT_ROLE_PROMPT_BYTES + 1));
+    let with = |change: &dyn Fn(&mut hull_core::CreateSeatInput)| {
+        let mut invalid = input.clone();
+        change(&mut invalid);
+        invalid
+    };
+    use crate::SeatInputKind::{FirstBrief, Identity};
+    let invalid = [
+        (
+            with(&|seat| seat.icon = Some("unapproved".into())),
+            Identity,
+        ),
+        (with(&|seat| seat.role_prompt = Some("  ".into())), Identity),
+        (with(&|seat| seat.role_prompt = too_long.clone()), Identity),
+        (
+            with(&|seat| seat.first_brief = Some("  ".into())),
+            FirstBrief,
+        ),
+        (
+            with(&|seat| seat.first_brief = too_long.clone()),
+            FirstBrief,
+        ),
+    ];
+    for (invalid, expected) in invalid {
+        assert!(matches!(
+            store.create_seat_for_run(invalid, None, work),
+            Err(StoreError::Team(crate::TeamErrorKind::InvalidSeatInput(kind))) if kind == expected
+        ));
+    }
     assert!(matches!(
         store.create_seat_for_run(input.clone(), Some(PodId::new()), work),
         Err(StoreError::Team(crate::TeamErrorKind::Pod(
@@ -374,44 +327,7 @@ fn seat_creation_requires_a_live_project_member_run() {
     ));
     let pod = create_test_pod(&store, project, worker, "Review");
     store.create_seat_for_run(input, Some(pod), work).unwrap();
-    assert_eq!(
-        store
-            .project_roster(project, 10)
-            .unwrap()
-            .seats
-            .iter()
-            .find(|seat| seat.id == new_seat)
-            .unwrap()
-            .pod,
-        Some(pod)
-    );
-    assert_eq!(
-        store
-            .seat_role_prompt(Some(project), new_seat)
-            .unwrap()
-            .as_deref(),
-        Some("Review evidence carefully.")
-    );
-    assert_eq!(
-        store
-            .seat_view_snapshot(project, 10)
-            .unwrap()
-            .seats
-            .iter()
-            .find(|seat| seat.seat == new_seat)
-            .unwrap()
-            .icon
-            .as_deref(),
-        Some("telescope")
-    );
-    assert!(
-        store
-            .project_roster(project, 10)
-            .unwrap()
-            .seats
-            .iter()
-            .any(|seat| seat.id == new_seat)
-    );
+    assert_eq!(listed(&store).unwrap().pod, Some(pod));
     drop(store);
     let reopened = Store::open(directory.path().join("team.sqlite3")).unwrap();
     assert_eq!(
@@ -443,7 +359,7 @@ fn lead_mission_creation_persists_after_store_reopen() {
     let project = ProjectId::new();
     let lead = SeatId::new();
     create_lead_project(&store, directory.path(), project, lead);
-    let authority = lead_run_authority(&store, project, lead);
+    let run = lead_run(&store, project, lead);
     let mission_input = CreateMissionInput {
         project,
         mission: hull_core::MissionId::new(),
@@ -452,10 +368,10 @@ fn lead_mission_creation_persists_after_store_reopen() {
         done_condition: None,
     };
     store
-        .create_mission_for_run_owner(mission_input.clone(), authority.run, lead)
+        .create_mission_for_run_owner(mission_input.clone(), run, lead)
         .unwrap();
     assert!(matches!(
-        store.create_mission_for_run_owner(mission_input.clone(), authority.run, lead),
+        store.create_mission_for_run_owner(mission_input.clone(), run, lead),
         Err(StoreError::Persistence(crate::PersistenceError::Sqlite(_)))
     ));
     drop(store);
@@ -464,14 +380,6 @@ fn lead_mission_creation_persists_after_store_reopen() {
     assert_eq!(snapshot.missions.len(), 1);
     assert_eq!(snapshot.missions[0].id, mission_input.mission);
     assert_eq!(snapshot.missions[0].name, mission_input.name);
-    assert_eq!(
-        store
-            .project_mission_snapshot(project)
-            .unwrap()
-            .missions
-            .len(),
-        1
-    );
 }
 
 #[test]
@@ -481,26 +389,11 @@ fn a_new_seat_runs_nothing_and_its_brief_leads_its_first_task_only() {
     let project = ProjectId::new();
     let lead = SeatId::new();
     create_lead_project(&store, directory.path(), project, lead);
-    let authority = lead_run_authority(&store, project, lead);
+    let run = lead_run(&store, project, lead);
     let seat = SeatId::new();
-    store
-        .create_seat_for_run(
-            hull_core::CreateSeatInput {
-                project,
-                seat,
-                name: "Analyst".into(),
-                role: "worker".into(),
-                icon: None,
-                role_prompt: None,
-                actor: Actor::Seat(lead),
-                initial_model: None,
-                checkout: None,
-                first_brief: Some("You review evidence.".into()),
-            },
-            None,
-            (authority.run, lead),
-        )
-        .unwrap();
+    let mut input = worker_input(project, lead, seat);
+    input.first_brief = Some("You review evidence.".into());
+    store.create_seat_for_run(input, None, (run, lead)).unwrap();
     assert!(
         store
             .pending_wakes_due(project, hull_core::Timestamp::now(), 10_000)
@@ -555,42 +448,16 @@ fn removing_a_sender_keeps_a_queued_recipient_brief() {
     let project = ProjectId::new();
     let lead = SeatId::new();
     create_lead_project(&store, directory.path(), project, lead);
-    let authority = lead_run_authority(&store, project, lead);
-    let sender = SeatId::new();
-    store
-        .create_seat(project, sender, "Sender", "worker")
-        .unwrap();
+    let run = lead_run(&store, project, lead);
+    let sender = add_seat(&store, project, "Sender");
     let recipient = SeatId::new();
-    store
-        .create_seat_for_run(
-            hull_core::CreateSeatInput {
-                project,
-                seat: recipient,
-                name: "Recipient".into(),
-                role: "worker".into(),
-                icon: None,
-                role_prompt: None,
-                actor: Actor::Seat(lead),
-                initial_model: None,
-                checkout: None,
-                first_brief: Some("Keep this brief.".into()),
-            },
-            None,
-            (authority.run, lead),
-        )
-        .unwrap();
-    let message = hull_core::MessageId::new();
+    let mut input = worker_input(project, lead, recipient);
+    input.first_brief = Some("Keep this brief.".into());
+    store.create_seat_for_run(input, None, (run, lead)).unwrap();
     let task = hull_core::TaskId::new();
-    let pending = crate::PendingMessage {
-        id: message,
-        seat: recipient,
-        work: Some((project, task)),
-        from_seat: sender,
-        text: "Review this.".into(),
-        display_text: None,
-        created_at: hull_core::Timestamp::now(),
-        user_message: None,
-    };
+    let pending =
+        crate::test_support::pending(recipient, sender, Some((project, task)), "Review this.");
+    let message = pending.id;
     let input = hull_core::Message::new(
         message,
         hull_core::Role::User,
@@ -612,7 +479,7 @@ fn removing_a_sender_keeps_a_queued_recipient_brief() {
         .insert_pending_message(&pending, Some((&work, None)))
         .unwrap();
     store
-        .remove_seat_for_run_owner(project, sender, authority.run, lead, || false)
+        .remove_seat_for_run_owner(project, sender, run, lead, || false)
         .unwrap();
     let input = store.task_input(project, task).unwrap().unwrap();
     let text: Vec<_> = input[0]

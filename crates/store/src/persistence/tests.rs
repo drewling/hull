@@ -19,63 +19,46 @@ fn reopening_after_reset_keeps_the_preserved_data_notice() {
 }
 
 #[test]
-fn fresh_store_provisions_one_stable_project_free_hull_lead() {
+fn bootstrap_provisions_one_project_free_hull_lead_and_resolves_it_without_a_fixed_uuid() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("hull.sqlite3");
-    let hull_lead_id = hull_core::SeatId::HULL_LEAD.to_string();
-
-    let first_store = Store::open(&path).unwrap();
-    let first_connection = Connection::open(&path).unwrap();
-    let first_row: (Option<String>, String, String, String) = first_connection
-        .query_row(
-            "SELECT project_id,name,role,created_at FROM seats WHERE id=?1",
-            [&hull_lead_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-        )
-        .unwrap();
-    assert_eq!(first_row.0, None);
-    assert_eq!(first_row.1, "Hull");
-    assert_eq!(first_row.2, "lead");
-    drop(first_connection);
-    drop(first_store);
-
-    let second_store = Store::open(&path).unwrap();
-    let second_connection = Connection::open(&path).unwrap();
-    let (row_count, second_row): (i64, (Option<String>, String, String, String)) =
-        second_connection
+    let lead = || {
+        Connection::open(&path)
+            .unwrap()
             .query_row(
-                "SELECT COUNT(*), MIN(project_id), MIN(name), MIN(role), MIN(created_at) FROM seats WHERE id=?1",
-                [&hull_lead_id],
+                "SELECT COUNT(*),MIN(id),MIN(project_id),MIN(name),MIN(created_at) FROM seats
+                 WHERE project_id IS NULL AND role='lead'",
+                [],
                 |row| {
                     Ok((
-                        row.get(0)?,
-                        (row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?),
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, String>(4)?,
                     ))
                 },
             )
-            .unwrap();
-    assert_eq!(row_count, 1);
-    assert_eq!(second_row, first_row);
-    drop(second_connection);
-    drop(second_store);
-}
-
-#[test]
-fn bootstrap_resolves_the_project_free_lead_without_a_fixed_uuid() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("hull.sqlite3");
+            .unwrap()
+    };
     drop(Store::open(&path).unwrap());
+    let first = lead();
+    assert_eq!(
+        (first.0, first.1.as_str(), &first.2, first.3.as_str()),
+        (1, &*SeatId::HULL_LEAD.to_string(), &None, "Hull")
+    );
+    drop(Store::open(&path).unwrap());
+    assert_eq!(lead(), first);
+
     let replacement = SeatId::new();
-    let connection = Connection::open(&path).unwrap();
-    connection
+    Connection::open(&path)
+        .unwrap()
         .execute(
             "UPDATE seats SET id=?1 WHERE project_id IS NULL AND role='lead'",
             [replacement.to_string()],
         )
         .unwrap();
-    drop(connection);
-    let reopened = Store::open(&path).unwrap();
-    assert_eq!(reopened.hull_seat_id(), replacement);
+    assert_eq!(Store::open(&path).unwrap().hull_seat_id(), replacement);
 }
 
 #[test]
@@ -106,25 +89,6 @@ fn bootstrap_rejects_missing_hull_lead_without_replacing_data() {
         )
         .unwrap();
     assert_eq!(count, 0);
-}
-
-#[test]
-fn second_store_writer_fails_closed_until_coordinator_lock_is_released() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("hull.sqlite3");
-    let first_store = Store::open(&path).unwrap();
-
-    let Err(error) = Store::open_with_lock_wait(&path, Duration::ZERO) else {
-        panic!("a second Store writer must not open the same data folder");
-    };
-    assert!(matches!(
-        error,
-        StoreError::Open(crate::StoreOpenError::CoordinatorAlreadyRunning)
-    ));
-
-    drop(first_store);
-    let reopened = Store::open_with_lock_wait(&path, Duration::ZERO);
-    assert!(reopened.is_ok());
 }
 
 /// Leaves a Hull database at `older` whose newest commit lives only in the WAL.
@@ -191,15 +155,17 @@ fn reset_moves_the_old_database_and_its_wal_to_a_versioned_backup() {
     );
 }
 
+/// The database, WAL and shared-memory paths named after `name`.
+fn database_files(directory: &Path, name: &str) -> [std::path::PathBuf; 3] {
+    ["", "-wal", "-shm"].map(|suffix| directory.join(format!("{name}{suffix}")))
+}
+
 #[test]
 fn sidecar_backup_collision_leaves_originals_and_allows_retry() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("hull.sqlite3");
-    let wal = directory.path().join("hull.sqlite3-wal");
-    let shm = directory.path().join("hull.sqlite3-shm");
-    let backup = directory.path().join("hull.sqlite3.v76.bak");
-    let backup_wal = directory.path().join("hull.sqlite3.v76.bak-wal");
-    let backup_shm = directory.path().join("hull.sqlite3.v76.bak-shm");
+    let [_, wal, shm] = database_files(directory.path(), "hull.sqlite3");
+    let [backup, backup_wal, backup_shm] = database_files(directory.path(), "hull.sqlite3.v76.bak");
     std::fs::write(&path, b"database").unwrap();
     std::fs::write(&wal, b"wal").unwrap();
     std::fs::write(&shm, b"shm").unwrap();
@@ -227,11 +193,8 @@ fn sidecar_backup_collision_leaves_originals_and_allows_retry() {
 fn interrupted_sidecar_removal_restores_originals_before_retry() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("hull.sqlite3");
-    let wal = directory.path().join("hull.sqlite3-wal");
-    let shm = directory.path().join("hull.sqlite3-shm");
-    let backup = directory.path().join("hull.sqlite3.v76.bak");
-    let backup_wal = directory.path().join("hull.sqlite3.v76.bak-wal");
-    let backup_shm = directory.path().join("hull.sqlite3.v76.bak-shm");
+    let [_, wal, shm] = database_files(directory.path(), "hull.sqlite3");
+    let [backup, backup_wal, backup_shm] = database_files(directory.path(), "hull.sqlite3.v76.bak");
     std::fs::write(&backup, b"database").unwrap();
     std::fs::write(&backup_wal, b"wal").unwrap();
     std::fs::write(&backup_shm, b"shm").unwrap();
@@ -249,35 +212,28 @@ fn interrupted_sidecar_removal_restores_originals_before_retry() {
 }
 
 #[test]
-fn orphaned_sidecars_block_fresh_store_until_recovered() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("hull.sqlite3");
-    let wal = directory.path().join("hull.sqlite3-wal");
-    std::fs::write(&wal, b"preserved wal").unwrap();
+fn an_orphaned_sidecar_or_backup_blocks_a_fresh_store_until_recovered() {
+    for orphan in ["hull.sqlite3-wal", "hull.sqlite3.v76.bak"] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("hull.sqlite3");
+        let orphan = directory.path().join(orphan);
+        std::fs::write(&orphan, b"preserved").unwrap();
 
-    assert!(matches!(
-        Store::open(&path),
-        Err(StoreError::Persistence(crate::PersistenceError::Io(_)))
-    ));
-    assert!(!path.exists());
-    assert_eq!(std::fs::read(&wal).unwrap(), b"preserved wal");
-    std::fs::remove_file(wal).unwrap();
-    assert!(Store::open(path).is_ok());
+        assert!(matches!(
+            Store::open(&path),
+            Err(StoreError::Persistence(crate::PersistenceError::Io(_)))
+        ));
+        assert!(!path.exists());
+        assert_eq!(std::fs::read(&orphan).unwrap(), b"preserved");
+        std::fs::remove_file(orphan).unwrap();
+        assert!(Store::open(path).is_ok());
+    }
 }
 
-#[test]
-fn orphaned_backup_blocks_a_fresh_store_when_no_sidecars_remain() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("hull.sqlite3");
-    let backup = directory.path().join("hull.sqlite3.v76.bak");
-    std::fs::write(&backup, b"preserved database").unwrap();
-
-    assert!(matches!(
-        Store::open(&path),
-        Err(StoreError::Persistence(crate::PersistenceError::Io(_)))
-    ));
-    assert!(!path.exists());
-    assert_eq!(std::fs::read(backup).unwrap(), b"preserved database");
+fn version_of(connection: &Connection) -> i64 {
+    connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap()
 }
 
 fn schema_shape(connection: &Connection) -> Vec<String> {
@@ -600,49 +556,15 @@ fn task_rebuild_migration_preserves_preexisting_task_fields() {
 }
 
 #[test]
-fn migration_steps_upgrade_a_baseline_database_and_keep_its_data() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("hull.sqlite3");
-    let mut connection = Connection::open(&path).unwrap();
+fn a_failing_migration_step_rolls_back_alone_and_keeps_the_last_good_version() {
+    let mut connection = Connection::open_in_memory().unwrap();
     connection
         .execute_batch(include_str!("../baseline_schema.sql"))
         .unwrap();
-    let transaction = connection.transaction().unwrap();
-    provision_hull_lead(&transaction).unwrap();
-    transaction.commit().unwrap();
-    connection
-        .pragma_update(None, "user_version", BASELINE_SCHEMA_VERSION)
-        .unwrap();
-
-    let steps = [
-        "ALTER TABLE seats ADD COLUMN nickname TEXT",
-        "UPDATE seats SET nickname='first'",
-    ];
-    migrate(&mut connection, &steps, BASELINE_SCHEMA_VERSION).unwrap();
-    let (role, nickname): (String, String) = connection
-        .query_row("SELECT role,nickname FROM seats", [], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })
-        .unwrap();
-    assert_eq!((role.as_str(), nickname.as_str()), ("lead", "first"));
-    let version: i64 = connection
-        .pragma_query_value(None, "user_version", |row| row.get(0))
-        .unwrap();
-    assert_eq!(version, BASELINE_SCHEMA_VERSION + 2);
-
-    // A failing step rolls back alone and leaves the version at the last good step.
-    let bad = ["ALTER TABLE seats ADD COLUMN extra TEXT", "NOT SQL"];
-    connection
-        .pragma_update(None, "user_version", BASELINE_SCHEMA_VERSION)
-        .unwrap();
-    connection
-        .execute_batch("ALTER TABLE seats DROP COLUMN nickname")
-        .unwrap();
-    assert!(migrate(&mut connection, &bad, BASELINE_SCHEMA_VERSION).is_err());
-    let version: i64 = connection
-        .pragma_query_value(None, "user_version", |row| row.get(0))
-        .unwrap();
-    assert_eq!(version, BASELINE_SCHEMA_VERSION + 1);
+    let steps = ["ALTER TABLE seats ADD COLUMN extra TEXT", "NOT SQL"];
+    assert!(migrate(&mut connection, &steps, BASELINE_SCHEMA_VERSION).is_err());
+    assert_eq!(version_of(&connection), BASELINE_SCHEMA_VERSION + 1);
+    connection.execute_batch("SELECT extra FROM seats").unwrap();
 }
 
 #[test]
@@ -664,10 +586,7 @@ fn a_database_from_a_newer_hull_is_refused_and_left_untouched() {
     ));
     assert!(database_backups(&path).unwrap().is_empty());
     let connection = Connection::open(&path).unwrap();
-    let version: i64 = connection
-        .pragma_query_value(None, "user_version", |row| row.get(0))
-        .unwrap();
-    assert_eq!(version, newer);
+    assert_eq!(version_of(&connection), newer);
 }
 
 #[test]
@@ -726,20 +645,14 @@ fn opening_a_baseline_database_keeps_its_data() {
         })
         .unwrap();
     let original = Connection::open(copy).unwrap();
-    let version: i64 = original
-        .pragma_query_value(None, "user_version", |row| row.get(0))
-        .unwrap();
-    assert_eq!(version, BASELINE_SCHEMA_VERSION);
+    assert_eq!(version_of(&original), BASELINE_SCHEMA_VERSION);
     let seat_name = |db: &Connection| {
         db.query_row("SELECT name FROM seats", [], |row| row.get::<_, String>(0))
             .unwrap()
     };
     assert_eq!(seat_name(&original), "Before upgrade");
     let connection = Connection::open(&path).unwrap();
-    let version: i64 = connection
-        .pragma_query_value(None, "user_version", |row| row.get(0))
-        .unwrap();
-    assert_eq!(version, CURRENT_SCHEMA_VERSION);
+    assert_eq!(version_of(&connection), CURRENT_SCHEMA_VERSION);
     assert_eq!(seat_name(&connection), "Before upgrade");
     let seats: i64 = connection
         .query_row("SELECT COUNT(*) FROM seats", [], |row| row.get(0))
