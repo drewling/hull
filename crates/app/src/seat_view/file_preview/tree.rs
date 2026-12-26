@@ -368,6 +368,8 @@ impl FilePreview {
             .is_some_and(|tree| !tree.changes_only)
         {
             self.toggle_changes_only(cx);
+        } else {
+            self.refresh_changes(cx);
         }
     }
 

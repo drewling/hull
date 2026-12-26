@@ -13,6 +13,13 @@ use tokio_util::sync::CancellationToken;
 use crate::{Runtime, RuntimeError};
 
 const OUTPUT_LIMIT: usize = 1024 * 1024;
+const EXCLUDES_QUERY: &[&str] = &[
+    "config",
+    "--includes",
+    "--type=path",
+    "--get",
+    "core.excludesFile",
+];
 
 /// The working-tree state Git reports for a project file.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -80,7 +87,7 @@ async fn changes(root: &Path, target: &Path) -> Result<Vec<GitFileChange>, Runti
             "Cannot preview Git changes with custom filters",
         )));
     }
-    let excludes = user_excludes().await;
+    let excludes = excludes_file(root).await;
     let (bytes, truncated) = git(
         root,
         &[
@@ -104,30 +111,31 @@ async fn changes(root: &Path, target: &Path) -> Result<Vec<GitFileChange>, Runti
     parse_status(&bytes, Path::new(prefix.trim_suffix('\n')))
 }
 
-/// The `core.excludesFile` setting for the user's own ignore file, so their ignored files are not
-/// listed as changes. The global configuration stays off for every other call because it can run
-/// commands; reading one path from it cannot.
-async fn user_excludes() -> String {
+/// The `core.excludesFile` that Git would use, without enabling global configuration for status.
+async fn excludes_file(root: &Path) -> String {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_default();
-    let configured = Command::new("/usr/bin/git")
-        .args(["config", "--global", "--includes", "--type=path", "--get"])
-        .arg("core.excludesFile")
-        .env_clear()
-        .env("HOME", &home)
-        .stdin(Stdio::null())
-        .kill_on_drop(true)
-        .output()
+    let xdg_config_home = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
+    let configured = git(root, EXCLUDES_QUERY, None)
         .await
         .ok()
-        .filter(|output| output.status.success())
-        .and_then(|output| String::from_utf8(output.stdout).ok());
-    let path = configured.map_or_else(
-        || home.join(".config/git/ignore").display().to_string(),
-        |path| path.trim_end_matches('\n').to_owned(),
-    );
+        .and_then(|(bytes, _)| configured_path(&bytes));
+    let path = configured.unwrap_or_else(|| {
+        xdg_config_home
+            .unwrap_or_else(|| home.join(".config"))
+            .join("git/ignore")
+            .display()
+            .to_string()
+    });
     format!("core.excludesFile={path}")
+}
+
+fn configured_path(bytes: &[u8]) -> Option<String> {
+    std::str::from_utf8(bytes)
+        .ok()
+        .map(|path| path.trim_end_matches(['\r', '\n']).to_owned())
+        .filter(|path| !path.is_empty())
 }
 
 async fn git_file_diff(root: &Path, path: &Path) -> Result<Option<GitFileDiff>, RuntimeError> {
@@ -183,7 +191,6 @@ async fn git(
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("LC_ALL", "C")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_NO_LAZY_FETCH", "1")
@@ -202,6 +209,17 @@ async fn git(
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .process_group(0);
+    if args == EXCLUDES_QUERY {
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_default();
+        command.env("HOME", home);
+        if let Some(xdg_config_home) = std::env::var_os("XDG_CONFIG_HOME") {
+            command.env("XDG_CONFIG_HOME", xdg_config_home);
+        }
+    } else {
+        command.env("GIT_CONFIG_GLOBAL", "/dev/null");
+    }
     let mut child = command.spawn().map_err(RuntimeError::UserFileRead)?;
     let missing_pipe = || RuntimeError::UserFileRead(io::Error::other("Missing Git output pipe"));
     let stdout = child.stdout.take().ok_or_else(missing_pipe)?;
