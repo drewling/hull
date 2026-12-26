@@ -165,6 +165,8 @@ pub struct HookHandler {
     /// `async`: runs without holding up the seat, and its output decides nothing.
     pub background: bool,
     pub source: HookSource,
+    /// The settings file whose `disableAllHooks` turns this hook off.
+    pub disabled_by: Option<HookSource>,
     pub(crate) order: usize,
     pub timeout: Duration,
     /// Later files that held the same hook; only this handler runs.
@@ -333,8 +335,6 @@ pub struct HookDiagnostic {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct HookConfig {
     pub(crate) handlers: Vec<HookHandler>,
-    /// The settings file whose `disableAllHooks` turns every hook off.
-    pub(crate) disabled_by: Option<HookSource>,
     pub(crate) diagnostics: Vec<HookDiagnostic>,
 }
 
@@ -351,8 +351,6 @@ pub struct HookFile {
 pub struct ProjectHooks {
     pub files: Vec<HookFile>,
     pub handlers: Vec<HookHandler>,
-    /// The settings file whose `disableAllHooks` turns every hook off.
-    pub disabled_by: Option<HookSource>,
     pub diagnostics: Vec<HookDiagnostic>,
 }
 
@@ -491,7 +489,6 @@ pub(crate) fn project_hooks(paths: &HookConfigPaths, mut config: HookConfig) -> 
             })
             .collect(),
         handlers: config.handlers,
-        disabled_by: config.disabled_by,
         diagnostics: config.diagnostics,
     }
 }
@@ -499,6 +496,8 @@ pub(crate) fn project_hooks(paths: &HookConfigPaths, mut config: HookConfig) -> 
 pub(crate) fn load_hook_files(files: &[(HookSource, PathBuf)]) -> HookConfig {
     let mut config = HookConfig::default();
     let mut seen = HashMap::new();
+    // Each side's `disableAllHooks`; the last file that says decides.
+    let (mut user, mut project) = (None, None);
     for &(source, ref path) in files {
         let contents = match fs::read(path) {
             Ok(contents) => contents,
@@ -512,7 +511,31 @@ pub(crate) fn load_hook_files(files: &[(HookSource, PathBuf)]) -> HookConfig {
             push_diagnostic(&mut config, source, HookIssue::InvalidJson);
             continue;
         };
+        if !matches!(source, HookSource::UserHooks | HookSource::ProjectHooks)
+            && let Some(off) = parsed.get("disableAllHooks").and_then(Value::as_bool)
+        {
+            let said = Some(off.then_some(source));
+            if source == HookSource::UserClaudeSettings {
+                user = said;
+            } else {
+                project = said;
+            }
+        }
         append_hook_value(&mut config, &mut seen, source, &parsed);
+    }
+    // A project cannot switch off the user's own hooks.
+    let off = |source: &HookSource| match source {
+        HookSource::UserHooks | HookSource::UserClaudeSettings => user.flatten(),
+        _ => project.or(user).flatten(),
+    };
+    for handler in &mut config.handlers {
+        // It runs while any file that holds it leaves it on.
+        let copies = std::iter::once(&handler.source).chain(&handler.skipped_duplicates);
+        handler.disabled_by = if copies.clone().all(|source| off(source).is_some()) {
+            off(&handler.source)
+        } else {
+            None
+        };
     }
     config
 }
@@ -536,10 +559,6 @@ fn append_hook_value(
     parsed: &Value,
 ) {
     let claude_settings = !matches!(source, HookSource::UserHooks | HookSource::ProjectHooks);
-    // Files load from lowest to highest precedence, so the last one that says decides.
-    if claude_settings && let Some(off) = parsed.get("disableAllHooks").and_then(Value::as_bool) {
-        config.disabled_by = off.then_some(source);
-    }
     // Claude settings hold much besides hooks.
     if claude_settings && parsed.is_object() && parsed.get("hooks").is_none() {
         return;
@@ -581,6 +600,19 @@ fn append_event_groups(
             MatcherParse::Valid(matcher) => matcher,
             MatcherParse::Invalid => continue,
         };
+        // A matcher written for JavaScript may be a guard, so say in the chat that it is off.
+        if event.is_tool_event()
+            && let Some(matcher) = &matcher
+            && !event.accepts_matcher(matcher)
+        {
+            push_diagnostic(
+                config,
+                source,
+                HookIssue::Entry(
+                    "hook never runs: Hull cannot read its matcher's regular expression (no lookahead or backreferences)",
+                ),
+            );
+        }
         let Some(handlers) = group.get("hooks").and_then(Value::as_array) else {
             push_diagnostic(
                 config,
@@ -716,6 +748,7 @@ fn append_handler(
                 condition,
                 background,
                 source,
+                disabled_by: None,
                 order,
                 timeout,
                 skipped_duplicates: Vec::new(),
@@ -750,7 +783,8 @@ impl BeforeDispatchDecision {
     }
 }
 
-/// What a hook that exited 0 printed: a JSON object, or plain text, which may be empty.
+/// What a hook printed: a JSON object, or plain text, which may be empty. A hook that failed is
+/// heard only when its JSON blocks, which counts whatever the exit status, as in Claude Code.
 enum Printed {
     Json(Value),
     Text(String),
@@ -758,15 +792,20 @@ enum Printed {
 
 impl Printed {
     fn read(result: &HookResult) -> Result<Self, &'static str> {
-        if !matches!(result.outcome, ToolOutcome::Success { .. }) {
-            return Err("hook process did not exit successfully");
+        const FAILED: &str = "hook process did not exit successfully";
+        let succeeded = matches!(result.outcome, ToolOutcome::Success { .. });
+        let stdout = match &result.output {
+            Some(output) => output.stdout.trim(),
+            None if succeeded => return Err("hook process returned no output"),
+            None => return Err(FAILED),
+        };
+        if !succeeded {
+            return serde_json::from_str::<Value>(stdout)
+                .ok()
+                .filter(blocks)
+                .map(Self::Json)
+                .ok_or(FAILED);
         }
-        let stdout = result
-            .output
-            .as_ref()
-            .ok_or("hook process returned no output")?
-            .stdout
-            .trim();
         if stdout.starts_with('{') && stdout.ends_with('}') {
             serde_json::from_str(stdout)
                 .map(Self::Json)
@@ -775,6 +814,13 @@ impl Printed {
             Ok(Self::Text(stdout.to_owned()))
         }
     }
+}
+
+/// Whether the document stops a prompt, a tool call or the end of a turn.
+fn blocks(document: &Value) -> bool {
+    document["decision"] == "block"
+        || document["continue"] == false
+        || document["hookSpecificOutput"]["permissionDecision"] == "deny"
 }
 
 /// The reason of a top-level `"decision": "block"`.
@@ -840,6 +886,12 @@ pub(crate) fn user_prompt_submit_decision(
         return Ok(BeforeDispatchDecision::Veto { reason });
     }
     if let Printed::Json(document) = Printed::read(result)? {
+        if document["continue"] == false {
+            let reason = document["stopReason"].as_str().unwrap_or_default();
+            return Ok(BeforeDispatchDecision::Veto {
+                reason: bounded_reason(reason, PROMPT_BLOCKED),
+            });
+        }
         if let Some(reason) = blocked_by_decision(&document, PROMPT_BLOCKED) {
             return Ok(BeforeDispatchDecision::Veto { reason });
         }

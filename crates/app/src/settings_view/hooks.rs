@@ -280,7 +280,7 @@ impl SettingsView {
             let mut handlers = hooks.handlers.iter().collect::<Vec<_>>();
             handlers.sort_by_key(|handler| handler.event);
             let rows = handlers.into_iter().enumerate().map(|(index, handler)| {
-                let row = hook_row(index, handler, hooks.disabled_by, mono.clone(), cx);
+                let row = hook_row(index, handler, mono.clone(), cx);
                 with_open(
                     row,
                     format!("hook-open-{index}"),
@@ -321,7 +321,6 @@ impl SettingsView {
 fn hook_row(
     index: usize,
     handler: &HookHandler,
-    disabled_by: Option<HookSource>,
     mono: gpui::SharedString,
     cx: &gpui::App,
 ) -> gpui::Div {
@@ -376,7 +375,8 @@ fn hook_row(
             .chain(skipped)
             .map(|line| div().child(line).into_any_element()),
     );
-    let warning = disabled_by
+    let warning = handler
+        .disabled_by
         .map(|source| format!("Off: disableAllHooks is set in {}.", source_label(source)))
         .or_else(|| {
             never_runs.map(|rule| format!("Never runs: nothing in Hull matches “{rule}”."))

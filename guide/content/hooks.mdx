@@ -3,7 +3,7 @@ title: Hooks
 description: Run your own commands at points in a seat's session.
 ---
 
-Hooks use Claude Code's format, so hooks written for it run in Hull. Hull reads, in this order: `hooks.json` in the data directory, `~/.claude/settings.json`, then the project's `hooks.json`, `.claude/settings.json` and `.claude/settings.local.json`. `disableAllHooks` in a Claude settings file turns them all off; the project's local file wins over its shared file, and both over yours.
+Hooks use Claude Code's format, so hooks written for it run in Hull. Hull reads, in this order: `hooks.json` in the data directory, `~/.claude/settings.json`, then the project's `hooks.json`, `.claude/settings.json` and `.claude/settings.local.json`. `disableAllHooks` turns hooks off. In your settings it covers all of them; in a project's it covers only the project's, so a repository cannot switch yours off. The project's local file wins over its shared file, and both over yours for the project's hooks.
 
 Events: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PreCompact` and `Stop`.
 
@@ -23,7 +23,7 @@ Hooks see Claude Code's names: `Bash`, `Read`, `Write`, `Edit`, `Glob`, `Grep`, 
 
 Hooks receive JSON on stdin with `session_id`, `cwd`, `permission_mode` and `hook_event_name`, plus the event's fields (`tool_name`, `tool_input`, `tool_response`, `tool_use_id`, `prompt`, `source`). `$CLAUDE_PROJECT_DIR` is the project folder. There is no `transcript_path`.
 
-Exit 0 succeeds; plain output from `SessionStart`, `UserPromptSubmit` and `PreCompact` becomes context. Exit 2 blocks a prompt or tool call, or sends the reason on stderr back after a tool call or before finishing. JSON `decision: "block"` with a `reason` and `hookSpecificOutput` work as in Claude Code, except that `ask` denies and `Stop` continues only once. Any other exit, a timeout or broken JSON is shown in the chat and blocks nothing.
+Exit 0 succeeds; plain output from `SessionStart`, `UserPromptSubmit` and `PreCompact` becomes context. Exit 2 blocks a prompt or tool call, or sends the reason on stderr back after a tool call or before finishing. JSON `decision: "block"` with a `reason` and `hookSpecificOutput` work as in Claude Code, except that `ask` denies and `Stop` continues only once. A JSON block or deny counts whatever the exit status. Otherwise any other exit, a timeout or broken JSON is shown in the chat and blocks nothing. `"continue": false` blocks a prompt.
 
 A `PreToolUse` hook can rewrite a call's input with `updatedInput`, except for a patch, where the call is refused instead. Its `additionalContext` is not passed on.
 

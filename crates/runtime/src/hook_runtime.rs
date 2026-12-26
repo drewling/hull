@@ -163,9 +163,7 @@ impl Runtime {
                     hull_store::validate_project_root(root).map_err(|_| RuntimeError::ProjectRootChanged)?;
                 }
                 let mut config = cache.lock().map_err(|_| RuntimeError::StoreWorkerFailed)?.load(&paths);
-                if config.disabled_by.is_some() {
-                    config.handlers.clear();
-                }
+                config.handlers.retain(|handler| handler.disabled_by.is_none());
                 Ok(config)
             }) => config,
         }

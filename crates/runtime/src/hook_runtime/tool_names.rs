@@ -1,5 +1,6 @@
 //! Tool hooks see Claude Code's tool and argument names, so hooks written for it work unchanged.
 
+use crate::project_apply_patch::PatchedFile;
 use hull_core::{ProjectFolders, ToolCall};
 use serde_json::{Value, json};
 use std::path::{Component, Path, PathBuf};
@@ -73,10 +74,16 @@ pub(super) fn hook_tools(
                 .map(|(path, content)| {
                     let file_path = absolute(&path, folder, folders);
                     let (name, input) = match content {
-                        Some(content) => {
+                        PatchedFile::Added(content) => {
                             ("Write", json!({"file_path": file_path, "content": content}))
                         }
-                        None => ("Edit", json!({"file_path": file_path, "patch": patch})),
+                        PatchedFile::Updated { old, new } => (
+                            "Edit",
+                            json!({"file_path": file_path, "old_string": old, "new_string": new, "patch": patch}),
+                        ),
+                        PatchedFile::Deleted => {
+                            ("Edit", json!({"file_path": file_path, "patch": patch}))
+                        }
                     };
                     HookTool {
                         name: name.into(),
@@ -126,6 +133,21 @@ pub(super) fn hull_arguments(call: &ToolCall, shown: &Value, mut input: Value) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_patched_update_shows_its_old_and_new_lines() {
+        let patch = "*** Begin Patch\n*** Update File: a.rs\n@@\n keep\n-old\n+new\n*** End Patch";
+        let call = ToolCall::new(
+            hull_core::ToolCallId::new(),
+            "project.apply_patch",
+            json!({ "patch": patch }),
+        )
+        .unwrap();
+        let folders = ProjectFolders::new("/repo".into(), Vec::new());
+        let tools = hook_tools(&call, Path::new("/repo"), &folders);
+        assert_eq!(tools[0].input["old_string"], "keep\nold\n");
+        assert_eq!(tools[0].input["new_string"], "keep\nnew\n");
+    }
 
     #[test]
     fn a_file_path_names_the_file_the_writer_changes() {

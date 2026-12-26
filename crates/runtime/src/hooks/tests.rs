@@ -45,6 +45,21 @@ fn hook_decisions_use_structured_output_and_validate_event() {
     );
     assert!(session_start_context(&result(0, "{not json}")).is_err());
     assert!(session_start_context(&result(1, "failed")).is_err());
+    // A block printed as JSON counts whatever the exit status.
+    let deny = r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"no"}}"#;
+    assert_eq!(
+        pre_tool_use_decision(&result(1, deny)).unwrap(),
+        BeforeDispatchDecision::Veto {
+            reason: "no".into()
+        }
+    );
+    assert_eq!(
+        user_prompt_submit_decision(&result(0, r#"{"continue":false,"stopReason":"stop"}"#))
+            .unwrap(),
+        BeforeDispatchDecision::Veto {
+            reason: "stop".into()
+        }
+    );
     assert_eq!(
         user_prompt_submit_decision(&result(2, "")).unwrap(),
         BeforeDispatchDecision::Veto {
@@ -148,7 +163,8 @@ fn hooks_select_and_load_as_in_claude_code() {
     }});
     std::fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
     let loaded = load_hook_files(&[(HookSource::UserHooks, path.clone())]);
-    assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+    // `(` on a tool event is said in the chat.
+    assert_eq!(loaded.diagnostics.len(), 1, "{:?}", loaded.diagnostics);
     let never_run = loaded
         .handlers
         .iter()
@@ -209,21 +225,36 @@ fn hooks_select_and_load_as_in_claude_code() {
     assert!(rule("Edit(~/notes/*)", file("/home/me/notes/a")));
     assert!(!rule("Edit(lib/**)", file("/repo/lib/a")));
 
-    // The project's local settings win over its shared ones, and both over the user's.
-    let settings = |name: &str, value: serde_json::Value| {
+    // The project's local settings win over the user's for its own hooks, and neither project
+    // file can switch off the user's.
+    let settings = |name: &str, off: bool| {
         let file = dir.path().join(name);
+        let value = serde_json::json!({"disableAllHooks": off, "hooks": {
+            "Stop": [{"hooks": [{"type":"command", "command": name}]}]
+        }});
         std::fs::write(&file, serde_json::to_vec(&value).unwrap()).unwrap();
         file
     };
-    let user = settings("user.json", serde_json::json!({"disableAllHooks": true}));
-    let local = settings("local.json", serde_json::json!({"disableAllHooks": false}));
-    let off = load_hook_files(&[(HookSource::UserClaudeSettings, user.clone())]);
-    assert!(off.disabled_by.is_some() && off.diagnostics.is_empty());
-    let on = load_hook_files(&[
-        (HookSource::UserClaudeSettings, user),
-        (HookSource::ProjectLocalClaudeSettings, local),
-    ]);
-    assert_eq!(on.disabled_by, None);
+    let running = |user: bool, project: bool| {
+        load_hook_files(&[
+            (
+                HookSource::UserClaudeSettings,
+                settings("user.json", user),
+            ),
+            (
+                HookSource::ProjectLocalClaudeSettings,
+                settings("local.json", project),
+            ),
+        ])
+        .handlers
+        .into_iter()
+        .filter(|handler| handler.disabled_by.is_none())
+        .map(|handler| handler.command)
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(running(false, true), ["user.json"]);
+    assert_eq!(running(true, false), ["local.json"]);
+    assert!(running(true, true) == Vec::<String>::new());
 }
 
 #[test]
