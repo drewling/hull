@@ -1,4 +1,5 @@
 use super::*;
+use std::path::Path;
 use std::sync::Arc;
 
 async fn run_once(runtime: &Runtime, project: ProjectId, seat: SeatId) {
@@ -12,8 +13,8 @@ async fn run_once(runtime: &Runtime, project: ProjectId, seat: SeatId) {
         .unwrap();
 }
 
-/// System text of the most recent provider request.
-fn last_system_text(provider: &ScriptedProvider) -> String {
+/// System blocks of the most recent provider request, in order.
+fn last_system_blocks(provider: &ScriptedProvider) -> Vec<String> {
     provider.requests(|requests| {
         requests
             .last()
@@ -23,12 +24,16 @@ fn last_system_text(provider: &ScriptedProvider) -> String {
             .filter(|message| message.role() == Role::System)
             .flat_map(Message::content)
             .filter_map(|block| match block {
-                ContentBlock::Text { text } => Some(text.as_str()),
+                ContentBlock::Text { text } => Some(text.clone()),
                 _ => None,
             })
-            .collect::<Vec<_>>()
-            .join("\n")
+            .collect()
     })
+}
+
+/// System text of the most recent provider request.
+fn last_system_text(provider: &ScriptedProvider) -> String {
+    last_system_blocks(provider).join("\n")
 }
 
 #[tokio::test]
@@ -59,10 +64,7 @@ async fn edited_instructions_reach_the_next_run_and_survive_reopen() {
     let system = last_system_text(&provider);
     assert!(system.contains("ROLE-ALPHA") && system.contains("GLOBAL-BETA"));
 
-    let preview = runtime
-        .prompt_context(project, seat, PromptContextOptions::default())
-        .await
-        .unwrap();
+    let preview = runtime.prompt_context(Some(project), seat).await.unwrap();
     assert!(preview.combined_prompt.contains("ROLE-ALPHA"));
     for layer in &preview.layers {
         assert!(system.contains(&layer.content), "missing {:?}", layer.kind);
@@ -146,7 +148,7 @@ async fn seats_can_load_builtin_guides_without_carrying_them_in_every_prompt() {
     run_once(&runtime, project, seat).await;
     let system = last_system_text(&provider);
     let guides = crate::skills::SkillRegistry::discover(None, None);
-    let prompts = [system.as_str(), crate::tools::host::HULL_LEAD_PROMPT];
+    let prompts = [system.as_str(), crate::PromptId::HullChat.shipped()];
     for name in ["hull-app", "hull-internals"] {
         assert!(prompts.iter().all(|prompt| prompt.contains(name)));
         assert!(guides.entries().iter().any(|entry| entry.name == name));
@@ -163,5 +165,117 @@ async fn seats_can_load_builtin_guides_without_carrying_them_in_every_prompt() {
             );
         }
     }
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn every_block_a_fresh_seat_receives_is_listed_editable_and_resettable() {
+    use crate::PromptId;
+    let data = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        durable_answer(),
+        durable_answer(),
+        durable_answer(),
+    ]));
+    let skills = vec![ToolRegistration::skill(data.path().join("home"))];
+    let runtime = test_runtime_with_tools(data.path(), provider.clone(), skills);
+    let (project, task) = (ProjectId::new(), TaskId::new());
+    create_project_and_task(&runtime, project, SeatId::new(), task).await;
+    let lead = runtime
+        .ensure_default_project_lead(project)
+        .await
+        .unwrap()
+        .designation
+        .seat
+        .unwrap();
+    runtime
+        .set_seat_role_prompt(project, lead, Some("ROLE".into()))
+        .await
+        .unwrap();
+
+    run_once(&runtime, project, lead).await;
+    let sent = last_system_blocks(&provider);
+    let preview = runtime.prompt_context(Some(project), lead).await.unwrap();
+    let listed = runtime.prompts().await.unwrap();
+    let previewed: Vec<_> = preview
+        .layers
+        .iter()
+        .map(|layer| layer.content.clone())
+        .collect();
+    assert_eq!(sent, previewed);
+    for layer in &preview.layers {
+        let Some(id) = layer.prompt else {
+            assert_eq!(layer.kind, crate::PromptLayerKind::SeatRole, "{layer:?}");
+            continue;
+        };
+        let prompt = listed.iter().find(|prompt| prompt.id == id).unwrap();
+        assert!(layer.content.contains(prompt.text().trim_end()), "{id:?}");
+    }
+    assert!(preview.tools.iter().any(|tool| tool.name == "skill"));
+
+    let edited = [
+        PromptId::Seat,
+        PromptId::ProjectLead,
+        PromptId::SkillIndex,
+        PromptId::Files,
+    ];
+    for (number, id) in edited.into_iter().enumerate() {
+        let prompt = listed.iter().find(|prompt| prompt.id == id).unwrap();
+        let saved = runtime
+            .save_prompt(id, format!("EDITED-{number}"), prompt.revision.clone())
+            .await
+            .unwrap();
+        assert_eq!(saved.text(), format!("EDITED-{number}"));
+    }
+    run_once(&runtime, project, lead).await;
+    let system = last_system_text(&provider);
+    for number in 0..edited.len() {
+        assert!(system.contains(&format!("EDITED-{number}")), "{number}");
+    }
+
+    // Saving the shipped text back, or nothing, removes the edit so updates apply again.
+    for id in edited {
+        let current = runtime.prompts().await.unwrap();
+        let prompt = current.iter().find(|prompt| prompt.id == id).unwrap();
+        let text = if id == PromptId::Seat {
+            prompt.default.to_owned()
+        } else {
+            String::new()
+        };
+        let reset = runtime
+            .save_prompt(id, text, prompt.revision.clone())
+            .await
+            .unwrap();
+        assert_eq!(reset.edited, None);
+        assert!(!reset.path.exists());
+    }
+    run_once(&runtime, project, lead).await;
+    let system = last_system_text(&provider);
+    assert!(!system.contains("EDITED-"));
+    assert!(system.contains(PromptId::Seat.shipped()));
+
+    let guide = listed
+        .iter()
+        .find(|prompt| prompt.id == PromptId::TeamGuide)
+        .unwrap();
+    runtime
+        .save_prompt(guide.id, "EDITED-GUIDE".into(), guide.revision.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        crate::skills::builtin_skill_body("hull-team", guide.path.parent().and_then(Path::parent))
+            .unwrap(),
+        "EDITED-GUIDE"
+    );
+    let locked = listed
+        .iter()
+        .find(|prompt| prompt.locked.is_some())
+        .unwrap();
+    assert!(matches!(
+        runtime
+            .save_prompt(locked.id, "x".into(), locked.revision.clone())
+            .await,
+        Err(RuntimeError::PromptLocked)
+    ));
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }

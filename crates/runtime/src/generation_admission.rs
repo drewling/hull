@@ -1,5 +1,6 @@
-use super::{ActiveRun, DEFAULT_SEAT_SYSTEM_PROMPT, RunAdmitted, Runtime, RuntimeError};
+use super::{ActiveRun, PromptId, RunAdmitted, Runtime, RuntimeError};
 use crate::generation_activation::GenerationActivation;
+use crate::prompt_context::PromptLayerKind;
 use crate::{
     generation_payload::GenerateInnerInput,
     generation_setup::{self, PreparedGenerationRoutes},
@@ -7,8 +8,6 @@ use crate::{
 use hull_core::ProjectLeadState;
 use hull_core::{AttemptId, Scope};
 use hull_core::{ContentBlock, Message, MessageId, Role};
-
-const OPERATOR_INSTRUCTIONS: &str = "You lead this project's team of AI agents. Do the request yourself with your tools when one agent can do it; add or message seats when the work needs separate roles, parallel work or an independent check. Delegate with send_message, passing the user's full request including links and named skills. Report only what a seat reported or what you observed. Your completed final answer goes back to whoever sent you the message automatically. Group seats into pods by function, and give every seat a clear role and a bounded outcome. Stay within this project.";
 
 fn stable_synthetic_message_id(kind: &str, identity: &str) -> MessageId {
     let name = format!("hull-runtime-system-message-v1:{kind}:{identity}");
@@ -18,47 +17,48 @@ fn stable_synthetic_message_id(kind: &str, identity: &str) -> MessageId {
     ))
 }
 
-async fn add_operator_instructions(
+/// The seat's saved role and, for a project lead, the lead's instructions, in the order the
+/// model reads them after its other system instructions.
+pub(crate) async fn standing_instructions(
     runtime: &Runtime,
-    input: &mut GenerateInnerInput,
-) -> Result<(), RuntimeError> {
-    let Some(project) = input.project() else {
-        return Ok(());
-    };
-    let designation = runtime.project_lead_designation(project).await?;
-    if designation.state != ProjectLeadState::Designated || designation.seat != Some(input.owner) {
-        return Ok(());
-    }
-
-    let identity = format!("{project}:{}:{}", input.owner, input.run);
-    input.messages.insert(
-        0,
-        Message::new(
-            stable_synthetic_message_id("operator-instructions", &identity),
-            Role::System,
-            vec![ContentBlock::Text {
-                text: OPERATOR_INSTRUCTIONS.to_owned(),
-            }],
-        ),
-    );
-    Ok(())
-}
-
-async fn add_seat_role_instructions(
-    runtime: &Runtime,
-    input: &mut GenerateInnerInput,
-) -> Result<(), RuntimeError> {
-    let project = input.project();
-    let owner = input.owner;
-    if let Some(text) = runtime
-        .store_call(move |store| store.seat_role_prompt(project, owner))
+    project: Option<hull_core::ProjectId>,
+    seat: hull_core::SeatId,
+) -> Result<Vec<(PromptLayerKind, String)>, RuntimeError> {
+    let mut instructions = Vec::new();
+    if let Some(role) = runtime
+        .store_call(move |store| store.seat_role_prompt(project, seat))
         .await?
     {
-        let identity = format!("{owner}:{}", input.run);
+        instructions.push((PromptLayerKind::SeatRole, role));
+    }
+    if let Some(project) = project {
+        let designation = runtime.project_lead_designation(project).await?;
+        if designation.state == ProjectLeadState::Designated && designation.seat == Some(seat) {
+            instructions.push((
+                PromptLayerKind::ProjectLead,
+                runtime.prompt_text(PromptId::ProjectLead).await?,
+            ));
+        }
+    }
+    Ok(instructions)
+}
+
+async fn add_standing_instructions(
+    runtime: &Runtime,
+    input: &mut GenerateInnerInput,
+) -> Result<(), RuntimeError> {
+    let instructions = standing_instructions(runtime, input.project(), input.owner).await?;
+    for (position, (kind, text)) in instructions.into_iter().enumerate() {
+        let identity = format!("{}:{}", input.owner, input.run);
+        let kind = if kind == PromptLayerKind::SeatRole {
+            "seat-role-prompt"
+        } else {
+            "operator-instructions"
+        };
         input.messages.insert(
-            0,
+            position,
             Message::new(
-                stable_synthetic_message_id("seat-role-prompt", &identity),
+                stable_synthetic_message_id(kind, &identity),
                 Role::System,
                 vec![ContentBlock::Text { text }],
             ),
@@ -72,7 +72,6 @@ pub(super) async fn prepare(
     mut input: GenerateInnerInput,
     active_run: &ActiveRun,
 ) -> Result<Box<GenerationActivation>, RuntimeError> {
-    add_operator_instructions(runtime, &mut input).await?;
     let wake_admission = input.wake_admission.take();
     let route_registry = match input.route_registry.take() {
         Some(registry) => registry,
@@ -86,7 +85,7 @@ pub(super) async fn prepare(
         return Err(RuntimeError::ProviderConfigurationUnavailable);
     }
 
-    add_seat_role_instructions(runtime, &mut input).await?;
+    add_standing_instructions(runtime, &mut input).await?;
 
     // Senders name no route: the seat's model, effort and speed are decided here, once.
     let chosen = match &input.route_id {
@@ -142,14 +141,16 @@ pub(super) async fn prepare(
     }
     if fresh {
         runtime.end_hook_session(input.owner);
+        let text = runtime.prompt_text(PromptId::FreshStart).await?;
         input.messages.insert(
             0,
             Message::new(
-                stable_synthetic_message_id("fresh-start", &format!("{}:{}", input.owner, input.run)),
+                stable_synthetic_message_id(
+                    "fresh-start",
+                    &format!("{}:{}", input.owner, input.run),
+                ),
                 Role::System,
-                vec![ContentBlock::Text {
-                    text: "This chat starts fresh with this task. Use search_chat_history if the task refers to earlier messages.".into(),
-                }],
+                vec![ContentBlock::Text { text }],
             ),
         );
     }
@@ -177,12 +178,13 @@ pub(super) async fn prepare(
     let context = admission;
     let run = context.run;
     let owner = context.owner;
+    let base = if scope.is_some() {
+        PromptId::Seat
+    } else {
+        PromptId::HullChat
+    };
     let default_system_message =
-        crate::generation_activation::default_system_message(if scope.is_some() {
-            DEFAULT_SEAT_SYSTEM_PROMPT
-        } else {
-            crate::tools::host::HULL_LEAD_PROMPT
-        });
+        crate::generation_activation::default_system_message(&runtime.prompt_text(base).await?);
     let attempt = AttemptId::FIRST;
     runtime.inner.tool_activity.set_attempt(run, attempt);
     // A recipient can cancel immediately after this notification.

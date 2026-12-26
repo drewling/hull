@@ -634,8 +634,13 @@ impl RuntimeProjectData {
         steer_busy: bool,
     ) -> Result<SeatMessageResult, String> {
         let display_text = format!("Follow-up on {}: {}", follow_up.title, text.trim());
+        let runtime = self.runtime.clone();
+        let guidance = runtime
+            .prompt_text(hull_runtime::PromptId::ResultFollowUp)
+            .await
+            .map_err(|error| error.to_string())?;
         let message = user_message(
-            Some(follow_up.instruction()),
+            Some(follow_up.instruction(guidance.trim_end())),
             text.trim().to_owned(),
             Some(display_text),
             attachments,

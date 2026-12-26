@@ -4,8 +4,8 @@ use hull_core::{
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
-    DecisionReadContext, DeliverSeatMessageInput, HostProviderRouteSettings, PromptContextOptions,
-    ProviderRegistration, Runtime, SeatMessageExecution, ShutdownMode, ToolRegistration,
+    DecisionReadContext, DeliverSeatMessageInput, HostProviderRouteSettings, ProviderRegistration,
+    Runtime, SeatMessageExecution, ShutdownMode, ToolRegistration,
     testing::{ScriptedProvider, text_turn, tool_calls_turn},
 };
 use std::{path::Path, sync::Arc};
@@ -159,10 +159,7 @@ async fn idle_seat_wakes_after_restart_with_saved_context_and_route() {
         .await
         .unwrap();
     assert!(format!("{:?}", history.blocks).contains("First turn completed."));
-    let prompt = reopened
-        .prompt_context(project, seat, PromptContextOptions::default())
-        .await
-        .unwrap();
+    let prompt = reopened.prompt_context(Some(project), seat).await.unwrap();
     assert!(prompt.combined_prompt.contains("cobalt marker"));
     assert!(prompt.combined_prompt.contains("amber marker"));
     assert!(

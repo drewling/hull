@@ -198,10 +198,7 @@ async fn imported_instruction_is_sent_once_on_first_turn_followup_and_retry() {
             .await
             .unwrap()
             .unwrap();
-        let preview = runtime
-            .prompt_context(project, lead, crate::PromptContextOptions::default())
-            .await
-            .unwrap();
+        let preview = runtime.prompt_context(Some(project), lead).await.unwrap();
         assert_eq!(
             preview
                 .combined_prompt

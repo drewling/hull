@@ -12,8 +12,8 @@ use std::sync::{PoisonError, atomic::Ordering};
 const FOREGROUND_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
 /// How long a foreground command may still finish once a message is waiting for its seat.
 const MOVE_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
-const MOVED_NOTE: &str = "A message is waiting for you, so this command moved to the background and is still running. Handle the message, then end your turn. Hull will send the exit code and output once. Do not rerun, poll or read for completion.";
-const LIMIT_NOTE: &str = "This command ran for two minutes, so it moved to the background and is still running. Go on with other work, or end your turn. Hull will send the exit code and output once. Do not rerun, poll or read for completion. If it has already done its work and will not exit, cancel it. A server the user wants up belongs in action start: cancel this one and start it again.";
+const MOVED_NOTE: &str = crate::PromptId::CommandWaiting.shipped();
+const LIMIT_NOTE: &str = crate::PromptId::CommandSlow.shipped();
 
 enum ForegroundWait {
     Finished(ToolOutcome),

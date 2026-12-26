@@ -330,7 +330,7 @@ impl Provider for OpenAiAdapter {
                 "store": false,
             });
             if siwc {
-                body["instructions"] = json!("You are a helpful assistant.");
+                body["instructions"] = json!(CHATGPT_FALLBACK_INSTRUCTIONS);
                 body["stream"] = json!(true);
                 body["input"] = json!([{ "role": "user", "content": [{
                     "type": "input_text", "text": body["input"]
@@ -649,6 +649,9 @@ mod request;
 mod socket;
 pub(super) use request::request_body;
 use request::system_instructions;
+
+/// ChatGPT sign-in refuses a request with no instructions.
+pub const CHATGPT_FALLBACK_INSTRUCTIONS: &str = "You are a helpful assistant.";
 
 /// ChatGPT sign-in rejects (HTTP 400) a request whose `instructions` exceed this many characters.
 /// Measured live: about 1.04 MB of ASCII is refused, the same bytes of Cyrillic are accepted.

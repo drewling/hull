@@ -144,7 +144,7 @@ fn summary_source_omits_opaque_reasoning_and_message_only_notes() {
     });
 
     assert!(parts(vec![message.clone()]).estimated_tokens() < 100);
-    let request = super::build_summary_request(&[message], &[], None).unwrap();
+    let request = super::build_summary_request(&[message], &[], "").unwrap();
     let ContentBlock::Text { text } = &request[1].content()[0] else {
         panic!("summary source text");
     };
@@ -366,6 +366,7 @@ fn instruction_budget_names_only_files_and_excludes_skill_index() {
     };
     let layers =
         [Some("AGENTS.md"), None, Some("sub/CLAUDE.md")].map(|source| PromptContextLayer {
+            prompt: None,
             kind: if source.is_some() {
                 PromptLayerKind::ProjectInstructions
             } else {
@@ -541,11 +542,11 @@ fn requests_and_summaries_use_the_same_visible_skill_projection() {
     let sent = format!("{:?}", sent.messages());
     assert_eq!(sent.matches("complete skill instructions").count(), 1);
     assert!(sent.contains("Identical skill instructions"));
-    let summary = super::build_summary_request(&history, &[], None).unwrap();
+    let summary = super::build_summary_request(&history, &[], "").unwrap();
     let text = format!("{:?}", summary);
     assert_eq!(text.matches("complete skill instructions").count(), 1);
     assert!(text.contains("Identical skill instructions"));
-    let prefix = super::build_summary_request(&history[..2], &[], None).unwrap();
+    let prefix = super::build_summary_request(&history[..2], &[], "").unwrap();
     let text = format!("{:?}", prefix);
     assert_eq!(text.matches("complete skill instructions").count(), 1);
     assert!(!text.contains("Identical skill instructions"));

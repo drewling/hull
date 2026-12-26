@@ -18,6 +18,7 @@ pub(super) async fn configured(
     let (project, project_root, user_root) = roots;
     let config_path = crate::skill_management::configuration_path(&runtime.inner.artifact_root);
     let config_lock = std::sync::Arc::clone(&runtime.inner.skill_config_lock);
+    let guide_edits = runtime.global_instructions_dir();
     dispatch(
         cancellation,
         runtime.blocking_call(move || {
@@ -29,7 +30,8 @@ pub(super) async fn configured(
                 project,
                 project_root.as_deref(),
                 user_root.as_deref(),
-            )?;
+            )?
+            .with_guide_edits(guide_edits);
             Ok(invoke_registry(
                 &registry,
                 user_root.is_none(),

@@ -1,5 +1,5 @@
 use crate::runtime_error::RuntimeStoreFailure;
-use crate::{Runtime, RuntimeError};
+use crate::{PromptId, Runtime, RuntimeError};
 use hull_core::{
     ContentHash, Message, ProjectId, ProjectRelativePath, Role, SeatId, SourceRevision,
 };
@@ -19,14 +19,6 @@ use instruction_file::read_instruction_file;
 /// repository's instruction files fit many times over.
 pub const MAX_INSTRUCTION_BYTES: usize = 1024 * 1024;
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct PromptContextOptions {
-    /// Replaces the built-in base layer for this inspection only.
-    pub system_prompt: Option<String>,
-    /// Appends to the selected base layer for this inspection only.
-    pub append_system_prompt: Option<String>,
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PromptLayerKind {
@@ -38,6 +30,8 @@ pub enum PromptLayerKind {
     GlobalInstructions,
     ProjectInstructions,
     Environment,
+    /// What a project's lead is told on top of its role.
+    ProjectLead,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -49,16 +43,21 @@ pub enum TokenMeasurement {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct PromptContextLayer {
     pub kind: PromptLayerKind,
+    /// The listed prompt this block holds, or is introduced by. `None` for a user's own file or
+    /// a seat's role.
+    pub prompt: Option<PromptId>,
     pub source: Option<PathBuf>,
     pub content: String,
     pub truncated: bool,
     pub token_measurement: TokenMeasurement,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PromptContextSnapshot {
     /// New-turn system prompt projection. Conversation history and tool-schema payloads are separate.
     pub layers: Vec<PromptContextLayer>,
+    /// The tools offered with it. Hull reads their calls, so they are fixed.
+    pub tools: Vec<hull_core::ToolSchema>,
     pub combined_prompt: String,
     pub diagnostics: Vec<String>,
     /// Display metadata only. The role is not promoted to a new system instruction.
@@ -81,68 +80,117 @@ struct LoadedText {
 }
 
 impl Runtime {
-    /// Projects the stable system-prompt layers for a fresh turn without contacting a provider.
+    /// What `seat` receives on a fresh turn, without contacting a provider: its system blocks in
+    /// order and its tools. `project` is `None` for Hull chat.
     ///
     /// # Errors
     /// Returns an error when the project or seat cannot be authorized, or a pinned instruction
     /// source is missing, unreadable, changed, or malformed.
     pub async fn prompt_context(
         &self,
-        project: ProjectId,
+        project: Option<ProjectId>,
         seat: SeatId,
-        options: PromptContextOptions,
     ) -> Result<PromptContextSnapshot, RuntimeError> {
-        let seat_record = self
-            .store_call(move |store| store.project_seat(project, seat))
-            .await
-            .map_err(|error| match error {
-                RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::Team(
-                    hull_store::TeamErrorKind::SeatNotFound,
-                ))) => RuntimeError::PromptContextSeatUnavailable,
-                error => error,
-            })?;
-        let role_prompt = self
-            .store_call(move |store| store.seat_role_prompt(Some(project), seat))
-            .await?;
-        let base = options
-            .system_prompt
-            .unwrap_or_else(|| super::DEFAULT_SEAT_SYSTEM_PROMPT.to_owned());
-        let base = match options.append_system_prompt {
-            Some(append) if !append.is_empty() => format!("{base}\n\n{append}"),
-            _ => base,
+        let seat_role_metadata = match project {
+            Some(project) => {
+                self.store_call(move |store| store.project_seat(project, seat))
+                    .await
+                    .map_err(|error| match error {
+                        RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::Team(
+                            hull_store::TeamErrorKind::SeatNotFound,
+                        ))) => RuntimeError::PromptContextSeatUnavailable,
+                        error => error,
+                    })?
+                    .role
+            }
+            None => String::new(),
         };
-        let instructions = self
-            .project_instruction_layers(project, seat, base, role_prompt)
-            .await?;
-        let layers = instructions.layers;
+        let base = if project.is_some() {
+            PromptId::Seat
+        } else {
+            PromptId::HullChat
+        };
+        let instructions = self.instruction_layers(project, seat).await?;
+        let mut layers = instructions.layers;
+        layers.insert(
+            0,
+            layer(
+                PromptLayerKind::Base,
+                None,
+                self.prompt_text(base).await?,
+                false,
+            )
+            .listed(base),
+        );
+        for (kind, text) in
+            crate::generation_admission::standing_instructions(self, project, seat).await?
+        {
+            let standing = layer(kind, None, text, false);
+            layers.push(if kind == PromptLayerKind::ProjectLead {
+                standing.listed(PromptId::ProjectLead)
+            } else {
+                standing
+            });
+        }
+        layers.retain(|item| !item.content.is_empty());
         let combined_prompt = layers
             .iter()
-            .filter(|item| !item.content.is_empty())
             .map(|item| item.content.as_str())
             .collect::<Vec<_>>()
             .join("\n\n");
         let mut diagnostics = instructions.diagnostics;
         diagnostics.extend(instructions.warnings);
-        diagnostics.push(
-            "Tool and MCP schemas are sent separately from this text projection and are not token-counted here.".into(),
-        );
-        diagnostics.push(
-            "System prompt overrides supplied to this inspection affect the preview only; generation continues to use the Runtime base prompt.".into(),
-        );
+        let tools = crate::generation_inner::tool_schemas(self, project).await?;
         Ok(PromptContextSnapshot {
             layers,
+            tools,
             combined_prompt,
             diagnostics,
-            seat_role_metadata: seat_record.role.clone(),
+            seat_role_metadata,
         })
+    }
+
+    /// The system blocks between the base prompt and the seat's standing instructions.
+    async fn instruction_layers(
+        &self,
+        project: Option<ProjectId>,
+        seat: SeatId,
+    ) -> Result<LoadedPromptInstructions, RuntimeError> {
+        match project {
+            Some(project) => self.project_instruction_layers(project, seat).await,
+            None => {
+                let data_dir = self.global_instructions_dir();
+                let mut instructions =
+                    load_prompt_instructions(None, None, data_dir.as_deref(), None).await?;
+                let skills = self.skill_layer(None).await?;
+                instructions.layers = ordered_layers(instructions.layers, skills, None);
+                Ok(instructions)
+            }
+        }
+    }
+
+    async fn skill_layer(
+        &self,
+        project: Option<ProjectId>,
+    ) -> Result<Option<PromptContextLayer>, RuntimeError> {
+        let Some(index) = self
+            .skill_model_index(project)
+            .await
+            .filter(|value| !value.is_empty())
+        else {
+            return Ok(None);
+        };
+        let introduction = self.prompt_text(PromptId::SkillIndex).await?;
+        let index = index.replacen(PromptId::SkillIndex.shipped(), introduction.trim_end(), 1);
+        Ok(Some(
+            layer(PromptLayerKind::Skills, None, index, false).listed(PromptId::SkillIndex),
+        ))
     }
 
     async fn project_instruction_layers(
         &self,
         project: ProjectId,
         seat: SeatId,
-        base: String,
-        role_prompt: Option<String>,
     ) -> Result<LoadedPromptInstructions, RuntimeError> {
         let roster = self.project_roster_internal(project, 1).await?;
         let project_root = project_root(self, &roster.project).await?;
@@ -160,20 +208,12 @@ impl Runtime {
             seat_source.as_ref(),
         )
         .await?;
-        if let Some(text) = role_prompt {
-            instructions
-                .layers
-                .insert(0, layer(PromptLayerKind::SeatRole, None, text, false));
-        }
-        let skill_index = self
-            .skill_model_index(Some(project))
-            .await
-            .filter(|value| !value.is_empty());
+        let files = self.prompt_text(PromptId::Files).await?;
+        let environment = environment_layer(&folders, &working_directory, &project_root, &files);
         instructions.layers = ordered_layers(
-            layer(PromptLayerKind::Base, None, base, false),
             instructions.layers,
-            skill_index,
-            Some(environment_layer(&folders, &working_directory, &project_root).await),
+            self.skill_layer(Some(project)).await?,
+            Some(environment.await),
         );
         Ok(instructions)
     }
@@ -226,29 +266,21 @@ impl Runtime {
     }
 }
 
+/// The seat's own file first, then skills, the user's and project's files, and the environment.
 fn ordered_layers(
-    base: PromptContextLayer,
     instructions: Vec<PromptContextLayer>,
-    skill_index: Option<String>,
+    skills: Option<PromptContextLayer>,
     environment: Option<String>,
 ) -> Vec<PromptContextLayer> {
-    let mut ordered = vec![base];
-    let (seat, rest): (Vec<_>, Vec<_>) = instructions
+    let (mut ordered, mut rest): (Vec<_>, Vec<_>) = instructions
         .into_iter()
-        .partition(|item| matches!(item.kind, PromptLayerKind::SeatRole | PromptLayerKind::Seat));
-    ordered.extend(seat);
-    let mut instructions = rest;
-    if let Some(skill_index) = skill_index {
-        ordered.push(layer(PromptLayerKind::Skills, None, skill_index, false));
-    }
-    ordered.append(&mut instructions);
+        .partition(|item| item.kind == PromptLayerKind::Seat);
+    ordered.extend(skills);
+    ordered.append(&mut rest);
     if let Some(environment) = environment {
-        ordered.push(layer(
-            PromptLayerKind::Environment,
-            None,
-            environment,
-            false,
-        ));
+        ordered.push(
+            layer(PromptLayerKind::Environment, None, environment, false).listed(PromptId::Files),
+        );
     }
     ordered
 }
@@ -298,6 +330,7 @@ pub(crate) async fn load_prompt_instructions(
                 .map_err(context_source_error)?;
             if let Some(loaded) = load_instruction_path(&path, &boundary, &mut loading).await? {
                 // The user's own file may import from anywhere, such as `~/.claude/CLAUDE.md`.
+                let own = layers.len();
                 push_with_imports(
                     PromptLayerKind::GlobalInstructions,
                     loaded,
@@ -307,6 +340,10 @@ pub(crate) async fn load_prompt_instructions(
                     &mut diagnostics,
                 )
                 .await?;
+                // Its imports are the user's own files.
+                if let Some(item) = layers.get_mut(own) {
+                    item.prompt = Some(PromptId::Instructions);
+                }
             }
         }
     } else {
@@ -552,6 +589,7 @@ fn layer(
 ) -> PromptContextLayer {
     PromptContextLayer {
         kind,
+        prompt: None,
         source,
         content,
         truncated,
@@ -573,6 +611,13 @@ pub(crate) async fn project_root(
             Ok(root)
         })
         .await
+}
+
+impl PromptContextLayer {
+    fn listed(mut self, prompt: PromptId) -> Self {
+        self.prompt = Some(prompt);
+        self
+    }
 }
 
 async fn path_exists(path: &Path) -> Result<bool, RuntimeError> {
@@ -652,6 +697,7 @@ async fn environment_layer(
     folders: &ProjectFolders,
     working_directory: &Path,
     project_root: &Path,
+    files: &str,
 ) -> String {
     let branch = if folders.root() == project_root {
         "Branch: unavailable (branch discovery is not configured)".to_owned()
@@ -674,7 +720,8 @@ async fn environment_layer(
         std::env::consts::OS,
         working_directory.display()
     );
-    text.push_str("\nFor an assigned file in this project, call project.read_file first with the path exactly as given. A filename alone is a path relative to the CWD; in messages and results, write a file outside the CWD as its absolute or ~/ path so links open it. Do not prefix the project name or check with list_projects, project.glob or project.list_dir first. Search when the path is ambiguous or the read reports it missing.");
+    text.push('\n');
+    text.push_str(files.trim_end());
     if folders.is_multiple() {
         text.push_str("\nProject folders (a relative path that starts with a folder name means that folder; write paths that way in messages so links open the right file):");
         for folder in folders.folders() {

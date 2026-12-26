@@ -45,7 +45,7 @@ pub(in crate::adapters) fn request_body(
     if siwc {
         let instructions = system_instructions(request.messages());
         body["instructions"] = json!(if instructions.is_empty() {
-            "You are a helpful assistant.".to_owned()
+            super::CHATGPT_FALLBACK_INSTRUCTIONS.to_owned()
         } else {
             instructions
         });

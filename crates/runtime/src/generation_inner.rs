@@ -3,6 +3,7 @@ use super::{
     RuntimeError, ToolOutcome, ToolResult, context_compaction, generation_activation,
     generation_finalization, generation_payload, hook_runtime, hooks, prompt_context,
 };
+use crate::PromptId;
 use crate::{provider_usage::ResponseSource, request_images::KeepAttachments};
 
 pub(crate) mod compaction;
@@ -61,6 +62,7 @@ impl Runtime {
                 self.load_generation_chat_history(project, seat).await?;
             // A cleared or fresh chat has no old history to date.
             if !activation.prior_chat_history.is_empty() {
+                let guidance = self.prompt_text(PromptId::ResumedChat).await?;
                 age_note = self
                     .store_call(move |store| store.last_turn_ended_at(project, seat))
                     .await?
@@ -69,6 +71,7 @@ impl Runtime {
                             last,
                             hull_core::Timestamp::now(),
                             &jiff::tz::TimeZone::system(),
+                            guidance.trim_end(),
                         )
                     });
             }
@@ -157,6 +160,7 @@ impl Runtime {
                     &messages,
                     &transcript_history,
                     age_note,
+                    &self.prompt_text(PromptId::Unanswered).await?,
                 );
                 let mut compaction_hooks = hook_runtime::AutomaticCompactionHooks::default();
                 drop((transcript_history, prior_chat_history, prompt_messages));
@@ -554,7 +558,8 @@ impl Runtime {
                                 && !cancellation.is_cancelled()
                                 && matches!(&error, RuntimeError::Provider(ProviderError::MaxTokens { .. }))
                             {
-                                let note = Message::from_text(Role::System, "Your last response stopped at the output limit, and no tool call in it ran. Tools are now unavailable. Using the tool results above, reply briefly: give the answer if the evidence supports it, otherwise say what finished and what is still missing.");
+                                let text = self.prompt_text(PromptId::OutputLimit).await?;
+                                let note = Message::from_text(Role::System, text);
                                 self.persist_transcript(run, attempt, note.clone()).await?;
                                 current_transcript_ids.insert(note.id());
                                 compaction_history.push(note);
@@ -898,4 +903,13 @@ fn skill_load_call(name: String, text: &str) -> Option<hull_core::ToolCall> {
             .ok()?
             .with_provider_call_id(provider_id),
     )
+}
+
+/// The tools a fresh turn offers, for the prompt inspection.
+pub(crate) async fn tool_schemas(
+    runtime: &crate::Runtime,
+    project: Option<hull_core::ProjectId>,
+) -> Result<Vec<hull_core::ToolSchema>, crate::RuntimeError> {
+    let prepared = setup::prepare_tool_schemas(runtime, project, None).await?;
+    Ok(prepared.schemas.to_vec())
 }

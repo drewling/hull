@@ -9,8 +9,6 @@ use hull_core::{ProjectId, RunId, SeatId, ToolCall, ToolOutcome, ToolSchema};
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 
-pub(crate) const HULL_LEAD_PROMPT: &str = include_str!("../prompts/hull_lead.txt");
-
 #[derive(Serialize)]
 struct ProjectEntry {
     id: ProjectId,

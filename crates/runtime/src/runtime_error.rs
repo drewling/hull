@@ -265,6 +265,8 @@ pub enum RuntimeError {
     PromptInstructionSourceTooLarge(std::path::PathBuf),
     #[error("Hull instructions changed since you opened them. Reload and try again.")]
     HullInstructionsChanged,
+    #[error("Hull depends on this text, so it cannot be edited.")]
+    PromptLocked,
     #[error("Hull instructions are longer than 1 MiB. Shorten them.")]
     HullInstructionsTooLarge,
     #[error("could not read or write Hull instructions")]

@@ -16,6 +16,7 @@ pub(super) fn age_note(
     last: hull_core::Timestamp,
     now: hull_core::Timestamp,
     zone: &jiff::tz::TimeZone,
+    guidance: &str,
 ) -> Option<Message> {
     let days = now.as_utc().duration_since(last.as_utc()).as_secs() / 86_400;
     let plural = if days == 1 { "" } else { "s" };
@@ -25,7 +26,7 @@ pub(super) fn age_note(
         Message::from_text(
             Role::User,
             format!(
-                "Note from Hull, not a message from the user. Your last turn in this chat ended {days} day{plural} ago, on {}. Today is {}. Results, errors and status above describe that time, so check the current state before reporting any of it as current.",
+                "Note from Hull, not a message from the user. Your last turn in this chat ended {days} day{plural} ago, on {}. Today is {}. {guidance}",
                 date(last),
                 date(now)
             ),
@@ -39,6 +40,7 @@ pub(super) fn prepare_route_context(
     messages: &[Message],
     transcript_history: &[Message],
     age_note: Option<Message>,
+    unanswered: &str,
 ) -> RouteContext {
     let prior = context_compaction::covered_summary_projection(prior_chat_history);
     let request_ids = messages.iter().map(Message::id).collect::<HashSet<_>>();
@@ -87,7 +89,7 @@ pub(super) fn prepare_route_context(
         })
         .map(|message| {
             let mut content = vec![ContentBlock::Text {
-                text: "An earlier turn read this message and ended without answering it. Answer it now. Check the previous result and tool history. Do only unfinished work. Verify uncertain side effects before retrying.".into(),
+                text: unanswered.to_owned(),
             }];
             content.extend(message.content().iter().cloned());
             Message::new(hull_core::MessageId::new(), Role::User, content)
