@@ -756,6 +756,7 @@ impl Runtime {
                     for task_id in &task_ids {
                         self.inner.shell_tasks.finish_delivery(task_id, false);
                     }
+                    self.announce_commands_changed(project);
                 }
                 Err(error) => {
                     tracing::warn!(%error, ?task_ids, "shell completion wake could not be stored");

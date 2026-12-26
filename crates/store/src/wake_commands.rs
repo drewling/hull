@@ -122,6 +122,13 @@ impl Store {
                     )
                     .optional()?;
                 let Some(request) = request else {
+                    // Stopping its turn stopped the wake. The outcome is kept for the chat only:
+                    // a stopped wake never dispatches.
+                    transaction.execute(
+                        "UPDATE wake_intents SET continuation_context=?2
+                         WHERE shell_task_id=?1 AND stop_reason IS NOT NULL AND continuation_context IS NULL",
+                        params![shell_task, only_results(continuation_context, &[shell_task])?.to_string()],
+                    )?;
                     continue;
                 };
                 match requests.iter_mut().find(|(known, _)| *known == request) {
@@ -370,6 +377,20 @@ impl Store {
     }
 }
 
+/// `context` with only the results of `commands`.
+fn only_results(context: &str, commands: &[&String]) -> Result<serde_json::Value, StoreError> {
+    let mut context: serde_json::Value = serde_json::from_str(context)?;
+    if let Some(results) = context
+        .get_mut("results")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        results.retain(|result| {
+            result_task_id(result).is_some_and(|id| commands.iter().any(|task| *task == id))
+        });
+    }
+    Ok(context)
+}
+
 /// Adds the finished `commands` of one request to its run's live continuation, or makes the
 /// first command's reservation that continuation.
 fn save_shell_continuation(
@@ -382,15 +403,7 @@ fn save_shell_continuation(
     let Some((first, siblings)) = commands.split_first() else {
         return Ok(());
     };
-    let mut continuation: serde_json::Value = serde_json::from_str(continuation_context)?;
-    if let Some(results) = continuation
-        .get_mut("results")
-        .and_then(serde_json::Value::as_array_mut)
-    {
-        results.retain(|result| {
-            result_task_id(result).is_some_and(|id| commands.iter().any(|task| *task == id))
-        });
-    }
+    let continuation = only_results(continuation_context, commands)?;
     // Workers persist as they exit, including while their source run is still active. Keep one
     // unread continuation per source run and request, so those early writes retain one-message
     // batching.
@@ -711,6 +724,14 @@ mod tests {
         assert!(
             complete(&store, run, &["b"], &shell_context("b")).is_empty(),
             "a stopped reservation cannot create a continuation"
+        );
+        assert!(
+            store
+                .shell_activity(None, run)
+                .unwrap()
+                .iter()
+                .any(|(task, outcome)| task == "b" && outcome.is_some()),
+            "the chat still learns how a command ended after its wake stopped"
         );
         let context = live_context(&store, run);
         assert!(context.contains("\"a\""));
