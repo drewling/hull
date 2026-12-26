@@ -604,89 +604,40 @@ mod native_search_tests {
     }
 
     #[test]
-    fn native_citations_precede_url_only_consulted_sources() {
-        let response = json!({
-            "output": [{
-                "type": "web_search_call",
-                "action": {"type": "search", "sources": [
-                    {"type": "url", "url": "https://example.com/1"},
-                    {"type": "url", "url": "https://example.com/2"}
-                ]}
-            }, {
-                "type": "message",
-                "content": [{
-                    "text": "One summary",
-                    "annotations": [{"type": "url_citation", "url": "https://example.com/1", "title": "First", "start_index": 0, "end_index": 12}]
-                }]
-            }]
-        });
-
-        let results = parse_openai_native_results(&response, 2).unwrap();
-
-        assert_eq!(results.len(), 2);
-        assert_eq!(results[0].title, "First");
-        assert_eq!(results[0].url, "https://example.com/1");
-        assert_eq!(results[0].snippet, "AI-generated summary: One summary");
-        assert_eq!(results[1].title, "https://example.com/2");
-        assert_eq!(results[1].snippet, "");
-    }
-
-    #[test]
-    fn native_search_does_not_label_a_link_as_a_summary() {
-        for (text, expected) in [
+    fn native_citations_precede_consulted_sources_and_a_link_is_not_a_summary() {
+        let cited = "https://example.com/";
+        let other = "https://example.com/other";
+        for (text, snippet) in [
+            ("One summary", "AI-generated summary: One summary"),
+            (
+                "Useful detail ([source](https://example.com/))",
+                "AI-generated summary: Useful detail ([source](https://example.com/))",
+            ),
             (
                 "([example.com](https://example.com/?utm_source=openai))",
                 "",
             ),
             ("https://example.com/", ""),
-            (
-                "Useful detail ([source](https://example.com/))",
-                "AI-generated summary: Useful detail ([source](https://example.com/))",
-            ),
+            ("", ""),
         ] {
-            let response = json!({"output": [{"type": "message", "content": [{
-                "text": text,
-                "annotations": [{"type": "url_citation", "url": "https://example.com/", "title": "Example", "start_index": 0, "end_index": text.len()}]
-            }]}]});
-            let results = parse_openai_native_results(&response, 1).unwrap();
-            assert_eq!(results[0].url, "https://example.com/");
-            assert_eq!(results[0].snippet, expected);
+            let response = json!({"output": [
+                {"type": "web_search_call", "action": {"type": "search", "sources": [
+                    {"type": "url", "url": other},
+                    {"type": "url", "url": cited},
+                    {"type": "url", "url": other}
+                ]}},
+                {"type": "message", "content": [{"text": text, "annotations": [{
+                    "type": "url_citation", "url": cited, "title": "Citation",
+                    "start_index": 0, "end_index": text.len()
+                }]}]}
+            ]});
+            let results = parse_openai_native_results(&response, 3).unwrap();
+            let found: Vec<_> = results
+                .iter()
+                .map(|r| (r.title.as_str(), r.url.as_str(), r.snippet.as_str()))
+                .collect();
+            assert_eq!(found, [("Citation", cited, snippet), (other, other, "")]);
         }
-    }
-
-    #[test]
-    fn native_citations_and_sources_without_prose_are_preserved() {
-        let response = json!({
-            "output": [{
-                "type": "web_search_call",
-                "action": {"type": "search", "sources": [
-                    {"type": "url", "url": "https://example.com/source"},
-                    {"type": "url", "url": "https://example.com/citation"},
-                    {"type": "url", "url": "https://example.com/source"}
-                ]}
-            }, {
-                "type": "message",
-                "content": [{
-                    "annotations": [{
-                        "type": "url_citation",
-                        "url": "https://example.com/citation",
-                        "title": "Citation",
-                        "start_index": 0,
-                        "end_index": 0
-                    }]
-                }]
-            }]
-        });
-
-        let results = parse_openai_native_results(&response, 3).unwrap();
-
-        assert_eq!(results.len(), 2);
-        assert_eq!(results[0].url, "https://example.com/citation");
-        assert_eq!(results[0].title, "Citation");
-        assert_eq!(results[0].snippet, "");
-        assert_eq!(results[1].url, "https://example.com/source");
-        assert_eq!(results[1].title, "https://example.com/source");
-        assert_eq!(results[1].snippet, "");
     }
 }
 
@@ -696,7 +647,8 @@ fn response_u32(value: u64) -> Result<u32, ProviderError> {
 
 mod request;
 mod socket;
-use request::{request_body, system_instructions};
+pub(super) use request::request_body;
+use request::system_instructions;
 
 /// ChatGPT sign-in rejects (HTTP 400) a request whose `instructions` exceed this many characters.
 /// Measured live: about 1.04 MB of ASCII is refused, the same bytes of Cyrillic are accepted.

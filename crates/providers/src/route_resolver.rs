@@ -250,87 +250,43 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    struct FixtureCredentials {
+    struct Counted {
         calls: Arc<AtomicUsize>,
-        identity: &'static str,
+        identity: Option<&'static str>,
     }
 
-    impl CredentialSource for FixtureCredentials {
+    impl CredentialSource for Counted {
         fn resolve(&self, _reference: &CredentialRef) -> Result<Secret, AuthError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
-            Ok(Secret::new(self.identity))
+            self.identity
+                .map(Secret::new)
+                .ok_or_else(AuthError::unavailable)
         }
     }
 
-    struct UnavailableCredentials {
-        calls: Arc<AtomicUsize>,
-    }
-
-    impl CredentialSource for UnavailableCredentials {
-        fn resolve(&self, _reference: &CredentialRef) -> Result<Secret, AuthError> {
-            self.calls.fetch_add(1, Ordering::SeqCst);
-            Err(AuthError::unavailable())
-        }
-    }
-
-    fn openrouter_entry(credential_ref: Option<&str>) -> RouteEntry {
-        let mut entry = serde_json::json!({
+    #[test]
+    fn an_explicit_stored_reference_never_uses_the_configured_fallback() {
+        let entry: RouteEntry = serde_json::from_value(serde_json::json!({
             "id": "fixture-route",
             "provider_id": "fixture-provider",
             "provider": "openrouter",
             "endpoint": "https://openrouter.ai/api/v1",
             "model": "fixture-model",
-            "auth": "api_key"
-        });
-        if let Some(reference) = credential_ref {
-            entry["credential_ref"] = reference.into();
+            "credential_ref": "synthetic-stored-reference"
+        }))
+        .unwrap();
+        for identity in [Some("synthetic-stored-identity"), None] {
+            let [fallback, stored] = [Some("synthetic-wrong-identity"), identity].map(|identity| {
+                Arc::new(Counted {
+                    calls: Arc::default(),
+                    identity,
+                })
+            });
+            let selected = configured_credentials(&entry, fallback.clone(), stored.clone());
+            let resolved = selected.resolve(&CredentialRef::from("synthetic-stored-reference"));
+            assert_eq!(resolved.ok().as_ref().map(Secret::expose), identity);
+            assert_eq!(fallback.calls.load(Ordering::SeqCst), 0);
+            assert_eq!(stored.calls.load(Ordering::SeqCst), 1);
         }
-        serde_json::from_value(entry).unwrap()
-    }
-
-    #[test]
-    fn explicit_stored_reference_uses_its_identity_without_the_configured_fallback() {
-        let entry = openrouter_entry(Some("synthetic-stored-reference"));
-        let fallback_calls = Arc::new(AtomicUsize::new(0));
-        let stored_calls = Arc::new(AtomicUsize::new(0));
-        let configured: Arc<dyn CredentialSource> = Arc::new(FixtureCredentials {
-            calls: Arc::clone(&fallback_calls),
-            identity: "synthetic-wrong-fallback-identity",
-        });
-        let stored: Arc<dyn CredentialSource> = Arc::new(FixtureCredentials {
-            calls: Arc::clone(&stored_calls),
-            identity: "synthetic-stored-identity",
-        });
-        let selected = configured_credentials(&entry, configured, stored);
-
-        let resolved = selected
-            .resolve(&CredentialRef::from("synthetic-stored-reference"))
-            .unwrap();
-        assert_eq!(resolved.expose(), "synthetic-stored-identity");
-        assert_eq!(fallback_calls.load(Ordering::SeqCst), 0);
-        assert_eq!(stored_calls.load(Ordering::SeqCst), 1);
-    }
-
-    #[test]
-    fn failed_stored_lookup_never_uses_the_configured_fallback() {
-        let entry = openrouter_entry(Some("synthetic-stored-reference"));
-        let fallback_calls = Arc::new(AtomicUsize::new(0));
-        let stored_calls = Arc::new(AtomicUsize::new(0));
-        let configured: Arc<dyn CredentialSource> = Arc::new(FixtureCredentials {
-            calls: Arc::clone(&fallback_calls),
-            identity: "synthetic-wrong-fallback-identity",
-        });
-        let stored: Arc<dyn CredentialSource> = Arc::new(UnavailableCredentials {
-            calls: Arc::clone(&stored_calls),
-        });
-        let selected = configured_credentials(&entry, configured, stored);
-
-        assert!(
-            selected
-                .resolve(&CredentialRef::from("synthetic-stored-reference"))
-                .is_err()
-        );
-        assert_eq!(fallback_calls.load(Ordering::SeqCst), 0);
-        assert_eq!(stored_calls.load(Ordering::SeqCst), 1);
     }
 }

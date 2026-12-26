@@ -19,7 +19,10 @@ pub(super) fn system_instructions(messages: &[hull_core::Message]) -> String {
         .join("\n")
 }
 
-pub(super) fn request_body(request: &ProviderRequest, siwc: bool) -> Result<Value, ProviderError> {
+pub(in crate::adapters) fn request_body(
+    request: &ProviderRequest,
+    siwc: bool,
+) -> Result<Value, ProviderError> {
     let names = WireToolNames::new(request.tools())?;
     let input = request_input(request, siwc, &names)?;
     let mut body = json!({

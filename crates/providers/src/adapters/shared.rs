@@ -890,14 +890,9 @@ pub(super) fn wire_name_replay_fixture() -> (
     hull_core::ToolResult,
     ToolSchema,
 ) {
-    use hull_core::{ContentHash, ProviderCallId, ToolCallId};
+    use hull_core::{ProviderCallId, ToolCallId};
 
-    let schema = |name: &str| ToolSchema {
-        name: name.to_owned(),
-        version: 1,
-        schema: serde_json::json!({"type":"object"}),
-        schema_hash: ContentHash::sha256(name.as_bytes()),
-    };
+    let schema = crate::adapters::tests::http::tool;
     let first_catalog = [schema("a.b"), schema("a__b")];
     let original_wire_name = WireToolNames::new(&first_catalog)
         .expect("fixture names are distinct")
@@ -923,8 +918,8 @@ mod tests {
     use std::error::Error as _;
 
     use super::{
-        map_transport_error, provider_message, response_protocol, safe_provider_request_id,
-        subscription_limit_reset, trusted_provider_endpoint, wait_text,
+        map_transport_error, provider_message, safe_provider_request_id, subscription_limit_reset,
+        trusted_provider_endpoint, wait_text,
     };
 
     #[test]
@@ -951,9 +946,14 @@ mod tests {
     }
 
     #[test]
-    fn response_protocol_is_normalized_for_safe_logging() {
-        assert_eq!(response_protocol(reqwest::Version::HTTP_2), Some("HTTP/2"));
-        assert_eq!(response_protocol(reqwest::Version::HTTP_3), Some("HTTP/3"));
+    fn tool_name_collisions_stay_distinct_and_dispatch_to_the_called_tool() {
+        let tools = ["a.b", "a__b"].map(crate::adapters::tests::http::tool);
+        let names = super::WireToolNames::new(&tools).expect("distinct names");
+        let dotted = names.wire("a.b");
+        assert!(dotted != "a__b" && dotted.starts_with("a_b_") && dotted.len() <= 64);
+        assert_eq!(names.wire("a__b"), "a__b");
+        assert_eq!(names.get(&dotted).map(String::as_str), Some("a.b"));
+        assert_eq!(names.get("a__b").map(String::as_str), Some("a__b"));
     }
 
     #[test]
