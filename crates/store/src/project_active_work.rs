@@ -216,8 +216,18 @@ fn load_pending_obligations(
             )
         })?;
     }
+    let joined_seat_id: Option<String> = transaction
+        .query_row(
+            "SELECT run.seat_id FROM pending_messages message
+             JOIN runs run ON run.id=message.claimed_run
+             WHERE message.task_id=?1 AND message.is_notice=0 AND run.state='running' LIMIT 1",
+            [task.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
     Ok(PendingWorkObligations {
         count,
         owner_seat_ids,
+        joined_seat_id: joined_seat_id.as_deref().map(parse_id).transpose()?,
     })
 }

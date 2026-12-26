@@ -213,7 +213,7 @@ pub(super) fn project_home_active_work_row(
         "Failed".to_owned()
     } else if seat_statuses.contains(&ProjectSeatStatus::Interrupted) {
         "Interrupted".to_owned()
-    } else if !seat_statuses.is_empty() {
+    } else if !seat_statuses.is_empty() && joined_seat_id(item).is_none() {
         "Status unknown".to_owned()
     } else {
         active_work_status_label(
@@ -225,7 +225,7 @@ pub(super) fn project_home_active_work_row(
     };
     let cancellation_declaration = cancellation_declaration_label(item.cancellation.as_ref());
     let status_color = match status.as_str() {
-        "Running" => theme.status_running,
+        "Running" | "Added to current work" => theme.status_running,
         "Waiting on you" | "Queued" | "Paused" | "Interrupted" => theme.status_waiting,
         "Failed" => theme.status_error,
         _ => theme.text_muted,
@@ -364,6 +364,9 @@ fn active_work_status_label(
     ) {
         return "Queued".to_owned();
     }
+    if joined_seat_id(item).is_some() {
+        return "Added to current work".to_owned();
+    }
     "Status unknown".to_owned()
 }
 
@@ -394,7 +397,12 @@ fn recorded_running_last_seen_age(
     Some(crate::format::relative_age_since(latest_activity))
 }
 
-/// Seats responsible for the task: running ones, else recorded ones, plus owners of queued work.
+fn joined_seat_id(item: &hull_runtime::ProjectActiveWorkItem) -> Option<hull_core::SeatId> {
+    item.pending_obligations.as_ref().ok()?.joined_seat_id
+}
+
+/// Seats responsible for the task: running ones, else recorded ones, plus owners of queued work
+/// and the seat that has read it into its running turn.
 fn assigned_seat_ids(item: &hull_runtime::ProjectActiveWorkItem) -> Vec<hull_core::SeatId> {
     let mut assigned_seats = match &item.observed_active_seat_ids {
         Ok(seats) if !seats.is_empty() => seats.clone(),
@@ -404,7 +412,7 @@ fn assigned_seat_ids(item: &hull_runtime::ProjectActiveWorkItem) -> Vec<hull_cor
         },
     };
     if let Ok(pending) = &item.pending_obligations {
-        for seat_id in &pending.owner_seat_ids {
+        for seat_id in pending.owner_seat_ids.iter().chain(&pending.joined_seat_id) {
             if !assigned_seats.contains(seat_id) {
                 assigned_seats.push(*seat_id);
             }

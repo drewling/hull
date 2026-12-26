@@ -400,6 +400,7 @@ async fn assert_reopened_task(
         Ok(PendingWorkObligations {
             count: 1,
             owner_seat_ids: vec![seat],
+            joined_seat_id: None,
         })
     );
     assert!(

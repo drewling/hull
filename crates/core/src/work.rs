@@ -300,6 +300,9 @@ pub struct WorkSnapshot {
 pub struct PendingWorkObligations {
     pub count: usize,
     pub owner_seat_ids: Vec<SeatId>,
+    /// The seat whose running turn has read this assignment, which then waits on no delivery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joined_seat_id: Option<SeatId>,
 }
 
 /// Task metadata and pending-obligation facts from one coherent Store read.

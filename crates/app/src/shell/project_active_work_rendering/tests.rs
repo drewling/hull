@@ -18,6 +18,7 @@ fn pending_item(
         pending_obligations: Ok(hull_core::PendingWorkObligations {
             count: 1,
             owner_seat_ids: Vec::new(),
+            joined_seat_id: None,
         }),
     }
 }
@@ -71,5 +72,26 @@ fn project_recovery_pauses_only_known_pending_work_without_running_seats() {
             (seat_id == recorded_seat).then(|| "Builder".to_owned())
         }),
         "Builder"
+    );
+    // Read into a running turn: nothing waits to be delivered, yet its recipient is known.
+    let lead = SeatId::new();
+    let mut joined = pending_item(Ok(Vec::new()));
+    joined.pending_obligations = Ok(hull_core::PendingWorkObligations {
+        count: 0,
+        owner_seat_ids: Vec::new(),
+        joined_seat_id: Some(lead),
+    });
+    assert_eq!(
+        active_work_status_label(&joined, None, false, None),
+        "Added to current work"
+    );
+    assert_eq!(
+        active_work_status_label(&joined, None, true, None),
+        "Status unknown"
+    );
+    assert_eq!(
+        running_seats_label(&joined, |seat_id| (seat_id == lead)
+            .then(|| "Lead".to_owned())),
+        "Lead"
     );
 }

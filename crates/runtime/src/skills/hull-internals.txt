@@ -16,7 +16,7 @@ Use this when the user asks why Hull behaved a certain way, or before you rely o
 
 ## Shared state
 - Hull chat, leads and seats share one store and agent loop, but each seat has its own transcript. A seat cannot see another seat's conversation, so put what the recipient needs in the message or a project file.
-- A lead sees a seat's work through project.list_active_work and project.read_work_outcome. The latter returns the latest attempt status and result separately from the saved completion or cancellation and its evidence. Another seat's tool calls are not visible to you.
+- A lead sees a seat's work through project.list_active_work and project.read_work_outcome. In the former, pending_obligations.joined_seat_id is the seat that has read an assignment into its running turn. The latter returns the latest attempt status and result separately from the saved completion or cancellation and its evidence. Another seat's tool calls are not visible to you.
 - search_chat_history matches past user and assistant text, including text cleared from your context, never tool calls, results or removed seats' chats. A project run searches its project's seats; Hull chat searches all. A call skips empty batches, scanning up to 512 records for at most 50 matches. To retrieve a result from your own run, read the run for its message sequence, then pass run_id and sequence; use next_offset for additional text. Pass next_cursor as cursor to continue, even after an empty page.
 
 ## Folders and paths

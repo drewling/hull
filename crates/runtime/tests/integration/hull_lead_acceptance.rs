@@ -1302,7 +1302,7 @@ async fn a_status_message_to_hull_does_not_swallow_the_answer() {
 
 /// A second request joins the lead's turn before the lead passes the first on and waits. Both are
 /// Hull's, so the second names both work IDs and the lead passes the first on without a refusal.
-/// Each gets its own result, once.
+/// The joined one stays identifiable in Underway, and each gets its own result, once.
 #[tokio::test]
 async fn requests_that_share_a_turn_are_each_answered_once() {
     let root = tempfile::tempdir().unwrap();
@@ -1311,6 +1311,10 @@ async fn requests_that_share_a_turn_are_each_answered_once() {
         Arc::new(tokio::sync::Notify::new()),
     );
     let (counting, counted) = (
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    );
+    let (joined, proceed) = (
         Arc::new(tokio::sync::Notify::new()),
         Arc::new(tokio::sync::Notify::new()),
     );
@@ -1341,7 +1345,8 @@ async fn requests_that_share_a_turn_are_each_answered_once() {
                 2 => text_turn("Weeds pulled. The Counter is counting."),
                 _ => text_turn("Verified: 2 beds"),
             })
-            .with_gate_at_call(0, started.clone(), release.clone()),
+            .with_gate_at_call(0, started.clone(), release.clone())
+            .with_gate_at_call(1, joined.clone(), proceed.clone()),
     );
     let garden = garden_with_counter(
         root.path(),
@@ -1360,6 +1365,22 @@ async fn requests_that_share_a_turn_are_each_answered_once() {
             tokio::task::yield_now().await;
         }
         release.notify_one();
+        joined.notified().await;
+        let underway = garden
+            .runtime
+            .project_active_work_snapshot(garden.project)
+            .await
+            .unwrap();
+        let weeds = underway
+            .items
+            .iter()
+            .find(|item| item.title.contains("Pull the weeds"))
+            .unwrap()
+            .pending_obligations
+            .clone()
+            .unwrap();
+        assert_eq!((weeds.count, weeds.joined_seat_id), (0, Some(garden.lead)));
+        proceed.notify_one();
         // The weeds do not wait for the count.
         counting.notified().await;
         while !hull_provider.requests(|requests| {
@@ -1379,6 +1400,21 @@ async fn requests_that_share_a_turn_are_each_answered_once() {
     })
     .await
     .expect("Hull should hear both answers");
+    let underway = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let snapshot = garden
+                .runtime
+                .project_active_work_snapshot(garden.project)
+                .await
+                .unwrap();
+            if snapshot.items.is_empty() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    assert!(underway.is_ok(), "nothing stays Underway");
     garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     lead_provider.requests(|requests| {
         let first_user_message = |text: &str| {
