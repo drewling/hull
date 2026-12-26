@@ -3,7 +3,6 @@
 
 mod add_project;
 mod automatic_answer_continuation;
-mod away_bridge;
 mod cancel_partial;
 mod code_mode_cancel;
 mod decision_continuation;

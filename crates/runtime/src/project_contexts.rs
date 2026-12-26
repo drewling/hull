@@ -309,6 +309,13 @@ mod tests {
         }
     }
 
+    async fn open(data_dir: &std::path::Path) -> Runtime {
+        open_project_free_host_runtime(data_dir, scratch_shell_environment(data_dir))
+            .await
+            .unwrap()
+            .runtime
+    }
+
     #[tokio::test]
     async fn project_recovers_when_its_deleted_folder_returns() {
         let temp = tempfile::tempdir().unwrap();
@@ -317,11 +324,7 @@ mod tests {
         std::fs::create_dir_all(&data_dir).unwrap();
         std::fs::create_dir_all(&project_root).unwrap();
         let project = ProjectId::new();
-        let environment = scratch_shell_environment(&data_dir);
-        let runtime = open_project_free_host_runtime(&data_dir, environment)
-            .await
-            .unwrap()
-            .runtime;
+        let runtime = open(&data_dir).await;
         runtime
             .create_project(project, "Moved project".to_owned(), project_root.clone())
             .await
@@ -329,11 +332,7 @@ mod tests {
         let moved_root = temp.path().join("moved-project");
         std::fs::rename(&project_root, &moved_root).unwrap();
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-        let runtime =
-            open_project_free_host_runtime(&data_dir, scratch_shell_environment(&data_dir))
-                .await
-                .unwrap()
-                .runtime;
+        let runtime = open(&data_dir).await;
         let contexts = ProjectRuntimeContexts::new(Some(data_dir), runtime);
 
         assert!(contexts.ensure(project).await.is_err());
@@ -369,11 +368,7 @@ mod tests {
         std::fs::create_dir_all(&project_root).unwrap();
         std::fs::create_dir_all(&other_root).unwrap();
         let (project, other) = (ProjectId::new(), ProjectId::new());
-        let runtime =
-            open_project_free_host_runtime(&data_dir, scratch_shell_environment(&data_dir))
-                .await
-                .unwrap()
-                .runtime;
+        let runtime = open(&data_dir).await;
         runtime
             .create_project(project, "Moved".to_owned(), project_root.clone())
             .await
@@ -429,11 +424,7 @@ mod tests {
         std::fs::create_dir_all(&data_dir).unwrap();
         std::fs::create_dir_all(&project_root).unwrap();
         let project = ProjectId::new();
-        let runtime =
-            open_project_free_host_runtime(&data_dir, scratch_shell_environment(&data_dir))
-                .await
-                .unwrap()
-                .runtime;
+        let runtime = open(&data_dir).await;
         runtime
             .create_project(project, "Project".to_owned(), project_root.clone())
             .await

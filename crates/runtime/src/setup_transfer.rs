@@ -999,30 +999,18 @@ mod tests {
     }
 
     #[test]
-    fn a_new_route_is_disabled_without_imported_credential_binding() {
-        let route = imported_route_for_activation(&json!({
+    fn repeated_import_does_not_enable_a_disabled_route() {
+        let imported = json!({
             "id": "new-route",
             "provider": "openai",
             "endpoint": "https://example.com/v1",
             "credential_ref": "source-key",
             "api_key_env": "OPENAI_API_KEY",
             "enabled": true,
-        }));
-
-        assert!(route.get("credential_ref").is_none());
-        assert!(route.get("api_key_env").is_none());
-        assert_eq!(route["enabled"], false);
-    }
-
-    #[test]
-    fn repeated_import_does_not_enable_a_disabled_route() {
-        let imported = json!({
-            "id": "new-route",
-            "provider": "openai",
-            "endpoint": "https://example.com/v1",
-            "enabled": true,
         });
         let mut destination = imported_route_for_activation(&imported);
+        assert!(destination.get("credential_ref").is_none());
+        assert!(destination.get("api_key_env").is_none());
 
         merge_imported_route(&mut destination, &imported);
 

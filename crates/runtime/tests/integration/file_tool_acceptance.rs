@@ -1,7 +1,7 @@
-use hull_core::{ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId};
-use hull_providers::{ProviderId, Route, RouteId};
+use hull_core::{ContentBlock, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId};
+use hull_providers::RouteId;
 use hull_runtime::{
-    ProviderRegistration, Runtime, ShutdownMode, ToolRegistration,
+    Runtime, ShutdownMode, ToolRegistration,
     testing::{ScriptedProvider, text_turn, tool_turn, with_usage},
 };
 use hull_store::Store;
@@ -19,6 +19,19 @@ fn file_read_provider() -> ScriptedProvider {
     ])
 }
 
+async fn file_runtime(
+    scratch: &std::path::Path,
+    route: &RouteId,
+    provider: Arc<ScriptedProvider>,
+    tools: Vec<ToolRegistration>,
+) -> Runtime {
+    let (routes, providers) =
+        crate::scripted_registry(route.clone(), "file-tools", "qa-model", provider);
+    Runtime::open_with_tools(scratch, routes, providers, tools, None)
+        .await
+        .unwrap()
+}
+
 #[cfg(unix)]
 async fn file_read_runtime(
     scratch: &std::path::Path,
@@ -26,43 +39,41 @@ async fn file_read_runtime(
     provider: Arc<ScriptedProvider>,
     route: &RouteId,
 ) -> Runtime {
-    let provider_id = ProviderId::from("root-read-provider");
-    Runtime::open_with_tools(
-        scratch,
-        vec![file_route(route, &provider_id)],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "scripted".into(),
-            adapter: provider,
-        }],
-        vec![ToolRegistration::project_file_read(project)],
-        None,
-    )
-    .await
-    .unwrap()
+    let tools = vec![ToolRegistration::project_file_read(project)];
+    file_runtime(scratch, route, provider, tools).await
 }
 
-#[cfg(unix)]
-async fn generate_project_read(
+async fn generate(
     runtime: &Runtime,
     project: ProjectId,
     owner: SeatId,
     task: TaskId,
     route: RouteId,
+    run: RunId,
 ) -> Result<(), hull_runtime::RuntimeError> {
     runtime
         .generate(
             owner,
             hull_runtime::SeatMessageExecution {
-                run: RunId::new(),
+                run,
                 work: Some((Scope::of_project(project), task)),
-                max_output_tokens: Some(64),
+                max_output_tokens: Some(256),
             },
             route,
-            vec![Message::from_text(Role::User, "read file")],
+            vec![Message::from_text(Role::User, "inspect project files")],
             None,
         )
         .await
+}
+
+/// The read was refused for the root and nothing behind it reached the provider.
+#[cfg(unix)]
+fn assert_root_refused(provider: &ScriptedProvider, secret: &str) {
+    provider.requests(|requests| {
+        let messages = format!("{:?}", requests.last().unwrap().messages);
+        assert!(messages.contains("invalid_project_root"), "{messages}");
+        assert!(!messages.contains(secret), "{messages}");
+    });
 }
 
 #[cfg(unix)]
@@ -80,32 +91,20 @@ async fn async_runtime_startup_pins_saved_project_roots() {
     create_file_project_and_task(&first, project, task, owner, root.clone()).await;
     first.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(first);
-    let provider_id = ProviderId::from("root-read-provider");
-    let reopened = Runtime::open_with_mcp_servers(
-        scratch.path(),
-        vec![file_route(&route, &provider_id)],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "scripted".into(),
-            adapter: provider.clone(),
-        }],
-        vec![ToolRegistration::project_file_read(project)],
-        vec![],
-        None,
-    )
-    .await
-    .unwrap();
+    let (routes, providers) =
+        crate::scripted_registry(route.clone(), "file-tools", "qa-model", provider.clone());
+    let tools = vec![ToolRegistration::project_file_read(project)];
+    let reopened =
+        Runtime::open_with_mcp_servers(scratch.path(), routes, providers, tools, vec![], None)
+            .await
+            .unwrap();
     fs::rename(&root, scratch.path().join("original-project")).unwrap();
     fs::create_dir(&root).unwrap();
     fs::write(root.join("file.txt"), "outside secret").unwrap();
-    generate_project_read(&reopened, project, owner, task, route)
+    generate(&reopened, project, owner, task, route, RunId::new())
         .await
         .unwrap();
-    provider.requests(|requests| {
-        let messages = format!("{:?}", requests.last().unwrap().messages);
-        assert!(messages.contains("invalid_project_root"), "{messages}");
-        assert!(!messages.contains("outside secret"));
-    });
+    assert_root_refused(&provider, "outside secret");
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -126,20 +125,7 @@ async fn unregistered_project_root_does_not_bind_on_first_tool_call() {
     let seat = SeatId::new();
     let task = TaskId::new();
     let route = RouteId::from("unregistered-root");
-    let provider_id = ProviderId::from("unregistered-root");
-    let runtime = Runtime::open_with_tools(
-        scratch.path(),
-        vec![file_route(&route, &provider_id)],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "scripted".into(),
-            adapter: provider.clone(),
-        }],
-        vec![ToolRegistration::project_file_read(project)],
-        None,
-    )
-    .await
-    .unwrap();
+    let runtime = file_read_runtime(scratch.path(), project, provider.clone(), &route).await;
     runtime
         .create_seat(project, seat, "worker".into(), "worker".into())
         .await
@@ -148,14 +134,10 @@ async fn unregistered_project_root_does_not_bind_on_first_tool_call() {
         .create_task(project, task, "read".into(), seat)
         .await
         .unwrap();
-    generate_project_read(&runtime, project, seat, task, route)
+    generate(&runtime, project, seat, task, route, RunId::new())
         .await
         .unwrap();
-    provider.requests(|requests| {
-        let messages = format!("{:?}", requests.last().unwrap().messages);
-        assert!(messages.contains("invalid_project_root"), "{messages}");
-        assert!(!messages.contains("must not read"));
-    });
+    assert_root_refused(&provider, "must not read");
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -196,14 +178,10 @@ async fn imported_project_pins_root_before_its_first_tool_call() {
     fs::create_dir(&root).unwrap();
     fs::write(root.join("lead.md"), "trusted lead instructions").unwrap();
     fs::write(root.join("file.txt"), "outside secret").unwrap();
-    generate_project_read(&runtime, project, lead, task, route)
+    generate(&runtime, project, lead, task, route, RunId::new())
         .await
         .unwrap();
-    provider.requests(|requests| {
-        let messages = format!("{:?}", requests.last().unwrap().messages);
-        assert!(messages.contains("invalid_project_root"), "{messages}");
-        assert!(!messages.contains("outside secret"));
-    });
+    assert_root_refused(&provider, "outside secret");
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -218,7 +196,7 @@ async fn missing_project_file_read_names_the_path_and_reason() {
     let route = RouteId::from("missing-read");
     let runtime = file_read_runtime(scratch.path(), project, provider.clone(), &route).await;
     create_file_project_and_task(&runtime, project, task, seat, root.clone()).await;
-    generate_project_read(&runtime, project, seat, task, route)
+    generate(&runtime, project, seat, task, route, RunId::new())
         .await
         .unwrap();
     provider.requests(|requests| {
@@ -257,7 +235,7 @@ async fn project_read_rejects_same_path_directory_replacement_after_registration
     let route = RouteId::from("root-identity");
     let runtime = file_read_runtime(scratch.path(), project, provider.clone(), &route).await;
     create_file_project_and_task(&runtime, project, task, seat, root.clone()).await;
-    let generation = generate_project_read(&runtime, project, seat, task, route);
+    let generation = generate(&runtime, project, seat, task, route, RunId::new());
     let replace_root = async {
         started.notified().await;
         fs::rename(&root, scratch.path().join("original-project")).unwrap();
@@ -273,36 +251,8 @@ async fn project_read_rejects_same_path_directory_replacement_after_registration
     .await
     .unwrap();
     result.unwrap();
-    provider.requests(|requests| {
-        let conversation = format!("{:?}", requests.last().unwrap().messages);
-        assert!(
-            conversation.contains("invalid_project_root"),
-            "{conversation}"
-        );
-        assert!(!conversation.contains("outside secret"));
-    });
+    assert_root_refused(&provider, "outside secret");
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[cfg(unix)]
-async fn generate_after_root_change(
-    acceptance: &FileAcceptance,
-    run: RunId,
-) -> Result<(), hull_runtime::RuntimeError> {
-    acceptance
-        .runtime
-        .generate(
-            acceptance.owner,
-            hull_runtime::SeatMessageExecution {
-                run,
-                work: Some((Scope::of_project(acceptance.project), acceptance.task)),
-                max_output_tokens: Some(64),
-            },
-            acceptance.route_id.clone(),
-            vec![Message::from_text(Role::User, "inspect project")],
-            None,
-        )
-        .await
 }
 
 #[cfg(unix)]
@@ -320,7 +270,7 @@ async fn replaced_project_root_is_rejected_before_loading_instructions_or_callin
     )
     .unwrap();
     symlink(&outside, &acceptance.project_root).unwrap();
-    let result = generate_after_root_change(&acceptance, acceptance.run).await;
+    let result = acceptance.generate(acceptance.run).await;
     assert!(matches!(
         result,
         Err(hull_runtime::RuntimeError::ProjectRootChanged)
@@ -340,9 +290,7 @@ async fn replaced_project_root_is_rejected_before_loading_instructions_or_callin
         &acceptance.project_root,
     )
     .unwrap();
-    generate_after_root_change(&acceptance, RunId::new())
-        .await
-        .unwrap();
+    acceptance.generate(RunId::new()).await.unwrap();
     assert_eq!(
         fs::read_to_string(acceptance.project_root.join(FILE_PATH)).unwrap(),
         FILE_CONTENT
@@ -380,30 +328,7 @@ fn file_tool_provider() -> Arc<ScriptedProvider> {
 #[tokio::test]
 async fn public_runtime_file_tool_persists_effect_and_restart_does_not_repeat_it() {
     let acceptance = setup_file_acceptance().await;
-    acceptance
-        .runtime
-        .generate(
-            acceptance.owner,
-            hull_runtime::SeatMessageExecution {
-                run: acceptance.run,
-                work: Some((
-                    Scope::new(acceptance.project, None, None).unwrap(),
-                    acceptance.task,
-                )),
-                max_output_tokens: Some(64),
-            },
-            acceptance.route_id.clone(),
-            vec![Message::new(
-                acceptance.message_id,
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "write the requested file".into(),
-                }],
-            )],
-            None,
-        )
-        .await
-        .unwrap();
+    acceptance.generate(acceptance.run).await.unwrap();
 
     assert_eq!(
         fs::read_to_string(acceptance.project_root.join(FILE_PATH)).unwrap(),
@@ -452,27 +377,14 @@ async fn public_runtime_file_tool_persists_effect_and_restart_does_not_repeat_it
         ..
     } = acceptance;
     drop(runtime);
-    let provider_id = ProviderId::from("qa-scripted-provider");
-    let reopened = Runtime::open_with_tools(
-        root.path(),
-        vec![file_route(&route_id, &provider_id)],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "QA scripted provider".into(),
-            adapter: provider.clone(),
-        }],
-        vec![ToolRegistration::project_file_write(project)],
-        None,
-    )
-    .await
-    .unwrap();
+    let tools = vec![ToolRegistration::project_file_write(project)];
+    let reopened = file_runtime(root.path(), &route_id, provider.clone(), tools).await;
     assert_eq!(provider.request_count(), 2);
     assert_eq!(
         fs::read_to_string(project_root.join(FILE_PATH)).unwrap(),
         "external edit after first execution"
     );
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
-    drop(root);
 }
 
 struct FileAcceptance {
@@ -485,7 +397,21 @@ struct FileAcceptance {
     owner: SeatId,
     route_id: RouteId,
     run: RunId,
-    message_id: MessageId,
+}
+
+impl FileAcceptance {
+    async fn generate(&self, run: RunId) -> Result<(), hull_runtime::RuntimeError> {
+        let route = self.route_id.clone();
+        generate(
+            &self.runtime,
+            self.project,
+            self.owner,
+            self.task,
+            route,
+            run,
+        )
+        .await
+    }
 }
 
 async fn setup_file_acceptance() -> FileAcceptance {
@@ -495,21 +421,8 @@ async fn setup_file_acceptance() -> FileAcceptance {
     let project = ProjectId::new();
     let provider = file_tool_provider();
     let route_id = RouteId::from("qa-file-route");
-    let provider_id = ProviderId::from("qa-scripted-provider");
-    let route = file_route(&route_id, &provider_id);
-    let runtime = Runtime::open_with_tools(
-        root.path(),
-        vec![route],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "QA scripted provider".into(),
-            adapter: provider.clone(),
-        }],
-        vec![ToolRegistration::project_file_write(project)],
-        None,
-    )
-    .await
-    .unwrap();
+    let tools = vec![ToolRegistration::project_file_write(project)];
+    let runtime = file_runtime(root.path(), &route_id, provider.clone(), tools).await;
 
     let owner = SeatId::new();
     let task = TaskId::new();
@@ -524,19 +437,9 @@ async fn setup_file_acceptance() -> FileAcceptance {
         owner,
         route_id,
         run: RunId::new(),
-        message_id: MessageId::new(),
     }
 }
 
-fn file_route(route_id: &RouteId, provider_id: &ProviderId) -> Route {
-    Route::new(
-        route_id.clone(),
-        provider_id.clone(),
-        "https://example.invalid",
-        "qa-model",
-        None,
-    )
-}
 #[cfg(unix)]
 async fn create_file_project_and_task(
     runtime: &Runtime,
@@ -588,94 +491,43 @@ async fn project_file_tools_accept_parent_absolute_and_symlink_paths() {
     let task = TaskId::new();
     let run = RunId::new();
     let route = RouteId::from("path-acceptance-route");
-    let provider_id = ProviderId::from("path-acceptance-provider");
     let absolute_file = sibling.join("needle.txt").to_string_lossy().into_owned();
     let absolute_directory = sibling.to_string_lossy().into_owned();
-    let path_cases = [
-        (
-            "../sibling/needle.txt",
-            "../sibling",
-            ["read-parent", "list-parent", "grep-parent", "glob-parent"],
-        ),
-        (
-            absolute_file.as_str(),
-            absolute_directory.as_str(),
-            [
-                "read-absolute",
-                "list-absolute",
-                "grep-absolute",
-                "glob-absolute",
-            ],
-        ),
-        (
-            "linked/needle.txt",
-            "linked",
-            [
-                "read-symlink",
-                "list-symlink",
-                "grep-symlink",
-                "glob-symlink",
-            ],
-        ),
-    ];
-    let calls = path_cases
-        .into_iter()
-        .flat_map(|(file, directory, ids)| {
-            [
-                (
-                    ids[0],
-                    "project.read_file",
-                    serde_json::json!({"path":file}),
-                ),
-                (
-                    ids[1],
-                    "project.list_dir",
-                    serde_json::json!({"path":directory}),
-                ),
-                (
-                    ids[2],
-                    "project.grep",
-                    serde_json::json!({"path":directory, "pattern":"needle"}),
-                ),
-                (
-                    ids[3],
-                    "project.glob",
-                    serde_json::json!({"path":directory, "pattern":"*.txt"}),
-                ),
-            ]
-        })
+    let calls = [
+        ("../sibling/needle.txt", "../sibling"),
+        (absolute_file.as_str(), absolute_directory.as_str()),
+        ("linked/needle.txt", "linked"),
+    ]
+    .into_iter()
+    .flat_map(|(file, directory)| {
+        [
+            ("project.read_file", serde_json::json!({"path":file})),
+            ("project.list_dir", serde_json::json!({"path":directory})),
+            (
+                "project.grep",
+                serde_json::json!({"path":directory, "pattern":"needle"}),
+            ),
+            (
+                "project.glob",
+                serde_json::json!({"path":directory, "pattern":"*.txt"}),
+            ),
+        ]
+    })
+    .enumerate()
+    .map(|(index, (tool, arguments))| (format!("call-{index}"), tool, arguments))
+    .collect::<Vec<_>>();
+    let calls = calls
+        .iter()
+        .map(|(id, tool, arguments)| (id.as_str(), *tool, arguments.clone()))
         .collect::<Vec<_>>();
     let provider = Arc::new(ScriptedProvider::new(vec![
         tool_calls_turn(&calls),
         text_turn("done"),
     ]));
     let tools = hull_runtime::host_tool_registrations(project, scratch.path());
-    let runtime = Runtime::open_with_tools(
-        scratch.path(),
-        vec![file_route(&route, &provider_id)],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "path acceptance".into(),
-            adapter: provider,
-        }],
-        tools,
-        None,
-    )
-    .await
-    .unwrap();
+    let runtime = file_runtime(scratch.path(), &route, provider, tools).await;
     create_file_project_and_task(&runtime, project, task, owner, project_root).await;
-    runtime
-        .generate(
-            owner,
-            hull_runtime::SeatMessageExecution {
-                run,
-                work: Some((Scope::of_project(project), task)),
-                max_output_tokens: Some(256),
-            },
-            route,
-            vec![Message::from_text(Role::User, "inspect sibling files")],
-            None,
-        )
+    generate(&runtime, project, owner, task, route, run)
         .await
         .unwrap();
 

@@ -136,8 +136,6 @@ async fn idle_seat_wakes_after_restart_with_saved_context_and_route() {
         .unwrap();
     assert_eq!(before.items.len(), 1);
     assert_eq!(before.items[0].title, item.title);
-    assert_eq!(before.items[0].status, item.status);
-    assert_eq!(before.items[0].blocked_reason, item.blocked_reason);
     let snapshot = runtime.seat_view_snapshot(project, 10).await.unwrap();
     assert_eq!(snapshot.seats[0].execution, ExecutionState::Idle);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();

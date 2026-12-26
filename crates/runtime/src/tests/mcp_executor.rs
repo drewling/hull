@@ -18,6 +18,19 @@ fn update(text: &str) -> String {
     hook_output(&format!("\"updatedInput\":{{\"text\":\"{text}\"}}"))
 }
 
+async fn login_environment(home: &std::path::Path) -> crate::ShellEnvironment {
+    crate::capture_login_shell_environment(
+        Path::new("/bin/sh"),
+        vec![
+            ("HOME".into(), home.as_os_str().to_owned()),
+            ("PATH".into(), std::env::var_os("PATH").unwrap()),
+        ],
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap()
+}
+
 /// A real stdio MCP server that logs every call it receives.
 fn server(root: &std::path::Path) -> (StdioServer, PathBuf) {
     let log = root.join("calls.jsonl");
@@ -88,13 +101,7 @@ async fn start(
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
     let (route, provider) =
         test_route_and_provider(tool_then_done(ECHO, serde_json::json!({"text": ORIGINAL})));
-    let environment = crate::capture_login_shell_environment(
-        Path::new("/bin/sh"),
-        vec![("HOME".into(), root.path().as_os_str().to_owned())],
-        CancellationToken::new(),
-    )
-    .await
-    .unwrap();
+    let environment = login_environment(root.path()).await;
     let hook_scope = match scope {
         Scope_::Host => crate::hooks::HookScope::Host {
             cwd: user_data_dir.clone(),
@@ -152,23 +159,7 @@ impl Case {
                 )
                 .await
             }
-            Scope_::Host => {
-                let delivery = self
-                    .runtime
-                    .send_to_seat(crate::DeliverSeatMessageInput {
-                        steer_busy: false,
-                        seat: self.runtime.hull_seat_id(),
-                        message: Message::from_text(Role::User, "call the tool"),
-                        execution: crate::SeatMessageExecution {
-                            run: self.run,
-                            work: None,
-                            max_output_tokens: Some(64),
-                        },
-                    })
-                    .await?;
-                delivery.admitted.await.unwrap()?;
-                delivery.completion.await.unwrap()
-            }
+            Scope_::Host => hull_turn(&self.runtime, self.run, "call the tool").await,
         }
     }
 
@@ -249,25 +240,13 @@ async fn local_tool_dispatch_does_not_wait_for_host_mcp_reconnect() {
         .acquire()
         .await
         .unwrap();
-    let run = RunId::new();
-    let delivery = timeout(
+    timeout(
         Duration::from_secs(1),
-        runtime.send_to_seat(crate::DeliverSeatMessageInput {
-            steer_busy: false,
-            seat: runtime.hull_seat_id(),
-            message: Message::from_text(Role::User, "run the local tool"),
-            execution: crate::SeatMessageExecution {
-                run,
-                work: None,
-                max_output_tokens: Some(64),
-            },
-        }),
+        hull_turn(&runtime, RunId::new(), "run the local tool"),
     )
     .await
     .expect("a local tool must not queue behind host MCP reconnect")
     .unwrap();
-    delivery.admitted.await.unwrap().unwrap();
-    delivery.completion.await.unwrap().unwrap();
     drop(permit);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
@@ -298,16 +277,7 @@ async fn a_silent_server_delays_no_turn_and_reads_as_connecting() {
         text_turn("done"),
     ]));
     let (route, registration) = test_route_and_provider(provider.clone());
-    let environment = crate::capture_login_shell_environment(
-        Path::new("/bin/sh"),
-        vec![
-            ("HOME".into(), root.path().as_os_str().to_owned()),
-            ("PATH".into(), std::env::var_os("PATH").unwrap()),
-        ],
-        CancellationToken::new(),
-    )
-    .await
-    .unwrap();
+    let environment = login_environment(root.path()).await;
     let runtime = Runtime::new_with_mcp_servers_and_hooks(
         Store::open(root.path().join("store.sqlite")).unwrap(),
         root.path().join("artifacts"),
@@ -329,21 +299,9 @@ async fn a_silent_server_delays_no_turn_and_reads_as_connecting() {
     .unwrap();
     let turn = || async {
         let started = std::time::Instant::now();
-        let delivery = runtime
-            .send_to_seat(crate::DeliverSeatMessageInput {
-                steer_busy: false,
-                seat: runtime.hull_seat_id(),
-                message: Message::from_text(Role::User, "list the servers"),
-                execution: crate::SeatMessageExecution {
-                    run: RunId::new(),
-                    work: None,
-                    max_output_tokens: Some(64),
-                },
-            })
+        hull_turn(&runtime, RunId::new(), "list the servers")
             .await
             .unwrap();
-        delivery.admitted.await.unwrap().unwrap();
-        delivery.completion.await.unwrap().unwrap();
         let elapsed = started.elapsed();
         eprintln!("turn took {elapsed:?}");
         elapsed
@@ -424,37 +382,14 @@ async fn code_mode_overlaps_only_read_only_mcp_calls() {
                 config,
             )],
             None,
-            Some(
-                crate::capture_login_shell_environment(
-                    Path::new("/bin/sh"),
-                    vec![
-                        ("HOME".into(), root.path().as_os_str().to_owned()),
-                        ("PATH".into(), std::env::var_os("PATH").unwrap()),
-                    ],
-                    CancellationToken::new(),
-                )
-                .await
-                .unwrap(),
-            ),
+            Some(login_environment(root.path()).await),
         )
         .await
         .unwrap();
         let started = std::time::Instant::now();
-        let delivery = runtime
-            .send_to_seat(crate::DeliverSeatMessageInput {
-                steer_busy: false,
-                seat: runtime.hull_seat_id(),
-                message: Message::from_text(Role::User, "read three things"),
-                execution: crate::SeatMessageExecution {
-                    run: RunId::new(),
-                    work: None,
-                    max_output_tokens: Some(64),
-                },
-            })
+        hull_turn(&runtime, RunId::new(), "read three things")
             .await
             .unwrap();
-        delivery.admitted.await.unwrap().unwrap();
-        delivery.completion.await.unwrap().unwrap();
         let elapsed = started.elapsed();
         eprintln!("three 1s calls, read_only={read_only}: {elapsed:?}");
         assert_eq!(

@@ -32,6 +32,18 @@ fn conversion_failures_explain_the_cause_without_exposing_content() {
     );
 }
 
+/// Answers one request with `response`.
+async fn serve(response: String) -> (SocketAddr, tokio::task::JoinHandle<()>) {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        read_request(&mut stream).await;
+        stream.write_all(response.as_bytes()).await.unwrap();
+    });
+    (address, server)
+}
+
 struct RecordingResolver {
     answers: Vec<Vec<SocketAddr>>,
     urls: Mutex<Vec<String>>,
@@ -74,13 +86,7 @@ fn only_accepts_http_urls_without_credentials_and_redacts_query_values() {
 
 #[tokio::test]
 async fn fetch_returns_readable_content_without_exposing_query_secrets() {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = tokio::spawn(async move {
-        let (mut stream, _) = listener.accept().await.unwrap();
-        read_request(&mut stream).await;
-        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 16\r\nConnection: close\r\n\r\n{\"hello\":\"Hull\"}").await.unwrap();
-    });
+    let (address, server) = serve("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 16\r\nConnection: close\r\n\r\n{\"hello\":\"Hull\"}".into()).await;
     let url = Url::parse(&format!(
         "http://127.0.0.1:{}/?token=secret",
         address.port()
@@ -136,19 +142,13 @@ async fn fetch_applies_fixture_content_type_and_http_error_outcomes() {
         "../../tests/fixtures/web/non-text-content-type.json"
     ))
     .unwrap();
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let response = format!(
+    let (address, server) = serve(format!(
         "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: 4\r\nConnection: close\r\n\r\nnope",
         unsupported["request"]["response"]["headers"]["content-type"]
             .as_str()
             .unwrap()
-    );
-    let server = tokio::spawn(async move {
-        let (mut stream, _) = listener.accept().await.unwrap();
-        read_request(&mut stream).await;
-        stream.write_all(response.as_bytes()).await.unwrap();
-    });
+    ))
+    .await;
     let resolver = resolver_for(address);
     let url = local_test_url(address);
     let error = fetch(&url, 0, &resolver, &CancellationToken::new())
@@ -157,18 +157,9 @@ async fn fetch_applies_fixture_content_type_and_http_error_outcomes() {
     server.await.unwrap();
     assert_eq!(error.code, "unsupported_content_type");
 
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = tokio::spawn(async move {
-        let (mut stream, _) = listener.accept().await.unwrap();
-        read_request(&mut stream).await;
-        stream
-            .write_all(
-                b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-            )
-            .await
-            .unwrap();
-    });
+    let (address, server) =
+        serve("HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into())
+            .await;
     let error = fetch(
         &local_test_url(address),
         0,

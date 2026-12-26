@@ -16,29 +16,18 @@ fn own_routine_listing_excludes_other_seats_and_deleted_records() {
     other.work.outcome = "Another seat's routine".into();
     let mut deleted = routine_definition(project, seat);
     deleted.work.outcome = "Deleted routine".into();
+    let item = |definition, deleted_at| RoutineListItem {
+        definition,
+        deleted_at,
+        last_run: None,
+        has_active_manual_run: false,
+        has_scheduled_occurrence: false,
+    };
     let page = RoutineListPage {
         routines: vec![
-            RoutineListItem {
-                definition: own,
-                deleted_at: None,
-                last_run: None,
-                has_active_manual_run: false,
-                has_scheduled_occurrence: false,
-            },
-            RoutineListItem {
-                definition: other,
-                deleted_at: None,
-                last_run: None,
-                has_active_manual_run: false,
-                has_scheduled_occurrence: false,
-            },
-            RoutineListItem {
-                definition: deleted,
-                deleted_at: Some(Timestamp::now()),
-                last_run: None,
-                has_active_manual_run: false,
-                has_scheduled_occurrence: false,
-            },
+            item(own, None),
+            item(other, None),
+            item(deleted, Some(Timestamp::now())),
         ],
         next_offset: Some(25),
     };

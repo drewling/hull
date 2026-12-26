@@ -12,6 +12,15 @@ fn identity() -> ProjectMutationEntryIdentity {
     }
 }
 
+fn receipt(hash: ContentHash, usable_in_same_round: bool) -> ReadReceipt {
+    ReadReceipt {
+        hash,
+        page_range: None,
+        identity: identity(),
+        usable_in_same_round,
+    }
+}
+
 fn replace_text(source: &str, old: &str, new: &str, replace_all: bool) -> Option<(String, usize)> {
     let (mut output, count) = replace_text_to_file(source, old, new, replace_all)
         .ok()?
@@ -31,22 +40,12 @@ fn edit_receipt_survives_intervening_rounds_but_is_scoped_to_run() {
     let mut ledger = ReadLedger::default();
     ledger.record(
         (project, seat, run, 1, None, "src/lib.rs".to_owned()),
-        ReadReceipt {
-            hash: hash.clone(),
-            page_range: None,
-            identity: identity(),
-            usable_in_same_round: false,
-        },
+        receipt(hash.clone(), false),
     );
 
     ledger.record(
         (project, seat, run, 5, None, "src/lib.rs".to_owned()),
-        ReadReceipt {
-            hash: ContentHash::sha256(b"later"),
-            page_range: None,
-            identity: identity(),
-            usable_in_same_round: false,
-        },
+        receipt(ContentHash::sha256(b"later"), false),
     );
     assert!(
         ledger
@@ -55,12 +54,7 @@ fn edit_receipt_survives_intervening_rounds_but_is_scoped_to_run() {
     );
     assert_eq!(
         ledger.receipt_for_edit(project, seat, run, 4, None, "src/lib.rs"),
-        Ok(ReadReceipt {
-            hash,
-            page_range: None,
-            identity: identity(),
-            usable_in_same_round: false,
-        })
+        Ok(receipt(hash, false))
     );
     // A receipt stays until a success, a changed file or a new read replaces it.
     assert!(
@@ -77,29 +71,13 @@ fn installed_receipt_can_feed_a_later_sibling_but_a_read_cannot() {
     let run = RunId::new();
     let mut ledger = ReadLedger::default();
     let key = (project, seat, run, 2, None, "notes.txt".to_owned());
-    ledger.record(
-        key.clone(),
-        ReadReceipt {
-            hash: ContentHash::sha256(b"before"),
-            page_range: None,
-            identity: identity(),
-            usable_in_same_round: false,
-        },
-    );
+    ledger.record(key.clone(), receipt(ContentHash::sha256(b"before"), false));
     assert!(
         ledger
             .receipt_for_edit(project, seat, run, 2, None, "notes.txt")
             .is_err()
     );
-    ledger.record(
-        key,
-        ReadReceipt {
-            hash: ContentHash::sha256(b"after"),
-            page_range: None,
-            identity: identity(),
-            usable_in_same_round: true,
-        },
-    );
+    ledger.record(key, receipt(ContentHash::sha256(b"after"), true));
     assert!(
         ledger
             .receipt_for_edit(project, seat, run, 2, None, "notes.txt")

@@ -229,48 +229,36 @@ async fn stalled_profile_does_not_delay_due_routine() {
         .unwrap();
 }
 
+/// A Settings rewrite waiting on the automatic one never starts a second call, whether it is
+/// cancelled or rechecks the revision the automatic one saved.
 #[tokio::test]
-async fn cancelled_settings_rewrite_waiting_on_automatic_rewrite_never_starts_a_second_call() {
-    let fixture = scheduler_fixture().await;
-    submit_answers(&fixture, 0).await;
-    tokio::time::timeout(Duration::from_secs(5), fixture.started.notified())
-        .await
-        .unwrap();
-    let cancellation = tokio_util::sync::CancellationToken::new();
-    let waiting_cancellation = cancellation.clone();
-    let runtime = fixture.runtime.clone();
-    let waiting = tokio::spawn(async move {
-        runtime
-            .update_user_profile(ProfileUpdate::WhenStale, waiting_cancellation)
+async fn settings_rewrite_waiting_on_automatic_rewrite_never_starts_a_second_call() {
+    for cancel in [true, false] {
+        let fixture = scheduler_fixture().await;
+        submit_answers(&fixture, 0).await;
+        tokio::time::timeout(Duration::from_secs(5), fixture.started.notified())
             .await
-    });
-    tokio::task::yield_now().await;
-    cancellation.cancel();
-    fixture.release.notify_one();
-    assert!(waiting.await.unwrap().is_err());
-    assert_eq!(fixture.provider.request_count(), 1);
-    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn settings_rewrite_waiting_on_automatic_rewrite_rechecks_the_new_revision() {
-    let fixture = scheduler_fixture().await;
-    submit_answers(&fixture, 0).await;
-    tokio::time::timeout(Duration::from_secs(5), fixture.started.notified())
-        .await
-        .unwrap();
-    let runtime = fixture.runtime.clone();
-    let settings = tokio::spawn(async move {
-        runtime
-            .update_user_profile(
-                ProfileUpdate::WhenDue,
-                tokio_util::sync::CancellationToken::new(),
-            )
-            .await
-    });
-    tokio::task::yield_now().await;
-    fixture.release.notify_one();
-    settings.await.unwrap().unwrap();
-    assert_eq!(fixture.provider.request_count(), 1);
-    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+            .unwrap();
+        let cancellation = tokio_util::sync::CancellationToken::new();
+        let waiting_cancellation = cancellation.clone();
+        let runtime = fixture.runtime.clone();
+        let update = if cancel {
+            ProfileUpdate::WhenStale
+        } else {
+            ProfileUpdate::WhenDue
+        };
+        let waiting = tokio::spawn(async move {
+            runtime
+                .update_user_profile(update, waiting_cancellation)
+                .await
+        });
+        tokio::task::yield_now().await;
+        if cancel {
+            cancellation.cancel();
+        }
+        fixture.release.notify_one();
+        assert_eq!(waiting.await.unwrap().is_err(), cancel);
+        assert_eq!(fixture.provider.request_count(), 1);
+        fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
 }

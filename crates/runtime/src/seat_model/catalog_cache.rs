@@ -409,41 +409,29 @@ mod tests {
         std::fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
         runtime.refresh_host_provider_routes(data_dir).unwrap();
         let seat = hull_core::SeatId::new();
-        let reading = crate::ContextUsageSnapshot {
-            route: other.clone(),
-            model: "other-route-model".into(),
-            tokens: hull_core::TokenUsage {
-                context_total: Some(42_000),
-                ..Default::default()
-            },
-            request_output: None,
-            context_window_tokens: Some(272_000),
-        };
-        runtime.inner.context_usage.lock().unwrap().insert(
-            seat,
-            (
-                hull_core::RunId::new(),
-                crate::ContextUsageState::Reported(reading.into()),
-            ),
-        );
         let anthropic_seat = hull_core::SeatId::new();
-        let anthropic_reading = crate::ContextUsageSnapshot {
-            route: route.clone(),
-            model: "old-account-model".into(),
-            tokens: hull_core::TokenUsage {
-                context_total: Some(42_000),
-                ..Default::default()
-            },
-            request_output: None,
-            context_window_tokens: Some(272_000),
-        };
-        runtime.inner.context_usage.lock().unwrap().insert(
-            anthropic_seat,
-            (
-                hull_core::RunId::new(),
-                crate::ContextUsageState::Reported(anthropic_reading.into()),
-            ),
-        );
+        for (seat, route, model) in [
+            (seat, &other, "other-route-model"),
+            (anthropic_seat, &route, "old-account-model"),
+        ] {
+            let reading = crate::ContextUsageSnapshot {
+                route: route.clone(),
+                model: model.into(),
+                tokens: hull_core::TokenUsage {
+                    context_total: Some(42_000),
+                    ..Default::default()
+                },
+                request_output: None,
+                context_window_tokens: Some(272_000),
+            };
+            let state = crate::ContextUsageState::Reported(reading.into());
+            runtime
+                .inner
+                .context_usage
+                .lock()
+                .unwrap()
+                .insert(seat, (hull_core::RunId::new(), state));
+        }
         for (id, model) in [(&route, "old-account-model"), (&other, "other-route-model")] {
             let discovered = RouteModels {
                 outcome: RouteModelDiscovery::Complete {

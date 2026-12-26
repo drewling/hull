@@ -5,50 +5,56 @@ fn owner() -> SeatId {
     SeatId::new()
 }
 
+fn start(
+    tasks: &ShellTasks,
+    project: Option<ProjectId>,
+    owner: SeatId,
+    (run, call): (RunId, ToolCallId),
+    mode: CommandMode,
+) -> ShellTaskHandle {
+    tasks
+        .start(
+            project,
+            (project, owner),
+            (run, call),
+            tempfile::tempfile().unwrap(),
+            "test command",
+            mode,
+            Vec::new(),
+        )
+        .expect("register background task")
+}
+
 fn start_task(
     tasks: &ShellTasks,
     project: Option<ProjectId>,
     owner: SeatId,
     run: RunId,
 ) -> ShellTaskHandle {
-    tasks
-        .start(
-            project,
-            (project, owner),
-            (run, hull_core::ToolCallId::new()),
-            tempfile::tempfile().unwrap(),
-            "test command",
-            CommandMode::Foreground,
-            Vec::new(),
-        )
-        .expect("register background task")
+    let ids = (run, ToolCallId::new());
+    start(tasks, project, owner, ids, CommandMode::Foreground)
+}
+
+fn start_waking(tasks: &ShellTasks, owner: SeatId, run: RunId) -> ShellTaskHandle {
+    let ids = (run, ToolCallId::new());
+    start(tasks, None, owner, ids, CommandMode::Waking)
+}
+
+fn exited() -> ShellTaskCompletion {
+    ShellTaskCompletion {
+        status: "completed",
+        exit_code: Some(0),
+        detail: None,
+    }
 }
 
 #[test]
 fn source_read_settles_a_completion_already_claimed_for_persistence() {
     let tasks = ShellTasks::default();
-    let project = Some(ProjectId::new());
     let owner = owner();
     let run = RunId::new();
-    let handle = tasks
-        .start(
-            project,
-            (project, owner),
-            (run, hull_core::ToolCallId::new()),
-            tempfile::tempfile().unwrap(),
-            "test command",
-            CommandMode::Waking,
-            Vec::new(),
-        )
-        .unwrap();
-    tasks.finish(
-        &handle.id,
-        ShellTaskCompletion {
-            status: "completed",
-            exit_code: Some(0),
-            detail: None,
-        },
-    );
+    let handle = start_waking(&tasks, owner, run);
+    tasks.finish(&handle.id, exited());
     let claim = tasks.take_completions_for(owner);
     assert_eq!(claim.len(), 1);
     tasks.result_read(&handle.id, run);
@@ -60,31 +66,14 @@ fn source_read_settles_a_completion_already_claimed_for_persistence() {
 
 /// A waking command that records a completion only once it is told to stop.
 async fn start_racing_wake(tasks: &Arc<ShellTasks>, owner: SeatId, run: RunId) -> String {
-    let handle = tasks
-        .start(
-            None,
-            (None, owner),
-            (run, ToolCallId::new()),
-            tempfile::tempfile().unwrap(),
-            "test command",
-            CommandMode::Waking,
-            Vec::new(),
-        )
-        .unwrap();
+    let handle = start_waking(tasks, owner, run);
     let worker = {
         let tasks = tasks.clone();
         let id = handle.id.clone();
         let cancellation = handle.cancellation.clone();
         tokio::spawn(async move {
             cancellation.cancelled().await;
-            tasks.finish(
-                &id,
-                ShellTaskCompletion {
-                    status: "completed",
-                    exit_code: Some(0),
-                    detail: None,
-                },
-            );
+            tasks.finish(&id, exited());
         })
     };
     tasks.attach(&handle.id, worker).await.unwrap();
@@ -111,78 +100,32 @@ async fn a_completion_that_wins_the_race_wakes_after_shutdown_but_not_after_expl
 }
 
 #[test]
-fn task_reads_are_bounded_and_handles_are_fenced_to_their_run() {
-    let tasks = ShellTasks::default();
-    let project = Some(ProjectId::new());
-    let owner = owner();
-    let run = RunId::new();
-    let handle = start_task(&tasks, project, owner, run);
-    handle
-        .output
-        .append("stdout", &vec![b'x'; MAX_READ_BYTES + 100]);
-    tasks.finish(
-        &handle.id,
-        ShellTaskCompletion {
-            status: "completed",
-            exit_code: Some(0),
-            detail: None,
-        },
-    );
-
-    let view = tasks
-        .read(&handle.id, project, owner, run, 0, usize::MAX)
-        .unwrap();
-    assert!(!view.gap);
-    assert_eq!(view.output.len(), MAX_READ_BYTES);
-
-    assert!(matches!(
-        tasks.read(&handle.id, project, owner, RunId::new(), 0, MAX_READ_BYTES),
-        Err(ShellTaskAccessError::Denied)
-    ));
-}
-
-#[test]
-fn task_handles_are_scoped_to_their_project_seat_and_run() {
-    let tasks = ShellTasks::default();
-    let project = Some(ProjectId::new());
-    let owner = owner();
-    let run = RunId::new();
-    let handle = start_task(&tasks, project, owner, run);
-
-    assert!(matches!(
-        tasks.read(
-            &handle.id,
-            Some(ProjectId::new()),
-            owner,
-            run,
-            0,
-            MAX_READ_BYTES
-        ),
-        Err(ShellTaskAccessError::Denied)
-    ));
-    assert!(matches!(
-        tasks.read(&handle.id, project, SeatId::new(), run, 0, MAX_READ_BYTES),
-        Err(ShellTaskAccessError::Denied)
-    ));
-}
-
-#[test]
-fn paged_output_retains_utf8_before_the_old_ring_limit() {
+fn task_reads_are_bounded_utf8_and_fenced_to_their_project_seat_and_run() {
     let tasks = ShellTasks::default();
     let project = Some(ProjectId::new());
     let owner = owner();
     let run = RunId::new();
     let handle = start_task(&tasks, project, owner, run);
     handle.output.append("stdout", "🦀".as_bytes());
-    handle.output.append("stdout", &vec![b'x'; MAX_READ_BYTES]);
+    handle
+        .output
+        .append("stdout", &vec![b'x'; MAX_READ_BYTES + 100]);
+    tasks.finish(&handle.id, exited());
+    let read = |project, seat, run| tasks.read(&handle.id, project, seat, run, 0, usize::MAX);
 
-    let view = tasks
-        .read(&handle.id, project, owner, run, 0, MAX_READ_BYTES)
-        .unwrap();
+    let view = read(project, owner, run).unwrap();
     assert!(!view.gap);
+    assert_eq!(view.output.len(), MAX_READ_BYTES);
     assert!(view.output.starts_with("🦀"));
     assert!(!view.output.contains('\u{FFFD}'));
     assert!(view.next_offset < handle.output.task.state.lock().unwrap().next_offset);
+    for denied in [
+        read(Some(ProjectId::new()), owner, run),
+        read(project, SeatId::new(), run),
+        read(project, owner, RunId::new()),
+    ] {
+        assert!(matches!(denied, Err(ShellTaskAccessError::Denied)));
+    }
 }
 
 #[test]
@@ -229,14 +172,7 @@ fn secret_output_is_redacted_across_streaming_chunks() {
         .unwrap();
     handle.output.append("stdout", b"token-");
     handle.output.append("stdout", b"value");
-    tasks.finish(
-        &handle.id,
-        ShellTaskCompletion {
-            status: "completed",
-            exit_code: Some(0),
-            detail: None,
-        },
-    );
+    tasks.finish(&handle.id, exited());
     let output = tasks
         .read(&handle.id, project, owner, run, 0, MAX_READ_BYTES)
         .unwrap()
@@ -289,8 +225,8 @@ async fn failed_spool_terminates_a_no_timeout_process_ignoring_broken_pipe() {
     use crate::bounded_process::run_bounded_process;
     let root = tempfile::tempdir().unwrap();
     let tasks = ShellTasks::default();
-    let (project, run) = (ProjectId::new(), RunId::new());
-    let handle = start_task(&tasks, Some(project), owner(), run);
+    let (project, run, handle_owner) = (ProjectId::new(), RunId::new(), owner());
+    let handle = start_task(&tasks, Some(project), handle_owner, run);
     handle.output.task.state.lock().unwrap().output = std::fs::File::open("/dev/null").unwrap();
     let (config, context) = retained_shell(
         root.path(),
@@ -320,6 +256,17 @@ async fn failed_spool_terminates_a_no_timeout_process_ignoring_broken_pipe() {
         hull_core::ToolOutcome::Cancelled
     ));
     assert!(handle.output.output_failed());
+    assert!(matches!(
+        tasks.read(
+            &handle.id,
+            Some(project),
+            handle_owner,
+            run,
+            0,
+            MAX_READ_BYTES
+        ),
+        Err(ShellTaskAccessError::OutputUnavailable)
+    ));
 }
 
 #[tokio::test]
@@ -346,23 +293,6 @@ async fn background_reader_error_marks_output_failed_and_cancels_task() {
     assert!(result.is_err());
     assert!(handle.output.output_failed());
     assert!(handle.cancellation.is_cancelled());
-}
-
-#[test]
-fn failed_output_write_is_reported_instead_of_a_complete_page() {
-    let tasks = ShellTasks::default();
-    let project = Some(ProjectId::new());
-    let owner = owner();
-    let run = RunId::new();
-    let handle = start_task(&tasks, project, owner, run);
-    let readonly = std::fs::File::open("/dev/null").unwrap();
-    handle.output.task.state.lock().unwrap().output = readonly;
-    handle.output.append("stdout", b"lost");
-    assert!(handle.output.output_failed());
-    assert!(matches!(
-        tasks.read(&handle.id, project, owner, run, 0, MAX_READ_BYTES),
-        Err(ShellTaskAccessError::OutputUnavailable)
-    ));
 }
 
 struct ObservedRead {
@@ -441,19 +371,8 @@ async fn a_run_ends_only_the_command_it_waits_for_and_a_project_stop_ends_the_re
     let owner = owner();
     let run = RunId::new();
     let foreground = start_task(&tasks, project, owner, run);
-    let [server, waking] = [CommandMode::Background, CommandMode::Waking].map(|mode| {
-        tasks
-            .start(
-                project,
-                (project, owner),
-                (run, ToolCallId::new()),
-                tempfile::tempfile().unwrap(),
-                "test command",
-                mode,
-                Vec::new(),
-            )
-            .unwrap()
-    });
+    let [server, waking] = [CommandMode::Background, CommandMode::Waking]
+        .map(|mode| start(&tasks, project, owner, (run, ToolCallId::new()), mode));
 
     tasks.finish_run(run).await;
     tasks.run_ended(run, true);
@@ -482,17 +401,8 @@ async fn a_run_ends_only_the_command_it_waits_for_and_a_project_stop_ends_the_re
 fn live_output_shows_the_latest_output_of_the_running_call() {
     let tasks = ShellTasks::default();
     let (project, owner, run, call) = (None, owner(), RunId::new(), hull_core::ToolCallId::new());
-    let handle = tasks
-        .start(
-            project,
-            (project, owner),
-            (run, call),
-            tempfile::tempfile().unwrap(),
-            "test command",
-            CommandMode::Foreground,
-            Vec::new(),
-        )
-        .expect("register task");
+    let ids = (run, call);
+    let handle = start(&tasks, project, owner, ids, CommandMode::Foreground);
     assert_eq!(
         tasks.live_output(run, call).expect("running call").output,
         "",
@@ -529,30 +439,13 @@ async fn a_failed_shell_wake_save_stays_claimable_by_one_retry_owner() {
     let owner = owner();
     for _ in 0..2 {
         let run = RunId::new();
-        let handle = tasks
-            .start(
-                None,
-                (None, owner),
-                (run, ToolCallId::new()),
-                tempfile::tempfile().unwrap(),
-                "true",
-                CommandMode::Waking,
-                vec![],
-            )
-            .unwrap();
+        let handle = start_waking(&tasks, owner, run);
         handle
             .output
             .append("stdout", "x".repeat(MAX_READ_BYTES).as_bytes());
         handle.output.append("stdout", b"\nexit summary\n");
         tasks.run_ended(run, false);
-        tasks.finish(
-            &handle.id,
-            ShellTaskCompletion {
-                status: "completed",
-                exit_code: Some(0),
-                detail: None,
-            },
-        );
+        tasks.finish(&handle.id, exited());
     }
     let claims = tasks.take_completions_for(owner);
     assert_eq!(claims.len(), 2);
@@ -582,26 +475,9 @@ fn an_unannounced_wake_survives_retention_when_another_command_finishes() {
     let owner = owner();
     let finish = || {
         let run = RunId::new();
-        let handle = tasks
-            .start(
-                None,
-                (None, owner),
-                (run, ToolCallId::new()),
-                tempfile::tempfile().unwrap(),
-                "true",
-                CommandMode::Waking,
-                vec![],
-            )
-            .unwrap();
+        let handle = start_waking(&tasks, owner, run);
         tasks.run_ended(run, false);
-        assert!(tasks.finish(
-            &handle.id,
-            ShellTaskCompletion {
-                status: "completed",
-                exit_code: Some(0),
-                detail: None,
-            }
-        ));
+        assert!(tasks.finish(&handle.id, exited()));
         handle.id
     };
     let first = finish();

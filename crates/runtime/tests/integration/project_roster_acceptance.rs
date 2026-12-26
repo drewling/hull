@@ -29,15 +29,25 @@ async fn admitted_message_to_named_teammate_is_saved_during_drain() {
         .with_gate(started.clone(), release.clone()),
     );
     let (seat, task, recipient) = (SeatId::new(), TaskId::new(), SeatId::new());
-    let (runtime, project, route) = drain_fixture(
-        &root,
-        provider.clone(),
-        |project| vec![ToolRegistration::project_send_message(project)],
-        (seat, task),
-    )
-    .await;
+    let (project, route) = (ProjectId::new(), RouteId::from("primary"));
+    let (routes, providers) =
+        crate::scripted_registry(route.clone(), "primary", "scripted", provider.clone());
+    let tools = vec![ToolRegistration::project_send_message(project)];
+    let runtime = Runtime::open_with_tools(root.path(), routes, providers, tools, None)
+        .await
+        .unwrap();
     runtime
-        .create_seat(project, recipient, "Teammate".into(), "worker".into())
+        .create_project(project, "Team".into(), root.path().into())
+        .await
+        .unwrap();
+    for (seat, name) in [(seat, "Worker"), (recipient, "Teammate")] {
+        runtime
+            .create_seat(project, seat, name.into(), "worker".into())
+            .await
+            .unwrap();
+    }
+    runtime
+        .create_task(project, task, "Manage team".into(), seat)
         .await
         .unwrap();
     let running = runtime.clone();
@@ -82,63 +92,6 @@ async fn admitted_message_to_named_teammate_is_saved_during_drain() {
         Some("Continue the work")
     );
     assert!(pending[0].text.starts_with("Continue the work\n\n"));
-}
-
-/// Holds one model response that calls `calls`, starts Drain, then releases it: every tool call in
-/// the already-admitted turn must still succeed, while a new public read is rejected.
-async fn drain_fixture(
-    root: &TempDir,
-    provider: Arc<ScriptedProvider>,
-    tools: fn(ProjectId) -> Vec<ToolRegistration>,
-    (seat, task): (SeatId, TaskId),
-) -> (Runtime, ProjectId, RouteId) {
-    drain_fixture_at(root, provider, tools, (seat, task, ProjectId::new()), None).await
-}
-
-async fn drain_fixture_at(
-    root: &TempDir,
-    provider: Arc<ScriptedProvider>,
-    tools: fn(ProjectId) -> Vec<ToolRegistration>,
-    (seat, task, project): (SeatId, TaskId, ProjectId),
-    pod: Option<hull_core::PodId>,
-) -> (Runtime, ProjectId, RouteId) {
-    let route = RouteId::from("primary");
-    if let Some(pod) = pod {
-        let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-        store
-            .create_project(project, "Team", &root.path().canonicalize().unwrap())
-            .unwrap();
-        store
-            .create_pod(hull_core::CreatePodInput {
-                project,
-                pod,
-                name: "Build".into(),
-                actor: hull_core::Actor::User,
-            })
-            .unwrap();
-    }
-    let (routes, providers) =
-        crate::scripted_registry(route.clone(), "primary", "scripted", provider);
-    let runtime = Runtime::open_with_tools(root.path(), routes, providers, tools(project), None)
-        .await
-        .unwrap();
-    if pod.is_some() {
-        runtime.pin_project_roots().await.unwrap();
-    } else {
-        runtime
-            .create_project(project, "Team".into(), root.path().into())
-            .await
-            .unwrap();
-    }
-    runtime
-        .create_seat(project, seat, "Worker".into(), "worker".into())
-        .await
-        .unwrap();
-    runtime
-        .create_task(project, task, "Manage team".into(), seat)
-        .await
-        .unwrap();
-    (runtime, project, route)
 }
 
 #[tokio::test]

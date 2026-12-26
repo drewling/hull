@@ -3,8 +3,7 @@ use hull_runtime::{
     Runtime, ShutdownMode, SkillSourceKind, SkillSourceScope,
     skills::discovery::{
         GitHubSkillCandidate, GitHubSkillDestination, GitHubSkillInstallIssue,
-        GitHubSkillInstallOutcome, GitHubSkillInstallPreviewOutcome,
-        GitHubSkillRepositoryAddOutcome, GitHubSkillRepositoryId,
+        GitHubSkillInstallOutcome, GitHubSkillInstallPreviewOutcome, GitHubSkillRepositoryId,
     },
 };
 use std::{fs, path::Path};
@@ -115,170 +114,120 @@ async fn unregister_preserves_files_and_delete_removes_only_the_confirmed_defini
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+/// A skill swapped for a symlink or edited after the snapshot cannot be read, revealed or deleted.
 #[tokio::test]
-async fn symlinked_skill_target_rejects_read_and_reveal() {
-    use std::os::unix::fs::symlink;
-
-    let scratch = TempDir::new().unwrap();
-    let runtime = Runtime::open_local(scratch.path()).await.unwrap();
-    let project = project(&runtime, &scratch).await;
-    let source = scratch.path().join("custom-skills");
-    let file = write_skill(&source, "review", "Review", "body");
-    runtime
-        .register_skill_source(SkillSourceScope::User, &source)
-        .await
-        .unwrap();
-    let skill = runtime
-        .skill_management_snapshot(Some(project))
-        .await
-        .unwrap()
-        .definitions
-        .into_iter()
-        .find(|definition| definition.name == "review")
-        .unwrap();
-    let target = file.with_file_name("saved.md");
-    fs::rename(&file, &target).unwrap();
-    symlink("saved.md", &file).unwrap();
-
-    assert!(matches!(
-        runtime
-            .read_skill_definition(
-                Some(project),
-                skill.identity.clone(),
-                skill.revision.clone(),
-            )
-            .await,
-        Err(hull_runtime::RuntimeError::SkillDefinitionChanged(_))
-    ));
-    assert!(matches!(
-        runtime
-            .skill_definition_reveal_path(Some(project), skill.identity, skill.revision,)
-            .await,
-        Err(hull_runtime::RuntimeError::SkillDefinitionChanged(_))
-    ));
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn symlinked_skill_target_rejects_delete_and_preserves_target() {
-    use std::os::unix::fs::symlink;
-
-    let scratch = TempDir::new().unwrap();
-    let runtime = Runtime::open_local(scratch.path()).await.unwrap();
-    let project = project(&runtime, &scratch).await;
-    let source = scratch.path().join("custom-skills");
-    let file = write_skill(&source, "review", "Review", "body");
-    let registered = runtime
-        .register_skill_source(SkillSourceScope::User, &source)
-        .await
-        .unwrap();
-    let skill = runtime
-        .skill_management_snapshot(Some(project))
-        .await
-        .unwrap()
-        .definitions
-        .into_iter()
-        .find(|definition| definition.name == "review")
-        .unwrap();
-    let target = file.with_file_name("saved.md");
-    fs::rename(&file, &target).unwrap();
-    symlink("saved.md", &file).unwrap();
-
-    assert!(matches!(
-        runtime
-            .delete_skill_definition(Some(project), skill.identity, skill.revision)
-            .await,
-        Err(hull_runtime::RuntimeError::SkillDefinitionChanged(_))
-    ));
-    assert!(
-        fs::symlink_metadata(&file)
-            .unwrap()
-            .file_type()
-            .is_symlink()
-    );
-    assert!(target.is_file());
-    assert!(
-        runtime
+async fn a_definition_that_changed_since_the_snapshot_is_refused_and_kept() {
+    for symlinked in [true, false] {
+        let scratch = TempDir::new().unwrap();
+        let runtime = Runtime::open_local(scratch.path()).await.unwrap();
+        let project = project(&runtime, &scratch).await;
+        let source = scratch.path().join("custom-skills");
+        let file = write_skill(&source, "review", "Review", "first body");
+        let registered = runtime
+            .register_skill_source(SkillSourceScope::User, &source)
+            .await
+            .unwrap();
+        let skill = runtime
             .skill_management_snapshot(Some(project))
             .await
             .unwrap()
-            .sources
-            .iter()
-            .any(|source| source.id == registered.id)
-    );
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+            .definitions
+            .into_iter()
+            .find(|definition| definition.name == "review")
+            .unwrap();
+        let target = file.with_file_name("saved.md");
+        if symlinked {
+            fs::rename(&file, &target).unwrap();
+            std::os::unix::fs::symlink("saved.md", &file).unwrap();
+            assert!(matches!(
+                runtime
+                    .read_skill_definition(
+                        Some(project),
+                        skill.identity.clone(),
+                        skill.revision.clone(),
+                    )
+                    .await,
+                Err(hull_runtime::RuntimeError::SkillDefinitionChanged(_))
+            ));
+            assert!(matches!(
+                runtime
+                    .skill_definition_reveal_path(
+                        Some(project),
+                        skill.identity.clone(),
+                        skill.revision.clone(),
+                    )
+                    .await,
+                Err(hull_runtime::RuntimeError::SkillDefinitionChanged(_))
+            ));
+        } else {
+            write_skill(&source, "review", "Changed", "new body");
+        }
+        assert!(matches!(
+            runtime
+                .delete_skill_definition(Some(project), skill.identity, skill.revision)
+                .await,
+            Err(hull_runtime::RuntimeError::SkillDefinitionChanged(_))
+        ));
+        assert!(file.is_file());
+        assert_eq!(
+            fs::symlink_metadata(&file)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            symlinked
+        );
+        assert_eq!(target.is_file(), symlinked);
+        assert!(
+            runtime
+                .skill_management_snapshot(Some(project))
+                .await
+                .unwrap()
+                .sources
+                .iter()
+                .any(|source| source.id == registered.id)
+        );
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
 }
 
+/// The preview is checked again at install, before anything is fetched or written.
 #[tokio::test]
-async fn changed_definition_rejects_delete_without_changing_file_or_registration() {
-    let scratch = TempDir::new().unwrap();
-    let runtime = Runtime::open_local(scratch.path()).await.unwrap();
-    let project = project(&runtime, &scratch).await;
-    let source = scratch.path().join("custom-skills");
-    let file = write_skill(&source, "review", "Review", "first body");
-    let registered = runtime
-        .register_skill_source(SkillSourceScope::User, &source)
-        .await
-        .unwrap();
-    let snapshot = runtime
-        .skill_management_snapshot(Some(project))
-        .await
-        .unwrap();
-    let skill = snapshot
-        .definitions
-        .iter()
-        .find(|definition| definition.name == "review")
-        .unwrap();
-    let identity = skill.identity.clone();
-    let revision = skill.revision.clone();
-    fs::write(
-        &file,
-        "---\nname: review\ndescription: Changed\n---\nnew body",
-    )
-    .unwrap();
-
-    let result = runtime
-        .delete_skill_definition(Some(project), identity, revision)
-        .await;
-    assert!(matches!(
-        result,
-        Err(hull_runtime::RuntimeError::SkillDefinitionChanged(_))
-    ));
-    assert!(file.is_file());
-    assert!(
-        runtime
-            .skill_management_snapshot(Some(project))
-            .await
-            .unwrap()
-            .sources
-            .iter()
-            .any(|source| source.id == registered.id)
-    );
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn install_rejects_a_target_that_appears_after_preview_without_overwriting_it() {
+async fn install_rejects_a_destination_that_changed_after_preview() {
     let scratch = TempDir::new().unwrap();
     let runtime = Runtime::open_local(scratch.path()).await.unwrap();
     let source = scratch.path().join("user-skills");
-    let destination = github_install_destination(&runtime, &source).await;
-    let preview = match runtime
-        .preview_discovered_github_skill_install(github_candidate(), destination)
+    fs::create_dir_all(&source).unwrap();
+    let registered = runtime
+        .register_skill_source(SkillSourceScope::User, &source)
         .await
-        .unwrap()
-    {
-        GitHubSkillInstallPreviewOutcome::Ready(preview) => preview,
-        other => panic!("unexpected preview result: {other:?}"),
+        .unwrap();
+    runtime
+        .add_github_skill_repository("example/skills".into())
+        .await
+        .unwrap();
+    let preview = async || {
+        let destination = GitHubSkillDestination {
+            scope: SkillSourceScope::User,
+            source_id: registered.id.clone(),
+        };
+        match runtime
+            .preview_discovered_github_skill_install(github_candidate(), destination)
+            .await
+            .unwrap()
+        {
+            GitHubSkillInstallPreviewOutcome::Ready(preview) => preview,
+            other => panic!("unexpected preview result: {other:?}"),
+        }
     };
-    let target = preview.target_path().to_path_buf();
+
+    let first = preview().await;
+    let target = first.target_path().to_path_buf();
     fs::create_dir(&target).unwrap();
     let sentinel = target.join("keep.txt");
     fs::write(&sentinel, b"preserve").unwrap();
-
     assert_eq!(
         runtime
-            .install_discovered_github_skill(preview)
+            .install_discovered_github_skill(first)
             .await
             .unwrap(),
         GitHubSkillInstallOutcome::Conflict {
@@ -286,30 +235,15 @@ async fn install_rejects_a_target_that_appears_after_preview_without_overwriting
         }
     );
     assert_eq!(fs::read(sentinel).unwrap(), b"preserve");
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
 
-#[tokio::test]
-async fn install_rejects_a_replaced_preview_root_before_fetching_or_writing() {
-    let scratch = TempDir::new().unwrap();
-    let runtime = Runtime::open_local(scratch.path()).await.unwrap();
-    let source = scratch.path().join("user-skills");
-    let destination = github_install_destination(&runtime, &source).await;
-    let preview = match runtime
-        .preview_discovered_github_skill_install(github_candidate(), destination)
-        .await
-        .unwrap()
-    {
-        GitHubSkillInstallPreviewOutcome::Ready(preview) => preview,
-        other => panic!("unexpected preview result: {other:?}"),
-    };
+    fs::remove_dir_all(target).unwrap();
+    let second = preview().await;
     let moved_source = scratch.path().join("moved-user-skills");
     fs::rename(&source, &moved_source).unwrap();
     fs::create_dir(&source).unwrap();
-
     assert_eq!(
         runtime
-            .install_discovered_github_skill(preview)
+            .install_discovered_github_skill(second)
             .await
             .unwrap(),
         GitHubSkillInstallOutcome::Rejected(GitHubSkillInstallIssue::DestinationChanged)
@@ -317,96 +251,6 @@ async fn install_rejects_a_replaced_preview_root_before_fetching_or_writing() {
     assert!(!source.join("demo-skill").exists());
     assert!(!moved_source.join("demo-skill").exists());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "one explicitly authorized unauthenticated public GitHub fixture run; destination is scratch-only"]
-async fn selected_public_fixture_scans_and_installs_one_pinned_skill() {
-    let scratch = TempDir::new().unwrap();
-    let runtime = Runtime::open_local(scratch.path()).await.unwrap();
-    let repository = GitHubSkillRepositoryId {
-        owner: "anthropics".into(),
-        repo: "skills".into(),
-    };
-    assert!(matches!(
-        runtime
-            .add_github_skill_repository("anthropics/skills".into())
-            .await
-            .unwrap(),
-        GitHubSkillRepositoryAddOutcome::Added(_)
-    ));
-    let source_root = scratch.path().join("selected-user-skills");
-    let destination = register_github_install_source(&runtime, &source_root).await;
-    let expected_source_id = destination.source_id.clone();
-    let source_root = fs::canonicalize(source_root).unwrap();
-    let scan = runtime
-        .scan_github_skill_repository(repository)
-        .await
-        .unwrap();
-    let candidate = scan
-        .candidates
-        .into_iter()
-        .find(|candidate| candidate.skill_path == "skills/frontend-design")
-        .expect("selected public fixture candidate absent");
-    println!(
-        "public fixture commit={} skill_path={}",
-        candidate.commit_sha, candidate.skill_path
-    );
-    let GitHubSkillInstallPreviewOutcome::Ready(preview) = runtime
-        .preview_discovered_github_skill_install(candidate.clone(), destination)
-        .await
-        .unwrap()
-    else {
-        panic!("unexpected fixture preview result");
-    };
-    let expected_target = source_root.join("frontend-design");
-    assert_eq!(preview.target_path(), expected_target.as_path());
-    let GitHubSkillInstallOutcome::Installed {
-        source_id,
-        path: installed_path,
-        commit_sha,
-        skill_path,
-    } = runtime
-        .install_discovered_github_skill(preview)
-        .await
-        .unwrap()
-    else {
-        panic!("unexpected fixture install result");
-    };
-    assert_eq!(source_id, expected_source_id);
-    assert_eq!(commit_sha, candidate.commit_sha);
-    assert_eq!(skill_path, candidate.skill_path);
-    assert_eq!(installed_path, expected_target);
-    assert!(installed_path.join("SKILL.md").is_file());
-    println!("public fixture installed at {}", installed_path.display());
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-async fn register_github_install_source(
-    runtime: &Runtime,
-    source: &Path,
-) -> GitHubSkillDestination {
-    fs::create_dir_all(source).unwrap();
-    let registered = runtime
-        .register_skill_source(SkillSourceScope::User, source)
-        .await
-        .unwrap();
-    GitHubSkillDestination {
-        scope: SkillSourceScope::User,
-        source_id: registered.id,
-    }
-}
-
-async fn github_install_destination(runtime: &Runtime, source: &Path) -> GitHubSkillDestination {
-    let destination = register_github_install_source(runtime, source).await;
-    assert!(matches!(
-        runtime
-            .add_github_skill_repository("example/skills".into())
-            .await
-            .unwrap(),
-        GitHubSkillRepositoryAddOutcome::Added(_)
-    ));
-    destination
 }
 
 fn github_candidate() -> GitHubSkillCandidate {

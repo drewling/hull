@@ -1,38 +1,24 @@
 use hull_core::RunId;
-use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
-    DeliverSeatMessageInput, ProviderRegistration, Runtime, ShutdownMode, ToolRegistration,
+    Runtime, ShutdownMode, ToolRegistration,
     testing::{ScriptedProvider, text_turn},
 };
 use std::sync::Arc;
 
 async fn setup(root: &std::path::Path) -> (Runtime, Arc<ScriptedProvider>) {
     let provider = Arc::new(ScriptedProvider::new(vec![text_turn("done")]));
-    let route = Route::new(
-        RouteId::from("route"),
-        ProviderId::from("provider"),
-        "https://example.invalid",
-        "model",
-        None,
-    );
+    let (routes, providers) =
+        crate::scripted_registry("route", "provider", "model", provider.clone());
     let runtime = Runtime::open_with_tools(
         root,
-        vec![route],
-        vec![ProviderRegistration {
-            id: ProviderId::from("provider"),
-            name: "provider".into(),
-            adapter: provider.clone(),
-        }],
+        routes,
+        providers,
         vec![ToolRegistration::skill(root)],
         None,
     )
     .await
     .unwrap();
     (runtime, provider)
-}
-
-fn input(runtime: &Runtime, text: &str, run: RunId) -> DeliverSeatMessageInput {
-    crate::chat_input(runtime.hull_seat_id(), run, text)
 }
 
 #[tokio::test]
@@ -61,7 +47,11 @@ async fn host_command_file_reference_is_rejected_without_project_and_does_not_di
     let (runtime, provider) = setup(root.path()).await;
     assert!(
         runtime
-            .send_to_seat(input(&runtime, "/review", RunId::new()))
+            .send_to_seat(crate::chat_input(
+                runtime.hull_seat_id(),
+                RunId::new(),
+                "/review"
+            ))
             .await
             .is_err()
     );

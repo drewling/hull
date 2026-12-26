@@ -69,36 +69,26 @@ impl RuntimeTool for SignalTool {
     }
 }
 
-#[tokio::test]
-async fn cancelling_code_mode_interrupts_javascript_and_drains_worker() {
-    let scratch = tempfile::tempdir().unwrap();
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    let run = RunId::new();
-    let route = RouteId::from("code-cancel");
-    let tool = SignalTool::new(project, "signal", Duration::ZERO);
-    let entered = tool.entered.clone();
-    let provider = Arc::new(ScriptedProvider::new(vec![tool_turn(
-        "code",
-        "code_mode",
-        serde_json::json!({
-            "code":"await tools.signal({}); while (true) {}"
-        }),
-    )]));
+/// A seat with a task, on a Runtime whose only tools are `tools`.
+async fn seat_runtime(
+    scratch: &std::path::Path,
+    project: ProjectId,
+    provider: Arc<ScriptedProvider>,
+    tools: Vec<SignalTool>,
+) -> (Runtime, RouteId, SeatId, TaskId) {
+    let route = RouteId::from("code");
+    let (seat, task) = (SeatId::new(), TaskId::new());
     let (routes, providers) =
-        crate::scripted_registry(route.clone(), "code-cancel-provider", "scripted", provider);
-    let runtime = Runtime::open_with_tools(
-        scratch.path(),
-        routes,
-        providers,
-        vec![ToolRegistration::new(Arc::new(tool))],
-        None,
-    )
-    .await
-    .unwrap();
+        crate::scripted_registry(route.clone(), "code-provider", "scripted", provider);
+    let tools = tools
+        .into_iter()
+        .map(|tool| ToolRegistration::new(Arc::new(tool)))
+        .collect();
+    let runtime = Runtime::open_with_tools(scratch, routes, providers, tools, None)
+        .await
+        .unwrap();
     runtime
-        .create_project(project, "Project".into(), scratch.path().to_path_buf())
+        .create_project(project, "Project".into(), scratch.to_path_buf())
         .await
         .unwrap();
     runtime
@@ -109,6 +99,25 @@ async fn cancelling_code_mode_interrupts_javascript_and_drains_worker() {
         .create_task(project, task, "Task".into(), seat)
         .await
         .unwrap();
+    (runtime, route, seat, task)
+}
+
+#[tokio::test]
+async fn cancelling_code_mode_interrupts_javascript_and_drains_worker() {
+    let scratch = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let run = RunId::new();
+    let tool = SignalTool::new(project, "signal", Duration::ZERO);
+    let entered = tool.entered.clone();
+    let provider = Arc::new(ScriptedProvider::new(vec![tool_turn(
+        "code",
+        "code_mode",
+        serde_json::json!({
+            "code":"await tools.signal({}); while (true) {}"
+        }),
+    )]));
+    let (runtime, route, seat, task) =
+        seat_runtime(scratch.path(), project, provider, vec![tool]).await;
     let generating = {
         let runtime = runtime.clone();
         tokio::spawn(async move {
@@ -148,48 +157,18 @@ async fn cancelling_code_mode_interrupts_javascript_and_drains_worker() {
 async fn code_mode_result(code: &str) -> String {
     let scratch = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
-    let (seat, task, run) = (SeatId::new(), TaskId::new(), RunId::new());
-    let route = RouteId::from("code-result");
     let provider = Arc::new(ScriptedProvider::new(vec![
         tool_turn("code", "code_mode", serde_json::json!({"code": code})),
         hull_runtime::testing::text_turn("done"),
     ]));
-    let (routes, providers) = crate::scripted_registry(
-        route.clone(),
-        "code-result-provider",
-        "scripted",
-        provider.clone(),
-    );
-    let runtime = Runtime::open_with_tools(
-        scratch.path(),
-        routes,
-        providers,
-        vec![ToolRegistration::new(Arc::new(SignalTool::new(
-            project,
-            "signal",
-            Duration::ZERO,
-        )))],
-        None,
-    )
-    .await
-    .unwrap();
-    runtime
-        .create_project(project, "Project".into(), scratch.path().to_path_buf())
-        .await
-        .unwrap();
-    runtime
-        .create_seat(project, seat, "Seat".into(), "worker".into())
-        .await
-        .unwrap();
-    runtime
-        .create_task(project, task, "Task".into(), seat)
-        .await
-        .unwrap();
+    let tool = SignalTool::new(project, "signal", Duration::ZERO);
+    let (runtime, route, seat, task) =
+        seat_runtime(scratch.path(), project, provider.clone(), vec![tool]).await;
     runtime
         .generate(
             seat,
             SeatMessageExecution {
-                run,
+                run: RunId::new(),
                 work: Some((Scope::of_project(project), task)),
                 max_output_tokens: None,
             },
@@ -246,8 +225,6 @@ async fn seat_with_waiting_messages(
 ) -> (Vec<Message>, [usize; 3]) {
     let scratch = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
-    let (seat, task) = (SeatId::new(), TaskId::new());
-    let route = RouteId::from("stall");
     let tools = [("save", 0), ("slow", 200), ("stall", 400)]
         .map(|(name, seconds)| SignalTool::new(project, name, Duration::from_secs(seconds)));
     let finished = tools.each_ref().map(|tool| tool.finished.clone());
@@ -258,41 +235,13 @@ async fn seat_with_waiting_messages(
         turn,
         hull_runtime::testing::text_turn("done"),
     ]));
-    let (routes, providers) = crate::scripted_registry(
-        route.clone(),
-        "stall-provider",
-        "scripted",
-        provider.clone(),
-    );
-    let runtime = Runtime::open_with_tools(
-        scratch.path(),
-        routes,
-        providers,
-        tools
-            .into_iter()
-            .map(|tool| ToolRegistration::new(Arc::new(tool)))
-            .collect(),
-        None,
-    )
-    .await
-    .unwrap();
+    let (runtime, route, seat, task) =
+        seat_runtime(scratch.path(), project, provider.clone(), tools.into()).await;
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
             configured_routes: vec![route.clone()],
             ..HostProviderRouteSettings::default()
         })
-        .unwrap();
-    runtime
-        .create_project(project, "Project".into(), scratch.path().to_path_buf())
-        .await
-        .unwrap();
-    runtime
-        .create_seat(project, seat, "Seat".into(), "worker".into())
-        .await
-        .unwrap();
-    runtime
-        .create_task(project, task, "Task".into(), seat)
-        .await
         .unwrap();
     let send = async |text: &str| {
         let run = RunId::new();

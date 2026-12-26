@@ -5,26 +5,34 @@ use super::{
 use crate::skills::discovery::{GitHubSkillCandidate, GitHubSkillRepositoryId};
 use std::{fs, os::unix::fs::symlink, path::Path};
 
+/// A scratch folder holding an empty, canonical skills root.
+fn skills_root() -> std::io::Result<(tempfile::TempDir, std::path::PathBuf)> {
+    let scratch = tempfile::tempdir()?;
+    let root = scratch.path().join("skills");
+    fs::create_dir(&root)?;
+    let root = fs::canonicalize(root)?;
+    Ok((scratch, root))
+}
+
+/// Installs into `root` while expecting the identity previewed at `previewed`.
+fn install(
+    root: &Path,
+    package: VerifiedSkillPackage,
+    previewed: DirectoryIdentity,
+) -> Result<std::path::PathBuf, PackageInstallError> {
+    install_package(root, &candidate(), package, previewed, InstallTarget::New)
+}
+
 #[test]
 fn staged_install_is_atomic_and_existing_package_is_never_replaced()
 -> Result<(), Box<dyn std::error::Error>> {
-    let scratch = tempfile::tempdir()?;
-    let root_path = scratch.path().join("skills");
-    fs::create_dir(&root_path)?;
-    let root = fs::canonicalize(root_path)?;
-    let candidate = candidate();
+    let (_scratch, root) = skills_root()?;
     let original = b"---\nname: demo\ndescription: Demo\n---\noriginal";
     let installed_path = root.join("demo-skill");
     let root_identity = root_identity(&root)?;
 
     assert_eq!(
-        install_package(
-            &root,
-            &candidate,
-            package(original),
-            root_identity,
-            InstallTarget::New
-        ),
+        install(&root, package(original), root_identity),
         Ok(installed_path.clone())
     );
     assert_eq!(fs::read(installed_path.join("SKILL.md"))?, original);
@@ -36,13 +44,7 @@ fn staged_install_is_atomic_and_existing_package_is_never_replaced()
 
     let replacement = b"---\nname: demo\ndescription: Demo\n---\nreplacement";
     assert_eq!(
-        install_package(
-            &root,
-            &candidate,
-            package(replacement),
-            root_identity,
-            InstallTarget::New
-        ),
+        install(&root, package(replacement), root_identity),
         Err(PackageInstallError::Conflict)
     );
     assert_eq!(fs::read(installed_path.join("SKILL.md"))?, original);
@@ -53,10 +55,7 @@ fn staged_install_is_atomic_and_existing_package_is_never_replaced()
 #[test]
 fn failed_staging_cleans_only_its_private_temporary_directory()
 -> Result<(), Box<dyn std::error::Error>> {
-    let scratch = tempfile::tempdir()?;
-    let root_path = scratch.path().join("skills");
-    fs::create_dir(&root_path)?;
-    let root = fs::canonicalize(root_path)?;
+    let (scratch, root) = skills_root()?;
     let root_identity = root_identity(&root)?;
     let outside = scratch.path().join("outside");
     let mut invalid_package = package(b"skill");
@@ -67,44 +66,11 @@ fn failed_staging_cleans_only_its_private_temporary_directory()
     });
 
     assert_eq!(
-        install_package(
-            &root,
-            &candidate(),
-            invalid_package,
-            root_identity,
-            InstallTarget::New
-        ),
+        install(&root, invalid_package, root_identity),
         Err(PackageInstallError::UnsafePackage)
     );
     assert!(!outside.exists());
     assert_eq!(fs::read_dir(&root)?.count(), 0);
-    Ok(())
-}
-
-#[test]
-fn replacing_the_previewed_root_is_rejected_before_staging()
--> Result<(), Box<dyn std::error::Error>> {
-    let scratch = tempfile::tempdir()?;
-    let root = scratch.path().join("skills");
-    fs::create_dir(&root)?;
-    let root = fs::canonicalize(root)?;
-    let root_identity = root_identity(&root)?;
-    let moved_root = scratch.path().join("moved-skills");
-    fs::rename(&root, &moved_root)?;
-    fs::create_dir(&root)?;
-
-    assert_eq!(
-        install_package(
-            &root,
-            &candidate(),
-            package(b"skill"),
-            root_identity,
-            InstallTarget::New
-        ),
-        Err(PackageInstallError::DestinationChanged)
-    );
-    assert_eq!(fs::read_dir(&root)?.count(), 0);
-    assert_eq!(fs::read_dir(moved_root)?.count(), 0);
     Ok(())
 }
 
@@ -118,16 +84,21 @@ fn destination_and_target_symlinks_are_not_followed() -> Result<(), Box<dyn std:
     let linked_root = scratch.path().join("linked-skills");
     symlink(&real_root, &linked_root)?;
     assert_eq!(
-        install_package(
-            &linked_root,
-            &candidate(),
-            package(b"skill"),
-            root_identity,
-            InstallTarget::New
-        ),
+        install(&linked_root, package(b"skill"), root_identity),
         Err(PackageInstallError::DestinationChanged)
     );
     assert_eq!(fs::read_dir(&real_root)?.count(), 0);
+    // Nor is a different folder put where the previewed root was.
+    let moved_root = scratch.path().join("moved-skills");
+    fs::rename(&real_root, &moved_root)?;
+    fs::create_dir(&real_root)?;
+    assert_eq!(
+        install(&real_root, package(b"skill"), root_identity),
+        Err(PackageInstallError::DestinationChanged)
+    );
+    assert_eq!(fs::read_dir(&real_root)?.count(), 0);
+    assert_eq!(fs::read_dir(&moved_root)?.count(), 0);
+    let root_identity = self::root_identity(&real_root)?;
 
     let outside = scratch.path().join("outside");
     fs::create_dir(&outside)?;
@@ -136,13 +107,7 @@ fn destination_and_target_symlinks_are_not_followed() -> Result<(), Box<dyn std:
     let target = real_root.join("demo-skill");
     symlink(&outside, &target)?;
     assert_eq!(
-        install_package(
-            &real_root,
-            &candidate(),
-            package(b"skill"),
-            root_identity,
-            InstallTarget::New
-        ),
+        install(&real_root, package(b"skill"), root_identity),
         Err(PackageInstallError::Conflict)
     );
     assert!(fs::symlink_metadata(&target)?.file_type().is_symlink());

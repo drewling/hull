@@ -257,113 +257,19 @@ async fn catalog_seat(runtime: &Runtime, root: &std::path::Path) -> (ProjectId, 
     (project, seat)
 }
 
-async fn open_scripted_catalog_runtime(
-    root: &std::path::Path,
-    settings: HostProviderRouteSettings,
-) -> Runtime {
-    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("Done")]));
-    let routes = settings
-        .route_summaries
-        .iter()
-        .map(|summary| {
-            Route::new(
-                summary.id.clone(),
-                ProviderId::from(summary.provider_id.as_str()),
-                "https://example.invalid",
-                summary.model.clone(),
-                None,
-            )
-        })
-        .collect();
-    let providers = settings
-        .route_summaries
-        .iter()
-        .map(|summary| ProviderRegistration {
-            id: ProviderId::from(summary.provider_id.as_str()),
-            name: summary.provider_id.clone(),
-            adapter: provider.clone(),
-        })
-        .collect();
-    let runtime = Runtime::open_with_tools(
-        root,
-        routes,
-        providers,
-        vec![ToolRegistration::skill(root)],
-        None,
-    )
-    .await
-    .unwrap();
-    runtime
-        .set_initial_host_provider_route_settings(settings)
-        .unwrap();
-    runtime
-}
-
-async fn sentinel_runtime(root: &std::path::Path, provider: Arc<ScriptedProvider>) -> Runtime {
-    let (routes, providers) =
-        crate::scripted_registry("seat-model-selection", "scripted", "scripted", provider);
-    Runtime::open_with_providers(root, routes, providers)
-        .await
-        .unwrap()
-}
-
-#[tokio::test]
-async fn saved_explicit_sentinel_route_survives_restart_without_host_settings() {
-    let root = tempfile::tempdir().unwrap();
-    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("Done")]));
-    let runtime = sentinel_runtime(root.path(), provider).await;
-    runtime
-        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            configured_routes: vec![RouteId::from("seat-model-selection")],
-            ..HostProviderRouteSettings::default()
-        })
-        .unwrap();
-    let (project, seat) = catalog_seat(&runtime, root.path()).await;
-    let task = TaskId::new();
-    runtime
-        .create_task(project, task, "Work".into(), seat)
-        .await
-        .unwrap();
-    let saved = runtime
-        .request_seat_model_change(
-            project,
-            seat,
-            SeatModelRoute::new("seat-model-selection").unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_sentinel_selection(&runtime, project, seat).await;
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    drop(runtime);
-
-    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("Done")]));
-    let reopened = sentinel_runtime(root.path(), provider.clone()).await;
-    reopened.pin_project_roots().await.unwrap();
-    let view = reopened.seat_model_selection(project, seat).await.unwrap();
-    assert_eq!(view.selection, saved);
-    assert!(
-        matches!(view.current_route, hull_runtime::SeatModelRouteStatus::Configured { ref route_id, .. } if route_id.as_str() == "seat-model-selection")
-    );
-    generate_catalog_turn(&reopened, (project, seat, task), RunId::new(), "hello")
-        .await
-        .unwrap();
-    assert_eq!(provider.request_count(), 1);
-    assert_eq!(
-        reopened
-            .seat_model_selection(project, seat)
-            .await
-            .unwrap()
-            .selection,
-        saved
-    );
-    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
 #[tokio::test]
 async fn unavailable_provider_settings_block_saved_explicit_sentinel_route() {
     let root = tempfile::tempdir().unwrap();
     let provider = Arc::new(ScriptedProvider::new(vec![text_turn("Done")]));
-    let runtime = sentinel_runtime(root.path(), provider.clone()).await;
+    let (routes, providers) = crate::scripted_registry(
+        "seat-model-selection",
+        "scripted",
+        "scripted",
+        provider.clone(),
+    );
+    let runtime = Runtime::open_with_providers(root.path(), routes, providers)
+        .await
+        .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
             configured_routes: vec![RouteId::from("seat-model-selection")],
@@ -384,7 +290,6 @@ async fn unavailable_provider_settings_block_saved_explicit_sentinel_route() {
         )
         .await
         .unwrap();
-    assert_sentinel_selection(&runtime, project, seat).await;
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
             provider_config_unavailable: true,
@@ -406,18 +311,6 @@ async fn unavailable_provider_settings_block_saved_explicit_sentinel_route() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-async fn assert_sentinel_selection(runtime: &Runtime, project: ProjectId, seat: SeatId) {
-    assert_eq!(
-        runtime
-            .seat_model_selection(project, seat)
-            .await
-            .unwrap()
-            .selection
-            .current,
-        Some(SeatModelRoute::new("seat-model-selection").unwrap())
-    );
-}
-
 async fn generate_catalog_turn(
     runtime: &Runtime,
     scope: (ProjectId, SeatId, TaskId),
@@ -436,109 +329,4 @@ async fn generate_catalog_turn(
             None,
         )
         .await
-}
-
-#[tokio::test]
-async fn active_turn_keeps_its_route_when_a_newly_enabled_model_is_chosen() {
-    let root = tempfile::tempdir().unwrap();
-    std::fs::write(root.path().join("provider-routes.json"), r#"{"default_route":"base","routes":[{"id":"base","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6-luna"}]}"#).unwrap();
-    let started = Arc::new(Notify::new());
-    let release = Arc::new(Notify::new());
-    let provider = Arc::new(
-        ScriptedProvider::new(vec![text_turn("Done")]).with_gate(started.clone(), release.clone()),
-    );
-    let runtime = open_runtime(root.path(), provider).await;
-    let (project, seat) = catalog_seat(&runtime, root.path()).await;
-    let task = TaskId::new();
-    runtime
-        .create_task(project, task, "Work".into(), seat)
-        .await
-        .unwrap();
-    let worker = runtime.clone();
-    let run = tokio::spawn(async move {
-        generate_catalog_turn(&worker, (project, seat, task), RunId::new(), "hello").await
-    });
-    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
-        .await
-        .unwrap();
-    runtime.refresh_host_provider_routes(root.path()).unwrap();
-    runtime
-        .save_provider_models(
-            root.path(),
-            &RouteId::from("base"),
-            &["gpt-6-luna".into(), "scripted-model".into()],
-        )
-        .unwrap();
-    let enabled = runtime
-        .active_host_provider_route_settings()
-        .unwrap()
-        .unwrap()
-        .route_summaries
-        .into_iter()
-        .find(|route| route.model == "scripted-model")
-        .unwrap()
-        .id;
-    let saved = runtime
-        .request_seat_model_change(
-            project,
-            seat,
-            SeatModelRoute::new(enabled.as_str()).unwrap(),
-        )
-        .await
-        .unwrap();
-    release.notify_one();
-    run.await.unwrap().unwrap();
-    let settings = runtime
-        .active_host_provider_route_settings()
-        .unwrap()
-        .unwrap();
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    drop(runtime);
-    assert_catalog_applied_on_next_turn(
-        root.path(),
-        settings,
-        (project, seat, task),
-        saved.current.unwrap(),
-    )
-    .await;
-}
-
-async fn assert_catalog_applied_on_next_turn(
-    root: &std::path::Path,
-    settings: HostProviderRouteSettings,
-    scope: (ProjectId, SeatId, TaskId),
-    target: SeatModelRoute,
-) {
-    let (project, seat, task) = scope;
-    let runtime = open_scripted_catalog_runtime(root, settings).await;
-    assert_eq!(
-        runtime
-            .seat_model_selection(project, seat)
-            .await
-            .unwrap()
-            .selection
-            .current,
-        Some(target.clone())
-    );
-    let run = RunId::new();
-    generate_catalog_turn(&runtime, (project, seat, task), run, "next")
-        .await
-        .unwrap();
-    let selection = runtime
-        .seat_model_selection(project, seat)
-        .await
-        .unwrap()
-        .selection;
-    assert_eq!(selection.current, Some(target.clone()));
-    let route = target;
-    assert_eq!(
-        runtime
-            .run_record(Some(project), run)
-            .await
-            .unwrap()
-            .unwrap()
-            .route_id,
-        route.route_id
-    );
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

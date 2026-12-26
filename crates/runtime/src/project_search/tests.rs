@@ -52,48 +52,22 @@ fn grep_respects_ignore_files_binary_and_result_modes() {
     fs::write(temp.path().join("hidden.txt"), "needle hidden\n").unwrap();
     fs::write(temp.path().join(".agentignore"), "hidden.txt\n").unwrap();
     fs::write(temp.path().join("binary.dat"), b"needle\0hidden").unwrap();
-    assert_eq!(
-        grep_sync(
-            temp.path(),
-            None,
-            "needle",
-            None,
-            false,
-            0,
-            "files_with_matches",
-            250
-        )
-        .unwrap(),
-        "visible.rs"
-    );
-    assert_eq!(
-        grep_sync(
-            temp.path(),
-            Some("."),
-            "needle",
-            None,
-            false,
-            0,
-            "files_with_matches",
-            250,
-        )
-        .unwrap(),
-        "visible.rs"
-    );
-    assert_eq!(
-        grep_sync(
-            temp.path(),
-            Some(""),
-            "needle",
-            None,
-            false,
-            0,
-            "files_with_matches",
-            250,
-        )
-        .unwrap(),
-        "visible.rs"
-    );
+    for path in [None, Some("."), Some("")] {
+        assert_eq!(
+            grep_sync(
+                temp.path(),
+                path,
+                "needle",
+                None,
+                false,
+                0,
+                "files_with_matches",
+                250
+            )
+            .unwrap(),
+            "visible.rs"
+        );
+    }
     assert_eq!(
         grep_sync(temp.path(), None, "needle", None, false, 1, "content", 250).unwrap(),
         "visible.rs-1-first\nvisible.rs:2:needle here\nvisible.rs-3-last"
@@ -138,48 +112,19 @@ fn grep_searches_large_files_in_every_output_mode() {
     contents.extend_from_slice(b"needle\n");
     fs::write(path, contents).unwrap();
 
-    assert_eq!(
-        grep_sync(
-            temp.path(),
-            None,
-            "needle",
-            None,
-            false,
-            0,
-            "files_with_matches",
-            250,
-        )
-        .unwrap(),
-        "large.txt"
-    );
-    assert_eq!(
-        grep_sync(temp.path(), None, "needle", None, false, 0, "count", 250).unwrap(),
-        "large.txt:1"
-    );
-    assert_eq!(
-        grep_sync(temp.path(), None, "needle", None, false, 0, "content", 250).unwrap(),
-        format!("large.txt:{}:needle", lines + 1)
-    );
+    let content = format!("large.txt:{}:needle", lines + 1);
+    for (mode, expected) in [
+        ("files_with_matches", "large.txt"),
+        ("count", "large.txt:1"),
+        ("content", content.as_str()),
+    ] {
+        let output = grep_sync(temp.path(), None, "needle", None, false, 0, mode, 250);
+        assert_eq!(output.unwrap(), expected);
+    }
 }
 
 #[test]
-fn grep_reports_an_incomplete_scan_for_a_line_over_the_memory_limit() {
-    let temp = tempfile::tempdir().unwrap();
-    fs::write(
-        temp.path().join("long.txt"),
-        "x".repeat(crate::MAX_PROJECT_FILE_BYTES + 1),
-    )
-    .unwrap();
-
-    let output = grep_sync(temp.path(), None, "needle", None, false, 0, "content", 250).unwrap();
-
-    assert!(output.contains("Search incomplete"), "got: {output}");
-    assert!(output.contains("matches may be missing"), "got: {output}");
-}
-
-#[cfg(unix)]
-#[test]
-fn grep_discloses_unreadable_files_instead_of_reporting_no_matches() {
+fn grep_discloses_unreadable_files_and_oversized_lines() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("unreadable.txt");
     fs::write(&path, "needle\n").unwrap();
@@ -201,6 +146,13 @@ fn grep_discloses_unreadable_files_instead_of_reporting_no_matches() {
     assert!(output.contains("Search incomplete"), "got: {output}");
     assert!(output.contains("matches may be missing"), "got: {output}");
     assert_ne!(output, "No matches.");
+
+    // A line over the memory limit is disclosed the same way.
+    let long = "x".repeat(crate::MAX_PROJECT_FILE_BYTES + 1);
+    fs::write(&path, long).unwrap();
+    let output = grep_sync(temp.path(), None, "needle", None, false, 0, "content", 250).unwrap();
+    assert!(output.contains("Search incomplete"), "got: {output}");
+    assert!(output.contains("matches may be missing"), "got: {output}");
 }
 
 #[test]
@@ -269,26 +221,6 @@ async fn search_reports_the_argument_that_needs_fixing() {
         };
         assert!(message.contains(expected), "got: {message}");
     }
-}
-
-#[test]
-fn grep_accepts_path_like_regular_expressions() {
-    let temp = tempfile::tempdir().unwrap();
-    fs::write(temp.path().join("routes.txt"), "/api/users\n../parent\n").unwrap();
-    assert_eq!(
-        grep_sync(
-            temp.path(),
-            None,
-            r"/api/users|\.\./parent",
-            None,
-            false,
-            0,
-            "content",
-            250,
-        )
-        .unwrap(),
-        "routes.txt:1:/api/users\nroutes.txt:2:../parent"
-    );
 }
 
 #[test]

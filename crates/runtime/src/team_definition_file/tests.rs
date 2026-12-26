@@ -9,18 +9,18 @@ use tempfile::TempDir;
 fn team_definition_file_round_trips_authored_data_and_omits_runtime_secrets() {
     let root = tempfile::tempdir().expect("project root");
     let definition = definition();
-    write_project_team_file(
-        &bound_root(root.path()),
-        &definition,
-        &Default::default(),
-        None,
-    )
-    .expect("write team file");
+    let notes = std::collections::BTreeMap::from([(
+        "route-a".to_owned(),
+        "model at export: big, effort high".to_owned(),
+    )]);
+    write_project_team_file(&bound_root(root.path()), &definition, &notes, None)
+        .expect("write team file");
 
     let path = root.path().join(TEAM_DEFINITION_FILE_PATH);
     let text = fs::read_to_string(&path).expect("read written file");
     assert!(text.contains("goal = \"Ship the project\""));
-    assert!(text.contains("model_route = \"route-a\""));
+    // The audit comment is written beside the route and never read back.
+    assert!(text.contains("# model at export: big, effort high\nmodel_route = \"route-a\"\n"));
     assert!(text.contains("icon = \"terminal\""));
     assert!(text.contains("role_prompt = \"Build carefully.\""));
     assert!(!text.contains("credential"));
@@ -41,24 +41,6 @@ fn team_definition_file_round_trips_authored_data_and_omits_runtime_secrets() {
         panic!("edited team file should load");
     };
     assert_eq!(edited.seats[1].name, "Edited worker");
-}
-
-#[test]
-fn model_route_gets_an_audit_comment_that_is_never_read_back() {
-    let root = tempfile::tempdir().expect("project root");
-    let definition = definition();
-    let notes = std::collections::BTreeMap::from([(
-        "route-a".to_owned(),
-        "model at export: big, effort high".to_owned(),
-    )]);
-    write_project_team_file(&bound_root(root.path()), &definition, &notes, None)
-        .expect("write team file");
-    let text = fs::read_to_string(root.path().join(TEAM_DEFINITION_FILE_PATH)).unwrap();
-    assert!(text.contains("# model at export: big, effort high\nmodel_route = \"route-a\"\n"));
-    assert_eq!(
-        read_project_team_file(&bound_root(root.path())).status,
-        ProjectTeamFileStatus::Found(definition)
-    );
 }
 
 #[test]
@@ -188,77 +170,6 @@ fn team_file_reader_and_writer_do_not_follow_a_symlink() {
     );
 }
 
-#[tokio::test]
-async fn project_rename_is_written_through_before_the_next_roster_read() {
-    let directory = tempfile::tempdir().expect("runtime directory");
-    let root = directory.path().join("project");
-    fs::create_dir(&root).expect("project root");
-    let runtime = open_runtime(&directory);
-    let project = ProjectId::new();
-    runtime
-        .create_project(project, "Store graph".to_owned(), root.clone())
-        .await
-        .expect("create project");
-    runtime
-        .project_roster(project, 10)
-        .await
-        .expect("materialize team file");
-
-    runtime
-        .rename_project(project, "Renamed project".to_owned())
-        .await
-        .expect("rename project");
-    let ProjectTeamFileStatus::Found(definition) =
-        read_project_team_file(&bound_root(&root)).status
-    else {
-        panic!("Runtime should keep a valid team definition");
-    };
-    assert_eq!(definition.name, "Renamed project");
-    let (roster, issue) = runtime
-        .project_roster_with_team_definition_issue(project, 10)
-        .await
-        .expect("read renamed roster");
-    assert_eq!(roster.project.name, "Renamed project");
-    assert_eq!(issue, None);
-    runtime
-        .shutdown(ShutdownMode::Drain)
-        .await
-        .expect("shutdown Runtime");
-}
-
-#[tokio::test]
-async fn existing_lead_does_not_read_the_team_export() {
-    let directory = tempfile::tempdir().expect("runtime directory");
-    let root = directory.path().join("project");
-    fs::create_dir(&root).expect("project root");
-    let runtime = open_runtime(&directory);
-    let project = ProjectId::new();
-    runtime
-        .create_project(project, "Store graph".to_owned(), root.clone())
-        .await
-        .expect("create project");
-    let first = runtime
-        .ensure_default_project_lead(project)
-        .await
-        .expect("create lead");
-    // Project creation now initializes the default lead, which is precisely the
-    // existing-lead case this test needs before the export becomes unreadable.
-    assert!(!first.created);
-    fs::write(root.join(TEAM_DEFINITION_FILE_PATH), "not = [valid TOML")
-        .expect("corrupt team file");
-
-    let second = runtime
-        .ensure_default_project_lead(project)
-        .await
-        .expect("read existing lead");
-    assert!(!second.created);
-    assert_eq!(second.designation, first.designation);
-    runtime
-        .shutdown(ShutdownMode::Drain)
-        .await
-        .expect("shutdown Runtime");
-}
-
 #[cfg(unix)]
 #[tokio::test]
 async fn failed_team_file_export_keeps_the_committed_change() {
@@ -331,6 +242,14 @@ async fn hand_edited_team_file_is_kept_until_the_project_opens() {
         .project_roster(project, 10)
         .await
         .expect("materialize team file");
+    runtime
+        .rename_project(project, "Written through".to_owned())
+        .await
+        .expect("rename project");
+    assert!(matches!(
+        read_project_team_file(&bound_root(&root)).status,
+        ProjectTeamFileStatus::Found(definition) if definition.name == "Written through"
+    ));
     write_authored_team_file(&root, project, "Hand edit");
     let path = root.join(TEAM_DEFINITION_FILE_PATH);
     let edited = fs::read(&path).expect("hand-edited bytes");
@@ -495,4 +414,37 @@ fn definition() -> ProjectTeamDefinition {
             }],
         }],
     }
+}
+
+#[tokio::test]
+async fn existing_lead_does_not_read_the_team_export() {
+    let directory = tempfile::tempdir().expect("runtime directory");
+    let root = directory.path().join("project");
+    fs::create_dir(&root).expect("project root");
+    let runtime = open_runtime(&directory);
+    let project = ProjectId::new();
+    runtime
+        .create_project(project, "Store graph".to_owned(), root.clone())
+        .await
+        .expect("create project");
+    let first = runtime
+        .ensure_default_project_lead(project)
+        .await
+        .expect("create lead");
+    // Project creation now initializes the default lead, which is precisely the
+    // existing-lead case this test needs before the export becomes unreadable.
+    assert!(!first.created);
+    fs::write(root.join(TEAM_DEFINITION_FILE_PATH), "not = [valid TOML")
+        .expect("corrupt team file");
+
+    let second = runtime
+        .ensure_default_project_lead(project)
+        .await
+        .expect("read existing lead");
+    assert!(!second.created);
+    assert_eq!(second.designation, first.designation);
+    runtime
+        .shutdown(ShutdownMode::Drain)
+        .await
+        .expect("shutdown Runtime");
 }

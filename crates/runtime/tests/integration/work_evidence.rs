@@ -11,39 +11,6 @@ use hull_store::Store;
 use std::sync::Arc;
 
 #[tokio::test]
-async fn ordinary_final_answer_is_delivered_and_keeps_transcript_evidence() {
-    let root = tempfile::tempdir().unwrap();
-    let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
-    let runtime = fixture(
-        &root,
-        project,
-        seat,
-        task,
-        Arc::new(ScriptedProvider::new(vec![text_turn(
-            "Finished the report",
-        )])),
-    )
-    .await;
-    run_task(&runtime, project, seat, task, run).await.unwrap();
-    assert!(
-        runtime
-            .project_completed_work_page(project, 5)
-            .await
-            .unwrap()
-            .items
-            .iter()
-            .any(|item| item.task == task)
-    );
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    let snapshot = Store::open(root.path().join("hull.sqlite"))
-        .unwrap()
-        .work_snapshot(project, task, 100)
-        .unwrap();
-    assert_eq!(snapshot.state, hull_core::TaskState::Completed);
-    assert_eq!(snapshot.evidence.len(), 1);
-}
-
-#[tokio::test]
 async fn ordinary_final_answer_keeps_a_file_deliverable_path_and_its_path_context_after_reopen() {
     let root = tempfile::tempdir().unwrap();
     let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());

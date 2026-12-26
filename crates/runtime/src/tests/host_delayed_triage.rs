@@ -11,6 +11,8 @@ use hull_providers::{ProviderId, Route, RouteId};
 use hull_store::Store;
 use std::sync::Arc;
 
+use super::gate;
+
 mod route_recovery;
 
 fn spawn_busy_hull(runtime: Runtime) -> tokio::task::JoinHandle<Result<(), RuntimeError>> {
@@ -248,8 +250,7 @@ async fn startup_preserves_colliding_triage_and_delivers_unrelated_pending() {
     let root = tempfile::tempdir().unwrap();
     let (store, project, decision, _) = ready_project_question(root.path()).await;
     drop(store);
-    let started = Arc::new(tokio::sync::Notify::new());
-    let release = Arc::new(tokio::sync::Notify::new());
+    let (started, release) = gate();
     let host = Arc::new(
         ScriptedProvider::new(vec![
             text_turn("First"),
@@ -315,8 +316,7 @@ async fn automatic_claim_queued_while_away_admits_once_after_return_without_answ
     let root = tempfile::tempdir().unwrap();
     let (store, project, decision, option) = ready_project_question(root.path()).await;
     drop(store);
-    let started = Arc::new(tokio::sync::Notify::new());
-    let release = Arc::new(tokio::sync::Notify::new());
+    let (started, release) = gate();
     let host = delayed_host_provider(
         project,
         decision,

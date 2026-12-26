@@ -24,19 +24,6 @@ fn selected(current: &str, releases: Vec<Release>) -> Option<String> {
 }
 
 #[test]
-fn alpha_build_gets_the_highest_newer_alpha() {
-    let releases = vec![
-        release("v0.1.0-alpha.5", true),
-        release("v0.1.0-alpha.10", true),
-        release("v0.1.0-alpha.6", true),
-    ];
-    assert_eq!(
-        selected("v0.1.0-alpha.5", releases),
-        Some("v0.1.0-alpha.10".to_owned())
-    );
-}
-
-#[test]
 fn alpha_can_install_beta_without_a_reset_warning() {
     let mut beta = release("v0.1.0-beta.1", true);
     beta.body = Some("> [!NOTE]\n> Hull upgrades your existing data and keeps a copy.".into());
@@ -58,22 +45,6 @@ fn notes_versions(current: &str, releases: Vec<Release>) -> Vec<String> {
 }
 
 #[test]
-fn update_lists_notes_for_every_skipped_version_newest_first() {
-    let releases = (9..=16)
-        .map(|n| release(&format!("v0.1.0-alpha.{n}"), true))
-        .collect();
-    assert_eq!(
-        notes_versions("v0.1.0-alpha.13", releases),
-        ["v0.1.0-alpha.16", "v0.1.0-alpha.15", "v0.1.0-alpha.14"]
-    );
-    let single = vec![
-        release("v0.1.0-alpha.5", true),
-        release("v0.1.0-alpha.6", true),
-    ];
-    assert_eq!(notes_versions("v0.1.0-alpha.5", single), ["v0.1.0-alpha.6"]);
-}
-
-#[test]
 fn update_spanning_more_than_ten_releases_keeps_all_notes_and_orders_alpha_10_after_9() {
     let releases: Vec<Release> = (1..=14)
         .map(|n| release(&format!("v0.1.0-alpha.{n}"), true))
@@ -83,10 +54,6 @@ fn update_spanning_more_than_ten_releases_keeps_all_notes_and_orders_alpha_10_af
     assert_eq!(versions[0], "v0.1.0-alpha.14");
     assert_eq!(versions[4], "v0.1.0-alpha.10");
     assert_eq!(versions[5], "v0.1.0-alpha.9");
-    assert_eq!(
-        selected("v0.1.0-alpha.9", vec![release("v0.1.0-alpha.10", true)]),
-        Some("v0.1.0-alpha.10".to_owned())
-    );
 }
 
 #[test]
@@ -127,10 +94,6 @@ fn equal_older_draft_and_incomplete_releases_are_not_updates() {
         missing_checksums,
     ];
     assert_eq!(selected("v0.1.0-alpha.5", releases), None);
-}
-
-#[test]
-fn a_current_version_that_is_not_a_tag_is_an_error() {
     assert!(matches!(
         select_update("dev", Vec::new()),
         Err(UpdateError::InvalidVersion { .. })

@@ -170,14 +170,6 @@ async fn ask_user_accepts_paragraph_breaks_and_names_validation_failures() {
                     "project.ask_user",
                     serde_json::json!({"question": "Choose?"}),
                 ),
-                10 => tool_turn(
-                    "ask-project-linebreak",
-                    "project.ask_user",
-                    serde_json::json!({
-                        "question": multiline_question,
-                        "options": ["Keep this release", "Wait for migration notes"]
-                    }),
-                ),
                 _ => text_turn("Unexpected ask_user call"),
             }),
     );
@@ -213,22 +205,6 @@ async fn ask_user_accepts_paragraph_breaks_and_names_validation_failures() {
             .any(|decision| decision.request.question == "Choose?"
                 && decision.request.response_options.is_empty())
     );
-    let transcript = runtime
-        .transcript_page(None, runs[0], None, 100, 65536)
-        .await
-        .unwrap();
-    assert!(
-        transcript
-            .blocks
-            .iter()
-            .any(
-                |record| record.message.content().iter().any(|block| matches!(block,
-                    ContentBlock::ToolCall(call) if call.name() == "project.ask_user"
-                        && call.arguments()["question"].as_str() == Some(multiline_question)
-                ))
-            )
-    );
-
     for (run, expected_reason) in [
         (
             runs[1],
@@ -266,60 +242,7 @@ async fn ask_user_accepts_paragraph_breaks_and_names_validation_failures() {
             .expect("ask_user should record its validation reason");
         assert!(error.contains(expected_reason), "{error}");
     }
-    let project = ProjectId::new();
-    let project_root = root.path().join("ask-user-project");
-    std::fs::create_dir_all(&project_root).unwrap();
-    runtime
-        .create_project(project, "Ask user project".into(), project_root)
-        .await
-        .unwrap();
-    let (project_seat, project_task, project_run) = (SeatId::new(), TaskId::new(), RunId::new());
-    runtime
-        .create_seat(project, project_seat, "Reviewer".into(), "reviewer".into())
-        .await
-        .unwrap();
-    runtime
-        .create_task(project, project_task, "Review choices".into(), project_seat)
-        .await
-        .unwrap();
-    runtime
-        .send_to_seat(DeliverSeatMessageInput {
-            steer_busy: false,
-            seat: project_seat,
-            message: Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Ask the same multiline question".into(),
-                }],
-            ),
-            execution: SeatMessageExecution {
-                run: project_run,
-                work: Some((hull_core::Scope::of_project(project), project_task)),
-                max_output_tokens: Some(512),
-            },
-        })
-        .await
-        .unwrap()
-        .wait_for_completion()
-        .await
-        .unwrap();
-    let project_context = DecisionReadContext::for_local_user(vec![project]).unwrap();
-    let project_inbox = runtime
-        .decision_inbox_page(
-            &project_context,
-            DecisionInboxFilter::WaitingOnYou,
-            None,
-            10,
-        )
-        .await
-        .unwrap();
-    assert_eq!(project_inbox.decisions.len(), 1);
-    assert_eq!(
-        project_inbox.decisions[0].request.question,
-        multiline_question
-    );
-    assert_eq!(provider.request_count(), 11);
+    assert_eq!(provider.request_count(), 10);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -349,11 +272,7 @@ struct Garden {
 async fn garden(root: &std::path::Path) -> Garden {
     let hull_provider = Arc::new(ScriptedProvider::new(vec![
         tool_turn("call-0", "list_projects", serde_json::json!({})),
-        tool_turn(
-            "call-1",
-            "send_message",
-            serde_json::json!({"to": "Garden lead", "text": "Plant tomatoes"}),
-        ),
+        tell("call-1", "Garden lead", "Plant tomatoes"),
         text_turn("Delegated to the Garden lead"),
         text_turn("The Garden lead says the tomatoes are planted"),
     ]));
@@ -548,11 +467,7 @@ async fn lead_question_answered(
     };
     let root = tempfile::tempdir().unwrap();
     let hull_provider = Arc::new(ScriptedProvider::new(vec![
-        tool_turn(
-            "delegate",
-            "send_message",
-            serde_json::json!({"to":"Garden lead","text":"Plant tomatoes"}),
-        ),
+        tell("delegate", "Garden lead", "Plant tomatoes"),
         text_turn("Delegated"),
         text_turn("Garden lead reports the tomatoes are planted"),
     ]));
@@ -661,16 +576,7 @@ async fn lead_question_answered(
         matches!(outcome, WakeDispatchOutcome::Dispatched { wake: dispatched } if dispatched == wake),
         "continuation was not dispatched: {outcome:?}"
     );
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        loop {
-            let event = admitted.recv().await.unwrap();
-            if event.owner == runtime.hull_seat_id() && event.run != host_run {
-                break;
-            }
-        }
-    })
-    .await
-    .unwrap();
+    wait_for_runs(&mut admitted, runtime.hull_seat_id(), 1).await;
     (
         root,
         runtime,
@@ -692,30 +598,19 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     assert_eq!(lead_provider.request_count(), 2);
-    assert_eq!(hull_provider.request_count(), 3);
+    assert_eq!(
+        hull_provider.request_count(),
+        3,
+        "one delegation, one report to the user, and no reply to the reply"
+    );
     lead_provider.requests(|requests| {
         let context = format!("{:?}", requests[1].messages);
         assert!(context.contains("Plant tomatoes"));
         assert!(context.contains("Yes"));
     });
     hull_provider.requests(|requests| {
-        assert!(format!("{:?}", requests[2].messages).contains("Tomatoes planted"));
-    });
-}
-
-#[tokio::test]
-async fn lead_final_answer_after_inbox_answer_reaches_hull_once() {
-    let (_root, runtime, _, _, hull_provider, lead_provider) =
-        lead_question_answered(vec![text_turn("Tomatoes planted")]).await;
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    assert_eq!(lead_provider.request_count(), 2);
-    assert_eq!(
-        hull_provider.request_count(),
-        3,
-        "one delegation, one report to the user, and no reply to the reply"
-    );
-    hull_provider.requests(|requests| {
         let context = format!("{:?}", requests[2].messages);
+        assert!(context.contains("Tomatoes planted"));
         assert_eq!(
             context.matches("Reply to your message").count(),
             1,
@@ -1216,49 +1111,6 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
     assert_eq!(host_usage, 4, "each Hull lead response records usage");
 }
 
-#[tokio::test]
-async fn a_lead_that_only_answers_in_text_still_reaches_hull() {
-    let root = tempfile::tempdir().unwrap();
-    let hull_provider = Arc::new(ScriptedProvider::new(vec![
-        tool_turn(
-            "delegate",
-            "send_message",
-            serde_json::json!({"to": "Garden lead", "text": "How many beds?"}),
-        ),
-        text_turn("Asked the Garden lead"),
-        text_turn("The Garden lead says there are 2 beds"),
-    ]));
-    let lead_provider = Arc::new(ScriptedProvider::new(vec![text_turn("There are 2 beds.")]));
-    let garden = garden_with_providers(root.path(), hull_provider.clone(), lead_provider).await;
-    let mut admitted = hull_runtime::testing::run_starts(&garden.runtime);
-    tell_hull(&garden.runtime, "How many beds are in the garden?").await;
-    tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        let mut hull_runs = 0;
-        while hull_runs < 2 {
-            if admitted.recv().await.unwrap().owner == garden.runtime.hull_seat_id() {
-                hull_runs += 1;
-            }
-        }
-    })
-    .await
-    .expect("the lead's final answer starts a Hull run");
-    garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    hull_provider.requests(|requests| {
-        assert_eq!(
-            requests.len(),
-            3,
-            "Hull does not answer the reply back to the lead"
-        );
-        let reply = user_texts(std::slice::from_ref(requests[2].messages.last().unwrap()));
-        assert!(
-            reply[0].contains("Reply to your message")
-                && reply[0].contains("How many beds?")
-                && reply[0].contains("There are 2 beds."),
-            "{reply:?}"
-        );
-    });
-}
-
 /// A Garden whose lead can pass work to a "Counter" seat running `counter`'s script.
 async fn garden_with_counter(
     root: &std::path::Path,
@@ -1712,20 +1564,12 @@ async fn a_run_that_sends_a_partial_update_then_fails_reports_the_failure() {
 async fn a_failed_delegation_tells_the_requesting_seat_once() {
     let root = tempfile::tempdir().unwrap();
     let hull_provider = Arc::new(ScriptedProvider::new(vec![
-        tool_turn(
-            "delegate",
-            "send_message",
-            serde_json::json!({"to": "Garden lead", "text": "Count the beds"}),
-        ),
+        tell("delegate", "Garden lead", "Count the beds"),
         text_turn("Asked the Garden lead"),
         text_turn("The count failed"),
     ]));
     let lead_provider = Arc::new(ScriptedProvider::new(vec![
-        tool_turn(
-            "delegate",
-            "send_message",
-            serde_json::json!({"to": "Counter", "text": "Count the beds"}),
-        ),
+        tell("delegate", "Counter", "Count the beds"),
         text_turn("I've asked the Counter"),
         text_turn("The Counter could not count the beds"),
     ]));

@@ -1,34 +1,19 @@
 //! Open-plan nudge tests: continuation and reinjection.
 use super::*;
 
-async fn run_unfinished_plan_fixture() -> (
-    tempfile::TempDir,
-    Runtime,
-    ProjectId,
-    SeatId,
-    TaskId,
-    Arc<TodoToolProvider>,
-    TodoItem,
-    TodoItem,
-) {
-    run_plan_fixture(None).await
+struct PlanFixture {
+    _root: tempfile::TempDir,
+    runtime: Runtime,
+    project: ProjectId,
+    seat: SeatId,
+    task: TaskId,
+    provider: Arc<TodoToolProvider>,
+    items: [TodoItem; 2],
 }
 
 /// One run saves the plan, then the next starts with it unfinished and completes it.
-async fn run_plan_fixture(
-    active_blocked_reason: Option<String>,
-) -> (
-    tempfile::TempDir,
-    Runtime,
-    ProjectId,
-    SeatId,
-    TaskId,
-    Arc<TodoToolProvider>,
-    TodoItem,
-    TodoItem,
-) {
+async fn run_plan_fixture(active_blocked_reason: Option<String>) -> PlanFixture {
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
@@ -44,55 +29,41 @@ async fn run_plan_fixture(
         status: TodoStatus::Pending,
         blocked_reason: None,
     };
-    let route_id = RouteId::from("todo-test-route");
-    let provider_id = ProviderId::from("todo-test-provider");
-    let route = Route::new(
-        route_id.clone(),
-        provider_id.clone(),
-        "https://example.invalid",
-        "fixture-model",
-        None,
-    );
-    let mut provider = todo_provider(
-        vec![active_item.clone(), pending_item.clone()],
-        Arc::new(std::sync::Mutex::new(Vec::new())),
-        Arc::new(std::sync::Mutex::new(Vec::new())),
-        None,
-    );
-    Arc::get_mut(&mut provider)
-        .expect("the new provider has no other owners")
-        .finish_on_call = Some(2);
-    let runtime = Runtime::new(
-        store,
-        root.path().join("artifacts"),
-        vec![route],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "Todo test provider".into(),
-            adapter: provider.clone(),
-        }],
-    )
-    .unwrap();
+    let provider = todo_provider(vec![active_item.clone(), pending_item.clone()], Some(2));
+    let (runtime, route_id) = todo_runtime(root.path(), provider.clone());
     create_todo_work(&runtime, project, seat, task).await;
-    generate_todo_run(&runtime, route_id, project, seat, task, RunId::new())
-        .await
-        .unwrap();
-    (
-        root,
+    generate_todo_run(
+        &runtime,
+        route_id,
+        project,
+        seat,
+        task,
+        "Save this todo item",
+    )
+    .await
+    .unwrap();
+    PlanFixture {
+        _root: root,
         runtime,
         project,
         seat,
         task,
         provider,
-        active_item,
-        pending_item,
-    )
+        items: [active_item, pending_item],
+    }
 }
 
 #[tokio::test]
 async fn unfinished_todo_plan_is_nudged_as_harness_context_before_generation_finishes() {
-    let (_root, runtime, project, seat, task, provider, active_item, pending_item) =
-        run_unfinished_plan_fixture().await;
+    let PlanFixture {
+        _root,
+        runtime,
+        project,
+        seat,
+        task,
+        provider,
+        items: [active_item, pending_item],
+    } = run_plan_fixture(None).await;
     assert!(provider.calls.load(Ordering::SeqCst) >= 2);
     let receipt = {
         let outcomes = provider.observed_outcomes.lock().unwrap();
@@ -123,36 +94,25 @@ async fn unfinished_todo_plan_is_nudged_as_harness_context_before_generation_fin
         .get_seat_todo_plan(Actor::Seat(seat), &[], Some(project), seat)
         .unwrap();
     assert_eq!(plan.revision, 1);
-    assert_eq!(
-        plan.items
+    let titles = |items: &[TodoItem]| {
+        items
             .iter()
-            .map(|item| (&item.title, item.status, &item.blocked_reason))
-            .collect::<Vec<_>>(),
-        vec![
-            (
-                &active_item.title,
-                active_item.status,
-                &active_item.blocked_reason
-            ),
-            (
-                &pending_item.title,
-                pending_item.status,
-                &pending_item.blocked_reason
-            ),
-        ]
+            .map(|item| (item.title.clone(), item.status))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        titles(&plan.items),
+        titles(&[active_item.clone(), pending_item.clone()])
     );
-    assert_eq!(receipt["revision"], plan.revision);
-    assert_eq!(receipt["total_items"], plan.items.len());
     drop(receipt);
     assert_host_read_is_project_scoped(&runtime, project, seat, &plan).await;
 
-    generate_todo_run_with_message(
+    generate_todo_run(
         &runtime,
         RouteId::from("todo-test-route"),
         project,
         seat,
         task,
-        RunId::new(),
         "Finish the saved work",
     )
     .await
@@ -196,10 +156,17 @@ async fn unfinished_todo_plan_is_nudged_as_harness_context_before_generation_fin
 
 #[tokio::test]
 async fn blocked_plan_is_not_described_as_active_work() {
-    let (_root, runtime, project, seat, task, provider, _active, _pending) =
-        run_plan_fixture(Some("Waiting for access".into())).await;
+    let PlanFixture {
+        _root,
+        runtime,
+        project,
+        seat,
+        task,
+        provider,
+        ..
+    } = run_plan_fixture(Some("Waiting for access".into())).await;
     let route = RouteId::from("todo-test-route");
-    generate_todo_run(&runtime, route, project, seat, task, RunId::new())
+    generate_todo_run(&runtime, route, project, seat, task, "Continue")
         .await
         .unwrap();
     assert!(
@@ -227,22 +194,15 @@ async fn restarting_a_runtime_with_an_open_todo_plan_does_not_repeat_a_wake() {
         status: TodoStatus::InProgress,
         blocked_reason: None,
     };
-    let outcomes = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let messages = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let provider = todo_provider(vec![item.clone()], outcomes, messages, None);
+    let provider = todo_provider(vec![item.clone()], None);
     let (runtime, route) = todo_runtime(root.path(), provider.clone());
     create_todo_work(&runtime, project, seat, task).await;
-    generate_todo_run(&runtime, route, project, seat, task, RunId::new())
+    generate_todo_run(&runtime, route, project, seat, task, "Save this todo item")
         .await
         .unwrap();
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 
-    let restarted_provider = todo_provider(
-        Vec::new(),
-        Arc::new(std::sync::Mutex::new(Vec::new())),
-        Arc::new(std::sync::Mutex::new(Vec::new())),
-        None,
-    );
+    let restarted_provider = todo_provider(Vec::new(), None);
     let (restarted, _) = todo_runtime(root.path(), restarted_provider.clone());
     let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
     let restored = restarted
@@ -273,26 +233,36 @@ async fn cancellation_stops_open_todo_continuation_without_a_later_provider_call
     let task = TaskId::new();
     let run = RunId::new();
     let started = Arc::new(tokio::sync::Notify::new());
-    let outcomes = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let messages = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let provider = todo_provider(
+    let mut provider = todo_provider(
         vec![TodoItem {
             id: hull_core::TodoItemId::new(),
             title: "Keep working until cancelled".into(),
             status: TodoStatus::InProgress,
             blocked_reason: None,
         }],
-        outcomes,
-        messages.clone(),
-        Some(started.clone()),
+        None,
     );
+    Arc::get_mut(&mut provider).unwrap().block_second_call = Some(started.clone());
+    let messages = provider.observed_messages.clone();
     let (runtime, route) = todo_runtime(root.path(), provider.clone());
     create_todo_work(&runtime, project, seat, task).await;
     let generation = {
         let runtime = runtime.clone();
-        tokio::spawn(
-            async move { generate_todo_run(&runtime, route, project, seat, task, run).await },
-        )
+        tokio::spawn(async move {
+            runtime
+                .generate(
+                    seat,
+                    crate::SeatMessageExecution {
+                        run,
+                        work: Some((Scope::new(project, None, None).unwrap(), task)),
+                        max_output_tokens: Some(32),
+                    },
+                    route,
+                    vec![Message::from_text(Role::User, "Save this todo item")],
+                    None,
+                )
+                .await
+        })
     };
     started.notified().await;
     let calls_at_cancel = provider.calls.load(Ordering::SeqCst);

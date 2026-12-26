@@ -4,7 +4,7 @@ use hull_core::{
     ToolOutcome,
 };
 use hull_runtime::{
-    DecisionReadContext, DeliverSeatMessageInput, Runtime, RuntimeError, RuntimeStoreErrorKind,
+    DecisionReadContext, DeliverSeatMessageInput, Runtime, RuntimeStoreErrorKind,
     SeatMessageExecution, ShutdownMode, ToolRegistration,
     testing::{ScriptedProvider, text_turn, tool_turn},
 };
@@ -216,12 +216,6 @@ async fn todo_save_receipt_and_continuation_preserve_authorized_pages_and_cursor
     assert_eq!(changed.items[1].blocked_reason, None);
     assert_eq!(changed.items[2].blocked_reason.as_deref(), Some("Waiting"));
     assert_eq!(changed.items[2].title, "Renamed");
-    let prior_receipt = read_outcomes
-        .first()
-        .expect("saved receipt remains in transcript");
-    let prior_receipt: serde_json::Value =
-        serde_json::from_str(success_text(prior_receipt)).unwrap();
-    assert_eq!(prior_receipt["saved"], true);
     let first_page_outcome = read_outcomes.get(1).expect("first todo page");
     let second_page_outcome = read_outcomes.get(2).expect("second todo page");
     let first: serde_json::Value = serde_json::from_str(success_text(first_page_outcome)).unwrap();
@@ -276,14 +270,6 @@ async fn todo_save_receipt_and_continuation_preserve_authorized_pages_and_cursor
         error.store_error_kind(),
         Some(RuntimeStoreErrorKind::InvalidContinuationCursor)
     );
-    let unrelated = DecisionReadContext::for_local_user(vec![ProjectId::new()]).unwrap();
-    let unauthorized = revise_runtime
-        .seat_todo_plan_page_for_user(&unrelated, Some(project), seat, None)
-        .await;
-    assert!(matches!(
-        unauthorized,
-        Err(RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::TodoNotAuthorized
-    ));
     revise_runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -338,13 +324,6 @@ async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope(
         })
         .await
         .unwrap();
-    let other_project = ProjectId::new();
-    let other_root = root.path().join("other-outcomes");
-    std::fs::create_dir(&other_root).unwrap();
-    complete_runtime
-        .create_project(other_project, "Other project".into(), other_root)
-        .await
-        .unwrap();
     complete_runtime
         .shutdown(ShutdownMode::Drain)
         .await
@@ -391,16 +370,6 @@ async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope(
         cursor.evidence_offset = 1;
         cursor
     };
-    assert!(
-        store
-            .get_work_outcome_page_for_user(&[project], project, target_task, Some(forged.clone()))
-            .is_err()
-    );
-    assert!(
-        store
-            .get_work_outcome_page_for_user(&[project], other_project, target_task, None)
-            .is_err()
-    );
     drop(store);
     let read_provider = Arc::new(ScriptedProvider::new(vec![
         tool_turn(

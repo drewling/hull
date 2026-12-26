@@ -139,17 +139,12 @@ mod tests {
             connection_retry_delay(&ProviderError::InvalidRequest, 0),
             None
         );
-    }
-
-    #[test]
-    fn retry_after_never_shortens_the_connection_backoff() {
+        // Retry-After never shortens the backoff.
+        let limited = ProviderError::RateLimited {
+            retry_after: Some(Duration::from_secs(1)),
+        };
         assert_eq!(
-            connection_retry_delay(
-                &ProviderError::RateLimited {
-                    retry_after: Some(Duration::from_secs(1)),
-                },
-                0,
-            ),
+            connection_retry_delay(&limited, 0),
             Some(Duration::from_secs(5))
         );
     }
@@ -198,23 +193,14 @@ mod tests {
             RouteRecovery::default().next(&overload, true),
             Recovery::Wait { .. }
         ));
-        assert!(matches!(
-            RouteRecovery::default().next(&ProviderError::Authentication, false),
-            Recovery::Fail
-        ));
-    }
-
-    #[test]
-    fn max_tokens_never_selects_another_route() {
-        let mut recovery = RouteRecovery::default();
-        assert!(matches!(
-            recovery.next(
-                &ProviderError::MaxTokens {
-                    max_output_tokens: 1
-                },
-                false
-            ),
-            Recovery::Fail
-        ));
+        let max_tokens = ProviderError::MaxTokens {
+            max_output_tokens: 1,
+        };
+        for refused in [ProviderError::Authentication, max_tokens] {
+            assert!(matches!(
+                RouteRecovery::default().next(&refused, false),
+                Recovery::Fail
+            ));
+        }
     }
 }

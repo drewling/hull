@@ -25,6 +25,7 @@ struct ScriptedCompactionProvider {
     options: CompactionProviderOptions,
 }
 
+#[derive(Default)]
 struct CompactionProviderOptions {
     context_window_calls: Vec<usize>,
     /// The model call that asks for the tool a second time.
@@ -302,11 +303,7 @@ fn compaction_runtime_with_tool(
         observed_requests,
         CompactionProviderOptions {
             context_window_calls: context_window_call.into_iter().collect(),
-            second_tool_call: None,
-            transient_summary_call: None,
-            fail_after_summary: false,
-            saved_plan: None,
-            plan_read_started: Arc::new(AtomicUsize::new(0)),
+            ..Default::default()
         },
     )
 }

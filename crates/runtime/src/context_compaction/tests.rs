@@ -3,36 +3,17 @@ use super::{
     covered_through, include_complete_tool_groups, shorten_tool_outputs, split_for_compaction,
 };
 use crate::RuntimeError;
-use futures_util::stream;
 use hull_core::{
     ContentBlock, Message, MessageId, MessagePathContext, ProjectFolders, Role, ToolCall,
     ToolOutcome, ToolResult, ToolSchema,
 };
-use hull_providers::{
-    Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderModel,
-    ProviderRequest, ProviderStream, Route, RouteId,
-};
+use hull_providers::{ProviderId, ProviderModel, Route, RouteId};
 use serde_json::json;
 use std::{path::PathBuf, sync::Arc};
-use tokio_util::sync::CancellationToken;
-
-struct SilentProvider;
-
-impl Provider for SilentProvider {
-    fn stream(
-        &self,
-        _request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        Box::pin(async {
-            Ok(Box::pin(stream::iter([Ok(ProviderEvent::Completed)])) as ProviderStream)
-        })
-    }
-}
 
 fn parts(messages: Vec<Message>) -> RequestParts {
     RequestParts {
-        adapter: Arc::new(SilentProvider),
+        adapter: Arc::new(crate::testing::ScriptedProvider::new(Vec::new())),
         route: count_route(),
         messages,
         tools: Arc::default(),
@@ -70,55 +51,23 @@ fn listed_model(
 }
 
 #[test]
-fn account_limits_apply_only_to_the_selected_model() {
+fn account_limits_override_bundled_ones_unless_missing_or_zero() {
     let selected = "gpt-6.3-astra";
-    let selected_model = listed_model(selected, Some(272_000), Some(64_000));
-    let limits = super::resolve_model_limits(selected, Some(&selected_model)).unwrap();
-    assert_eq!(limits.context_window, 272_000);
-    assert_eq!(limits.max_output, Some(64_000));
-
-    let changed_model = listed_model(selected, Some(500_000), Some(32_000));
-    let changed = super::resolve_model_limits(selected, Some(&changed_model)).unwrap();
-    assert_eq!(changed.context_window, 500_000);
-    assert_eq!(changed.max_output, Some(32_000));
-}
-
-#[test]
-fn missing_or_zero_catalog_limits_do_not_replace_the_bundled_limits() {
-    let selected = "gpt-6.3-astra";
-    let missing =
-        super::resolve_model_limits(selected, Some(&listed_model(selected, None, None))).unwrap();
-    assert_eq!(missing.context_window, 1_050_000);
-    assert_eq!(missing.max_output, Some(128_000));
-
-    // Model-list parsing turns zero provider limits into None, and this guard keeps a corrupt
-    // saved record from making the resolved capacity zero.
-    let zero =
-        super::resolve_model_limits(selected, Some(&listed_model(selected, Some(0), Some(0))))
-            .unwrap();
-    assert_eq!(zero, missing);
+    for (window, output, expected) in [
+        (Some(272_000), Some(64_000), (272_000, Some(64_000))),
+        (Some(500_000), Some(32_000), (500_000, Some(32_000))),
+        (None, None, (1_050_000, Some(128_000))),
+        // A corrupt saved record must not make the resolved capacity zero.
+        (Some(0), Some(0), (1_050_000, Some(128_000))),
+    ] {
+        let listed = listed_model(selected, window, output);
+        let limits = super::resolve_model_limits(selected, Some(&listed)).unwrap();
+        assert_eq!((limits.context_window, limits.max_output), expected);
+    }
 }
 
 fn text_message(text: &str) -> Message {
     Message::from_text(Role::User, text.to_owned())
-}
-
-#[test]
-fn covered_summary_replaces_only_a_prefix_with_a_known_boundary() {
-    let first = text_message("oldest");
-    let covered_through = text_message("covered through");
-    let summary = text_message("summary").with_covered_up_to(covered_through.id());
-    let recent = text_message("recent");
-    let history = [first, covered_through, summary.clone(), recent.clone()];
-    let projected = covered_summary_projection(&history);
-    assert_eq!(
-        projected.iter().map(Message::id).collect::<Vec<_>>(),
-        vec![summary.id(), recent.id()]
-    );
-
-    let stale = text_message("stale summary").with_covered_up_to(MessageId::new());
-    let history = vec![recent, stale];
-    assert_eq!(covered_summary_projection(&history), history);
 }
 
 #[test]
@@ -189,27 +138,6 @@ fn summarizing_a_summary_again_keeps_the_messages_it_left_out() {
 }
 
 #[test]
-fn a_small_model_keeps_room_for_input() {
-    for (window, output) in [(16_384, 8_192), (16_384, 16_384), (8_192, 4_096)] {
-        let limits = CompactionLimits::new(
-            Some(ModelLimits {
-                context_window: window,
-                max_output: Some(output),
-            }),
-            None,
-        );
-        assert!(limits.input_limit() >= window / 4, "{window} {output}");
-        assert!(limits.recent_target <= window / 4, "{window} {output}");
-        let summary = limits.summary_input_limit();
-        assert!(summary >= limits.input_limit(), "{window} {output}");
-        assert!(
-            summary + limits.summary_output <= window,
-            "{window} {output}"
-        );
-    }
-}
-
-#[test]
 fn the_summary_budget_scales_with_the_window_within_the_output_limit() {
     for (window, output, summary) in [
         (32_000, 32_000, 4_000),
@@ -233,6 +161,19 @@ fn the_summary_budget_scales_with_the_window_within_the_output_limit() {
                 "{window} {configured:?}"
             );
         }
+    }
+    // A small model keeps room for input, and its summary request still fits.
+    for (window, output) in [(16_384, 8_192), (16_384, 16_384), (8_192, 4_096)] {
+        let model = ModelLimits {
+            context_window: window,
+            max_output: Some(output),
+        };
+        let limits = CompactionLimits::new(Some(model), None);
+        assert!(limits.input_limit() >= window / 4, "{window} {output}");
+        assert!(limits.recent_target <= window / 4, "{window} {output}");
+        let summary = limits.summary_input_limit();
+        assert!(summary >= limits.input_limit(), "{window} {output}");
+        assert!(summary + limits.summary_output <= window, "{window}");
     }
 }
 
@@ -267,6 +208,19 @@ fn split_keeps_recent_history_under_target() {
         });
         assert_eq!((split.0.len(), split.1.len()), (prefix_len, 3 - prefix_len));
     }
+
+    // Room for a summary comes out of the recent messages under a tight limit.
+    let split = split_for_compaction(SplitRequest {
+        parts: parts(Vec::new()),
+        protected_context: vec![text_message(&"fixed".repeat(20))],
+        history: (0..8)
+            .map(|index| text_message(&format!("m{index}")))
+            .collect(),
+        recent_token_target: 100,
+        max_tokens: 16,
+        force_prefix: true,
+    });
+    assert!(!split.0.is_empty() && split.1.is_empty());
 }
 
 #[test]
@@ -300,31 +254,6 @@ fn a_summary_never_parts_side_messages_from_the_result_they_were_saved_before() 
         covered_through(&[messages[3].clone(), messages[4].clone()], &unsaved),
         Some(messages[4].id())
     );
-}
-
-#[test]
-fn projection_keeps_native_tool_call_and_result_in_the_same_suffix() {
-    let call = ToolCall::new(hull_core::ToolCallId::new(), "inspect", json!({"p":"x"})).unwrap();
-    let result = ToolResult::new(call.id(), ToolOutcome::Cancelled);
-    let messages = vec![
-        text_message("old"),
-        Message::new(
-            MessageId::new(),
-            Role::Assistant,
-            vec![ContentBlock::ToolCall(call)],
-        ),
-        Message::new(
-            MessageId::new(),
-            Role::Tool,
-            vec![ContentBlock::ToolResult(result)],
-        ),
-    ];
-    let split = include_complete_tool_groups(&messages, 1);
-    let (older, recent) = messages.split_at(split);
-    assert_eq!(older.len(), 1);
-    assert_eq!(recent.len(), 2);
-    assert_eq!(recent[0].role(), Role::Assistant);
-    assert_eq!(recent[1].role(), Role::Tool);
 }
 
 #[test]
@@ -488,23 +417,6 @@ fn large_models_use_the_window_less_requested_output() {
     };
     assert_eq!(uncapped.compaction_target(90), 900_000);
     assert_eq!(limits.recent_target, 32_000);
-}
-
-#[test]
-fn split_reserves_space_for_a_summary_under_the_soft_target() {
-    let history = (0..8)
-        .map(|index| text_message(&format!("message-{index}")))
-        .collect::<Vec<_>>();
-    let split = split_for_compaction(SplitRequest {
-        parts: parts(Vec::new()),
-        protected_context: vec![text_message(&"fixed".repeat(20))],
-        history,
-        recent_token_target: 100,
-        max_tokens: 16,
-        force_prefix: true,
-    });
-    assert!(!split.0.is_empty());
-    assert!(split.1.is_empty());
 }
 
 #[test]

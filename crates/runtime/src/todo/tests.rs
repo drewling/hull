@@ -240,19 +240,14 @@ fn todo_runtime(root: &std::path::Path, provider: Arc<TodoToolProvider>) -> (Run
     (runtime, route_id)
 }
 
-fn todo_provider(
-    items: Vec<TodoItem>,
-    observed_outcomes: Arc<std::sync::Mutex<Vec<ToolOutcome>>>,
-    observed_messages: ObservedRequests,
-    block_second_call: Option<Arc<tokio::sync::Notify>>,
-) -> Arc<TodoToolProvider> {
+fn todo_provider(items: Vec<TodoItem>, finish_on_call: Option<usize>) -> Arc<TodoToolProvider> {
     Arc::new(TodoToolProvider {
         calls: AtomicUsize::new(0),
-        observed_outcomes,
-        observed_messages,
+        observed_outcomes: Arc::default(),
+        observed_messages: ObservedRequests::default(),
         items,
-        finish_on_call: None,
-        block_second_call,
+        finish_on_call,
+        block_second_call: None,
     })
 }
 
@@ -262,34 +257,13 @@ async fn generate_todo_run(
     project: ProjectId,
     seat: SeatId,
     task: TaskId,
-    run: RunId,
-) -> Result<(), RuntimeError> {
-    generate_todo_run_with_message(
-        runtime,
-        route,
-        project,
-        seat,
-        task,
-        run,
-        "Save this todo item",
-    )
-    .await
-}
-
-async fn generate_todo_run_with_message(
-    runtime: &Runtime,
-    route: RouteId,
-    project: ProjectId,
-    seat: SeatId,
-    task: TaskId,
-    run: RunId,
     user_message: &str,
 ) -> Result<(), RuntimeError> {
     runtime
         .generate(
             seat,
             crate::SeatMessageExecution {
-                run,
+                run: RunId::new(),
                 work: Some((Scope::new(project, None, None).unwrap(), task)),
                 max_output_tokens: Some(32),
             },
@@ -303,33 +277,27 @@ async fn generate_todo_run_with_message(
 #[tokio::test]
 async fn a_later_run_replaces_its_plan_without_reading_it_first() {
     let root = tempfile::tempdir().unwrap();
-    let outcomes = Arc::new(Mutex::new(Vec::new()));
     let item = TodoItem {
         id: TodoItemId::new(),
         title: "Ship it".into(),
         status: TodoStatus::Pending,
         blocked_reason: None,
     };
-    let mut provider = todo_provider(
-        vec![item],
-        outcomes.clone(),
-        ObservedRequests::default(),
-        None,
-    );
     // The third model call, the second run's first, saves the plan as completed.
-    Arc::get_mut(&mut provider).unwrap().finish_on_call = Some(2);
+    let provider = todo_provider(vec![item], Some(2));
+    let outcomes = provider.observed_outcomes.clone();
     let (runtime, route) = todo_runtime(root.path(), provider);
     let (project, seat) = (ProjectId::new(), SeatId::new());
     let (first, second) = (TaskId::new(), TaskId::new());
     create_todo_work(&runtime, project, seat, first).await;
-    generate_todo_run(&runtime, route.clone(), project, seat, first, RunId::new())
+    generate_todo_run(&runtime, route.clone(), project, seat, first, "Save it")
         .await
         .unwrap();
     runtime
         .create_task(project, second, "Another request".into(), seat)
         .await
         .unwrap();
-    generate_todo_run(&runtime, route, project, seat, second, RunId::new())
+    generate_todo_run(&runtime, route, project, seat, second, "Save it")
         .await
         .unwrap();
 

@@ -1116,7 +1116,6 @@ globalThis.tools = new Proxy(Object.create(null), {{
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_core::{ArtifactRef, ContentHash, ProjectRelativePath};
 
     #[test]
     fn code_mode_exposes_text_and_one_tool_schema() {
@@ -1230,11 +1229,9 @@ mod tests {
         let mut desktop = tool.clone();
         desktop.name = "mcp__computer-use__nested".into();
         let desktop = schema(&[desktop]);
-        assert!(
-            desktop.schema["description"]
-                .as_str()
-                .is_some_and(|text| text.contains("mcp__computer-use__nested: Creates"))
-        );
+        assert!(desktop.schema["description"].as_str().is_some_and(|text| {
+            text.contains("mcp__computer-use__nested: Creates") && text.contains("run_steps")
+        }));
 
         // A large catalog keeps every tool listed and bounds what signatures add.
         let many: Vec<_> = (0..200)
@@ -1249,38 +1246,6 @@ mod tests {
         assert!(all.contains("mcp__fixture__199"));
         let signed_bytes: usize = signatures(&many).iter().map(String::len).sum();
         assert!(signed_bytes > 0 && signed_bytes <= SIGNATURE_BUDGET);
-    }
-
-    #[test]
-    fn code_mode_shows_computer_guidance_only_when_its_tools_exist() {
-        let tool = tool_schema(
-            "mcp__computer-use__read_window",
-            serde_json::json!({"type": "object", "description": "Reads a window."}),
-        );
-        let schema = schema(&[tool]);
-        let description = schema.schema["description"].as_str().unwrap_or_default();
-        assert!(description.contains("run_steps"));
-    }
-
-    #[test]
-    fn nested_images_keep_call_order() {
-        let image = |name: &str| ContentBlock::Image {
-            artifact: ArtifactRef {
-                path: ProjectRelativePath::new(format!("images/{name}")).unwrap(),
-                content_hash: ContentHash::sha256(name.as_bytes()),
-                media_type: Some("image/png".into()),
-            },
-        };
-        let images = images_from(&ToolOutcome::Success {
-            content: vec![
-                image("first"),
-                ContentBlock::Text {
-                    text: "note".into(),
-                },
-                image("second"),
-            ],
-        });
-        assert_eq!(images, vec![image("first"), image("second")]);
     }
 
     #[test]

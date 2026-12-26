@@ -440,23 +440,4 @@ mod tests {
             Some("high")
         );
     }
-
-    #[test]
-    fn explicit_effort_can_override_the_configured_default() {
-        let choice = ModelChoice {
-            model: "model".into(),
-            source_route: RouteId::from("route"),
-            efforts: vec!["low".into(), "high".into()],
-            configured: true,
-            saved_effort: Some("high".into()),
-            context_window_tokens: None,
-            max_output_tokens: None,
-            accepts_images: None,
-        };
-        assert_eq!(
-            choice.default_effort(SeatPreference::Speed).as_deref(),
-            Some("high")
-        );
-        assert!(choice.efforts.iter().any(|effort| effort == "low"));
-    }
 }

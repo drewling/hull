@@ -5,7 +5,7 @@ use hull_core::{
     SetPresenceInput, TaskId,
 };
 use hull_runtime::{
-    DeliverSeatMessageInput, SeatMessageExecution, ShutdownMode,
+    SeatMessageExecution, ShutdownMode,
     testing::{ScriptedProvider, text_turn},
 };
 use hull_store::Store;
@@ -50,22 +50,7 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
         .unwrap();
     crate::set_away(&runtime, Actor::User).await;
     let message = || Message::from_text(Role::User, "Proceed");
-    runtime
-        .send_to_seat(DeliverSeatMessageInput {
-            steer_busy: false,
-            seat: runtime.hull_seat_id(),
-            message: message(),
-            execution: SeatMessageExecution {
-                run: RunId::new(),
-                work: None,
-                max_output_tokens: None,
-            },
-        })
-        .await
-        .unwrap()
-        .wait_for_completion()
-        .await
-        .unwrap();
+    crate::tell_seat(&runtime, runtime.hull_seat_id(), RunId::new(), "Proceed").await;
     for seat in [lead, worker] {
         let task = TaskId::new();
         runtime
@@ -97,43 +82,13 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
         })
         .await
         .unwrap();
-    runtime
-        .send_to_seat(DeliverSeatMessageInput {
-            steer_busy: false,
-            seat: runtime.hull_seat_id(),
-            message: message(),
-            execution: SeatMessageExecution {
-                run: RunId::new(),
-                work: None,
-                max_output_tokens: None,
-            },
-        })
-        .await
-        .unwrap()
-        .wait_for_completion()
-        .await
-        .unwrap();
+    crate::tell_seat(&runtime, runtime.hull_seat_id(), RunId::new(), "Proceed").await;
     let revision = runtime.user_profile().await.unwrap().revision;
     runtime.set_profile_learning(revision, true).await.unwrap();
     runtime.answer_decision(answer).await.unwrap();
     assert!(runtime.user_profile().await.unwrap().rewrite_required);
     crate::set_away(&runtime, Actor::User).await;
-    runtime
-        .send_to_seat(DeliverSeatMessageInput {
-            steer_busy: false,
-            seat: runtime.hull_seat_id(),
-            message: message(),
-            execution: SeatMessageExecution {
-                run: RunId::new(),
-                work: None,
-                max_output_tokens: None,
-            },
-        })
-        .await
-        .unwrap()
-        .wait_for_completion()
-        .await
-        .unwrap();
+    crate::tell_seat(&runtime, runtime.hull_seat_id(), RunId::new(), "Proceed").await;
     provider.requests(|requests| {
         assert_eq!(requests.len(), 5);
         for (index, request) in requests.iter().enumerate() {

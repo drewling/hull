@@ -114,6 +114,16 @@ fn team_script(seats: Arc<Mutex<Vec<SeatId>>>) -> ScriptedProvider {
     })
 }
 
+async fn environment(home: &Path) -> hull_runtime::ShellEnvironment {
+    hull_runtime::capture_login_shell_environment(
+        Path::new("/bin/sh"),
+        vec![("HOME".into(), home.as_os_str().to_owned())],
+        tokio_util::sync::CancellationToken::new(),
+    )
+    .await
+    .unwrap()
+}
+
 async fn lead_request(runtime: &Runtime, project: ProjectId, lead: SeatId, text: &str) {
     let task = TaskId::new();
     runtime
@@ -156,15 +166,7 @@ async fn open_retained_listing_runtime(
         routes,
         providers,
         vec![ToolRegistration::project_list_retained_worktrees(project)],
-        Some(
-            hull_runtime::capture_login_shell_environment(
-                Path::new("/bin/sh"),
-                vec![("HOME".into(), data.as_os_str().to_owned())],
-                tokio_util::sync::CancellationToken::new(),
-            )
-            .await
-            .unwrap(),
-        ),
+        Some(environment(data).await),
     )
     .await
     .unwrap();
@@ -232,15 +234,7 @@ async fn check_worktree_cleanup(before: Before) {
             ToolRegistration::project_shell(project),
             ToolRegistration::project_send_message(project),
         ],
-        Some(
-            hull_runtime::capture_login_shell_environment(
-                Path::new("/bin/sh"),
-                vec![("HOME".into(), data.path().as_os_str().to_owned())],
-                tokio_util::sync::CancellationToken::new(),
-            )
-            .await
-            .unwrap(),
-        ),
+        Some(environment(data.path()).await),
     )
     .await
     .unwrap();

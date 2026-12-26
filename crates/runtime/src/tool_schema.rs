@@ -376,25 +376,19 @@ mod tests {
         });
 
         assert!(supported_host_tool_schema(&schema));
-        assert!(tool_arguments_match(
-            &schema,
-            &serde_json::json!({"cursor": null})
-        ));
-        assert!(tool_arguments_match(
-            &schema,
-            &serde_json::json!({"cursor": {"offset": 12}})
-        ));
-        assert!(!tool_arguments_match(
-            &schema,
-            &serde_json::json!({"cursor": "not a cursor"})
-        ));
-        assert!(!tool_arguments_match(
-            &schema,
-            &serde_json::json!({"cursor": {"offset": "12"}})
-        ));
-        assert!(!tool_arguments_match(
-            &schema,
-            &serde_json::json!({"cursor": {"offset": 12, "extra": true}})
-        ));
+        for (cursor, accepted) in [
+            (serde_json::json!(null), true),
+            (serde_json::json!({"offset": 12}), true),
+            (serde_json::json!("not a cursor"), false),
+            (serde_json::json!({"offset": "12"}), false),
+            (serde_json::json!({"offset": 12, "extra": true}), false),
+        ] {
+            let arguments = serde_json::json!({ "cursor": cursor });
+            assert_eq!(
+                tool_arguments_match(&schema, &arguments),
+                accepted,
+                "{arguments}"
+            );
+        }
     }
 }

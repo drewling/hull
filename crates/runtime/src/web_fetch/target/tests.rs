@@ -3,58 +3,28 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 #[test]
 fn classifies_special_and_mapped_addresses() {
-    assert_eq!(
-        classify_address("93.184.216.34".parse().unwrap()),
-        AddressClass::Global
-    );
-    assert_eq!(
-        classify_address("127.0.0.1".parse().unwrap()),
-        AddressClass::Local
-    );
-    assert_eq!(
-        classify_address("169.254.1.1".parse().unwrap()),
-        AddressClass::Local
-    );
-    assert_eq!(
-        classify_address("::ffff:127.0.0.1".parse().unwrap()),
-        AddressClass::Local
-    );
-    assert_eq!(
-        classify_address("2001:db8::1".parse().unwrap()),
-        AddressClass::Invalid
-    );
-    assert_eq!(
-        classify_address("fc00::1".parse().unwrap()),
-        AddressClass::Local
-    );
-    assert_eq!(
-        classify_address("fe80::1".parse().unwrap()),
-        AddressClass::Local
-    );
-    assert_eq!(
-        classify_address("2001:4860::1".parse().unwrap()),
-        AddressClass::Global
-    );
-    assert_eq!(
-        classify_address("2001:20::1".parse().unwrap()),
-        AddressClass::Invalid
-    );
-    assert_eq!(
-        classify_address("64:ff9b::7f00:1".parse().unwrap()),
-        AddressClass::Invalid
-    );
-    assert_eq!(
-        classify_address("64:ff9b:1::1".parse().unwrap()),
-        AddressClass::Invalid
-    );
-    assert_eq!(
-        classify_address("::".parse().unwrap()),
-        AddressClass::Invalid
-    );
-    assert_eq!(
-        classify_address("ff02::1".parse().unwrap()),
-        AddressClass::Invalid
-    );
+    use AddressClass::{Global, Invalid, Local};
+    for (address, class) in [
+        ("93.184.216.34", Global),
+        ("127.0.0.1", Local),
+        ("169.254.1.1", Local),
+        ("::ffff:127.0.0.1", Local),
+        ("2001:db8::1", Invalid),
+        ("fc00::1", Local),
+        ("fe80::1", Local),
+        ("2001:4860::1", Global),
+        ("2001:20::1", Invalid),
+        ("64:ff9b::7f00:1", Invalid),
+        ("64:ff9b:1::1", Invalid),
+        ("::", Invalid),
+        ("ff02::1", Invalid),
+    ] {
+        assert_eq!(
+            classify_address(address.parse().unwrap()),
+            class,
+            "{address}"
+        );
+    }
 }
 
 #[test]

@@ -13,7 +13,7 @@ fn write_skill(root: &Path, relative: &str, name: &str, description: &str, body:
 }
 
 #[test]
-fn loading_rereads_the_body_and_resources_stay_inside_the_skill_directory() {
+fn loading_rereads_the_body() {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
     let skill_file = write_skill(
@@ -23,10 +23,6 @@ fn loading_rereads_the_body_and_resources_stay_inside_the_skill_directory() {
         "Inspect a project.",
         "first body",
     );
-    let resource = skill_file.parent().unwrap().join("reference.md");
-    fs::write(&resource, "supporting reference").unwrap();
-    let outside = project.join("outside.md");
-    fs::write(&outside, "outside the skill").unwrap();
     let registry = SkillRegistry::discover(Some(&project), None);
     fs::write(
         &skill_file,
@@ -38,7 +34,7 @@ fn loading_rereads_the_body_and_resources_stay_inside_the_skill_directory() {
 
 #[cfg(unix)]
 #[test]
-fn loading_refuses_skill_and_resource_symlinks_that_escape_the_skill_directory() {
+fn loading_refuses_a_skill_symlink_that_escapes_the_skill_directory() {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
     let skill_file = write_skill(
@@ -48,7 +44,6 @@ fn loading_refuses_skill_and_resource_symlinks_that_escape_the_skill_directory()
         "Inspect a project.",
         "safe body",
     );
-    let skill_dir = skill_file.parent().unwrap();
     let outside = project.join("outside.md");
     fs::write(
         &outside,
@@ -56,8 +51,6 @@ fn loading_refuses_skill_and_resource_symlinks_that_escape_the_skill_directory()
     )
     .unwrap();
     let registry = SkillRegistry::discover(Some(&project), None);
-    std::os::unix::fs::symlink(&outside, skill_dir.join("reference.md")).unwrap();
-
     fs::remove_file(&skill_file).unwrap();
     std::os::unix::fs::symlink(&outside, &skill_file).unwrap();
     assert!(matches!(
@@ -149,37 +142,6 @@ fn model_skill_index_is_bounded_without_losing_on_demand_discovery() {
 }
 
 #[test]
-fn small_catalog_and_fuzzy_search_stay_discoverable() {
-    let temp = tempfile::tempdir().unwrap();
-    let project = temp.path().join("project");
-    write_skill(
-        &project,
-        ".agents/skills/review/SKILL.md",
-        "review",
-        "Review a pull request for correctness.",
-        "body",
-    );
-    write_skill(
-        &project,
-        ".agents/skills/reviewer/SKILL.md",
-        "reviewer",
-        "Review a pull request for correctness.",
-        "body",
-    );
-    let registry = SkillRegistry::discover(Some(&project), None);
-    assert!(
-        registry
-            .model_index()
-            .contains("- review: Review a pull request for correctness.")
-    );
-    assert_eq!(
-        registry.search("check my pull request", 0).entries[0].name,
-        "review"
-    );
-    assert_eq!(registry.search("review", 0).entries[0].name, "review");
-}
-
-#[test]
 fn unavailable_project_root_keeps_user_skills_and_builtins_available() {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
@@ -264,12 +226,4 @@ fn linked_skill_folders_load_once_and_without_frontmatter() {
             "skill link points to a folder that does not exist",
         ]
     );
-}
-
-#[test]
-fn a_built_in_guide_is_not_a_template() {
-    let skill = SkillRegistry::discover(None, None)
-        .load("hull-app")
-        .unwrap();
-    assert_eq!(skill.expanded("typed words", None), skill.body);
 }

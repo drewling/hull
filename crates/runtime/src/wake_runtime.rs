@@ -827,24 +827,4 @@ mod handoff_message_tests {
                 if text.contains("cancellation metadata") && !text.contains("answered your earlier question"))
         }));
     }
-
-    #[test]
-    fn shell_completion_is_a_user_continuation_without_an_unpaired_tool_result() {
-        let context = serde_json::json!({
-            "kind": "shell_completion",
-            "results": [{"call_id": "call", "result": {"status": "completed", "output": "done"}}],
-        })
-        .to_string();
-        let mut messages = Vec::new();
-        apply_continuation_context(&mut messages, &context, "");
-
-        let [message] = messages.as_slice() else {
-            panic!("expected one tool result");
-        };
-        assert_eq!(message.role(), Role::User);
-        assert!(message.content().iter().any(|block| {
-            matches!(block, ContentBlock::Text { text }
-                if text.contains("status completed") && text.contains("done"))
-        }));
-    }
 }

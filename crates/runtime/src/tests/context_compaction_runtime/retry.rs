@@ -10,12 +10,6 @@ async fn assert_rejection_compacts_and_retries(still_too_long: bool) {
     let root = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
     let observed_requests = Arc::new(Mutex::new(Vec::new()));
-    let schema_value = serde_json::json!({
-        "type": "object",
-        "properties": {"text": {"type": "string"}},
-        "required": ["text"],
-        "additionalProperties": false
-    });
     let tool_calls = Arc::new(AtomicUsize::new(0));
     let runtime = test_runtime_with_tools(
         root.path(),
@@ -35,15 +29,7 @@ async fn assert_rejection_compacts_and_retries(still_too_long: bool) {
                 plan_read_started: Arc::new(AtomicUsize::new(0)),
             },
         }),
-        vec![ToolRegistration::new(Arc::new(LargeOutputTool {
-            schema: ToolSchema {
-                name: "echo".into(),
-                version: 1,
-                schema_hash: ContentHash::sha256(&serde_json::to_vec(&schema_value).unwrap()),
-                schema: schema_value,
-            },
-            calls: tool_calls.clone(),
-        }))],
+        vec![large_output_tool(tool_calls.clone())],
     );
     let project = ProjectId::new();
     let seat = SeatId::new();
@@ -126,11 +112,8 @@ async fn a_refused_request_waits_for_the_connection_to_be_summarized() {
             observed_requests: Arc::default(),
             options: CompactionProviderOptions {
                 context_window_calls: vec![1],
-                second_tool_call: None,
                 transient_summary_call: Some(2),
-                fail_after_summary: false,
-                saved_plan: None,
-                plan_read_started: Arc::default(),
+                ..Default::default()
             },
         }),
         vec![large_output_tool(tool_calls.clone())],

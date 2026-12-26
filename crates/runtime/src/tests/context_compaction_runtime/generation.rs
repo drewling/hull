@@ -1,5 +1,54 @@
 use super::*;
 
+/// The seat's last finished run on a model with known limits, and the size it reported.
+async fn seed_reading(
+    runtime: &Runtime,
+    (project, seat, task): (ProjectId, SeatId, TaskId),
+    (input, output): (u64, u64),
+    history: Vec<Message>,
+) {
+    let previous = RunId::new();
+    runtime
+        .request_seat_model_change(
+            Some(project),
+            seat,
+            hull_core::SeatModelRoute::new("scripted-route").unwrap(),
+        )
+        .await
+        .unwrap();
+    runtime
+        .store_call(move |store| {
+            store.begin_run(&hull_store::NewRun {
+                id: previous,
+                target: hull_core::RunTarget::Project { project, task },
+                seat,
+                route_id: "scripted-route".into(),
+                model: "gpt-6-luna".into(),
+            })?;
+            for message in history {
+                store.append_transcript(previous, AttemptId::FIRST, &message)?;
+            }
+            store.finish_run(previous, RunState::Completed, seat, None)?;
+            store.record_usage(&hull_core::ResponseUsage {
+                run: previous,
+                attempt: AttemptId::FIRST,
+                seat,
+                project: Some(project),
+                mission: None,
+                model: "gpt-6-luna".into(),
+                tokens: TokenUsage {
+                    input,
+                    output,
+                    context_total: Some(input),
+                    ..Default::default()
+                },
+                cost_microusd: None,
+            })
+        })
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
 async fn public_generation_compacts_prompt_without_rewriting_durable_transcript() {
     let root = tempfile::tempdir().unwrap();
@@ -170,15 +219,7 @@ async fn reported_context_over_the_model_limit_compacts_without_a_provider_count
         text_turn("Objective: continue the fixture."),
         with_usage(text_turn("compacted answer"), 1_000, 10),
     ]));
-    let (mut route, registration) = test_route_and_provider(provider.clone());
-    route.model = "gpt-6-luna".into();
-    let runtime = Runtime::new(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
-        vec![route],
-        vec![registration],
-    )
-    .unwrap();
+    let runtime = test_runtime_with_model(root.path(), "gpt-6-luna", provider.clone(), Vec::new());
     let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
     create_project_and_task(&runtime, project, seat, task).await;
 
@@ -214,52 +255,13 @@ async fn failed_generation_after_automatic_compaction_discards_prior_reading() {
         calls.clone(),
         Arc::default(),
         CompactionProviderOptions {
-            context_window_calls: Vec::new(),
-            second_tool_call: None,
-            transient_summary_call: None,
             fail_after_summary: true,
-            saved_plan: None,
-            plan_read_started: Arc::new(AtomicUsize::new(0)),
+            ..Default::default()
         },
     );
-    let (project, seat, task, previous) =
-        (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
+    let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
     create_project_and_task(&runtime, project, seat, task).await;
-    runtime
-        .request_seat_model_change(
-            Some(project),
-            seat,
-            hull_core::SeatModelRoute::new("scripted-route").unwrap(),
-        )
-        .await
-        .unwrap();
-    runtime
-        .store_call(move |store| {
-            store.begin_run(&hull_store::NewRun {
-                id: previous,
-                target: hull_core::RunTarget::Project { project, task },
-                seat,
-                route_id: "scripted-route".into(),
-                model: "gpt-6-luna".into(),
-            })?;
-            store.finish_run(previous, RunState::Completed, seat, None)?;
-            store.record_usage(&hull_core::ResponseUsage {
-                run: previous,
-                attempt: AttemptId::FIRST,
-                seat,
-                project: Some(project),
-                mission: None,
-                model: "gpt-6-luna".into(),
-                tokens: TokenUsage {
-                    input: 7_000,
-                    context_total: Some(7_000),
-                    ..Default::default()
-                },
-                cost_microusd: None,
-            })
-        })
-        .await
-        .unwrap();
+    seed_reading(&runtime, (project, seat, task), (7_000, 0), Vec::new()).await;
     assert!(
         runtime
             .restore_context_usage(Some(project), seat)
@@ -323,60 +325,15 @@ async fn the_reported_size_from_before_a_restart_decides_the_first_message() {
                 text_turn("answer"),
             ]
         }));
-        let (mut route, registration) = test_route_and_provider(provider.clone());
-        route.model = "gpt-6-luna".into();
-        let runtime = Runtime::new(
-            Store::open(root.path().join("store.sqlite")).unwrap(),
-            root.path().join("artifacts"),
-            vec![route],
-            vec![registration],
-        )
-        .unwrap();
-        let (project, seat, task, previous) =
-            (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
+        let runtime =
+            test_runtime_with_model(root.path(), "gpt-6-luna", provider.clone(), Vec::new());
+        let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
         create_project_and_task(&runtime, project, seat, task).await;
-        runtime
-            .request_seat_model_change(
-                Some(project),
-                seat,
-                hull_core::SeatModelRoute::new("scripted-route").unwrap(),
-            )
-            .await
-            .unwrap();
-        runtime
-            .store_call(move |store| {
-                store.begin_run(&hull_store::NewRun {
-                    id: previous,
-                    target: hull_core::RunTarget::Project { project, task },
-                    seat,
-                    route_id: "scripted-route".into(),
-                    model: "gpt-6-luna".into(),
-                })?;
-                for message in [
-                    Message::from_text(Role::User, "earlier request"),
-                    Message::from_text(Role::Assistant, "earlier answer"),
-                ] {
-                    store.append_transcript(previous, AttemptId::FIRST, &message)?;
-                }
-                store.finish_run(previous, RunState::Completed, seat, None)?;
-                store.record_usage(&hull_core::ResponseUsage {
-                    run: previous,
-                    attempt: AttemptId::FIRST,
-                    seat,
-                    project: Some(project),
-                    mission: None,
-                    model: "gpt-6-luna".into(),
-                    tokens: TokenUsage {
-                        input,
-                        output,
-                        context_total: Some(input),
-                        ..Default::default()
-                    },
-                    cost_microusd: None,
-                })
-            })
-            .await
-            .unwrap();
+        let history = vec![
+            Message::from_text(Role::User, "earlier request"),
+            Message::from_text(Role::Assistant, "earlier answer"),
+        ];
+        seed_reading(&runtime, (project, seat, task), (input, output), history).await;
 
         generate_with_compaction_fixture(&runtime, project, seat, task)
             .await

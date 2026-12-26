@@ -128,6 +128,11 @@ async fn file_attachment_preserves_and_verifies_original_bytes() {
     )
     .unwrap();
     assert!(runtime.load_image_attachments(&[message]).await.is_err());
+    // A large file stays local at its durable path.
+    let large = vec![b'x'; MAX_INLINE_FILE_BYTES + 1];
+    let artifact = runtime.write_file_attachment(large.clone()).await.unwrap();
+    assert!(artifact.is_local_file());
+    assert_eq!(fs::read(runtime.attachment_path(&artifact)).unwrap(), large);
     let error = runtime
         .write_file_attachment(vec![0; crate::MAX_FILE_BYTES + 1])
         .await
@@ -136,21 +141,6 @@ async fn file_attachment_preserves_and_verifies_original_bytes() {
     assert_eq!(
         error.to_string(),
         "File exceeds 32 MiB. Choose a smaller file."
-    );
-}
-
-#[tokio::test]
-async fn large_file_attachment_stays_local_at_its_durable_path() {
-    let directory = tempfile::tempdir().unwrap();
-    let runtime = crate::tests::test_runtime(directory.path());
-    let bytes = vec![b'x'; MAX_INLINE_FILE_BYTES + 1];
-
-    let artifact = runtime.write_file_attachment(bytes.clone()).await.unwrap();
-
-    assert!(artifact.is_local_file());
-    assert_eq!(
-        std::fs::read(runtime.attachment_path(&artifact)).unwrap(),
-        bytes
     );
 }
 

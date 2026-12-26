@@ -1,16 +1,12 @@
 use hull_core::{ContentBlock, Message, Role, RunId, RunState, SeatId};
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
-    DeliverSeatMessageInput, ProviderRegistration, Runtime, SeatMessageExecution, ShutdownMode,
+    DeliverSeatMessageInput, ProviderRegistration, Runtime, ShutdownMode,
     testing::{ScriptedProvider, text_turn},
 };
 use hull_store::Store;
 use std::{sync::Arc, time::Duration};
 use tokio::sync::Notify;
-
-async fn runtime(root: &std::path::Path, started: Arc<Notify>) -> (Runtime, Arc<ScriptedProvider>) {
-    runtime_with_gate(root, started, Arc::new(Notify::new())).await
-}
 
 async fn runtime_with_gate(
     root: &std::path::Path,
@@ -43,38 +39,39 @@ async fn runtime_with_gate(
 }
 
 fn message(seat: SeatId, run: RunId) -> DeliverSeatMessageInput {
-    message_text(seat, run, "Hello")
+    crate::chat_input(seat, run, "Hello")
 }
-
-fn message_text(seat: SeatId, run: RunId, text: &str) -> DeliverSeatMessageInput {
-    DeliverSeatMessageInput {
-        steer_busy: false,
-        seat,
-        message: Message::from_text(Role::User, text),
-        execution: SeatMessageExecution {
-            run,
-            work: None,
-            max_output_tokens: None,
-        },
-    }
-}
-#[tokio::test]
-async fn cancelled_turn_exposes_partial_text_before_cancel_returns() {
-    let root = tempfile::tempdir().unwrap();
+/// A Hull chat turn held at the provider, with the caller still waiting on it.
+async fn running_turn(
+    root: &std::path::Path,
+) -> (
+    Runtime,
+    Arc<ScriptedProvider>,
+    RunId,
+    tokio::task::JoinHandle<Result<(), hull_runtime::RuntimeError>>,
+) {
     let started = Arc::new(Notify::new());
-    let (runtime, provider) = runtime(root.path(), started.clone()).await;
-    let first = RunId::new();
+    let (runtime, provider) =
+        runtime_with_gate(root, started.clone(), Arc::new(Notify::new())).await;
+    let run = RunId::new();
     let running = runtime.clone();
     let generation = tokio::spawn(async move {
         running
-            .send_to_seat(message(running.hull_seat_id(), first))
+            .send_to_seat(message(running.hull_seat_id(), run))
             .await?
             .wait_for_completion()
             .await
     });
-    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+    tokio::time::timeout(Duration::from_secs(10), started.notified())
         .await
         .unwrap();
+    (runtime, provider, run, generation)
+}
+
+#[tokio::test]
+async fn cancelled_turn_exposes_partial_text_before_cancel_returns() {
+    let root = tempfile::tempdir().unwrap();
+    let (runtime, provider, first, generation) = running_turn(root.path()).await;
     tokio::time::timeout(std::time::Duration::from_secs(10), runtime.cancel(first))
         .await
         .expect("cancellation must finish after finalization")
@@ -102,7 +99,8 @@ async fn cancelled_turn_exposes_partial_text_before_cancel_returns() {
 async fn cancellation_during_store_admission_prevents_provider_dispatch() {
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(Notify::new());
-    let (runtime, provider) = runtime(root.path(), started).await;
+    let (runtime, provider) =
+        runtime_with_gate(root.path(), started, Arc::new(Notify::new())).await;
     let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
     connection.execute_batch("BEGIN IMMEDIATE").unwrap();
     let run = RunId::new();
@@ -149,7 +147,7 @@ async fn a_taken_back_message_never_reaches_the_seat_and_the_others_run_in_order
         runtime_with_gate(root.path(), provider_started.clone(), release.clone()).await;
     let seat = runtime.hull_seat_id();
     let send = |text: &str| {
-        let input = message_text(seat, RunId::new(), text);
+        let input = crate::chat_input(seat, RunId::new(), text);
         let run = input.execution.run;
         let runtime = runtime.clone();
         async move {
@@ -162,7 +160,7 @@ async fn a_taken_back_message_never_reaches_the_seat_and_the_others_run_in_order
         .await
         .unwrap();
     let (wrong, wrong_handle) = send("use the wrong database").await;
-    let (_, last) = send("also run the tests").await;
+    let (last_run, last) = send("also run the tests").await;
     assert!(wrong_handle.queued && last.queued && !first.queued);
 
     let waiting = runtime.queued_seat_messages(None, seat).unwrap();
@@ -189,8 +187,21 @@ async fn a_taken_back_message_never_reaches_the_seat_and_the_others_run_in_order
 
     release.notify_one();
     first.wait_for_completion().await.unwrap();
+    // Once the seat has read a message, it can no longer be taken back.
+    tokio::time::timeout(Duration::from_secs(10), last.admitted)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(
+        runtime
+            .take_back_seat_message(last_run)
+            .await
+            .unwrap()
+            .is_none()
+    );
     release.notify_one();
-    last.wait_for_completion().await.unwrap();
+    last.completion.await.unwrap().unwrap();
     assert!(runtime.run_record(None, wrong).await.unwrap().is_none());
     let sent = provider.requests(|requests| {
         requests
@@ -200,53 +211,6 @@ async fn a_taken_back_message_never_reaches_the_seat_and_the_others_run_in_order
     });
     assert_eq!(sent.len(), 2);
     assert!(sent[1].contains("also run the tests") && !sent.concat().contains("wrong database"));
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn a_message_the_seat_already_claimed_cannot_be_taken_back() {
-    let root = tempfile::tempdir().unwrap();
-    let provider_started = Arc::new(Notify::new());
-    let release = Arc::new(Notify::new());
-    let (runtime, provider) =
-        runtime_with_gate(root.path(), provider_started.clone(), release.clone()).await;
-    let seat = runtime.hull_seat_id();
-    let first = runtime
-        .send_to_seat(message_text(seat, RunId::new(), "first"))
-        .await
-        .unwrap();
-    tokio::time::timeout(Duration::from_secs(10), provider_started.notified())
-        .await
-        .unwrap();
-    let queued_run = RunId::new();
-    let queued = runtime
-        .send_to_seat(message_text(seat, queued_run, "second"))
-        .await
-        .unwrap();
-    assert!(queued.queued);
-
-    release.notify_one();
-    first.wait_for_completion().await.unwrap();
-    // The seat reading the message and taking it back race; once admitted, the seat has it.
-    tokio::time::timeout(Duration::from_secs(10), queued.admitted)
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
-    assert!(
-        runtime
-            .take_back_seat_message(queued_run)
-            .await
-            .unwrap()
-            .is_none()
-    );
-    release.notify_one();
-    tokio::time::timeout(Duration::from_secs(10), queued.completion)
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
-    assert_eq!(provider.request_count(), 2);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -388,58 +352,28 @@ fn portable_project(root: &std::path::Path) -> (hull_core::ProjectId, SeatId, st
     (project, lead, project_root)
 }
 
+/// Stop and a cancelling shutdown both report a terminal state that could not be saved.
 #[tokio::test]
 async fn cancellation_reports_terminal_persistence_failure() {
-    let root = tempfile::tempdir().unwrap();
-    let started = Arc::new(Notify::new());
-    let (runtime, provider) = runtime(root.path(), started.clone()).await;
-    let run = RunId::new();
-    let running = runtime.clone();
-    let generation = tokio::spawn(async move {
-        running
-            .send_to_seat(message(running.hull_seat_id(), run))
-            .await?
-            .wait_for_completion()
-            .await
-    });
-    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
-        .await
-        .unwrap();
-    let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
-    connection.execute_batch("CREATE TRIGGER reject_cancel BEFORE UPDATE OF state ON runs WHEN NEW.state='cancelled' BEGIN SELECT RAISE(ABORT, 'injected terminal failure'); END;").unwrap();
-    assert!(runtime.cancel(run).await.is_err());
-    assert!(generation.await.unwrap().is_err());
-    assert_eq!(
-        runtime.run_record(None, run).await.unwrap().unwrap().state,
-        RunState::Running
-    );
-    assert_eq!(provider.request_count(), 1);
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn shutdown_reports_failure_to_persist_cancelled_run() {
-    let root = tempfile::tempdir().unwrap();
-    let started = Arc::new(Notify::new());
-    let (runtime, provider) = runtime(root.path(), started.clone()).await;
-    let run = RunId::new();
-    let running = runtime.clone();
-    let generation = tokio::spawn(async move {
-        running
-            .send_to_seat(message(running.hull_seat_id(), run))
-            .await?
-            .wait_for_completion()
-            .await
-    });
-    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
-        .await
-        .unwrap();
-    let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
-    connection.execute_batch("CREATE TRIGGER reject_shutdown_cancel BEFORE UPDATE OF state ON runs WHEN NEW.state='interrupted' BEGIN SELECT RAISE(ABORT, 'injected terminal failure'); END;").unwrap();
-    assert!(runtime.shutdown(ShutdownMode::CancelActive).await.is_err());
-    assert!(generation.await.unwrap().is_err());
-    assert_eq!(provider.request_count(), 1);
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    for (shutdown, state) in [(false, "cancelled"), (true, "interrupted")] {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, provider, run, generation) = running_turn(root.path()).await;
+        let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+        connection.execute_batch(&format!("CREATE TRIGGER reject_cancel BEFORE UPDATE OF state ON runs WHEN NEW.state='{state}' BEGIN SELECT RAISE(ABORT, 'injected terminal failure'); END;")).unwrap();
+        let stopped = if shutdown {
+            runtime.shutdown(ShutdownMode::CancelActive).await
+        } else {
+            runtime.cancel(run).await
+        };
+        assert!(stopped.is_err(), "{state}");
+        assert!(generation.await.unwrap().is_err());
+        assert_eq!(
+            runtime.run_record(None, run).await.unwrap().unwrap().state,
+            RunState::Running
+        );
+        assert_eq!(provider.request_count(), 1);
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -499,20 +433,7 @@ async fn cancel_active_shutdown_catches_a_run_registered_after_its_initial_snaps
 #[tokio::test]
 async fn cancelled_partial_write_failure_reaches_generation_caller() {
     let root = tempfile::tempdir().unwrap();
-    let started = Arc::new(Notify::new());
-    let (runtime, _) = runtime(root.path(), started.clone()).await;
-    let run = RunId::new();
-    let running = runtime.clone();
-    let generation = tokio::spawn(async move {
-        running
-            .send_to_seat(message(running.hull_seat_id(), run))
-            .await?
-            .wait_for_completion()
-            .await
-    });
-    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
-        .await
-        .unwrap();
+    let (runtime, _, run, generation) = running_turn(root.path()).await;
     let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
     connection.execute_batch("CREATE TRIGGER reject_partial BEFORE INSERT ON transcripts BEGIN SELECT RAISE(ABORT, 'injected transcript failure'); END;").unwrap();
     let cancel = tokio::time::timeout(std::time::Duration::from_secs(10), runtime.cancel(run))

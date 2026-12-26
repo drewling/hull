@@ -272,18 +272,20 @@ mod tests {
     use std::fs;
     use tempfile::TempDir;
 
-    #[tokio::test]
-    async fn agent_install_preference_defaults_off_and_persists_across_runtime_reopen() {
-        let scratch = TempDir::new().unwrap();
-        let store_path = scratch.path().join("hull.sqlite");
-        let artifact_root = scratch.path().join("artifacts");
-        let runtime = Runtime::new(
-            Store::open(&store_path).unwrap(),
-            artifact_root.clone(),
+    fn open(scratch: &TempDir) -> Runtime {
+        Runtime::new(
+            Store::open(scratch.path().join("hull.sqlite")).unwrap(),
+            scratch.path().join("artifacts"),
             Vec::<Route>::new(),
             Vec::new(),
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn agent_install_preference_defaults_off_and_persists_across_runtime_reopen() {
+        let scratch = TempDir::new().unwrap();
+        let runtime = open(&scratch);
         assert!(!runtime.github_skill_agent_install_enabled().await.unwrap());
         runtime
             .set_github_skill_agent_install_enabled(true)
@@ -293,13 +295,7 @@ mod tests {
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
         drop(runtime);
 
-        let reopened = Runtime::new(
-            Store::open(&store_path).unwrap(),
-            artifact_root,
-            Vec::<Route>::new(),
-            Vec::new(),
-        )
-        .unwrap();
+        let reopened = open(&scratch);
         assert!(reopened.github_skill_agent_install_enabled().await.unwrap());
         reopened.shutdown(ShutdownMode::Drain).await.unwrap();
     }
@@ -311,13 +307,7 @@ mod tests {
         let path = super::github_skill_agent_install_configuration_path(&artifact_root);
         let invalid = b"{invalid";
         fs::write(&path, invalid).unwrap();
-        let runtime = Runtime::new(
-            Store::open(scratch.path().join("hull.sqlite")).unwrap(),
-            artifact_root,
-            Vec::<Route>::new(),
-            Vec::new(),
-        )
-        .unwrap();
+        let runtime = open(&scratch);
 
         assert!(matches!(
             runtime.set_github_skill_agent_install_enabled(true).await,
@@ -330,14 +320,17 @@ mod tests {
     #[tokio::test]
     async fn repository_add_over_limit_preserves_the_last_readable_configuration() {
         let scratch = TempDir::new().unwrap();
-        let runtime = Runtime::new(
-            Store::open(scratch.path().join("hull.sqlite")).unwrap(),
-            scratch.path().join("artifacts"),
-            Vec::<Route>::new(),
-            Vec::new(),
-        )
-        .unwrap();
-        let count = max_repository_count_under_limit();
+        let runtime = open(&scratch);
+        // Every entry serializes to the same width.
+        let size = |count| {
+            serde_json::to_vec_pretty(&GitHubRepositoryConfiguration {
+                repositories: repository_ids(count),
+            })
+            .unwrap()
+            .len()
+        };
+        let limit = super::super::storage::CONFIGURATION_BYTE_LIMIT as usize;
+        let count = 1 + (limit - size(1)) / (size(2) - size(1));
         let repositories = repository_ids(count);
         let configuration = GitHubRepositoryConfiguration { repositories };
         let bytes = serde_json::to_vec_pretty(&configuration).unwrap();
@@ -373,29 +366,6 @@ mod tests {
             count
         );
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    }
-
-    fn max_repository_count_under_limit() -> usize {
-        let limit = super::super::storage::CONFIGURATION_BYTE_LIMIT as usize;
-        let mut low = 0;
-        let mut high = limit / 16;
-        while low < high {
-            let middle = low + (high - low).div_ceil(2);
-            if serialized_configuration_size(middle) <= limit {
-                low = middle;
-            } else {
-                high = middle - 1;
-            }
-        }
-        low
-    }
-
-    fn serialized_configuration_size(count: usize) -> usize {
-        serde_json::to_vec_pretty(&GitHubRepositoryConfiguration {
-            repositories: repository_ids(count),
-        })
-        .unwrap()
-        .len()
     }
 
     fn repository_ids(count: usize) -> Vec<GitHubSkillRepositoryId> {

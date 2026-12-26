@@ -44,30 +44,16 @@ async fn routine_target_accepts_a_project_seat_name_or_id_only() {
         .await
         .unwrap();
 
-    assert_eq!(
-        crate::tools::routine::resolve_routine_target(&runtime, project, " builder ")
-            .await
-            .unwrap(),
-        Some(builder)
-    );
-    assert_eq!(
-        crate::tools::routine::resolve_routine_target(&runtime, project, &builder.to_string())
-            .await
-            .unwrap(),
-        Some(builder)
-    );
-    assert_eq!(
-        crate::tools::routine::resolve_routine_target(&runtime, project, "missing")
-            .await
-            .unwrap(),
-        None
-    );
-    assert_eq!(
-        crate::tools::routine::resolve_routine_target(&runtime, project, &outsider.to_string())
-            .await
-            .unwrap(),
-        None
-    );
+    for (target, found) in [
+        (" builder ".to_owned(), Some(builder)),
+        (builder.to_string(), Some(builder)),
+        ("missing".to_owned(), None),
+        (outsider.to_string(), None),
+    ] {
+        let resolved =
+            crate::tools::routine::resolve_routine_target(&runtime, project, &target).await;
+        assert_eq!(resolved.unwrap(), found, "{target}");
+    }
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

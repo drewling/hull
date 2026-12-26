@@ -457,6 +457,20 @@ mod tests {
             fit_attachments(&mut messages, &attachments, 7, &|_| true),
             Err(vec!["appendix.pdf".to_owned()])
         );
+
+        // Historical overflow is omitted per reference; the current message keeps its file.
+        let file = ContentBlock::File {
+            artifact: attachments[0].0.clone(),
+            name: "report.pdf".into(),
+        };
+        let current = MessageId::new();
+        let mut history = [
+            Message::new(MessageId::new(), Role::User, vec![file.clone()]),
+            Message::new(current, Role::User, vec![file.clone()]),
+        ];
+        fit_attachments(&mut history, &attachments, 4, &|id| id == current).unwrap();
+        assert!(matches!(history[0].content(), [ContentBlock::Text { .. }]));
+        assert_eq!(history[1].content(), &[file]);
     }
 
     #[test]
@@ -469,24 +483,6 @@ mod tests {
         bytes.truncate(bytes.len() / 2);
         assert!(decoded_size(&bytes, ImageFormat::Png).is_err());
         assert!(fit(&bytes, ImageLimits::OPENAI).unwrap().is_none());
-    }
-
-    #[test]
-    fn historical_overflow_is_omitted_per_reference() {
-        let report = attachment("attachments/report");
-        let file = ContentBlock::File {
-            artifact: report.clone(),
-            name: "report.pdf".into(),
-        };
-        let current = MessageId::new();
-        let mut messages = [
-            Message::new(MessageId::new(), Role::User, vec![file.clone()]),
-            Message::new(current, Role::User, vec![file.clone()]),
-        ];
-        let attachments = [(report, vec![0; 4].into())];
-        fit_attachments(&mut messages, &attachments, 4, &|id| id == current).unwrap();
-        assert!(matches!(messages[0].content(), [ContentBlock::Text { .. }]));
-        assert_eq!(messages[1].content(), &[file]);
     }
 
     #[test]

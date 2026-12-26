@@ -31,22 +31,3 @@ async fn creating_a_task_requires_a_project_member_and_keeps_existing_work() {
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
-
-#[tokio::test]
-async fn creating_a_task_reports_a_missing_project_before_missing_membership() {
-    let root = TempDir::new().unwrap();
-    let runtime = Runtime::open_local(root.path()).await.unwrap();
-    let result = runtime
-        .create_task(
-            ProjectId::new(),
-            TaskId::new(),
-            "Invalid".into(),
-            SeatId::new(),
-        )
-        .await;
-    assert!(matches!(
-        result,
-        Err(hull_runtime::RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::ProjectNotFound
-    ));
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}

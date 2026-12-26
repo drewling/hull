@@ -1,4 +1,4 @@
-use hull_core::{CreateWorkInput, Message, Role, RunId, Scope, SeatId, TaskId};
+use hull_core::{CreateWorkInput, Message, Role, RunId, Scope, TaskId};
 use hull_providers::RouteId;
 use hull_runtime::{
     DeliverSeatMessageInput, HostProviderRouteSettings, Runtime, SeatMessageExecution,
@@ -141,93 +141,8 @@ async fn hull_chat_adds_a_folder_once_before_any_project_exists() {
     assert!(second_path.join(".hull/team.toml").is_file());
 }
 
-/// Freshly delegated project runs install their project context before their first tool catalog.
-#[tokio::test]
-async fn fresh_project_seats_receive_project_tools_without_opening_the_project() {
-    let root = tempfile::tempdir().unwrap();
-    let folder = root.path().join("garden");
-    std::fs::create_dir_all(&folder).unwrap();
-    let provider = Arc::new(ScriptedProvider::new(vec![
-        text_turn("Done"),
-        text_turn("Done"),
-    ]));
-    let runtime = open_runtime(root.path(), &provider).await;
-    let project = match runtime
-        .add_folder_as_project(folder.canonicalize().unwrap())
-        .await
-        .unwrap()
-    {
-        hull_runtime::ProjectFolderAdded::Created { project, .. } => project,
-        outcome => panic!("expected a fresh project, got {outcome:?}"),
-    };
-    let lead = runtime
-        .project_lead_designation(project)
-        .await
-        .unwrap()
-        .seat
-        .unwrap();
-    let worker = SeatId::new();
-    runtime
-        .create_seat(project, worker, "Worker".into(), "worker".into())
-        .await
-        .unwrap();
-
-    for seat in [lead, worker] {
-        let task = TaskId::new();
-        let message = Message::from_text(Role::User, "Do the work");
-        runtime
-            .create_work(CreateWorkInput {
-                task,
-                scope: Scope::of_project(project),
-                title: "Fresh delegation".into(),
-                outcome: "Done".into(),
-                done_condition: Some("Answer".into()),
-                owner: seat,
-                input: vec![message.clone()],
-            })
-            .await
-            .unwrap();
-        runtime
-            .send_to_seat(DeliverSeatMessageInput {
-                steer_busy: false,
-                seat,
-                message,
-                execution: SeatMessageExecution {
-                    run: RunId::new(),
-                    work: Some((Scope::of_project(project), task)),
-                    max_output_tokens: None,
-                },
-            })
-            .await
-            .unwrap()
-            .wait_for_completion()
-            .await
-            .unwrap();
-    }
-
-    provider.requests(|requests| {
-        assert_eq!(requests.len(), 2);
-        for request in requests {
-            assert!(
-                request
-                    .tools
-                    .iter()
-                    .any(|tool| tool.name == "project.read_file"),
-                "fresh project seat omitted project.read_file"
-            );
-            assert!(
-                request
-                    .tools
-                    .iter()
-                    .any(|tool| tool.name == "project.write_file"),
-                "fresh project seat omitted project.write_file"
-            );
-        }
-    });
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-/// A team seat cannot add a project, and a null `project_id` means its own project.
+/// A freshly added project's seat has its project tools on the first turn, cannot add a project,
+/// and a null `project_id` means its own project.
 #[tokio::test]
 async fn a_team_seat_reads_an_outside_folder_without_adding_a_project() {
     let root = tempfile::tempdir().unwrap();
@@ -303,6 +218,9 @@ async fn a_team_seat_reads_an_outside_folder_without_adding_a_project() {
                 .iter()
                 .any(|tool| tool.name == "add_project")
         );
+        for name in ["project.read_file", "project.write_file"] {
+            assert!(requests[0].tools.iter().any(|tool| tool.name == name));
+        }
         let results = format!("{:?}", requests[2].messages);
         assert!(results.contains("ran-fine"), "{results}");
         assert!(!results.contains("project_id must identify"), "{results}");

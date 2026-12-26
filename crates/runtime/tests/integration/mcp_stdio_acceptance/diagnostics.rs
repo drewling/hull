@@ -21,33 +21,8 @@ async fn hull_and_project_seats_share_one_host_mcp_session() {
         },
     );
     let provider = mcp_provider(TOOL_TEXT);
-    let (route, provider_registration, _) = route_and_provider(provider.clone());
-    let runtime = Runtime::open_with_mcp_servers(
-        root.path(),
-        vec![route],
-        vec![provider_registration],
-        vec![],
-        vec![registration],
-        Some(shell_environment(root.path()).await),
-    )
-    .await
-    .unwrap();
-    runtime
-        .send_to_seat(hull_runtime::DeliverSeatMessageInput {
-            steer_busy: false,
-            seat: runtime.hull_seat_id(),
-            execution: hull_runtime::SeatMessageExecution {
-                run: RunId::new(),
-                work: None,
-                max_output_tokens: Some(64),
-            },
-            message: Message::from_text(Role::User, "Call echo"),
-        })
-        .await
-        .unwrap()
-        .wait_for_completion()
-        .await
-        .unwrap();
+    let runtime = mcp_runtime(root.path(), provider.clone(), vec![registration]).await;
+    crate::tell_seat(&runtime, runtime.hull_seat_id(), RunId::new(), "Call echo").await;
     for folder in ["one", "two"] {
         let project = ProjectId::new();
         let (task, owner) =

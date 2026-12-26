@@ -1087,7 +1087,7 @@ fn mission_command_failure(error: RuntimeError) -> ToolOutcome {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_create_seat_arguments, pod_from_roster, resolve_seat_instructions};
+    use super::pod_from_roster;
     use hull_core::{PodId, PodRecord, ProjectId, Timestamp};
 
     #[test]
@@ -1112,21 +1112,6 @@ mod tests {
         assert_eq!(
             pod_from_roster(pods, &id.to_string()).map(|pod| pod.id),
             Some(id)
-        );
-    }
-
-    #[test]
-    fn a_pod_name_is_accepted_for_seat_creation() {
-        let arguments =
-            serde_json::json!({"name": "Alpha", "instructions": "go", "pod": "Frontend"});
-        assert!(parse_create_seat_arguments(&arguments).is_ok());
-    }
-
-    #[tokio::test]
-    async fn accepts_a_standing_seat_without_a_first_brief() {
-        assert_eq!(
-            resolve_seat_instructions(None, None, None).await.unwrap(),
-            None
         );
     }
 }

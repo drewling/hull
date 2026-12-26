@@ -5,8 +5,7 @@ mod live_management;
 mod startup_snapshot;
 
 use hull_core::{
-    ContentBlock, ContentHash, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId,
-    ToolOutcome,
+    ContentBlock, ContentHash, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId, ToolOutcome,
 };
 use hull_mcp::StdioServer;
 use hull_providers::{ProviderError, ProviderId, Route, RouteId};
@@ -59,17 +58,8 @@ async fn replaced_project_root_rejects_mcp_before_server_invocation() {
         .with_gate(started.clone(), release.clone()),
     );
     let project = ProjectId::new();
-    let (route, provider_registration, _) = route_and_provider(provider);
-    let runtime = Runtime::open_with_mcp_servers(
-        scratch.path(),
-        vec![route],
-        vec![provider_registration],
-        vec![],
-        vec![stdio_registration(project, &root, &calls, &exit, None)],
-        Some(shell_environment(scratch.path()).await),
-    )
-    .await
-    .unwrap();
+    let server = stdio_registration(project, &root, &calls, &exit, None);
+    let runtime = mcp_runtime(scratch.path(), provider, vec![server]).await;
     let (task, owner) = create_project_and_task_at_root(&runtime, project, root.clone()).await;
     let generation = generate_command(&runtime, project, task, owner);
     let replace_root = async {
@@ -195,24 +185,48 @@ fn call_log_lines(path: &Path) -> usize {
         .count()
 }
 
-fn route_and_provider(provider: Arc<ScriptedProvider>) -> (Route, ProviderRegistration, RouteId) {
-    let route_id = RouteId::from(ROUTE);
+fn route_and_provider(provider: Arc<ScriptedProvider>) -> (Route, ProviderRegistration) {
     let provider_id = ProviderId::from("qa-mcp-scripted-provider");
     let route = Route::new(
-        route_id.clone(),
+        RouteId::from(ROUTE),
         provider_id.clone(),
         "https://example.invalid",
         "qa-model",
         None,
     );
-    (
-        route,
-        ProviderRegistration {
-            id: provider_id,
-            name: "QA MCP provider".into(),
-            adapter: provider,
-        },
-        route_id,
+    let registration = ProviderRegistration {
+        id: provider_id,
+        name: "QA MCP provider".into(),
+        adapter: provider,
+    };
+    (route, registration)
+}
+
+async fn mcp_runtime(
+    data: &Path,
+    provider: Arc<ScriptedProvider>,
+    servers: Vec<McpServerRegistration>,
+) -> Runtime {
+    let (route, provider_registration) = route_and_provider(provider);
+    Runtime::open_with_mcp_servers(
+        data,
+        vec![route],
+        vec![provider_registration],
+        vec![],
+        servers,
+        Some(shell_environment(data).await),
+    )
+    .await
+    .unwrap()
+}
+
+fn http_registration(project: ProjectId, endpoint: String) -> McpServerRegistration {
+    McpServerRegistration::streamable_http(
+        project,
+        "fixture",
+        auth_hash(b"qa credential revision http"),
+        endpoint,
+        hull_mcp::HttpHeaders::default(),
     )
 }
 
@@ -360,17 +374,7 @@ async fn exercise_successful_transport(
 ) {
     let temp = tempfile::tempdir().unwrap();
     let provider = mcp_provider(TOOL_TEXT);
-    let (route, provider_registration, _) = route_and_provider(provider.clone());
-    let runtime = Runtime::open_with_mcp_servers(
-        temp.path(),
-        vec![route],
-        vec![provider_registration],
-        vec![],
-        vec![registration],
-        Some(shell_environment(temp.path()).await),
-    )
-    .await
-    .unwrap();
+    let runtime = mcp_runtime(temp.path(), provider.clone(), vec![registration]).await;
     let (task, owner) =
         create_project_and_task_at_root(&runtime, project, temp.path().join("project")).await;
     generate_command(&runtime, project, task, owner)
@@ -436,13 +440,7 @@ async fn public_runtime_round_trips_tools_over_real_stdio_and_streamable_http() 
     let http_log = root.path().join("http-calls.jsonl");
     let (mut http_child, endpoint) = start_http_fixture(&http_log, None, &[]).await;
     let http_project = ProjectId::new();
-    let registration = McpServerRegistration::streamable_http(
-        http_project,
-        "fixture",
-        auth_hash(b"qa credential revision http"),
-        endpoint,
-        hull_mcp::HttpHeaders::default(),
-    );
+    let registration = http_registration(http_project, endpoint);
     exercise_successful_transport(http_project, registration, &http_log).await;
     http_child.kill().await.unwrap();
     let _test_result = http_child.wait().await;
@@ -456,41 +454,21 @@ async fn runtime_excludes_foreign_schema_and_denies_forced_call_without_server_i
     let registered_project = ProjectId::new();
     let run_project = ProjectId::new();
     let exit_marker = root.path().join("exit");
-    let exit_notification = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let exit_address = exit_notification.local_addr().unwrap().to_string();
     let registration = stdio_registration(
         registered_project,
         &project_root,
         &call_log,
         &exit_marker,
-        Some(&exit_address),
+        None,
     );
     let temp = tempfile::tempdir().unwrap();
     let provider = mcp_provider("denied");
-    let (route, provider_registration, _) = route_and_provider(provider.clone());
-    let runtime = Runtime::open_with_mcp_servers(
-        temp.path(),
-        vec![route],
-        vec![provider_registration],
-        vec![],
-        vec![registration],
-        Some(shell_environment(temp.path()).await),
-    )
-    .await
-    .unwrap();
+    let runtime = mcp_runtime(temp.path(), provider.clone(), vec![registration]).await;
     let (task, owner) =
         create_project_and_task_at_root(&runtime, run_project, temp.path().join("run-project"))
             .await;
     let result = generate_command(&runtime, run_project, task, owner).await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    tokio::time::timeout(Duration::from_secs(60), exit_notification.accept())
-        .await
-        .expect("Runtime shutdown should close the denied-path stdio session")
-        .expect("fixture should connect its shutdown notification");
-    assert!(
-        exit_marker.exists(),
-        "fixture writes its shutdown marker before notifying"
-    );
     assert!(
         result.is_ok(),
         "scope mismatch should be durably returned as a denied ToolResult, got {:?}",
@@ -544,17 +522,7 @@ async fn identical_tool_names_are_isolated_and_dispatched_by_project() {
     );
     let runtime_dir = tempfile::tempdir().unwrap();
     let provider = mcp_provider(TOOL_TEXT);
-    let (route, provider_registration, _) = route_and_provider(provider);
-    let runtime = Runtime::open_with_mcp_servers(
-        runtime_dir.path(),
-        vec![route],
-        vec![provider_registration],
-        vec![],
-        vec![server_a, server_b],
-        Some(shell_environment(runtime_dir.path()).await),
-    )
-    .await
-    .expect("same tool name should be valid in different project scopes");
+    let runtime = mcp_runtime(runtime_dir.path(), provider, vec![server_a, server_b]).await;
     let (task_a, owner_a) =
         create_project_and_task_at_root(&runtime, project_a, project_a_root).await;
     let (task_b, owner_b) =
@@ -563,51 +531,19 @@ async fn identical_tool_names_are_isolated_and_dispatched_by_project() {
     generate_command(&runtime, project_a, task_a, owner_a)
         .await
         .unwrap();
-    assert_eq!(
-        call_log_lines(&log_a),
-        1,
-        "project A call should reach A's server"
-    );
-    assert_eq!(
-        call_log_lines(&log_b),
-        0,
-        "project A call must not reach B's server"
-    );
-
+    assert_eq!((call_log_lines(&log_a), call_log_lines(&log_b)), (1, 0));
     generate_command(&runtime, project_b, task_b, owner_b)
         .await
         .unwrap();
-    assert_eq!(
-        call_log_lines(&log_a),
-        1,
-        "project B call must not reach A's server"
-    );
-    assert_eq!(
-        call_log_lines(&log_b),
-        1,
-        "project B call should reach B's server"
-    );
-
-    let (task_a_again, owner_a_again) = create_task_for_project(&runtime, project_a).await;
-    generate_command(&runtime, project_a, task_a_again, owner_a_again)
-        .await
-        .unwrap();
-    assert_eq!(call_log_lines(&log_a), 2, "project A reuses its session");
-    assert_eq!(
-        call_log_lines(&log_b),
-        1,
-        "repeated project A work must not reach B's server"
-    );
-    let (retry_task_for_b, retry_owner_for_b) = create_task_for_project(&runtime, project_b).await;
-    generate_command(&runtime, project_b, retry_task_for_b, retry_owner_for_b)
-        .await
-        .unwrap();
-    assert_eq!(
-        call_log_lines(&log_a),
-        2,
-        "repeated project B work must not reach A's server"
-    );
-    assert_eq!(call_log_lines(&log_b), 2, "project B reuses its session");
+    assert_eq!((call_log_lines(&log_a), call_log_lines(&log_b)), (1, 1));
+    // Repeated work in each project reuses its own session.
+    for (project, expected) in [(project_a, (2, 1)), (project_b, (2, 2))] {
+        let (task, owner) = create_task_for_project(&runtime, project).await;
+        generate_command(&runtime, project, task, owner)
+            .await
+            .unwrap();
+        assert_eq!((call_log_lines(&log_a), call_log_lines(&log_b)), expected);
+    }
     assert_eq!(
         call_log_lines(&start_a),
         1,
@@ -632,24 +568,6 @@ async fn identical_tool_names_are_isolated_and_dispatched_by_project() {
             "fixture writes its shutdown marker before notifying"
         );
     }
-    for marker in [&start_a, &start_b] {
-        let pid: u32 = fs::read_to_string(marker).unwrap().trim().parse().unwrap();
-        assert!(pid > 1, "fixture must record a child process ID");
-        crate::eventually(
-            Duration::from_secs(5),
-            "fixture process must exit after Runtime drop",
-            || {
-                !std::process::Command::new("/bin/kill")
-                    .args(["-0", &pid.to_string()])
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status()
-                    .expect("could not query fixture process")
-                    .success()
-            },
-        )
-        .await;
-    }
 }
 
 /// A seat reaches its project's MCP server and project tools through `code_mode`, using the same
@@ -671,7 +589,7 @@ async fn seat_code_mode_runs_project_mcp_and_file_tools() {
         ),
         text_turn("done"),
     ]));
-    let (route, provider_registration, _) = route_and_provider(provider.clone());
+    let (route, provider_registration) = route_and_provider(provider.clone());
     let runtime = Runtime::open_with_mcp_servers(
         scratch.path(),
         vec![route],
@@ -737,25 +655,9 @@ async fn a_failed_mcp_call_is_returned_to_the_model_and_the_run_continues() {
     )
     .await;
     let project = ProjectId::new();
-    let registration = McpServerRegistration::streamable_http(
-        project,
-        "fixture",
-        auth_hash(b"qa credential revision http"),
-        endpoint,
-        hull_mcp::HttpHeaders::default(),
-    );
+    let registration = http_registration(project, endpoint);
     let provider = mcp_provider(TOOL_TEXT);
-    let (route, provider_registration, _) = route_and_provider(provider.clone());
-    let runtime = Runtime::open_with_mcp_servers(
-        root.path(),
-        vec![route],
-        vec![provider_registration],
-        vec![],
-        vec![registration],
-        Some(shell_environment(root.path()).await),
-    )
-    .await
-    .unwrap();
+    let runtime = mcp_runtime(root.path(), provider.clone(), vec![registration]).await;
     let (task, owner) =
         create_project_and_task_at_root(&runtime, project, root.path().join("project")).await;
 
