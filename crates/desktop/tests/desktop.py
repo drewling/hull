@@ -72,8 +72,9 @@ def exercise(panel, first, second, directory):
         state = expect_text(expected)
     # Command-A selects a field's text in an app that is not in front, so typing replaces it.
     call("press_key", **window, key="cmd+a")
-    call("type_text", **window, text="tide59")
-    state = expect_text("tide59")
+    # An emoji is two UTF-16 units, typed as one key.
+    call("type_text", **window, text="tide59 \U0001F30A")
+    state = expect_text("tide59 \U0001F30A")
     token = next(e["element_token"] for e in state["tree"] if e.get("title") == "Oak")
     call("click", pid=second.pid, window_id=window["window_id"], element_token=token, reject=True)
     batch = [{"tool": "click", "args": {"name": title, "role": "button"}} for title in ("Pear", "Elm")]

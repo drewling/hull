@@ -75,6 +75,10 @@ extension Desktop {
         NSWorkspace.shared.frontmostApplication?.processIdentifier
       )
     }
+    // A button in the agent's own page window, such as Aside's Open as tab, brings the browser
+    // forward. Declared first, so it is let go after the wait below.
+    let hold = name == "click" && opened(t.id) ? FrontHold(over: t.pid) : nil
+    defer { hold?.release() }
     let stateBefore = waitsAfterAction ? activityState() : nil
     // The wait counts from dispatch, so the cursor's travel is part of it.
     var dispatched: TimeInterval?
@@ -162,7 +166,17 @@ extension Desktop {
       guard let value = args[key] as? String else { throw ToolError("Missing \(key)") }
       let delay = args["delay_ms"] as? Int ?? 0
       guard delay >= 0 else { throw ToolError("delay_ms must be nonnegative") }
-      if let element = t.element {
+      // Chromium takes an inserted value but not an inserted selection, so its fields are typed into.
+      let web = name == "type_text" && t.element.map(inChromiumPage) == true
+      if web, let element = t.element {
+        AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+        guard axGet(element, kAXFocusedAttribute) as? Bool == true else {
+          throw ToolError(
+            "That field did not take focus. Click it first, then type without element_token.")
+        }
+      }
+      if !web, let element = t.element {
         let attribute = name == "set_value" ? kAXValueAttribute : kAXSelectedTextAttribute
         guard delay == 0 else {
           throw ToolError("For paced typing, use a focused window or x and y")
@@ -187,13 +201,28 @@ extension Desktop {
           event.postToPid(t.pid)
         }
       }
-      if delay == 0 {
-        try type(Array(value.utf16))
-      } else {
-        for (index, character) in value.enumerated() {
-          if index > 0 { Thread.sleep(forTimeInterval: Double(delay) / 1000) }
-          try type(Array(String(character).utf16))
-        }
+      // Chromium behind other apps drops a key that carries more than one UTF-16 unit, so it gets
+      // one a key. Elsewhere the string goes at once, since a lone tab or return is a command there.
+      let focused = axGet(app, kAXFocusedUIElementAttribute)
+      let behind =
+        NSWorkspace.shared.frontmostApplication?.processIdentifier != t.pid
+        && (isBrowser(t.pid)
+          || focused.map { inChromiumPage(unsafeBitCast($0, to: AXUIElement.self)) } == true)
+      // It drops these even alone: an emoji is two units, and a new line is not a character to it.
+      if behind,
+        value.unicodeScalars.contains(where: { $0.value > 0xFFFF || $0 == "\n" || $0 == "\r" })
+      {
+        throw ToolError(
+          "A browser behind other apps drops emoji and new lines typed as keys, so nothing was typed. Use set_value with the field's element_token, or press_key shift+return between lines."
+        )
+      }
+      let pieces =
+        behind
+        ? value.unicodeScalars.map { String($0) }
+        : delay == 0 ? [value] : value.map { String($0) }
+      for (index, piece) in pieces.enumerated() {
+        if index > 0 && delay > 0 { Thread.sleep(forTimeInterval: Double(delay) / 1000) }
+        try type(Array(piece.utf16))
       }
       return ["ok": true]
     }
@@ -214,12 +243,28 @@ extension Desktop {
         "confirm": kAXConfirmAction, "cancel": kAXCancelAction,
       ]
       let action = args["action"] as? String ?? "press"
+      let actionName = actionNames[action] ?? action
+      // Chromium reports success for an action a control does not have, and does nothing.
+      var offered: CFArray?
+      if AXUIElementCopyActionNames(element, &offered) == .success,
+        (offered as? [String])?.contains(actionName) == false
+      {
+        // A text field may offer no press. Focusing it is what pressing it is for.
+        if action == "press", takesText(element),
+          AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            == .success
+        {
+          return ["ok": true]
+        }
+        throw ToolError(
+          "This control has no \(action) action, so nothing was done. Click it by x and y.")
+      }
       let frame = try axFrame(element)
       let point = CGPoint(x: frame.midX, y: frame.midY)
       try spareTabs(point)
       var status = AXError.success
       let perform = {
-        status = AXUIElementPerformAction(element, (actionNames[action] ?? action) as CFString)
+        status = AXUIElementPerformAction(element, actionName as CFString)
       }
       if cursor.leads {
         indicate(point, click: true)
@@ -235,8 +280,7 @@ extension Desktop {
       }
       guard status == .success else { throw ToolError("AX action failed: \(status.rawValue)") }
       // A press does not focus a web page's text field, and the next typing would be lost.
-      let role = axGet(element, kAXRoleAttribute) as? String ?? ""
-      if action == "press", ["AXTextField", "AXTextArea", "AXComboBox"].contains(role) {
+      if action == "press", takesText(element) {
         AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
       }
       return ["ok": true]
@@ -403,13 +447,21 @@ extension Desktop {
   }
 }
 
+/// Whether Chromium drew the element as part of a page, in a browser or an app built on it.
+private func inChromiumPage(_ element: AXUIElement) -> Bool {
+  axGet(element, "ChromeAXNodeId") != nil
+}
+
+private func takesText(_ element: AXUIElement) -> Bool {
+  ["AXTextField", "AXTextArea", "AXComboBox"].contains(
+    axGet(element, kAXRoleAttribute) as? String ?? "")
+}
+
 /// Whether this is a text field with some of its text not selected.
 private func leftUnselected(_ focused: CFTypeRef?) -> Bool {
   guard let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return false }
   let field = unsafeBitCast(focused, to: AXUIElement.self)
-  guard
-    ["AXTextField", "AXTextArea", "AXComboBox"].contains(
-      axGet(field, kAXRoleAttribute) as? String ?? ""),
+  guard takesText(field),
     let length = axGet(field, kAXNumberOfCharactersAttribute) as? Int,
     let value = axGet(field, kAXSelectedTextRangeAttribute),
     CFGetTypeID(value) == AXValueGetTypeID()

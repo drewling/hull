@@ -83,6 +83,7 @@ DispatchQueue.global().async {
       finished.wait()
     }
   }
+  leavePages()
   _exit(0)
 }
 if catalogOnly {

@@ -78,6 +78,34 @@ private func applications(matching query: String? = nil) -> [Fields] {
   return list
 }
 
+/// Whether other windows hide all of this one. macOS tells such an app that it is hidden, and a
+/// browser then stops drawing it and leaves its accessibility tree behind.
+func isCovered(_ id: CGWindowID) -> Bool {
+  guard let window = windowInfo(id),
+    let above = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow], id) as? [Fields]
+  else { return false }
+  var showing = [window.frame]
+  for other in above {
+    guard other["kCGWindowLayer"] as? Int == 0, other["kCGWindowAlpha"] as? Double == 1,
+      let raw = other["kCGWindowBounds"] as? [String: Any],
+      let cover = CGRect(dictionaryRepresentation: raw as CFDictionary)
+    else { continue }
+    showing = showing.flatMap { part -> [CGRect] in
+      let hidden = part.intersection(cover)
+      if hidden.isEmpty { return [part] }
+      // What is left of the part above, below, left and right of the hidden piece.
+      return [
+        CGRect(x: part.minX, y: part.minY, width: part.width, height: hidden.minY - part.minY),
+        CGRect(x: part.minX, y: hidden.maxY, width: part.width, height: part.maxY - hidden.maxY),
+        CGRect(x: part.minX, y: hidden.minY, width: hidden.minX - part.minX, height: hidden.height),
+        CGRect(
+          x: hidden.maxX, y: hidden.minY, width: part.maxX - hidden.maxX, height: hidden.height),
+      ].filter { !$0.isEmpty }
+    }
+  }
+  return showing.isEmpty
+}
+
 /// Titled windows on screen, frontmost first. Apps also keep tiny and offscreen ones.
 private func mainWindows(_ filter: Fields = [:]) throws -> [Fields] {
   try windows(filter.merging(["on_screen_only": true]) { $1 }).filter {
@@ -91,26 +119,82 @@ private func frontmostPid() -> pid_t? {
   return NSWorkspace.shared.frontmostApplication?.processIdentifier
 }
 
-/// A browser brings itself forward a moment after it is sent a link, whatever was asked, and
-/// AppKit reports that only once its window is up. So the user's app is told to stay in front
-/// throughout, until the browser has left it alone for a while or the user goes elsewhere.
-private func keepInFront(_ userApp: pid_t, of browser: pid_t) {
-  let app = AXUIElementCreateApplication(userApp)
+/// The window server's own front process, which changes as soon as an app takes it. AppKit reports
+/// that only once the new window is up, and asking the user's app to come back waits on its main
+/// thread, so both go to the window server.
+enum FrontProcess {
+  private typealias Read = @convention(c) (UnsafeMutableRawPointer) -> Int32
+  private typealias Take = @convention(c) (UnsafeMutableRawPointer, UInt32, UInt32) -> Int32
+  private typealias Find = @convention(c) (pid_t, UnsafeMutableRawPointer) -> Int32
+  private static let skyLight = dlopen(
+    "/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_NOW)
+  private static let read = unsafeBitCast(dlsym(skyLight, "_SLPSGetFrontProcess")!, to: Read.self)
+  private static let take = unsafeBitCast(
+    dlsym(skyLight, "_SLPSSetFrontProcessWithOptions")!, to: Take.self)
+  private static let find = unsafeBitCast(
+    dlsym(UnsafeMutableRawPointer(bitPattern: -2), "GetProcessForPID")!, to: Find.self)
+
+  static func isHeld(by pid: pid_t) -> Bool {
+    var front: UInt64 = 0
+    var process: UInt64 = 0
+    return read(&front) == 0 && find(pid, &process) == 0 && front == process
+  }
+
+  static func give(to pid: pid_t, window: CGWindowID) {
+    var process: UInt64 = 0
+    let userGenerated: UInt32 = 0x200
+    if find(pid, &process) == 0 { _ = take(&process, window, userGenerated) }
+  }
+}
+
+/// A browser brings itself forward a moment after it is sent a link or asked for a window, whatever
+/// else it was asked. So it is put back behind the user's app at once, until it has left it alone
+/// for a while or the user goes elsewhere.
+func keepInFront(_ userApp: pid_t, of browser: pid_t) {
   // Being the front app does not raise a window the browser has put above the user's.
-  let window = axGet(app, kAXFocusedWindowAttribute)
+  let window = focusedWindow(of: userApp)
+  let number = window.flatMap(windowID) ?? 0
   let now = { ProcessInfo.processInfo.systemUptime }
   var deadline = now() + 1
   while now() < deadline {
-    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.003))
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.001))
     let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
     guard front == userApp || front == browser else { return }
-    if front == browser { deadline = min(deadline, now() + 0.3) }
-    AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
-    if let window {
-      AXUIElementPerformAction(
-        unsafeBitCast(window, to: AXUIElement.self), kAXRaiseAction as CFString)
-    }
+    guard FrontProcess.isHeld(by: browser) else { continue }
+    deadline = min(deadline, now() + 0.3)
+    FrontProcess.give(to: userApp, window: number)
+    if let window { AXUIElementPerformAction(window, kAXRaiseAction as CFString) }
   }
+}
+
+/// Keeps the user's app in front while a click runs in a browser behind it, and for a moment after,
+/// because the browser asks for the front late and may ask again.
+final class FrontHold {
+  private let timer: DispatchSourceTimer
+
+  init?(over browser: pid_t) {
+    guard let user = frontmostPid(), user != browser else { return nil }
+    let window = focusedWindow(of: user)
+    let number = window.flatMap(windowID) ?? 0
+    timer = DispatchSource.makeTimerSource(queue: .global(qos: .userInteractive))
+    timer.schedule(deadline: .now(), repeating: .milliseconds(2))
+    timer.setEventHandler {
+      guard FrontProcess.isHeld(by: browser) else { return }
+      FrontProcess.give(to: user, window: number)
+      if let window { AXUIElementPerformAction(window, kAXRaiseAction as CFString) }
+    }
+    timer.resume()
+  }
+
+  func release() {
+    let timer = timer
+    DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) { timer.cancel() }
+  }
+}
+
+private func focusedWindow(of pid: pid_t) -> AXUIElement? {
+  axGet(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute)
+    .map { unsafeBitCast($0, to: AXUIElement.self) }
 }
 
 /// A window of the app that is new since `before`, or its front window once that one's title
@@ -208,6 +292,8 @@ private func launch(_ args: Fields) throws -> Fields {
 
 /// The pages this worker opened, by window.
 private var openedPages: [CGWindowID: [Page]] = [:]
+
+func opened(_ window: CGWindowID) -> Bool { openedPages[window] != nil }
 
 /// An app that opens web links and pages holds the user's tabs. The kernel names the program, because
 /// AppKit at times reports no application for a running one, which would leave its tabs unguarded.
@@ -360,9 +446,18 @@ final class Desktop {
       guard let position = AXValueCreate(.cgPoint, &origin),
         let dimensions = AXValueCreate(.cgSize, &size),
         AXUIElementSetAttributeValue(t.window, kAXPositionAttribute as CFString, position)
-          == .success,
+          == .success
+      else { throw ToolError("Could not set frame. Inspect the current bounds before retrying.") }
+      // A browser serving a screen reader animates a move, and a size set during it undoes it.
+      let animates = axGet(AXUIElementCreateApplication(t.pid), screenReader) as? Bool == true
+      let settle = {
+        if animates { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4)) }
+      }
+      settle()
+      guard
         AXUIElementSetAttributeValue(t.window, kAXSizeAttribute as CFString, dimensions) == .success
       else { throw ToolError("Could not set frame. Inspect the current bounds before retrying.") }
+      settle()
       return ["bounds": bounds(try axFrame(t.window))]
     case "get_desktop_state", "zoom", "parse_visual_regions", "agent_display":
       return try capture.call(name, args)
