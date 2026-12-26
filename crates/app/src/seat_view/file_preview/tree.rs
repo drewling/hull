@@ -13,10 +13,10 @@ use gpui_kit::assets::IconName;
 use hull_runtime::{GitFileChange, GitFileStatus};
 
 use super::{
-    FileContent, FilePreview, FilePreviewEvent, FileViewer,
+    CheckoutRow, FileContent, FilePreview, FilePreviewEvent, FileViewer,
     file_menu::{MenuTarget, file_menu},
 };
-use crate::theme::{ActiveHullTheme as _, BODY_SIZE, ICON_SIZE, ICON_SIZE_SM, spacing};
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, ICON_SIZE, ICON_SIZE_SM, META_SIZE, spacing};
 
 const FILE_TREE_HEADER_HEIGHT: f32 = 44.0;
 const FILE_TREE_ROW_HEIGHT: f32 = 28.0;
@@ -297,6 +297,66 @@ fn append_rows(tree: &FileTree, directory: &PathBuf, depth: usize, rows: &mut Ve
 }
 
 impl FilePreview {
+    pub(crate) fn set_checkout(&mut self, row: Option<CheckoutRow>, cx: &mut Context<Self>) {
+        if self.checkout != row {
+            self.checkout = row;
+            cx.notify();
+        }
+    }
+
+    /// The branch, what it has yet to push and the one Git step that comes next.
+    fn render_checkout(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let row = self.checkout.as_ref()?;
+        let theme = cx.hull_theme();
+        let button = row.step.map(|step| {
+            crate::components::action_button(
+                "checkout-step",
+                crate::components::ActionVariant::Default,
+                crate::components::ActionSize::Small,
+            )
+            .flex_shrink_0()
+            .label(step.label())
+            .tooltip(format!("Ask the seat: {}", step.request()))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                // One press, one request; the next lookup offers what follows.
+                if let Some(row) = this.checkout.as_mut().filter(|row| row.step.is_some()) {
+                    row.step = None;
+                    cx.emit(FilePreviewEvent::AskSeat(step));
+                    cx.notify();
+                }
+            }))
+        });
+        Some(
+            div()
+                .debug_selector(|| "checkout-row".into())
+                .flex_shrink_0()
+                .px(px(spacing::SM))
+                .pt(px(spacing::SM))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(spacing::SM))
+                .text_size(px(META_SIZE))
+                .child(
+                    div()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .whitespace_nowrap()
+                                .child(row.branch.clone()),
+                        )
+                        .children((row.unpushed > 0).then(|| {
+                            div()
+                                .text_color(theme.text_muted)
+                                .child(format!("{} to push", row.unpushed))
+                        })),
+                )
+                .children(button),
+        )
+    }
+
     pub(crate) fn file_browser_visible(&self) -> bool {
         self.file_tree.as_ref().is_some_and(|tree| tree.visible)
     }
@@ -1051,6 +1111,7 @@ impl FilePreview {
                         }))
                     }),
             );
+        body = body.children(self.render_checkout(cx).filter(|_| tree.changes_only));
         let mut list = div()
             .id("project-file-tree-list")
             .key_context("ProjectFileTree")

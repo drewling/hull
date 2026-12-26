@@ -291,6 +291,20 @@ impl RuntimeHostData {
             .flatten()
     }
 
+    pub(crate) async fn seat_git_checkout(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+    ) -> Option<hull_runtime::GitCheckout> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move { runtime.seat_git_checkout(project, seat).await })
+            .await
+            .inspect_err(|error| tracing::debug!(%error, "checkout lookup task failed"))
+            .ok()
+            .flatten()
+    }
+
     pub(crate) async fn remove_project_folder(
         &self,
         project: ProjectId,

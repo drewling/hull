@@ -247,6 +247,9 @@ pub(crate) struct SeatView {
     pull_request: Option<hull_runtime::PullRequest>,
     /// Uncommitted files in the seat's checkout, looked up with the pull request.
     uncommitted: usize,
+    checkout: Option<hull_runtime::GitCheckout>,
+    /// Whether the pull request lookup has answered, so no one is offered a second one.
+    pull_request_known: bool,
     pull_request_task: Option<Task<()>>,
     uncommitted_task: Option<Task<()>>,
     active: bool,
@@ -660,9 +663,12 @@ impl SeatView {
         });
         let file_preview_subscriptions = [
             cx.observe(&file_preview, |_, _, cx| cx.notify()),
-            cx.subscribe(&file_preview, |_, _, event, cx| match event {
+            cx.subscribe(&file_preview, |this: &mut Self, _, event, cx| match event {
                 file_preview::FilePreviewEvent::BrowserVisibilityChanged => {
                     cx.emit(SeatViewEvent::FileBrowserVisibilityChanged);
+                }
+                file_preview::FilePreviewEvent::AskSeat(step) => {
+                    this.send_request(step.request(), cx);
                 }
             }),
         ];
@@ -831,6 +837,8 @@ impl SeatView {
             composer_notice: None,
             pull_request: None,
             uncommitted: 0,
+            checkout: None,
+            pull_request_known: false,
             pull_request_task: None,
             uncommitted_task: None,
             active: true,
@@ -1176,6 +1184,8 @@ impl SeatView {
                                 view.transcript.update(cx, |transcript, cx| {
                                     transcript.refresh_changed_run(change.run, cx)
                                 });
+                                // A running seat is not offered a Git step.
+                                view.sync_checkout_row(cx);
                                 if matches!(event, Some(RuntimeChange::Transcript(_))) {
                                     return;
                                 }
