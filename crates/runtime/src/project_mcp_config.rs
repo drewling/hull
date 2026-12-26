@@ -47,7 +47,8 @@ pub(crate) fn transport(server: &serde_json::Value) -> HostMcpTransport {
     match server.get("type") {
         Some(value) => match value.as_str() {
             Some("stdio") => HostMcpTransport::Stdio,
-            Some("http" | "streamable-http") => HostMcpTransport::Http,
+            // The HTTP client falls back to the older SSE transport by itself.
+            Some("http" | "streamable-http" | "sse") => HostMcpTransport::Http,
             _ => HostMcpTransport::Unknown,
         },
         None if server.get("url").is_some() && server.get("command").is_none() => {
@@ -324,11 +325,6 @@ pub(crate) fn parse_host_mcp_server(
             parse_http_server(name, &server, revision, variables)?
         }
         HostMcpTransport::Http => return Err(HostMcpConfigError::Invalid),
-        HostMcpTransport::Unknown if value["type"] == "sse" => {
-            return Err(HostMcpConfigError::Unsupported(
-                "Hull does not support the deprecated SSE transport. Use the server’s HTTP URL with type \"http\".",
-            ));
-        }
         HostMcpTransport::Unknown => {
             return Err(HostMcpConfigError::Unsupported(
                 "Hull connects to MCP servers over stdio or HTTP only.",

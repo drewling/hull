@@ -43,15 +43,17 @@ fn entries_from_claude_code_and_codex_load_or_say_why_not() {
                 && stdio.arguments == [""]
                 && Some(&stdio.working_directory) == std::env::home_dir().as_ref()
     ));
-    assert_eq!(registrations.len(), 4);
+    assert!(matches!(
+        server("sse"),
+        McpTransportConfig::StreamableHttp { .. }
+    ));
+    assert_eq!(registrations.len(), 5);
     let reasons = failures
         .iter()
         .map(|failure| (failure.server.as_str(), failure.reason.as_str()))
         .collect::<BTreeMap<_, _>>();
-    assert!(reasons["sse"].contains("SSE"));
     assert!(reasons["unset"].contains("${HOME}"));
     assert!(!format!("{failures:?}").contains("shell-token"));
     // Saving does not need the variable to be set yet.
     assert!(validate_host_mcp_import("unset", &entries[5].1));
-    assert!(!validate_host_mcp_import("sse", &entries[4].1));
 }
