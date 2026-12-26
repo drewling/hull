@@ -88,6 +88,8 @@ When a state changes only timing, focus or a transition, describe it in [the int
 
 **Find the owner of the behavior.** For matching controls, trace who decides what is selected, enabled, activated and dismissed. Mouse, keyboard and accessibility actions should reach the same decision. Reuse the smallest existing component or operation that owns that decision. If two layouts need different views, share the behavior without forcing one layout into the other. Apply the existing two-caller rule and remove the superseded path. A common color or radius alone is insufficient.
 
+**One dropdown.** A list of choices or commands opens as the kit's `PopupMenu`, from `select_trigger` or the control that owns it: check at the row's end, small group headings, open on the chosen item, and a fade over a row cut by either edge of a scrolled list (frames `Composer > Effort menu` and `Settings > Instructions > Prompt menu`). `composer_menu_shell` is only for panels a list of items cannot draw: model search, the project switcher and command suggestions.
+
 ## Edit a branch copy
 
 Use FigCraft’s bundled CLI. These commands were tested with 0.20.0 on macOS. Run them from the repo root. Use the design’s fonts on the machine doing the export. Check `missingFonts` in the file info before judging text wrapping.

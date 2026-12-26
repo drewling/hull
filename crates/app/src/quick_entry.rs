@@ -10,14 +10,14 @@ use gpui::{
     WindowKind, WindowOptions, actions, canvas, div, prelude::*, px, size,
 };
 use gpui_component::{
-    ElementExt as _, IndexPath, Sizable as _,
+    ElementExt as _,
     input::{InputEvent, TextareaState},
-    searchable_list::SearchableListItem,
-    select::{Select, SelectEvent, SelectState},
+    menu::{DropdownMenu as _, PopupMenuItem},
 };
 use hull_core::{ProjectId, RunId};
 
 use crate::{
+    components::select_trigger,
     composer_pill::{Composer, ComposerEvent, ComposerStatus},
     dictation::Dictation,
     runtime_data::{PendingAttachment, RuntimeHostData},
@@ -146,18 +146,6 @@ impl Destination {
     }
 }
 
-impl SearchableListItem for Destination {
-    type Value = Self;
-
-    fn title(&self) -> SharedString {
-        self.name.clone()
-    }
-
-    fn value(&self) -> &Self::Value {
-        self
-    }
-}
-
 /// Selected text, quoted for the lead, and where it came from.
 struct Selection {
     label: SharedString,
@@ -194,7 +182,8 @@ fn message_text(selections: &[Selection], request: &str) -> String {
 struct QuickEntry {
     data: RuntimeHostData,
     selections: Vec<Selection>,
-    destinations: Entity<SelectState<Vec<Destination>>>,
+    destinations: Vec<Destination>,
+    destination: Destination,
     editor: Entity<TextareaState>,
     composer: Entity<Composer>,
     attachments: Vec<Arc<PendingAttachment>>,
@@ -210,7 +199,7 @@ struct QuickEntry {
     focus: FocusHandle,
     /// Where the picker's menu starts, so its height stops at the panel's bottom edge.
     menu_top: Pixels,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 2],
 }
 
 impl QuickEntry {
@@ -220,14 +209,6 @@ impl QuickEntry {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let destinations = cx.new(|cx| {
-            SelectState::new(
-                vec![Destination::hull_chat()],
-                Some(IndexPath::default()),
-                window,
-                cx,
-            )
-        });
         let editor = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder("Message Hull…")
@@ -259,14 +240,12 @@ impl QuickEntry {
                 } => entry.send(*secondary, cx),
                 _ => {}
             }),
-            cx.subscribe(&destinations, |entry, _, _: &SelectEvent<_>, cx| {
-                entry.sync_composer(cx);
-            }),
         ];
         let mut entry = Self {
             selections: Vec::new(),
             data,
-            destinations,
+            destinations: vec![Destination::hull_chat()],
+            destination: Destination::hull_chat(),
             editor,
             composer,
             attachments: Vec::new(),
@@ -323,17 +302,12 @@ impl QuickEntry {
         self.reads > 0 || self.picking
     }
 
-    fn destination(&self, cx: &App) -> Option<Destination> {
-        self.destinations.read(cx).selected_value().cloned()
-    }
-
     fn load_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let data = self.data.clone();
-        let destinations = self.destinations.clone();
         let window_handle = window.window_handle();
         cx.spawn(async move |entry, cx| {
             let page = crate::sidebar::load_consistent_project_window(&data, None).await;
-            cx.update_window(window_handle, |_, window, cx| match page {
+            cx.update_window(window_handle, |_, _, cx| match page {
                 Ok(page) => {
                     let items: Vec<Destination> = std::iter::once(Destination::hull_chat())
                         .chain(
@@ -346,17 +320,18 @@ impl QuickEntry {
                                 }),
                         )
                         .collect();
-                    destinations.update(cx, |select, cx| {
-                        // A destination picked while the list loaded stays selected.
-                        let kept = select
-                            .selected_value()
-                            .and_then(|held| {
-                                items.iter().position(|item| item.project == held.project)
-                            })
-                            .unwrap_or(0);
-                        select.set_items(items, window, cx);
-                        select.set_selected_index(Some(IndexPath::default().row(kept)), window, cx);
-                    });
+                    entry
+                        .update(cx, |entry, cx| {
+                            // A destination picked while the list loaded stays selected.
+                            entry.destination = items
+                                .iter()
+                                .find(|item| item.project == entry.destination.project)
+                                .unwrap_or(&items[0])
+                                .clone();
+                            entry.destinations = items;
+                            entry.sync_composer(cx);
+                        })
+                        .ok();
                 }
                 Err(error) => {
                     entry
@@ -372,6 +347,39 @@ impl QuickEntry {
             .ok();
         })
         .detach();
+    }
+
+    fn destination_picker(
+        &self,
+        menu_max_h: Pixels,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let (destinations, current) = (self.destinations.clone(), self.destination.clone());
+        let view = cx.weak_entity();
+        select_trigger("quick-entry-destination", false, cx)
+            .label(current.name.clone())
+            .w(px(PICKER_WIDTH))
+            .accessibility_label(format!("Send to: {}", current.name))
+            .dropdown_menu(move |menu, _, _| {
+                let menu = menu
+                    .min_w(px(PICKER_WIDTH))
+                    .max_h(menu_max_h)
+                    .scrollable(true);
+                destinations.iter().fold(menu, |menu, destination| {
+                    let (view, picked) = (view.clone(), destination.clone());
+                    menu.item(
+                        PopupMenuItem::new(destination.name.clone())
+                            .checked(destination.project == current.project)
+                            .on_click(move |_, _, cx| {
+                                view.update(cx, |entry, cx| {
+                                    entry.destination = picked.clone();
+                                    entry.sync_composer(cx);
+                                })
+                                .ok();
+                            }),
+                    )
+                })
+            })
     }
 
     /// Reads files off the UI thread and attaches them with any already-read pasted images.
@@ -465,9 +473,7 @@ impl QuickEntry {
             .is_none_or(|preferences| preferences.steer_busy_messages)
             ^ alternate;
         let request = self.editor.read(cx).value().trim().to_owned();
-        let Some(destination) = self.destination(cx) else {
-            return;
-        };
+        let destination = self.destination.clone();
         if (request.is_empty() && self.attachments.is_empty())
             || self.inputs_pending()
             || self.sending.is_some()
@@ -522,12 +528,12 @@ impl QuickEntry {
     }
 
     fn sync_composer(&mut self, cx: &mut Context<Self>) {
-        let name = match self.destination(cx) {
-            Some(Destination {
+        let name = match &self.destination {
+            Destination {
                 name,
                 project: Some(_),
-            }) => name,
-            _ => "Hull".into(),
+            } => name.clone(),
+            Destination { project: None, .. } => "Hull".into(),
         };
         let status = ComposerStatus {
             input_label: format!("Message {name}"),
@@ -628,17 +634,9 @@ impl Render for QuickEntry {
                     .text_color(theme.text_muted)
                     .child("Send to"),
             )
-            // Size the box around the Select: it sizes and aligns its menu to that box.
             .child(
                 div()
-                    .w(px(PICKER_WIDTH))
-                    .child(
-                        Select::new(&self.destinations)
-                            .id("quick-entry-destination")
-                            .accessibility_label("Send to")
-                            .small()
-                            .menu_max_h(menu_max_h),
-                    )
+                    .child(self.destination_picker(menu_max_h, cx))
                     .on_prepaint(move |bounds, _, cx| {
                         let top = bounds.bottom() + px(PICKER_MENU_CLEARANCE);
                         entity.update(cx, |entry, cx| {
