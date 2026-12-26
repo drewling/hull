@@ -412,6 +412,9 @@ pub enum RuntimeChange {
     Transcript(RunChange),
     /// A run hint. Only a terminal state is a finalization barrier.
     Run(RunChange),
+    /// The scheduler has looked for owed turns, so `has_outstanding_work` may now be false. No
+    /// stored data changed.
+    Settled,
 }
 
 /// An adapter registration binds a provider identity to a concrete implementation.

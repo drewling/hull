@@ -31,6 +31,9 @@ pub(super) struct ActiveRunGuard {
 
 impl Drop for ActiveRunGuard {
     fn drop(&mut self) {
+        // Before the run stops counting: a result saved during this turn, or one that found the
+        // seat busy, is due once it ends.
+        self.inner.routine_scheduler_changed.owe_reply();
         let removed = self
             .inner
             .active
@@ -40,7 +43,6 @@ impl Drop for ActiveRunGuard {
         if let Some(active) = removed {
             self.inner
                 .notify_queued_seat_messages((active.project, active.owner));
-            self.inner.routine_scheduler_changed.notify_one();
         }
     }
 }

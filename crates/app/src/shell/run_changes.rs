@@ -18,7 +18,8 @@ impl AppShell {
                     Ok(
                         hull_runtime::RuntimeChange::Tools { .. }
                         | hull_runtime::RuntimeChange::Transcript(_)
-                        | hull_runtime::RuntimeChange::Todo { .. },
+                        | hull_runtime::RuntimeChange::Todo { .. }
+                        | hull_runtime::RuntimeChange::Settled,
                     ) => continue,
                     Ok(change) => Some(change),
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => None,

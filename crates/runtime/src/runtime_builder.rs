@@ -82,7 +82,7 @@ pub(super) struct RuntimeInner {
     pub(super) network_path: std::sync::OnceLock<tokio::sync::watch::Receiver<bool>>,
     /// Wakes `shutdown` when a run registers, so a cancelling shutdown can cancel it too.
     pub(super) run_registered: tokio::sync::Notify,
-    pub(super) routine_scheduler_changed: Arc<tokio::sync::Notify>,
+    pub(super) routine_scheduler_changed: Arc<crate::routine_scheduler_task::SchedulerSignal>,
     pub(super) routine_scheduler_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// The host contexts supplied by the app. Shell completions may start the scheduler before
     /// the app has restored its projects, so a later app start upgrades this slot in place.
@@ -525,7 +525,7 @@ impl Runtime {
                 tool_activity: Arc::new(super::tool_activity::ToolActivityRegistry::default()),
                 network_path: std::sync::OnceLock::new(),
                 run_registered: tokio::sync::Notify::new(),
-                routine_scheduler_changed: Arc::new(tokio::sync::Notify::new()),
+                routine_scheduler_changed: Arc::default(),
                 routine_scheduler_task: Mutex::new(None),
                 routine_scheduler_contexts: Mutex::new(None),
                 shutdown: tokio_util::sync::CancellationToken::new(),

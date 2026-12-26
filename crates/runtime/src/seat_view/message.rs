@@ -408,7 +408,8 @@ impl Runtime {
                     Ok(
                         crate::RuntimeChange::Tools { .. }
                         | crate::RuntimeChange::Transcript(_)
-                        | crate::RuntimeChange::Todo { .. },
+                        | crate::RuntimeChange::Todo { .. }
+                        | crate::RuntimeChange::Settled,
                     ) => {}
                     Ok(crate::RuntimeChange::Run(change)) if change.owner != owner => {}
                     Ok(crate::RuntimeChange::Data {

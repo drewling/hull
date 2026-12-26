@@ -80,7 +80,7 @@ impl Drop for CompactionGuard {
             self.runtime
                 .inner
                 .notify_queued_seat_messages((self.change.project, seat));
-            self.runtime.inner.routine_scheduler_changed.notify_one();
+            self.runtime.inner.routine_scheduler_changed.owe_reply();
         }
     }
 }

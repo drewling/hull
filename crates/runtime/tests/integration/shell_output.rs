@@ -1521,3 +1521,78 @@ async fn a_message_or_two_minutes_moves_a_foreground_command_to_the_background()
         assert_eq!(provider.request_count(), 3, "the command reports once");
     }
 }
+
+/// A finished command's saved result is still work until its seat has answered it, so nothing
+/// that waits for Hull to finish may exit or restart in between.
+#[tokio::test(flavor = "current_thread")]
+async fn a_finished_command_is_outstanding_until_its_seat_has_answered() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let go = root.path().join("project/go");
+    let command = "while [ ! -f go ]; do sleep 0.05; done; rm go";
+    let start = || {
+        tool_turn(
+            "start",
+            "shell",
+            json!({"project_id":project,"action":"start","wake_on_exit":true,"command":command}),
+        )
+    };
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        start(),
+        text_turn("Waiting"),
+        text_turn("It finished"),
+        start(),
+        text_turn("Waiting"),
+        text_turn("It finished"),
+    ]));
+    let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
+    runtime
+        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
+            default_route: Some(RouteId::from("scripted")),
+            configured_routes: vec![RouteId::from("scripted")],
+            ..hull_runtime::HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    let (worker, task) = (SeatId::new(), TaskId::new());
+    create_project_shell_seat(&runtime, project, worker, task).await;
+    let lead = runtime.ensure_default_project_lead(project).await.unwrap();
+    let (lead, lead_task) = (lead.designation.seat.unwrap(), TaskId::new());
+    runtime
+        .create_task_with_input(
+            project,
+            lead_task,
+            "Lead's shell task".into(),
+            lead,
+            vec![Message::from_text(Role::User, "Check shell output access")],
+        )
+        .await
+        .unwrap();
+
+    // A seat, then the project lead.
+    for (seat, task, asked) in [(worker, task, 3), (lead, lead_task, 6)] {
+        runtime
+            .send_to_seat(project_shell_message(seat, project, task, RunId::new()))
+            .await
+            .unwrap()
+            .wait_for_completion()
+            .await
+            .unwrap();
+        let mut changes = runtime.subscribe_changes();
+        std::fs::write(&go, "").unwrap();
+
+        // What a restart for an update or an idle `hull run` waits for.
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while runtime.has_outstanding_work() {
+                changes.recv().await.unwrap();
+            }
+        })
+        .await
+        .expect("Hull must settle after the reply");
+        assert_eq!(
+            provider.request_count(),
+            asked,
+            "Hull looked finished before the result was answered"
+        );
+    }
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}

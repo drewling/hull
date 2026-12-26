@@ -47,7 +47,7 @@ impl Runtime {
                     project,
                     decision: Some(decision),
                 }));
-                scheduler.notify_one();
+                scheduler.owe_reply();
             }
             Ok(outcome)
         })
