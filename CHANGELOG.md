@@ -6,7 +6,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### Fixed
 
-- Adding to a request while it is still being worked on now gets you one answer covering both, without an early "still waiting" report left under it in Delivered.
+- When a teammate adds your follow-up to an open request, you get one answer covering both. Delivered shows the result without a separate “still waiting” report.
 - A reply written in separate parts no longer runs them together into one paragraph.
 
 ## v0.1.1-beta.65 (2026-12-26) — Whole Picture
