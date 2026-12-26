@@ -27,6 +27,13 @@ use crate::{
 /// The server chose these bytes, so only a small still picture is handed to the renderer.
 fn icon_image(bytes: Vec<u8>) -> Option<std::sync::Arc<gpui::Image>> {
     let format = if bytes.trim_ascii_start().starts_with(b"<") {
+        // An embedded image would be decoded at whatever size it claims.
+        let embeds = bytes.windows(6).any(|tag| {
+            tag.eq_ignore_ascii_case(b"<image") || tag.eq_ignore_ascii_case(b":image")
+        });
+        if bytes.len() > 64 * 1024 || embeds {
+            return None;
+        }
         gpui::ImageFormat::Svg
     } else {
         let format = image::guess_format(&bytes).ok()?;
