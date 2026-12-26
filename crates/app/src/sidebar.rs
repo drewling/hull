@@ -4,16 +4,20 @@ pub(crate) const SIDEBAR_MIN_WIDTH: f32 = 220.0;
 pub(crate) const SIDEBAR_MAX_WIDTH: f32 = 360.0;
 pub(crate) const SIDEBAR_RAIL_WIDTH: f32 = 48.0;
 pub(crate) const SWITCHER_WIDTH: f32 = 259.0;
-pub(crate) const SEAT_ROW_HEIGHT: f32 = 36.0;
 pub(crate) const SIDEBAR_ROW_PAD_X: f32 = 12.0;
 pub(crate) const SIDEBAR_STATUS_GAP: f32 = 6.0;
-pub(crate) const SIDEBAR_NAV_ROW_HEIGHT: f32 = 28.0;
+/// One row height and gap, from Hull chat to Settings.
+pub(crate) const SIDEBAR_ROW_HEIGHT: f32 = 28.0;
+pub(crate) const SIDEBAR_ROW_GAP: f32 = spacing::XXXS;
 /// How long after a seat is added its row may still start its entrance, covering the first paint.
 const SEAT_ENTRANCE_WINDOW: std::time::Duration = std::time::Duration::from_secs(1);
-pub(crate) const PROJECT_LIST_ROW_HEIGHT: f32 = 28.0;
-pub(crate) const SIDEBAR_HEADER_INSET_X: f32 = 12.0;
 /// Gap between the sidebar edge and its rounded row highlights, and above the first row.
 pub(crate) const SIDEBAR_ROW_INSET: f32 = 8.0;
+/// The two left edges, measured inside the inset highlight: icons and headers, then labels, which
+/// seat icons and pod names share.
+const SIDEBAR_EDGE: f32 = SIDEBAR_ROW_PAD_X - spacing::XXXS / 2.0;
+const SIDEBAR_LABEL_EDGE: f32 =
+    SIDEBAR_ROW_PAD_X - spacing::XXXS + crate::theme::ICON_SIZE + spacing::XXXS + SIDEBAR_STATUS_GAP;
 /// Where every count, dot and switch ends, measured in from its row's right edge.
 const SIDEBAR_TRAILING_INSET: f32 = SIDEBAR_ROW_PAD_X - spacing::XXXS;
 /// The margin that ends an icon button's glyph there too: half the button around the icon box,
@@ -463,7 +467,7 @@ impl Sidebar {
             .flex_none()
             .flex()
             .flex_col()
-            .gap(px(nav::lerp(0., spacing::XXS, progress)))
+            .gap(px(nav::lerp(0., SIDEBAR_ROW_GAP, progress)))
             .pt(px(SIDEBAR_ROW_INSET))
             .child(rows::hull_chat_row(window, cx, morph, props, &weak))
             .child(rows::inbox_row(
@@ -531,7 +535,11 @@ impl Sidebar {
             .flex_none()
             .flex()
             .flex_col()
-            .gap(px(spacing::XXS))
+            .gap(px(nav::lerp(spacing::XXS, SIDEBAR_ROW_GAP, progress)))
+            // A hairline sets the footer apart from the project list.
+            .border_t_1()
+            .border_color(theme.border.opacity(progress))
+            .pt(px(nav::lerp(0., spacing::XS, progress)))
             .pb(px(nav::lerp(spacing::XS, spacing::SM, progress)))
             .child(rows::away_row(props.away, morph, &handles.away, &weak, cx))
             .children(rows::briefing_row(

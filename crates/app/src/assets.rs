@@ -50,6 +50,9 @@ impl AssetSource for AppAssets {
             "icons/close.svg" | "icons/x.svg" => {
                 include_bytes!("../assets/icons/close.svg").as_slice()
             }
+            "icons/hull-mark.svg" => {
+                include_bytes!("../../../assets/icon/Hull.icon/Assets/icon.svg").as_slice()
+            }
             "icons/recording-stop.svg" => {
                 include_bytes!("../assets/icons/recording-stop.svg").as_slice()
             }
@@ -99,7 +102,7 @@ impl AssetSource for AppAssets {
         if path == "icons" {
             let mut icons = gpui_kit::assets::Assets.list(path)?;
             icons.extend(HullIcons.list(path)?);
-            icons.extend(["recording-stop.svg"].map(SharedString::from));
+            icons.extend(["hull-mark.svg", "recording-stop.svg"].map(SharedString::from));
             Ok(icons)
         } else if path == "status" {
             Ok([

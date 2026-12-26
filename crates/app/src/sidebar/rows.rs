@@ -7,7 +7,8 @@ use gpui_component::{Icon, IconName};
 
 use super::nav::{self, Morph, NavItem};
 use super::{
-    SIDEBAR_TRAILING_BUTTON_INSET, SIDEBAR_TRAILING_INSET, Sidebar, SidebarEvent, SidebarProps,
+    SIDEBAR_ROW_GAP, SIDEBAR_ROW_HEIGHT, SIDEBAR_TRAILING_BUTTON_INSET, SIDEBAR_TRAILING_INSET,
+    Sidebar, SidebarEvent, SidebarProps,
 };
 use crate::away::footer::{AwayBriefingState, AwayFooterState, AwayFooterStatus};
 use crate::decisions::InboxCountState;
@@ -17,10 +18,10 @@ use gpui_component::ActiveTheme as _;
 use gpui_kit::base::motion::{ReducedMotion, Transition};
 
 /// Slot heights of each entry in the rail and when expanded; see `NavItem`.
-const CHAT_SLOTS: (f32, f32) = (32.0, 28.0);
-const INBOX_SLOTS: (f32, f32) = (40.0, 28.0);
+const CHAT_SLOTS: (f32, f32) = (32.0, SIDEBAR_ROW_HEIGHT);
+const INBOX_SLOTS: (f32, f32) = (40.0, SIDEBAR_ROW_HEIGHT);
 /// The Away, Briefing and Settings rows share one size.
-const FOOTER_SLOTS: (f32, f32) = (32.0, 36.0);
+const FOOTER_SLOTS: (f32, f32) = (32.0, SIDEBAR_ROW_HEIGHT);
 
 pub(super) fn hull_chat_row(
     window: &mut Window,
@@ -37,21 +38,21 @@ pub(super) fn hull_chat_row(
         .read(cx)
         .clone();
     let label = if props.chat_unread {
-        "Hull conversation, unread response"
+        "Hull chat, unread response"
     } else {
-        "Hull conversation"
+        "Hull chat"
     };
     let (click, keyboard) = (weak.clone(), weak.clone());
     let mut item = NavItem::new(
         id,
-        Icon::new(gpui_kit::assets::IconName::MessageCircle),
-        "Hull",
+        Icon::default().path("icons/hull-mark.svg"),
+        "Hull chat",
         morph,
         CHAT_SLOTS,
         CHAT_SLOTS.1,
     )
     .selected(props.active == super::Active::HullChat)
-    .icon_color(cx.hull_theme().text_muted)
+    .icon_color(cx.hull_theme().text)
     .accessibility_label(label)
     .tooltip(label)
     .focus(&focus)
@@ -171,7 +172,7 @@ pub(super) fn away_row(
         state.busy || !matches!(status, AwayFooterStatus::Present | AwayFooterStatus::Away);
     let label = status.accessible_label();
     let (toggle, rail_toggle) = (weak.clone(), weak.clone());
-    let switch = crate::components::toggle("away-mode", checked, disabled, cx)
+    let switch = crate::components::compact_toggle("away-mode", checked, disabled, cx)
         .accessibility_label(label)
         .on_change(move |checked, _, _, cx| {
             Sidebar::send(&toggle, SidebarEvent::SetAway(checked), cx);
@@ -315,7 +316,7 @@ pub(super) fn briefing_row(
             .overflow_hidden()
             .h(px(height * grown))
             // The footer's gap grows in with the row.
-            .mt(px(-spacing::XXS * (1. - grown)))
+            .mt(px(-nav::lerp(spacing::XXS, SIDEBAR_ROW_GAP, morph.progress) * (1. - grown)))
             .opacity(presence)
             .child(
                 div()
