@@ -219,7 +219,11 @@ pub(crate) fn end_run(
             if crate::pending_messages::work_is_out(transaction, context.run, task)? {
                 continue;
             }
-            if releases && Some(task) != own {
+            // A turn that asked the user keeps its own request, a change to it included, open.
+            if releases && Some(task) == own {
+                continue;
+            }
+            if releases {
                 transaction.execute(
                     "UPDATE pending_messages SET claimed_run=NULL WHERE id=?1",
                     [message.id.to_string()],

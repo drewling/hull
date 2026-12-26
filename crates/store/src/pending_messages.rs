@@ -79,6 +79,8 @@ pub struct RunOutcome {
     /// Why the seat withdrew, after the run ended, a question it asked.
     pub withdrawn: Option<String>,
     pub handed_off: bool,
+    /// The requester changed the request and no turn has read that yet.
+    pub unread_change: bool,
     pub reply: Option<String>,
 }
 
@@ -893,6 +895,57 @@ impl Store {
             .map(|_| ())
     }
 
+    /// Adds `message` to the sender's own unanswered request named by `message.work`, so one
+    /// answer covers both. Returns false, saving nothing, when that request cannot take it: it is
+    /// answered, stopped, waiting on a question, or serves different work than `serves` does.
+    ///
+    /// # Errors
+    /// Returns an error if the run or sender is invalid, or persistence fails.
+    pub fn amend_request(
+        &self,
+        message: &PendingMessage,
+        (run, expected_name): (RunId, Option<&str>),
+        serves: Option<TaskId>,
+    ) -> Result<bool, StoreError> {
+        let Some((project, task)) = message.work else {
+            return Ok(false);
+        };
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            crate::runs::validate_live_message_sender(&transaction, run, message.from_seat)?;
+            crate::work_validation::validate_active_project(&transaction, project)?;
+            if let Some(name) = expected_name {
+                unique_project_seat(&transaction, project, name, Some(message.seat))?;
+            }
+            let origin = match serves {
+                Some(serves) => open_request_in(&transaction, serves, message.from_seat)?
+                    .filter(|(_, requester, _)| *requester != message.from_seat)
+                    .map(|(task, ..)| task),
+                None => None,
+            };
+            // The answer now wakes the turn that sent the change, not an earlier, ended one.
+            let amended = transaction.execute(
+                "UPDATE tasks SET requester_run=?5 WHERE id=?1 AND project_id=?2 AND owner=?3
+                     AND requester_seat=?4 AND origin_task IS ?6 AND state<>'cancelled'
+                     AND cancellation_revision IS NULL AND blocked_reason IS NULL AND reply_message_id IS NULL AND needs_no_answer=0",
+                params![
+                    task.to_string(),
+                    project.to_string(),
+                    message.seat.to_string(),
+                    message.from_seat.to_string(),
+                    run.to_string(),
+                    origin.map(|task| task.to_string())
+                ],
+            )? > 0;
+            if amended {
+                insert_pending_in_transaction(&transaction, message, Some(task))?;
+                transaction.commit()?;
+            }
+            Ok(amended)
+        })
+    }
+
     /// Records the one automatic reply which settles `requests`, together with its delivery.
     /// Returns false when other completed branches already settled all of them.
     pub fn insert_final_reply_message(
@@ -1233,6 +1286,11 @@ impl Store {
     pub fn run_outcome(&self, run: RunId, task: TaskId) -> Result<RunOutcome, StoreError> {
         self.with_connection(|connection| {
             let handed_off = work_is_out(connection, run, task)?;
+            let unread_change = connection.query_row(
+                concat!("SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND ", unread_change!(), ")"),
+                [task.to_string()],
+                |row| row.get(0),
+            )?;
             let (asked, withdrawn, reply) = connection.query_row(
                 "SELECT EXISTS(SELECT 1 FROM decisions WHERE source_run_id=?1 AND state<>'cancelled'),
                     (SELECT json_extract(summary_json,'$.reason') FROM activity
@@ -1248,6 +1306,7 @@ impl Store {
                 asked,
                 withdrawn,
                 handed_off,
+                unread_change,
                 reply,
             })
         })
@@ -1555,6 +1614,12 @@ pub(crate) fn work_is_out(
             ")
                      AND (wake.task_id=?2 OR wake.task_id IS NULL
                          AND run.source_task_id IS NULL AND run.task_id=?2))
+             -- A command an earlier turn left running, or a later turn already on this task.
+             OR EXISTS(SELECT 1 FROM wake_intents WHERE task_id=?2 AND source_run_id<>?1
+                 AND shell_task_id IS NOT NULL AND state='pending' AND stop_reason IS NULL)
+             OR EXISTS(SELECT 1 FROM runs run JOIN runs later ON later.task_id=?2
+                 AND later.seat_id=run.seat_id AND later.rowid>run.rowid
+                 WHERE run.id=?1 AND later.state='running')
              OR EXISTS(SELECT 1 FROM tasks WHERE id=?2 AND ",
             unread_change!(),
             ")"

@@ -162,6 +162,7 @@ pub(crate) async fn send_message(
             // Only return known field names. The decoder error can contain private input.
             let hint = match error.path().to_string().as_str() {
                 "project_id" => "Use the exact `project_id` from list_projects.",
+                "updates" => "Use the bare work ID an earlier send returned as `task`.",
                 "seat_id" => "Use the exact `seat_id` from project.list_seats.",
                 "mission_id" => "Use a valid `mission_id`.",
                 _ => "Supply `text` as a string and check the send_message arguments.",
@@ -555,7 +556,7 @@ impl Runtime {
             self.prepare_seat_project(project).await?;
         }
         let text = text + &self.worktree_note(from_seat).await?;
-        let mut continuation = match &settles {
+        let continuation = match &settles {
             Settle::Request(tasks) if project.is_some() => {
                 let request = tasks.first().copied();
                 match request {
@@ -568,24 +569,46 @@ impl Runtime {
             }
             _ => None,
         };
-        let mut text = text;
-        if let (Settle::Update(request), Some(project)) = (&settles, project) {
-            let request = *request;
-            let open = self
-                .store_call(move |store| store.open_request(request, seat))
+        if let (Settle::Update(request), Some(project), Some((run, name, serves))) =
+            (&settles, project, &sender_run)
+        {
+            let message = PendingMessage {
+                id: MessageId::new(),
+                seat,
+                work: Some((project, *request)),
+                from_seat,
+                text: format!(
+                    "{text}\n\n(This changes work {request}. Your next final answer is the one answer for it, so give the whole result.)"
+                ),
+                display_text: display_text.clone(),
+                created_at: Timestamp::now(),
+                user_message: None,
+            };
+            let (saved, run, name, serves) = (message.clone(), *run, name.clone(), *serves);
+            let amended = self
+                .store_change(Some(project), None, move |store| {
+                    let serves = match serves {
+                        Some(Serves::Request(request)) => Some(request),
+                        None => store.transcript_run_context(run)?.task(),
+                        Some(Serves::User) => None,
+                    };
+                    store.amend_request(&saved, (run, name.as_deref()), serves)
+                })
                 .await?;
-            if open.is_some_and(|(task, requester, _)| task == request && requester == from_seat) {
-                continuation = Some((project, request));
-                text.push_str(&format!(
-                    "\n\n(This changes work {request}. Your next final answer is the one answer for it, so give the whole result.)"
-                ));
+            if amended {
+                self.spawn_delivery(message);
+                return Ok(Some((project, *request)));
             }
         }
+        // A request that cannot take the change gets it as an ordinary one.
         let creates_work = project.is_some()
-            && (matches!(
+            && matches!(
                 settles,
-                Settle::No | Settle::OneWay | Settle::Interrupt(Answer::Owed | Answer::OneWay)
-            ) || matches!(settles, Settle::Update(_)) && continuation.is_none());
+                Settle::No
+                    | Settle::Update(_)
+                    | Settle::OneWay
+                    | Settle::Interrupt(Answer::Owed | Answer::OneWay)
+            );
         let is_notice = matches!(settles, Settle::Inform)
             || matches!(settles, Settle::Interrupt(Answer::NotOwed))
             || (project.is_some()
@@ -1127,7 +1150,10 @@ impl Runtime {
                         {
                             outcome.reply
                         }
-                        RunState::Failed => Some(failure_text(record.error.as_deref())),
+                        // The turn that reads an unread change answers instead.
+                        RunState::Failed if !outcome.unread_change => {
+                            Some(failure_text(record.error.as_deref()))
+                        }
                         RunState::Cancelled | RunState::Interrupted if to == hull => None,
                         _ => continue,
                     };
