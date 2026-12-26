@@ -14,6 +14,7 @@ const FOREGROUND_LIMIT: std::time::Duration = std::time::Duration::from_secs(120
 const MOVE_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 const MOVED_NOTE: &str = crate::PromptId::CommandWaiting.shipped();
 const LIMIT_NOTE: &str = crate::PromptId::CommandSlow.shipped();
+const STARTED_NOTE: &str = crate::PromptId::CommandStarted.shipped();
 
 enum ForegroundWait {
     Finished(ToolOutcome),
@@ -297,7 +298,7 @@ impl Runtime {
                     }
                     return tool_error("shell_task_unavailable", "worker attach failed");
                 }
-                let mut moved_note = None;
+                let mut moved_note = wake.then_some(STARTED_NOTE);
                 let foreground = action == "run";
                 let outcome = if foreground {
                     let Ok(waited) = self
