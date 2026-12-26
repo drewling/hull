@@ -132,3 +132,36 @@ fn relay_body_only_removes_the_leading_transport_envelope() {
     );
     assert_eq!(relay_body("Message from Lead"), "Message from Lead");
 }
+
+#[test]
+fn an_inbox_answer_reads_as_its_answer_under_whoever_gave_it() {
+    let continuation = |source: &str| {
+        Message::from_text(
+            Role::User,
+            format!(
+                "{source} answered your earlier question for this task. Use this structured response to continue the same work:\n{}",
+                serde_json::json!({
+                    "response": hull_core::DecisionResponsePayload::Choose {
+                        value: hull_core::DecisionValue::Text("North".into()),
+                    },
+                    "selected_option": "North",
+                })
+            ),
+        )
+    };
+    for (source, role, sender) in [
+        ("The user", "You", None),
+        (
+            "Hull in Away mode",
+            "Hull",
+            Some("Hull, while you were away"),
+        ),
+    ] {
+        let message = continuation(source);
+        assert_eq!(
+            transcript_display_message(&message),
+            Some((role, "North".to_owned()))
+        );
+        assert_eq!(sender_display_label(&message).as_deref(), sender);
+    }
+}

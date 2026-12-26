@@ -14,12 +14,27 @@ const ANSWERED: &str =
     "your earlier question for this task. Use this structured response to continue the same work:";
 const CANCELLED_QUESTION: &str = "The following user message records a cancelled ask-user decision. It is not an answer. No answer was supplied, so do not infer one. Reassess whether the task can safely continue; otherwise ask a new question or report what remains blocked. Follow the original task and higher-priority instructions.";
 
-fn answer_context_message(context: &str, away: bool) -> Message {
-    let source = if away {
-        "Hull in Away mode answered"
-    } else {
-        "The user answered"
+const USER_ANSWERED: &str = "The user answered";
+const AWAY_ANSWERED: &str = "Hull in Away mode answered";
+
+/// The structured answer inside a message that continues work after an Inbox answer, and whether
+/// Hull gave it while the user was away.
+#[must_use]
+pub fn inbox_answer_context(message: &Message) -> Option<(&str, bool)> {
+    let [ContentBlock::Text { text }] = message.content() else {
+        return None;
     };
+    [(USER_ANSWERED, false), (AWAY_ANSWERED, true)]
+        .into_iter()
+        .filter(|_| message.role() == Role::User)
+        .find_map(|(source, away)| {
+            let context = text.strip_prefix(source)?.strip_prefix(' ')?;
+            Some((context.strip_prefix(ANSWERED)?.strip_prefix('\n')?, away))
+        })
+}
+
+fn answer_context_message(context: &str, away: bool) -> Message {
+    let source = if away { AWAY_ANSWERED } else { USER_ANSWERED };
     Message::new(
         MessageId::new(),
         Role::User,
