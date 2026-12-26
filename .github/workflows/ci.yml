@@ -34,9 +34,12 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # sign-linker signs both binaries. Only the publishing job has the real identity.
+      - run: scripts/ci-signing-identity
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build
         env:
-          CARGO_TARGET_DIR: ${{ runner.temp }}/hull-release-target
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
           MESSAGE: ${{ github.event.head_commit.message }}
         run: |
           set -euo pipefail

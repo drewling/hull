@@ -40,14 +40,14 @@ jobs:
             exit 1
           }
 
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          tool: cargo-deny@0.22.3,cargo-about@0.9.3
       - name: Advisories
-        run: |
-          command -v cargo-deny >/dev/null || cargo install --locked cargo-deny
-          cargo deny check advisories
+        run: cargo deny check advisories
 
       - name: Third-party notices
         run: |
-          command -v cargo-about >/dev/null || cargo install --locked cargo-about --features cli
           cargo about generate --locked --config about.toml scripts/macos/about.hbs > "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt"
           # cargo-about covers Cargo crates only; the seat symbols are vendored Lucide SVGs.
           { printf '\n%s\nLucide icons\n' '================================================================================'; cat crates/app/assets/seat/LICENSE; } >> "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt"

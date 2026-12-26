@@ -10,16 +10,38 @@ trap 'rm -rf "$scratch"' EXIT
 git archive "$rev" -- 'docs/design/*.figcraft' docs/design/previews docs/design/layout-baseline.tsv | tar -x -C "$scratch"
 cd "$scratch/docs/design"
 
-# A missing or duplicate registration must not silently remove a preview from the check.
-cut -f3 previews/frames.tsv | LC_ALL=C sort > "$scratch/listed"
-for preview in previews/*.png; do basename "$preview"; done | LC_ALL=C sort > "$scratch/present"
-diff -u "$scratch/present" "$scratch/listed"
+# Load each document once, then compare every registered frame with its committed PNG.
+python3 - "$fc" "$scratch" <<'PYTHON'
+from collections import defaultdict
+import json
+from pathlib import Path
+import subprocess
+import sys
 
-while IFS=$'\t' read -r file id preview; do
-    echo "Checking $file frame $id ($preview)"
-    "$fc" export "$file" --node "$id" --out "$scratch/$preview"
-    cmp "$scratch/$preview" "previews/$preview"
-done < previews/frames.tsv
+fc, scratch = sys.argv[1], Path(sys.argv[2])
+previews = Path("previews")
+expected = {p.name for p in previews.glob("*.png")}
+batches = defaultdict(list)
+for line in (previews / "frames.tsv").read_text().splitlines():
+    design, node, png = line.split("\t")
+    if png not in expected:
+        sys.exit(f"Missing or duplicate preview: {png}")
+    expected.remove(png)
+    batches[design].append({"command": "file.export", "params": {
+        "ids": [int(node)], "format": "png", "path": str(scratch / png),
+    }})
+if expected:
+    sys.exit(f"Unregistered previews: {sorted(expected)}")
+
+for design, steps in batches.items():
+    script = scratch / "exports.json"
+    script.write_text(json.dumps(steps))
+    subprocess.run([fc, "run", "--in", design, "--automation-write-root", scratch, script], check=True)
+    for step in steps:
+        rendered = Path(step["params"]["path"])
+        if rendered.read_bytes() != (previews / rendered.name).read_bytes():
+            sys.exit(f"Stale preview: {rendered.name}")
+PYTHON
 
 # Exports ignore where a section sits, so a section moved over another leaves every PNG identical.
 python3 "$repo/scripts/check_design_layout.py" product.figcraft layout-baseline.tsv

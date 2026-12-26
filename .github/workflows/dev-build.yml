@@ -14,6 +14,8 @@ on:
       - ".config/**"
       - ".github/**"
       - "scripts/check.baseline"
+      - "scripts/check-design"
+      - "scripts/check_design_layout.py"
   workflow_dispatch:
 
 permissions:
@@ -37,6 +39,9 @@ jobs:
           fetch-depth: 0
 
       - name: Build
+        env:
+          # Avoid whole-program optimization on each Dev relink. Shipping builds keep fat LTO.
+          CARGO_PROFILE_RELEASE_LTO: "off"
         run: |
           export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
           # Build both the app and CLI so UI-capture stores can be seeded with the current schema.

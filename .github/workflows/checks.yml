@@ -28,7 +28,7 @@ jobs:
     name: Check changed paths
     runs-on: ubuntu-latest
     outputs:
-      site_only: ${{ steps.diff.outputs.site_only }}
+      skip_rust: ${{ steps.diff.outputs.skip_rust }}
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,8 +41,11 @@ jobs:
           RELEASE: ${{ startsWith(github.event.head_commit.message, 'chore(release):') || startsWith(github.head_ref, 'release/') }}
         run: |
           # Compare the actual merge tree. Missing history, manual runs and releases get all checks.
-          if [[ "$RELEASE" == false && -n "$BASE" ]] && git diff --quiet --no-renames "$BASE" HEAD -- . ':!website/' ':!guide/'; then
-            echo "site_only=true" >> "$GITHUB_OUTPUT"
+          if [[ "$RELEASE" == false && -n "$BASE" ]] &&
+             git diff --quiet --no-renames "$BASE" HEAD -- . ':!website/' ':!guide/' ':!docs/' \
+               ':(exclude,glob)*.md' ':!scripts/check-design' ':!scripts/check_design_layout.py' \
+               ':!.github/workflows/design.yml' ':!.github/workflows/pages.yml' ':!.github/workflows/release.yml'; then
+            echo "skip_rust=true" >> "$GITHUB_OUTPUT"
           fi
 
   repository:
@@ -61,7 +64,7 @@ jobs:
   lint:
     name: Lint
     needs: changes
-    if: needs.changes.outputs.site_only != 'true'
+    if: needs.changes.outputs.skip_rust != 'true'
     runs-on: xcode-27
     timeout-minutes: 90
     steps:
@@ -87,7 +90,7 @@ jobs:
   tests:
     name: Tests (${{ matrix.group }})
     needs: changes
-    if: needs.changes.outputs.site_only != 'true'
+    if: needs.changes.outputs.skip_rust != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -106,7 +109,7 @@ jobs:
       - *checkout
       - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
-          tool: nextest,ripgrep
+          tool: nextest
       - *certificate
       - *sccache
       - *cache
