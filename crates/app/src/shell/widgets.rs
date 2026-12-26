@@ -46,9 +46,9 @@ pub(super) fn sidebar_overlay(
     let theme = cx.hull_theme();
     let mut overlay = div()
         .absolute()
-        .top(px(0.))
+        .top(px(TITLEBAR_HEIGHT))
+        .bottom_0()
         .left(px(0.))
-        .h_full()
         .border_r_1()
         .border_color(theme.border)
         .shadow(vec![crate::theme::sidebar_overlay_shadow()]);

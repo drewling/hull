@@ -1,5 +1,6 @@
 use super::*;
 use crate::components::focus_reveal_region;
+use crate::components::{BOTTOM_FADE_HEIGHT, scroll_fade};
 use crate::hull_spinner::LoaderMode;
 use crate::theme::ActiveHullTheme as _;
 use gpui_component::IconName;
@@ -941,31 +942,14 @@ impl Render for TranscriptView {
                             .track_focus(&self.reading_focus)
                             .tab_stop(false),
                     )
-                    .child(bottom_fade(theme.bg.into()))
+                    .child(scroll_fade(true, cx))
+                    .child(scroll_fade(false, cx))
                     .children(navigator)
                     .children(follow_latest)
                     .children(floating_toolbar),
             )
             .children(self.render_rewind_confirmation(cx))
     }
-}
-
-/// Height of the fade over the viewport's bottom edge, and the rest the last row leaves under it.
-const BOTTOM_FADE_HEIGHT: f32 = crate::theme::spacing::LG;
-
-/// Softens the cut where scrolling text meets the composer; it passes pointer events through.
-fn bottom_fade(background: gpui::Hsla) -> gpui::Div {
-    div()
-        .absolute()
-        .bottom_0()
-        .left_0()
-        .right_0()
-        .h(px(BOTTOM_FADE_HEIGHT))
-        .bg(gpui::linear_gradient(
-            180.,
-            gpui::linear_color_stop(background.opacity(0.), 0.),
-            gpui::linear_color_stop(background, 1.),
-        ))
 }
 
 fn render_inline_activity(

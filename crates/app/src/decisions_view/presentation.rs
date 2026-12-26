@@ -154,6 +154,8 @@ impl Render for DecisionsView {
             .flex_col()
             .border_r_1()
             .border_color(theme.border)
+            .relative()
+            .child(crate::components::titlebar_divider(cx).right(px(-1.)))
             .child(Self::render_header())
             .child(self.render_tabs(window, cx))
             .child(self.render_list(window, cx).w_full().flex_1().min_h_0());

@@ -122,6 +122,10 @@ impl FilePreview {
                     )
                     .when(viewer_open, |view| {
                         view.child(
+                            crate::components::titlebar_divider(cx)
+                                .right(px(width * progress - 1.)),
+                        )
+                        .child(
                             div()
                                 .absolute()
                                 .right_0()

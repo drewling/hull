@@ -225,7 +225,10 @@ impl DecisionsView {
             .flex()
             .flex_col()
             .overflow_hidden()
+            .relative()
             .child(body)
+            // The question scrolls up under the title bar.
+            .child(crate::components::scroll_fade(true, cx))
     }
 
     fn answer_entry_visible(&self) -> bool {
