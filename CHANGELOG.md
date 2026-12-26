@@ -12,10 +12,6 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 - Hull asks seats to check which data they counted and to verify totals that arrive without supporting details.
 
-### Fixed
-
-- When a follow-up joins an assignment, Delivered hides its text-only reply once the original report arrives. Both replies stay in chat.
-
 ## v0.1.1-beta.64 (2026-12-26) — Next Step
 
 ### New
