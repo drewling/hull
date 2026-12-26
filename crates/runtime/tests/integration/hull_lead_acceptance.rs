@@ -1301,7 +1301,8 @@ async fn a_status_message_to_hull_does_not_swallow_the_answer() {
 }
 
 /// A second request joins the lead's turn before the lead passes the first on and waits. Both are
-/// Hull's, so the lead is asked which one that is by work ID. Each gets its own result, once.
+/// Hull's, so the second names both work IDs and the lead passes the first on without a refusal.
+/// Each gets its own result, once.
 #[tokio::test]
 async fn requests_that_share_a_turn_are_each_answered_once() {
     let root = tempfile::tempdir().unwrap();
@@ -1332,15 +1333,12 @@ async fn requests_that_share_a_turn_are_each_answered_once() {
         ScriptedProvider::new(Vec::new())
             .with_responder(move |call, messages| match call {
                 0 => notice("update", "hull", "Counting started"),
-                1 => delegate(None),
-                2 => {
-                    // The refusal lists each request's work ID beside its words.
-                    let refused = format!("{:?}", messages.last());
-                    assert!(refused.contains("unclear_request"), "{refused}");
-                    let before = &refused[..refused.find("Count the beds").unwrap()];
+                1 => {
+                    let read = user_texts(messages).join("\n");
+                    let before = &read[..read.find("(\"Count the beds").unwrap()];
                     delegate(Some(&before[before.rfind("work ").unwrap() + 5..][..36]))
                 }
-                3 => text_turn("Weeds pulled. The Counter is counting."),
+                2 => text_turn("Weeds pulled. The Counter is counting."),
                 _ => text_turn("Verified: 2 beds"),
             })
             .with_gate_at_call(0, started.clone(), release.clone()),
