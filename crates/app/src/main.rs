@@ -317,6 +317,14 @@ fn main() {
                 },
             ));
             cx.set_global(gpui_component::dialog::DialogCrossfade);
+            cx.set_global(gpui_component::menu::PopupMenuSurface(|id, color| {
+                gpui::IntoElement::into_any_element(composer_pill::control_glass::underlay(
+                    id,
+                    theme::MENU_RADIUS,
+                    color,
+                    false,
+                ))
+            }));
             content_region::ContentRegion::register(cx);
             toast_stack::ToastLayer::register(cx);
             #[cfg(target_os = "macos")]

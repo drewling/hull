@@ -497,10 +497,10 @@ fn render_destination_picker(
         .w_full()
         .disabled(disabled)
         .dropdown_menu(move |menu, _, _| {
-            sources.iter().cloned().fold(
-                menu.check_side(gpui_component::Side::Right)
-                    .scrollable(true),
-                |menu, source| {
+            sources
+                .iter()
+                .cloned()
+                .fold(menu.scrollable(true), |menu, source| {
                     let candidate = candidate.clone();
                     let weak = weak.clone();
                     let host = host.clone();
@@ -526,8 +526,7 @@ fn render_destination_picker(
                                 .ok();
                             }),
                     )
-                },
-            )
+                })
         })
         .into_any_element()
 }
