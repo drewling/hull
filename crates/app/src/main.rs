@@ -124,11 +124,14 @@ const SIGTERM_QUIT_SECONDS: libc::c_uint = 10;
 extern "C" fn report_sigterm(signal: libc::c_int) {
     const MESSAGE: &[u8] = b"hull: received SIGTERM\n";
     let quit = SIGTERM_PIPE.swap(-1, Ordering::Relaxed);
-    // SAFETY: write and alarm are async-signal-safe and both buffers are static.
+    // SAFETY: write and alarm are async-signal-safe and both buffers are static. errno is put
+    // back because the interrupted code may not have read it yet.
     unsafe {
+        let errno = *libc::__error();
         libc::write(libc::STDERR_FILENO, MESSAGE.as_ptr().cast(), MESSAGE.len());
         if quit >= 0 && libc::write(quit, MESSAGE.as_ptr().cast(), 1) == 1 {
             libc::alarm(SIGTERM_QUIT_SECONDS);
+            *libc::__error() = errno;
             return;
         }
     }
@@ -145,6 +148,12 @@ extern "C" fn end_process(_: libc::c_int) {
         }
         libc::_exit(128 + libc::SIGTERM);
     }
+}
+
+/// A quit that stops to ask the user waits for the answer. A second SIGTERM still ends Hull.
+fn cancel_sigterm_deadline() {
+    // SAFETY: alarm(0) only clears this process's pending alarm.
+    unsafe { libc::alarm(0) };
 }
 
 /// Runs `quit` on the app's thread after a SIGTERM.
@@ -653,6 +662,7 @@ fn begin_graceful_quit(cx: &mut App) {
             cx.update(|cx| {
                 cx.global::<QuitWarningState>().cancel_shutdown();
             });
+            cancel_sigterm_deadline();
             let response = cx.update(|cx| {
                 let window = cx
                     .active_window()
@@ -699,6 +709,7 @@ pub(crate) async fn save_drafts_and_quit(cx: &mut AsyncApp) {
             break;
         };
         tracing::warn!(%error, "failed to save seat composer drafts before exit");
+        cancel_sigterm_deadline();
         let response = cx.update(|cx| {
             let window = cx
                 .active_window()
