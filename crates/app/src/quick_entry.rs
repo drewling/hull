@@ -370,8 +370,13 @@ impl QuickEntry {
                     menu.item(
                         PopupMenuItem::new(destination.name.clone())
                             .checked(destination.project == current.project)
-                            .on_click(move |_, _, cx| {
+                            .on_click(move |_, window, cx| {
                                 view.update(cx, |entry, cx| {
+                                    let name = picked.project.map_or("Hull", |_| &picked.name);
+                                    let placeholder = format!("Message {name}…");
+                                    entry.editor.update(cx, |editor, cx| {
+                                        editor.set_placeholder(placeholder, window, cx);
+                                    });
                                     entry.destination = picked.clone();
                                     entry.sync_composer(cx);
                                 })

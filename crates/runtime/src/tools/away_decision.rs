@@ -67,9 +67,9 @@ pub(super) async fn answer(
     };
     let settled = || {
         if let Some(message) = triage {
-            let _ = context
+            context
                 .effect
-                .set(crate::tools::TurnEffect::Triaged(message));
+                .get_or_init(|| crate::tools::TurnEffect::Triaged(message));
         }
     };
     if record.snapshot.request.state == hull_core::DecisionState::Answered {
