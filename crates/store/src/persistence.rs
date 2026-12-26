@@ -635,12 +635,13 @@ fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<bool, S
         return Ok(false);
     }
     if version >= BASELINE_SCHEMA_VERSION {
-        backup_before_migration(connection, path, version)?;
+        // Read first: an unreadable routes file must not leave a database copy per launch.
         let accounts = if version < accounts::VERSION {
             accounts::load(connection, path)?
         } else {
             None
         };
+        backup_before_migration(connection, path, version)?;
         migrate(connection, MIGRATIONS, version)?;
         if let Some(accounts) = accounts {
             accounts.save()?;

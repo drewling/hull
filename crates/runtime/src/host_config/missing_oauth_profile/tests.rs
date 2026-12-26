@@ -47,6 +47,16 @@ async fn missing_oauth_metadata_fails_before_credentials_or_network() {
             .unwrap();
         assert!(matches!(error, ProviderError::MissingOAuthProfile));
         assert!(!error.to_string().contains("expired"));
+        // A seat runs its own model on the account and still gets the sign-in error.
+        let mut own_model = routes.routes[0].clone();
+        own_model.model = "another-model".into();
+        let request_for_it = ProviderRequest::new(own_model, vec![], vec![], None);
+        assert!(matches!(
+            adapter
+                .stream(request_for_it, CancellationToken::new())
+                .await,
+            Err(ProviderError::MissingOAuthProfile)
+        ));
         let mut other_route = routes.routes[0].clone();
         other_route.id = hull_providers::RouteId::from("other");
         let mismatched = ProviderRequest::new(other_route, vec![], vec![], None);

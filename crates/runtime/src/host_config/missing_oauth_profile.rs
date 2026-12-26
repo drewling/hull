@@ -35,7 +35,6 @@ impl MissingOAuthProfile {
         if route.id != self.route.id
             || route.provider != self.route.provider
             || route.credential != self.route.credential
-            || route.model != self.route.model
             || route.endpoint() != self.route.endpoint()
         {
             ProviderError::InvalidRequest

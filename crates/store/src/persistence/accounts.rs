@@ -103,7 +103,10 @@ impl AccountsFile {
         }
         let mut backup = self.path.clone().into_os_string();
         backup.push(format!(".pre-v{VERSION}.bak"));
-        std::fs::copy(&self.path, backup)?;
+        // The first copy holds the route-to-model map, so a second upgrade must not replace it.
+        if !Path::new(&backup).exists() {
+            std::fs::copy(&self.path, backup)?;
+        }
         let directory = self.path.parent().unwrap_or_else(|| Path::new("."));
         let mut file = tempfile::NamedTempFile::new_in(directory)?;
         file.write_all(&serde_json::to_vec_pretty(&self.document)?)?;

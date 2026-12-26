@@ -488,10 +488,13 @@ fn applies(existing: Option<&Value>, imported: &Value) -> bool {
         imported["auth"].as_str(),
         Some("openai_siwc" | "anthropic_subscription_oauth")
     );
+    let preset_needs_key = hull_providers::adapters::PRESETS
+        .iter()
+        .any(|preset| imported["preset"] == preset.name && preset.key_env.is_some());
     let keyless = imported["provider"] == "chat_completions"
-        && ["credential_ref", "api_key_env", "preset"]
-            .iter()
-            .all(|field| imported[*field].is_null());
+        && imported["credential_ref"].is_null()
+        && imported["api_key_env"].is_null()
+        && !preset_needs_key;
     signs_in
         || keyless
         || existing.is_some_and(|existing| {
