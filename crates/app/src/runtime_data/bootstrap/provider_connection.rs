@@ -70,7 +70,7 @@ impl RuntimeHostData {
             .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
     }
 
-    /// Signs out only the chosen profile and leaves default route selection unchanged.
+    /// Signs out only the chosen profile.
     pub(crate) async fn logout_provider(
         &self,
         route_id: RouteId,

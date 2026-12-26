@@ -60,7 +60,6 @@ fn option(route: &str, provider_name: &'static str) -> ProviderConnectionOption 
         route_id: RouteId::from(route),
         provider: AuthProvider::OpenAi,
         provider_name,
-        selected: false,
     }
 }
 

@@ -56,9 +56,9 @@ async fn generate_project_read(
             hull_runtime::SeatMessageExecution {
                 run: RunId::new(),
                 work: Some((Scope::of_project(project), task)),
-                route,
                 max_output_tokens: Some(64),
             },
+            route,
             vec![Message::from_text(Role::User, "read file")],
             None,
         )
@@ -296,9 +296,9 @@ async fn generate_after_root_change(
             hull_runtime::SeatMessageExecution {
                 run,
                 work: Some((Scope::of_project(acceptance.project), acceptance.task)),
-                route: acceptance.route_id.clone(),
                 max_output_tokens: Some(64),
             },
+            acceptance.route_id.clone(),
             vec![Message::from_text(Role::User, "inspect project")],
             None,
         )
@@ -390,9 +390,9 @@ async fn public_runtime_file_tool_persists_effect_and_restart_does_not_repeat_it
                     Scope::new(acceptance.project, None, None).unwrap(),
                     acceptance.task,
                 )),
-                route: acceptance.route_id.clone(),
                 max_output_tokens: Some(64),
             },
+            acceptance.route_id.clone(),
             vec![Message::new(
                 acceptance.message_id,
                 Role::User,
@@ -670,9 +670,9 @@ async fn project_file_tools_accept_parent_absolute_and_symlink_paths() {
             hull_runtime::SeatMessageExecution {
                 run,
                 work: Some((Scope::of_project(project), task)),
-                route,
                 max_output_tokens: Some(256),
             },
+            route,
             vec![Message::from_text(Role::User, "inspect sibling files")],
             None,
         )

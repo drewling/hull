@@ -93,9 +93,9 @@ async fn submit(fixture: &Fixture, blocks: Vec<ContentBlock>) -> Result<(), Stri
             SeatMessageExecution {
                 run: RunId::new(),
                 work: Some((Scope::of_project(fixture.project), task)),
-                route: RouteId::from("scripted"),
                 max_output_tokens: Some(128),
             },
+            RouteId::from("scripted"),
             vec![Message::new(MessageId::new(), Role::User, blocks)],
             None,
         )

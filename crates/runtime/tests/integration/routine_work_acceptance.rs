@@ -79,7 +79,6 @@ async fn open_gated_runtime(
     );
     let runtime = Runtime::open_with_providers(data_dir, routes, providers).await?;
     runtime.set_initial_host_provider_route_settings(HostProviderRouteSettings {
-        default_route: Some(route),
         ..HostProviderRouteSettings::default()
     })?;
     Ok((runtime, started, release, provider))
@@ -520,7 +519,6 @@ async fn an_answer_to_a_routines_question_continues_its_work()
     );
     let runtime = Runtime::open_with_providers(directory.path(), routes, providers).await?;
     runtime.set_initial_host_provider_route_settings(HostProviderRouteSettings {
-        default_route: Some(route),
         ..HostProviderRouteSettings::default()
     })?;
     create_project_and_seat(&runtime, &directory, project, seat).await?;

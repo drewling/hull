@@ -60,10 +60,25 @@ pub(crate) async fn eventually(
     assert!(tokio::time::timeout(timeout, wait).await.is_ok(), "{what}");
 }
 
+/// The summary of a keyless route that is ready to use, so a seat can start on it.
+pub(crate) fn signed_in(id: &str) -> hull_runtime::ConfiguredRouteSummary {
+    hull_runtime::ConfiguredRouteSummary {
+        id: hull_providers::RouteId::from(id),
+        provider_id: "scripted".into(),
+        credential_route: None,
+        model: id.into(),
+        enabled: true,
+        provider_name: "Scripted",
+        oauth_provider: None,
+        allows_keyless: true,
+        has_credential_metadata: false,
+        supports_effort: true,
+    }
+}
+
 /// A user text message to `seat` for `run`, with no work attached and no output limit.
 pub(crate) fn chat_input(
     seat: hull_core::SeatId,
-    route: impl Into<hull_providers::RouteId>,
     run: hull_core::RunId,
     text: &str,
 ) -> hull_runtime::DeliverSeatMessageInput {
@@ -74,7 +89,6 @@ pub(crate) fn chat_input(
         execution: hull_runtime::SeatMessageExecution {
             run,
             work: None,
-            route: route.into(),
             max_output_tokens: None,
         },
     }
@@ -84,12 +98,11 @@ pub(crate) fn chat_input(
 pub(crate) async fn tell_seat(
     runtime: &hull_runtime::Runtime,
     seat: hull_core::SeatId,
-    route: impl Into<hull_providers::RouteId>,
     run: hull_core::RunId,
     text: &str,
 ) {
     runtime
-        .send_to_seat(chat_input(seat, route, run, text))
+        .send_to_seat(chat_input(seat, run, text))
         .await
         .unwrap()
         .wait_for_completion()

@@ -89,7 +89,7 @@ pub enum SetupChange {
     Same,
 }
 
-/// One provider model, the default model, a shortcut or a GitHub skill source.
+/// One provider model, a shortcut or a GitHub skill source.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SetupItem {
     pub name: String,
@@ -358,7 +358,7 @@ impl Runtime {
         Ok(())
     }
 
-    /// Adds or replaces the exported routes by ID and makes the exported default the default.
+    /// Adds or replaces the exported routes by ID.
     /// A newly added or identity-changing route stays disabled until its credentials are configured
     /// on this Mac. Routes only on this Mac stay, since seats may still name them.
     fn import_provider_routes(&self, data_dir: &Path, routes: &Value) -> Result<(), RuntimeError> {
@@ -376,9 +376,6 @@ impl Runtime {
                 Some(entry) => merge_imported_route(entry, route),
                 None => current.push(imported_route_for_activation(route)),
             }
-        }
-        if let Some(default) = routes.get("default_route") {
-            editor.document["default_route"] = default.clone();
         }
         editor.save().map_err(|_| RuntimeError::SetupFileInvalid)?;
         self.refresh_host_provider_routes_admitted(data_dir)
@@ -449,7 +446,6 @@ fn exported_routes(data_dir: &Path) -> Result<Option<Value>, RuntimeError> {
         .map(exported_route_fields)
         .collect();
     Ok(Some(serde_json::json!({
-        "default_route": document["default_route"],
         "routes": Value::Array(routes),
     })))
 }
@@ -819,24 +815,6 @@ fn provider_items(
             name: text("model").unwrap_or_default(),
             detail: text("provider"),
             change: change(same_route),
-        });
-    }
-    if let Some(default) = routes["default_route"].as_str() {
-        let model = routes["routes"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|route| route["id"] == default)
-            .and_then(|route| route["model"].as_str())
-            .map(str::to_owned);
-        items.push(SetupItem {
-            name: "Default model".to_owned(),
-            detail: model,
-            change: change(
-                current
-                    .get("default_route")
-                    .map(|current| current.as_str() == Some(default)),
-            ),
         });
     }
     Ok(items)

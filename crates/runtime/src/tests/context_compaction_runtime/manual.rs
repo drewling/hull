@@ -173,7 +173,7 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     let input = CompactContextInput {
         project: Some(project),
         seat,
-        route: RouteId::from("scripted-route"),
+        route: Some(RouteId::from("scripted-route")),
         what_to_keep: Some("Preserve the decision and next action".into()),
         effort: None,
         max_output_tokens: None,
@@ -279,9 +279,9 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
             crate::SeatMessageExecution {
                 run: RunId::new(),
                 work: Some((Scope::new(project, None, None).unwrap(), task)),
-                route: RouteId::from("scripted-route"),
                 max_output_tokens: Some(32),
             },
+            RouteId::from("scripted-route"),
             vec![request],
             None,
         )
@@ -380,7 +380,7 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     let again = CompactContextInput {
         project: Some(project),
         seat,
-        route: RouteId::from("scripted-route"),
+        route: Some(RouteId::from("scripted-route")),
         what_to_keep: None,
         effort: None,
         max_output_tokens: None,
@@ -412,7 +412,7 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     let compact_after_clear = CompactContextInput {
         project: Some(project),
         seat,
-        route: RouteId::from("scripted-route"),
+        route: Some(RouteId::from("scripted-route")),
         what_to_keep: None,
         effort: None,
         max_output_tokens: None,
@@ -429,9 +429,9 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
             crate::SeatMessageExecution {
                 run: RunId::new(),
                 work: Some((Scope::new(project, None, None).unwrap(), task)),
-                route: RouteId::from("scripted-route"),
                 max_output_tokens: Some(32),
             },
+            RouteId::from("scripted-route"),
             vec![after_clear],
             None,
         )
@@ -469,7 +469,7 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
             .compact_context(CompactContextInput {
                 project: Some(project),
                 seat,
-                route: RouteId::from("scripted-route"),
+                route: Some(RouteId::from("scripted-route")),
                 what_to_keep: None,
                 effort: None,
                 max_output_tokens: None,
@@ -601,7 +601,7 @@ async fn manual_compaction_supports_hull_chat() {
         .compact_context(CompactContextInput {
             project: None,
             seat,
-            route: RouteId::from("scripted-route"),
+            route: Some(RouteId::from("scripted-route")),
             what_to_keep: None,
             effort: None,
             max_output_tokens: None,

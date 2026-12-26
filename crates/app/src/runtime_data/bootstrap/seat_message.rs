@@ -67,8 +67,8 @@ impl RuntimeProjectData {
             return Err("This seat has no current task. Try again after it reloads.".to_owned());
         };
         self.project_runtime_context(self.project).await?;
-        let route = super::RuntimeModelData::new(self.host_data(), Some(self.project))
-            .resolve_seat_route(seat.seat)
+        super::RuntimeModelData::new(self.host_data(), Some(self.project))
+            .check_seat_route(seat.seat)
             .await?;
         let runtime = self.runtime.clone();
         let project = self.project;
@@ -85,7 +85,6 @@ impl RuntimeProjectData {
             execution: SeatMessageExecution {
                 run,
                 work: Some((work.scope, task_id)),
-                route: route.route,
                 max_output_tokens: None,
             },
             steer_busy,
@@ -207,14 +206,13 @@ impl super::RuntimeHostData {
                     self.clear_chat(None, target.seat).await?;
                     return Ok(SeatMessageResult::Cleared);
                 }
-                let route = super::RuntimeModelData::new(self.clone(), None)
-                    .resolve_seat_route(target.seat)
+                super::RuntimeModelData::new(self.clone(), None)
+                    .check_seat_route(target.seat)
                     .await?;
                 if attachments.is_empty()
                     && let Some(compact) = hull_runtime::commands::parse_compact_command(&text)
                 {
-                    self.compact_context(None, target.seat, compact, route)
-                        .await?;
+                    self.compact_context(None, target.seat, compact).await?;
                     return Ok(SeatMessageResult::Compacted);
                 }
                 let mut blocks = if text.is_empty() {
@@ -229,7 +227,6 @@ impl super::RuntimeHostData {
                     execution: SeatMessageExecution {
                         run,
                         work: None,
-                        route: route.route,
                         max_output_tokens: None,
                     },
                     steer_busy,

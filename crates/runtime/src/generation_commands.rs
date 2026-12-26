@@ -80,9 +80,9 @@ impl Runtime {
                     crate::SeatMessageExecution {
                         run: turn.run,
                         work: Some(turn.work),
-                        route,
                         max_output_tokens: turn.max_output_tokens,
                     },
+                    route,
                     vec![turn.message],
                     turn.effort,
                 )
@@ -134,7 +134,6 @@ impl Runtime {
             effort,
             wake_admission: None,
             route_registry: None,
-            use_seat_model_selection: true,
             persist_user_turn: false,
             pending_message: None,
             admission_receipt: None,
@@ -167,7 +166,6 @@ impl Runtime {
             effort: None,
             wake_admission: None,
             route_registry: None,
-            use_seat_model_selection: true,
             persist_user_turn: false,
             pending_message: None,
             admission_receipt: Some(admission_receipt),
@@ -193,6 +191,7 @@ impl Runtime {
         &self,
         owner: SeatId,
         execution: crate::SeatMessageExecution,
+        route: RouteId,
         messages: Vec<Message>,
         effort: Option<ProviderEffort>,
     ) -> Result<(), RuntimeError> {
@@ -204,13 +203,12 @@ impl Runtime {
             run: execution.run,
             work: Some(work),
             owner,
-            route_id: Some(execution.route),
+            route_id: Some(route),
             messages,
             max_output_tokens: execution.max_output_tokens,
             effort,
             wake_admission: None,
             route_registry: None,
-            use_seat_model_selection: false,
             persist_user_turn: false,
             pending_message: None,
             admission_receipt: None,
@@ -247,6 +245,7 @@ impl Runtime {
             response_changed: tokio::sync::watch::Sender::new(0),
             live_response: std::sync::Arc::new(std::sync::Mutex::new(None)),
             output_sequence: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            request: Default::default(),
         });
         {
             // A manual compaction makes the owner busy. Holding its lock while registering

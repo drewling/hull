@@ -352,7 +352,8 @@ impl Runtime {
             .await
     }
 
-    /// Audit comments for the file: the model and effort each saved route resolves to now.
+    /// Audit comments for the file: the model each saved route resolves to now. Effort belongs to
+    /// the seat, and several seats share a route.
     fn team_file_model_notes(
         &self,
         definition: &ProjectTeamDefinition,
@@ -363,18 +364,14 @@ impl Runtime {
             .iter()
             .filter_map(|seat| seat.model.as_ref())
             .map(|route| {
-                let resolved = registry.as_ref().and_then(|registry| {
-                    match crate::team_composition::seat_model_and_effort(registry, Some(route)) {
-                        (Some(model), effort) => Some((model, effort)),
-                        (None, _) => None,
+                let note = match registry
+                    .as_ref()
+                    .map(|registry| crate::seat_model::resolve_target_status(registry, Some(route)))
+                {
+                    Some(crate::SeatModelRouteStatus::Configured { model, .. }) => {
+                        format!("model at export: {model}")
                     }
-                });
-                let note = match resolved {
-                    Some((model, Some(effort))) => {
-                        format!("model at export: {model}, effort {effort}")
-                    }
-                    Some((model, None)) => format!("model at export: {model}"),
-                    None => "model at export: unresolved".to_owned(),
+                    _ => "model at export: unresolved".to_owned(),
                 };
                 (route.route_id.clone(), note)
             })

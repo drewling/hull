@@ -19,7 +19,7 @@ mod work_outcome;
 pub(crate) use reads::MissionListTool;
 pub(super) use reads::{
     list_active_work_of_project, list_project_active_work, list_project_seats,
-    list_seats_of_project, seat_model_and_effort,
+    list_seats_of_project,
 };
 pub(super) use work_outcome::read_work_outcome;
 
@@ -237,9 +237,12 @@ pub(super) async fn create_seat(
         }
     };
     let name = arguments.name.clone();
-    let model = runtime
-        .route_registry_snapshot()
-        .map_or_default(|registry| reads::seat_model_and_effort(&registry, initial_model.as_ref()));
+    let model = match runtime.route_registry_snapshot() {
+        Ok(registry) => {
+            reads::seat_model_and_effort(runtime, &registry, initial_model.as_ref()).await
+        }
+        Err(_) => (None, None),
+    };
     let worktree = checkout.clone().flatten();
     let created = runtime
         .store_change_with_team_definition(project, Some(project), None, move |store| {

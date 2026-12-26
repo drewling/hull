@@ -88,7 +88,6 @@ async fn rejects_redirect(change_project: bool) {
             execution: SeatMessageExecution {
                 run,
                 work: None,
-                route: RouteId::from("local"),
                 max_output_tokens: Some(64),
             },
         })

@@ -49,7 +49,6 @@ impl ComposerStartFixture {
         );
         let (runtime, executor) = Self::runtime(&root, project, route_id.clone(), provider.clone());
         let route_settings = HostProviderRouteSettings {
-            default_route: Some(route_id.clone()),
             request_defaults: Vec::new(),
             configured_routes: vec![route_id.clone()],
             route_summaries: vec![ConfiguredRouteSummary {

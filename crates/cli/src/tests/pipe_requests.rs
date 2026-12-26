@@ -37,7 +37,6 @@ async fn foreground_fixture(directory: &Path, scripted: ScriptedProvider) -> For
         .expect("construct fake-provider Runtime");
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(route_id.clone()),
             configured_routes: vec![route_id.clone()],
             ..HostProviderRouteSettings::default()
         })
@@ -197,7 +196,6 @@ async fn hull_run_outlasts_its_idle_timeout_for_a_background_command_and_then_ex
             execution: SeatMessageExecution {
                 run: RunId::new(),
                 work: Some((Scope::of_project(fixture.project), task)),
-                route: RouteId::from("foreground-test-route"),
                 max_output_tokens: None,
             },
         })

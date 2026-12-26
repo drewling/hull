@@ -113,7 +113,7 @@ fn quitting_interrupts_the_answered_message_and_keeps_the_waiting_ones() {
 }
 
 #[test]
-fn compaction_refuses_unavailable_seat_model_even_when_host_has_a_default() {
+fn compaction_refuses_unavailable_seat_model_even_when_another_is_signed_in() {
     let fixture = ComposerStartFixture::new();
     fixture.executor.block_on(async {
         fixture
@@ -139,7 +139,6 @@ fn compaction_refuses_unavailable_seat_model_even_when_host_has_a_default() {
             .unwrap();
         let mut replacement = settings.route_summaries[0].clone();
         replacement.id = hull_runtime::RouteId::from("different-default");
-        settings.default_route = Some(replacement.id.clone());
         settings.configured_routes = vec![replacement.id.clone()];
         settings.route_summaries[0].enabled = false;
         settings.route_summaries.push(replacement);

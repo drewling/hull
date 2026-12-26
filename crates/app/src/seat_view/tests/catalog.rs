@@ -25,14 +25,6 @@ async fn explicit_host_and_project_seats_send_without_a_working_default(
             .request_seat_model_change(project, target.seat, alternate.clone())
             .await
             .unwrap();
-        let mut settings = runtime
-            .active_host_provider_route_settings()
-            .unwrap()
-            .unwrap();
-        settings.default_route = None;
-        runtime
-            .set_initial_host_provider_route_settings(settings.clone())
-            .unwrap();
         let host_run = RunId::new();
         let host_target = SeatViewTarget {
             project: None,
@@ -63,10 +55,6 @@ async fn explicit_host_and_project_seats_send_without_a_working_default(
                 .route_id,
             "alternate-route"
         );
-        settings.default_route = Some(RouteId::from("unavailable-default"));
-        runtime
-            .set_initial_host_provider_route_settings(settings)
-            .unwrap();
         let seat_run = RunId::new();
         let crate::runtime_data::SeatMessageResult::Started(started) = data
             .send_seat_message(
@@ -297,7 +285,6 @@ pub(crate) fn scripted_model_fixture(
         .unwrap();
     runtime
         .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
-            default_route: Some(route_id.clone()),
             configured_routes: vec![route_id.clone(), RouteId::from("alternate-route")],
             route_summaries: vec![
                 hull_runtime::ConfiguredRouteSummary {

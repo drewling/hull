@@ -70,13 +70,12 @@ impl Runtime {
 
     /// Rewrites the global profile with one bounded, tool-free provider call, if `update` asks
     /// for one. A revision is attempted once: after a failure the next call waits for the profile
-    /// to change or for Hull to restart. Without a `route` the default one is used.
+    /// to change or for Hull to restart. It runs on Hull chat's model.
     ///
     /// # Errors
     /// Returns an error for shutdown, Store or provider failure, a timeout or invalid output.
     pub async fn update_user_profile(
         &self,
-        route: Option<RouteId>,
         update: ProfileUpdate,
         cancellation: CancellationToken,
     ) -> Result<(), RuntimeError> {
@@ -100,16 +99,10 @@ impl Runtime {
         {
             return Ok(());
         }
-        let route = route.or_else(|| {
-            self.route_registry_snapshot().ok().and_then(|registry| {
-                registry
-                    .host_settings
-                    .and_then(|settings| settings.default_route)
-            })
-        });
-        let Some(route) = route else {
-            return Ok(());
-        };
+        let registry = self.route_registry_snapshot()?;
+        let saved = self.load_seat_model(None, self.hull_seat_id()).await?;
+        let route = crate::seat_model::resolve_target_route(&registry, saved.current.as_ref())?;
+        let route = RouteId::from(route.route_id.as_str());
         let revision = profile.revision;
         *attempted = Some(revision);
         let profile = self

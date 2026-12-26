@@ -100,7 +100,6 @@ pub struct ProviderRouteSummary {
     pub provider_name: &'static str,
     pub display_name: String,
     pub model_id: String,
-    pub is_default: bool,
     pub credential_mode: ProviderRouteCredentialMode,
 }
 
@@ -111,35 +110,12 @@ impl fmt::Debug for ProviderRouteSummary {
             .field("provider_name", &self.provider_name)
             .field("display_name", &self.display_name)
             .field("model_id", &self.model_id)
-            .field("is_default", &self.is_default)
             .field("credential_mode", &self.credential_mode)
             .finish()
     }
 }
 
 impl Runtime {
-    /// Sets the default route while preserving the rest of the provider configuration.
-    ///
-    /// # Errors
-    /// Returns an error if the route cannot be saved or refreshed.
-    pub fn set_default_provider_route(
-        &self,
-        data_dir: &Path,
-        route: &hull_providers::RouteId,
-    ) -> Result<(), HostProviderConfigError> {
-        let _operation = self
-            .begin_public_operation()
-            .map_err(HostProviderConfigError::Runtime)?;
-        let _writes = self
-            .inner
-            .provider_config_writes
-            .lock()
-            .map_err(|_| HostProviderConfigError::Runtime(RuntimeError::StoreWorkerFailed))?;
-        crate::host_config::set_default_route(data_dir, route)?;
-        self.refresh_host_provider_routes_admitted(data_dir)?;
-        Ok(())
-    }
-
     /// How much reasoning new seats start with.
     #[must_use]
     pub fn seat_preference(&self, data_dir: &Path) -> crate::SeatPreference {
@@ -209,99 +185,6 @@ impl Runtime {
         Ok(())
     }
 
-    /// Changes the reasoning effort of a seat running on `route`. When a saved route already is
-    /// that model on the same account at `effort`, the seat moves to it; editing `route` instead
-    /// would leave two copies of one route.
-    ///
-    /// # Errors
-    /// Returns an error if the route cannot be edited, or the change cannot be saved or refreshed.
-    pub async fn set_seat_effort(
-        &self,
-        data_dir: &Path,
-        project: impl Into<Option<hull_core::ProjectId>>,
-        seat: hull_core::SeatId,
-        route: &crate::RouteId,
-        effort: Option<crate::ProviderEffort>,
-    ) -> Result<(), HostProviderConfigError> {
-        let registry = self
-            .route_registry_snapshot()
-            .map_err(HostProviderConfigError::Runtime)?;
-        let saved = registry
-            .host_settings
-            .as_ref()
-            .and_then(|settings| saved_route_at(settings, route, effort.as_deref()));
-        if let Some(saved) = saved {
-            let project = project.into();
-            // The same model on the same account, so the seat keeps its speed.
-            let current = self
-                .load_seat_model(project, seat)
-                .await
-                .map_err(HostProviderConfigError::Runtime)?
-                .current;
-            let target = hull_core::SeatModelRoute {
-                route_id: saved.as_str().to_owned(),
-                speed: current.and_then(|current| current.speed),
-            };
-            self.request_seat_model_change(project, seat, target)
-                .await
-                .map_err(HostProviderConfigError::Runtime)?;
-            return Ok(());
-        }
-        let runtime = self.clone();
-        let data_dir = data_dir.to_path_buf();
-        let route = route.clone();
-        tokio::task::spawn_blocking(move || {
-            runtime.set_provider_route_effort(&data_dir, &route, effort)
-        })
-        .await
-        .map_err(|_| HostProviderConfigError::Runtime(RuntimeError::StoreWorkerFailed))?
-    }
-
-    /// Saves a single route's effort default and refreshes the active settings.
-    ///
-    /// # Errors
-    /// Returns an error if the route cannot be edited or the settings cannot be saved or refreshed.
-    fn set_provider_route_effort(
-        &self,
-        data_dir: &Path,
-        route: &crate::RouteId,
-        effort: Option<crate::ProviderEffort>,
-    ) -> Result<(), HostProviderConfigError> {
-        let _operation = self
-            .begin_public_operation()
-            .map_err(HostProviderConfigError::Runtime)?;
-        let _writes = self
-            .inner
-            .provider_config_writes
-            .lock()
-            .map_err(|_| HostProviderConfigError::Runtime(RuntimeError::StoreWorkerFailed))?;
-        let mut editor = RouteEditor::open(data_dir)?;
-        if !editor
-            .file
-            .routes
-            .iter()
-            .any(|entry| entry.id == route.as_str() && entry.provider.supports_effort())
-        {
-            return Err(HostProviderConfigError::Invalid);
-        }
-        let entry = editor
-            .routes_mut()?
-            .iter_mut()
-            .find(|entry| {
-                entry.get("id").and_then(serde_json::Value::as_str) == Some(route.as_str())
-            })
-            .and_then(serde_json::Value::as_object_mut)
-            .ok_or(HostProviderConfigError::Invalid)?;
-        if let Some(effort) = effort {
-            entry.insert("effort".into(), effort.as_str().into());
-        } else {
-            entry.remove("effort");
-        }
-        editor.save()?;
-        self.refresh_host_provider_routes_admitted(data_dir)?;
-        Ok(())
-    }
-
     /// Saves enabled models for a provider without removing routes used by seats.
     ///
     /// # Errors
@@ -321,11 +204,6 @@ impl Runtime {
             .lock()
             .map_err(|_| HostProviderConfigError::Runtime(RuntimeError::StoreWorkerFailed))?;
         let mut editor = RouteEditor::open(data_dir)?;
-        let default = editor
-            .document
-            .get("default_route")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned);
         let routes = editor.routes_mut()?;
         let source = routes
             .iter()
@@ -349,10 +227,6 @@ impl Runtime {
                 .and_then(serde_json::Value::as_str)
                 .ok_or(HostProviderConfigError::Invalid)?;
             let enabled = models.iter().any(|item| item == model);
-            if !enabled && route.get("id").and_then(serde_json::Value::as_str) == default.as_deref()
-            {
-                return Err(HostProviderConfigError::Invalid);
-            }
             route["enabled"] = enabled.into();
         }
         for model in models {
@@ -457,7 +331,7 @@ impl Runtime {
 
     /// Saves one explicitly selected model from a successful unsaved preview.
     ///
-    /// The operation keeps the current default route and stores API keys only in the credential file.
+    /// API keys are stored only in the credential file.
     ///
     /// # Errors
     /// Returns an error when Runtime cannot admit the operation or the selected model is invalid.
@@ -541,39 +415,6 @@ impl Runtime {
             read_host_provider_route_file(data_dir)?.ok_or(HostProviderConfigError::Invalid)?;
         snapshot_from_file(file)
     }
-}
-
-/// Another enabled route for `route`'s model and account that already runs at `effort`.
-fn saved_route_at(
-    settings: &crate::HostProviderRouteSettings,
-    route: &crate::RouteId,
-    effort: Option<&str>,
-) -> Option<crate::RouteId> {
-    let summaries = &settings.route_summaries;
-    let current = summaries.iter().find(|summary| &summary.id == route)?;
-    let account = |summary: &crate::ConfiguredRouteSummary| {
-        summary
-            .credential_route
-            .clone()
-            .unwrap_or_else(|| summary.id.clone())
-    };
-    let runs_at = |id: &crate::RouteId| {
-        settings
-            .request_defaults
-            .iter()
-            .find(|(candidate, _)| candidate == id)
-            .and_then(|(_, defaults)| defaults.effort.as_deref())
-    };
-    summaries
-        .iter()
-        .find(|other| {
-            other.id != current.id
-                && other.enabled
-                && other.model == current.model
-                && account(other) == account(current)
-                && runs_at(&other.id) == effort
-        })
-        .map(|other| other.id.clone())
 }
 
 /// Adds the previewed route unless an earlier attempt already saved it; returns whether it was.
@@ -687,9 +528,7 @@ fn provider_name(provider: ProviderKind) -> &'static str {
 
 fn snapshot_from_file(file: RouteFile) -> Result<ProviderRouteSnapshot, HostProviderConfigError> {
     let RouteFile {
-        default_route,
-        routes: entries,
-        ..
+        routes: entries, ..
     } = file;
     let mut ordinals = BTreeMap::new();
     let routes = entries
@@ -704,13 +543,11 @@ fn snapshot_from_file(file: RouteFile) -> Result<ProviderRouteSnapshot, HostProv
                 .ok_or(HostProviderConfigError::Invalid)?;
             ordinals.insert(provider_name, ordinal);
             let credential_mode = credential_mode(&entry);
-            let is_default = entry.id == default_route;
             Ok(ProviderRouteSummary {
                 route_id: hull_providers::RouteId::from(entry.id.as_str()),
                 provider_name,
                 display_name: format!("{provider_name} {ordinal}"),
                 model_id: entry.model,
-                is_default,
                 credential_mode,
             })
         })

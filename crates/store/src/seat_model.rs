@@ -64,7 +64,17 @@ fn load_selection(
     })
 }
 
-fn validate_route(route: &SeatModelRoute) -> Result<(), StoreError> {
+/// The saved JSON of a new seat's model, with its effort and speed.
+pub(super) fn route_json(route: Option<&SeatModelRoute>) -> Result<Option<String>, StoreError> {
+    route
+        .map(|route| {
+            validate_route(route)?;
+            serde_json::to_string(route).map_err(StoreError::from)
+        })
+        .transpose()
+}
+
+pub(super) fn validate_route(route: &SeatModelRoute) -> Result<(), StoreError> {
     SeatModelRoute::new(route.route_id.clone())
         .map(|_| ())
         .map_err(|_| {

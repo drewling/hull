@@ -53,7 +53,6 @@ async fn runtime(
         .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(RouteId::from("claude")),
             configured_routes: names.map(RouteId::from).to_vec(),
             ..HostProviderRouteSettings::default()
         })
@@ -69,7 +68,7 @@ async fn send(
     let seat = runtime.hull_seat_id();
     let model = hull_core::SeatModelRoute::new(route).unwrap();
     runtime.request_seat_model_change(None, seat, model).await?;
-    let mut input = crate::chat_input(seat, route, RunId::new(), "");
+    let mut input = crate::chat_input(seat, RunId::new(), "");
     input.message = Message::new(MessageId::new(), Role::User, blocks);
     runtime
         .send_to_seat(input)

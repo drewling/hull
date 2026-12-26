@@ -54,7 +54,6 @@ fn message_text(seat: SeatId, run: RunId, text: &str) -> DeliverSeatMessageInput
         execution: SeatMessageExecution {
             run,
             work: None,
-            route: RouteId::from("primary"),
             max_output_tokens: None,
         },
     }

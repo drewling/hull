@@ -266,7 +266,7 @@ impl Composer {
         let (name, tooltip, suffix, disabled, focus) = match setting {
             Setting::Effort => (
                 "Effort",
-                "Change reasoning effort for this model route",
+                "Change reasoning effort",
                 "effort",
                 self.status.effort_saving,
                 &self.focus.effort,

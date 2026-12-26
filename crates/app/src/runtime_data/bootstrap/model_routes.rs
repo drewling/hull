@@ -31,10 +31,8 @@ impl RuntimeModelData {
         self.host.same_host(&other.host)
     }
 
-    pub(super) async fn resolve_seat_route(
-        &self,
-        seat: SeatId,
-    ) -> Result<super::provider_routes::ResolvedStartRoute, String> {
+    /// Says why the seat's model cannot run, before anything is sent to it.
+    pub(super) async fn check_seat_route(&self, seat: SeatId) -> Result<(), String> {
         let runtime = self.runtime.clone();
         let project = self.project;
         let view = self
@@ -62,7 +60,7 @@ impl RuntimeModelData {
             .route_settings
             .as_ref()
             .ok_or_else(|| "Provider settings are unavailable.".to_owned())?;
-        RuntimeHostData::resolve_route_with_settings(settings, route_id)
+        RuntimeHostData::check_route(settings, route_id)
     }
 
     pub(crate) async fn discover_route_models(

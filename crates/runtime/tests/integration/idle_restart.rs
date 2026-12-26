@@ -39,7 +39,6 @@ async fn open_runtime(root: &Path, project: ProjectId, provider: Arc<ScriptedPro
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(RouteId::from("route-a")),
             configured_routes: vec![RouteId::from("route-a"), RouteId::from("route-b")],
             ..HostProviderRouteSettings::default()
         })
@@ -57,7 +56,6 @@ async fn send(runtime: &Runtime, target: (ProjectId, SeatId, TaskId), run: RunId
             execution: SeatMessageExecution {
                 run,
                 work: Some((Scope::of_project(project), task)),
-                route: RouteId::from("route-a"),
                 max_output_tokens: Some(256),
             },
         })

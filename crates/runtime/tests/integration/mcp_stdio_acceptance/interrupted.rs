@@ -40,9 +40,9 @@ async fn runtime_disconnect_after_server_receipt_never_replays_and_allows_fresh_
                 hull_runtime::SeatMessageExecution {
                     run: run_id,
                     work: Some((Scope::new(project, None, None).unwrap(), task)),
-                    route: RouteId::from(ROUTE),
                     max_output_tokens: Some(64),
                 },
+                RouteId::from(ROUTE),
                 vec![Message::new(
                     message_id,
                     Role::User,
@@ -137,9 +137,9 @@ async fn runtime_cancel_after_mcp_receipt_cancels_the_run_without_replay() {
                 hull_runtime::SeatMessageExecution {
                     run: run_id,
                     work: Some((Scope::new(project, None, None).unwrap(), task)),
-                    route: RouteId::from(ROUTE),
                     max_output_tokens: Some(64),
                 },
+                RouteId::from(ROUTE),
                 vec![Message::new(
                     message_id,
                     Role::User,

@@ -75,7 +75,6 @@ async fn inline_skill_mentions_load_in_hull_chat_and_seat_turns() {
             execution: crate::SeatMessageExecution {
                 run: RunId::new(),
                 work: None,
-                route: RouteId::from("scripted-route"),
                 max_output_tokens: Some(64),
             },
         })
@@ -116,9 +115,9 @@ async fn inline_skill_mentions_load_in_hull_chat_and_seat_turns() {
             crate::SeatMessageExecution {
                 run: RunId::new(),
                 work: Some((Scope::of_project(project), task)),
-                route: RouteId::from("scripted-route"),
                 max_output_tokens: Some(64),
             },
+            RouteId::from("scripted-route"),
             vec![prompt.clone()],
             None,
         )
@@ -197,7 +196,6 @@ async fn disabled_inline_skill_uses_the_model_turn_without_loading_it() {
             execution: crate::SeatMessageExecution {
                 run: RunId::new(),
                 work: None,
-                route: RouteId::from("scripted-route"),
                 max_output_tokens: Some(64),
             },
         })
@@ -265,7 +263,6 @@ async fn output_limit_after_auto_skill_recovers_without_running_partial_call() {
             execution: crate::SeatMessageExecution {
                 run,
                 work: None,
-                route: RouteId::from("scripted-route"),
                 max_output_tokens: Some(64),
             },
         })

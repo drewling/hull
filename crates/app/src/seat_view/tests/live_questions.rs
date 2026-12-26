@@ -71,14 +71,13 @@ async fn live_question_continues(test_cx: &mut gpui::TestAppContext) {
         transcript(harness.read(cx).view.read(cx))
     });
     let mut updates = window.notifications(&transcript);
-    test_support::start_wake_scheduler(&data, route.clone());
+    test_support::start_wake_scheduler(&data);
     let mut admitted = hull_runtime::testing::run_starts(&runtime);
     let mut changes = runtime.subscribe_changes();
     let run = RunId::new();
     let execution = SeatMessageExecution {
         run,
         work: None,
-        route,
         max_output_tokens: None,
     };
     let delivery = executor

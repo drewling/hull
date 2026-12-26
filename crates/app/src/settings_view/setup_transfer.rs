@@ -398,20 +398,10 @@ fn home_relative(path: &std::path::Path, home: Option<&std::path::Path>) -> Stri
 fn change_summary(plan: &SetupImportPlan, change: SetupChange) -> Option<(String, String)> {
     let mut parts = Vec::new();
     let mut details = Vec::new();
-    let default_model = plan
-        .providers
-        .iter()
-        .find(|item| item.name == "Default model" && item.change == change);
-    if let Some(default) = default_model {
-        parts.push("Default model".to_owned());
-        if let Some(model) = &default.detail {
-            details.push(format!("Default model becomes {model}."));
-        }
-    }
     let models: Vec<String> = plan
         .providers
         .iter()
-        .filter(|item| item.name != "Default model" && item.change == change)
+        .filter(|item| item.change == change)
         .map(|item| item.name.clone())
         .collect();
     if !models.is_empty() {

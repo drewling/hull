@@ -291,9 +291,9 @@ async fn generate_todo_run_with_message(
             crate::SeatMessageExecution {
                 run,
                 work: Some((Scope::new(project, None, None).unwrap(), task)),
-                route,
                 max_output_tokens: Some(32),
             },
+            route,
             vec![Message::from_text(Role::User, user_message.to_owned())],
             None,
         )

@@ -162,7 +162,6 @@ impl Case {
                         execution: crate::SeatMessageExecution {
                             run: self.run,
                             work: None,
-                            route: RouteId::from("scripted-route"),
                             max_output_tokens: Some(64),
                         },
                     })
@@ -260,7 +259,6 @@ async fn local_tool_dispatch_does_not_wait_for_host_mcp_reconnect() {
             execution: crate::SeatMessageExecution {
                 run,
                 work: None,
-                route: RouteId::from("scripted-route"),
                 max_output_tokens: Some(64),
             },
         }),
@@ -339,7 +337,6 @@ async fn a_silent_server_delays_no_turn_and_reads_as_connecting() {
                 execution: crate::SeatMessageExecution {
                     run: RunId::new(),
                     work: None,
-                    route: RouteId::from("scripted-route"),
                     max_output_tokens: Some(64),
                 },
             })
@@ -451,7 +448,6 @@ async fn code_mode_overlaps_only_read_only_mcp_calls() {
                 execution: crate::SeatMessageExecution {
                     run: RunId::new(),
                     work: None,
-                    route: RouteId::from("scripted-route"),
                     max_output_tokens: Some(64),
                 },
             })

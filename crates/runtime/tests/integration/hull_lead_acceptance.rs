@@ -49,7 +49,7 @@ async fn host_message_rejects_previous_uuid_when_store_selects_another_seat() {
     let runtime = Runtime::open_local(root.path()).await.unwrap();
     assert_eq!(runtime.hull_seat_id(), alternate);
     let result = runtime
-        .send_to_seat(crate::chat_input(previous, "unused", RunId::new(), "hello"))
+        .send_to_seat(crate::chat_input(previous, RunId::new(), "hello"))
         .await;
     assert!(matches!(
         result,
@@ -87,7 +87,7 @@ async fn hull_prompt_is_sent_but_not_saved_across_restart() {
     for (index, text) in ["First question", "Continue"].iter().enumerate() {
         let runtime = host_question_runtime(root.path(), provider.clone(), "prompt-test").await;
         let run = RunId::new();
-        crate::tell_seat(&runtime, runtime.hull_seat_id(), "prompt-test", run, text).await;
+        crate::tell_seat(&runtime, runtime.hull_seat_id(), run, text).await;
         let transcript = runtime
             .transcript_page(None, run, None, 100, 65536)
             .await
@@ -191,14 +191,7 @@ async fn ask_user_accepts_paragraph_breaks_and_names_validation_failures() {
         "Ask without a question",
         "Ask without options",
     ]) {
-        crate::tell_seat(
-            &runtime,
-            SeatId::HULL_LEAD,
-            "ask-user-validation",
-            run,
-            text,
-        )
-        .await;
+        crate::tell_seat(&runtime, SeatId::HULL_LEAD, run, text).await;
     }
 
     let context = DecisionReadContext::for_local_user_including_host(Vec::new());
@@ -303,7 +296,6 @@ async fn ask_user_accepts_paragraph_breaks_and_names_validation_failures() {
             execution: SeatMessageExecution {
                 run: project_run,
                 work: Some((hull_core::Scope::of_project(project), project_task)),
-                route: RouteId::from("ask-user-validation"),
                 max_output_tokens: Some(512),
             },
         })
@@ -433,7 +425,10 @@ async fn garden_with_extra_route(
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(RouteId::from("hull-route")),
+            route_summaries: configured_routes
+                .iter()
+                .map(|id| crate::signed_in(id.as_str()))
+                .collect(),
             configured_routes,
             ..HostProviderRouteSettings::default()
         })
@@ -466,7 +461,6 @@ async fn ask_hull_to_contact_project(runtime: &Runtime) {
     crate::tell_seat(
         runtime,
         runtime.hull_seat_id(),
-        "hull-route",
         RunId::new(),
         "Ask the project lead for help",
     )
@@ -581,7 +575,6 @@ async fn lead_question_answered(
     runtime
         .send_to_seat(crate::chat_input(
             runtime.hull_seat_id(),
-            "hull-route",
             host_run,
             "Get the garden planted",
         ))
@@ -797,7 +790,6 @@ async fn seat_question_answered_in_inbox_still_replies_to_the_requesting_seat_on
     runtime
         .send_to_seat(crate::chat_input(
             runtime.hull_seat_id(),
-            "hull-route",
             RunId::new(),
             "Get the tomatoes planted",
         ))
@@ -1067,14 +1059,7 @@ async fn project_scoped_message_names_do_not_cross_projects_or_guess() {
 
 /// Sends one user message to the Hull chat and waits for its turn to finish.
 async fn tell_hull(runtime: &Runtime, text: &str) {
-    crate::tell_seat(
-        runtime,
-        runtime.hull_seat_id(),
-        "hull-route",
-        RunId::new(),
-        text,
-    )
-    .await;
+    crate::tell_seat(runtime, runtime.hull_seat_id(), RunId::new(), text).await;
 }
 
 #[tokio::test]
@@ -1108,7 +1093,6 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
     let host_delivery = runtime
         .send_to_seat(crate::chat_input(
             runtime.hull_seat_id(),
-            "hull-route",
             RunId::new(),
             "Get the garden planted",
         ))
@@ -1786,7 +1770,6 @@ async fn a_failed_delegation_tells_the_requesting_seat_once() {
             execution: SeatMessageExecution {
                 run: retry,
                 work: Some((hull_core::Scope::of_project(garden.project), task)),
-                route: RouteId::from("extra-route"),
                 max_output_tokens: None,
             },
         })
@@ -2115,14 +2098,7 @@ async fn asking_seat_withdraws_its_open_question_with_a_reason() {
     ));
     let runtime = host_question_runtime(root.path(), provider, "withdraw-question").await;
     let (ask_run, withdraw_run, again_run) = (RunId::new(), RunId::new(), RunId::new());
-    crate::tell_seat(
-        &runtime,
-        SeatId::HULL_LEAD,
-        "withdraw-question",
-        ask_run,
-        "Ask",
-    )
-    .await;
+    crate::tell_seat(&runtime, SeatId::HULL_LEAD, ask_run, "Ask").await;
     let context = DecisionReadContext::for_local_user_including_host(Vec::new());
     let waiting = runtime
         .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 10)
@@ -2131,14 +2107,7 @@ async fn asking_seat_withdraws_its_open_question_with_a_reason() {
     let id = waiting.decisions[0].request.id;
     *decision.lock().unwrap() = id.to_string();
 
-    crate::tell_seat(
-        &runtime,
-        SeatId::HULL_LEAD,
-        "withdraw-question",
-        withdraw_run,
-        "Settled",
-    )
-    .await;
+    crate::tell_seat(&runtime, SeatId::HULL_LEAD, withdraw_run, "Settled").await;
     assert!(
         runtime
             .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 10)
@@ -2158,14 +2127,7 @@ async fn asking_seat_withdraws_its_open_question_with_a_reason() {
         Some("Settled in the issue thread.")
     );
 
-    crate::tell_seat(
-        &runtime,
-        SeatId::HULL_LEAD,
-        "withdraw-question",
-        again_run,
-        "Again",
-    )
-    .await;
+    crate::tell_seat(&runtime, SeatId::HULL_LEAD, again_run, "Again").await;
     let transcript = runtime
         .transcript_page(None, again_run, None, 100, 65536)
         .await
@@ -2220,7 +2182,6 @@ async fn urgent_notice_continues_existing_work_once_without_a_delivery_task() {
             execution: SeatMessageExecution {
                 run,
                 work: Some((hull_core::Scope::of_project(garden.project), task)),
-                route: RouteId::from("lead-route"),
                 max_output_tokens: None,
             },
         })

@@ -417,7 +417,7 @@ fn send_host_history_with_provider(
     tokio::runtime::Runtime,
     crate::runtime_data::RuntimeHostData,
 ) {
-    use hull_runtime::{DeliverSeatMessageInput, RouteId, SeatMessageExecution};
+    use hull_runtime::{DeliverSeatMessageInput, SeatMessageExecution};
     let executor = tokio::runtime::Runtime::new().unwrap();
     let runtime = executor.block_on(async {
         let runtime = crate::runtime_data::test_support::scripted_host_runtime(
@@ -434,7 +434,6 @@ fn send_host_history_with_provider(
                     execution: SeatMessageExecution {
                         run,
                         work: None,
-                        route: RouteId::from("host-wake-test"),
                         max_output_tokens: None,
                     },
                 })
@@ -659,9 +658,9 @@ async fn held_descriptor_read_reloads_new_run(
                     SeatMessageExecution {
                         run: prior_run,
                         work: Some((hull_core::Scope::of_project(project), prior_task)),
-                        route: RouteId::from("local"),
                         max_output_tokens: Some(32),
                     },
+                    RouteId::from("local"),
                     vec![Message::from_text(Role::User, "Earlier task")],
                     None,
                 )
@@ -769,9 +768,9 @@ async fn held_descriptor_read_reloads_new_run(
             SeatMessageExecution {
                 run,
                 work: Some((hull_core::Scope::of_project(project), task)),
-                route: RouteId::from("local"),
                 max_output_tokens: Some(32),
             },
+            RouteId::from("local"),
             vec![Message::from_text(Role::User, "New task")],
             None,
         ))
@@ -1233,9 +1232,7 @@ fn terminal_history_displays_failed_interrupted_and_stopped_runs(
 
 #[gpui::test]
 async fn terminal_notice_survives_runtime_restart(test_cx: &mut gpui::TestAppContext) {
-    use hull_runtime::{
-        DeliverSeatMessageInput, RouteId, SeatMessageExecution, testing::ScriptedProvider,
-    };
+    use hull_runtime::{DeliverSeatMessageInput, SeatMessageExecution, testing::ScriptedProvider};
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
@@ -1257,7 +1254,6 @@ async fn terminal_notice_survives_runtime_restart(test_cx: &mut gpui::TestAppCon
                 execution: SeatMessageExecution {
                     run,
                     work: None,
-                    route: RouteId::from("host-wake-test"),
                     max_output_tokens: None,
                 },
             })

@@ -127,7 +127,6 @@ async fn lead_request(runtime: &Runtime, project: ProjectId, lead: SeatId, text:
             execution: SeatMessageExecution {
                 run: RunId::new(),
                 work: Some((Scope::new(project, None, None).unwrap(), task)),
-                route: RouteId::from("team"),
                 max_output_tokens: Some(512),
             },
             message: Message::from_text(Role::User, text),
@@ -247,7 +246,6 @@ async fn check_worktree_cleanup(before: Before) {
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(RouteId::from("team")),
             configured_routes: vec![RouteId::from("team")],
             route_summaries: Vec::new(),
             request_defaults: Vec::new(),

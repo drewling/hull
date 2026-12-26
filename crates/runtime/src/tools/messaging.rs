@@ -1004,14 +1004,10 @@ impl Runtime {
                 (framed, None)
             };
             let run = RunId::new();
-            let execution = match execution_work {
-                Some((scope, task)) => SeatMessageExecution {
-                    run,
-                    work: Some((scope, task)),
-                    route: crate::RouteId::from("seat-model-selection"),
-                    max_output_tokens: None,
-                },
-                None => self.hull_lead_execution(run)?,
+            let execution = SeatMessageExecution {
+                run,
+                work: execution_work,
+                max_output_tokens: None,
             };
             // The user's own turn has no requester to answer.
             let answer = work
@@ -1325,27 +1321,5 @@ impl Runtime {
             "\n\n(Sent from my own Git worktree: working on {branch} in {})",
             worktree.display()
         ))
-    }
-}
-
-impl Runtime {
-    /// The Hull lead has no saved model selection, so it runs on the host's default route.
-    pub(crate) fn hull_lead_execution(
-        &self,
-        run: RunId,
-    ) -> Result<SeatMessageExecution, RuntimeError> {
-        let registry = self.route_registry_snapshot()?;
-        let settings = registry
-            .host_settings
-            .ok_or(RuntimeError::SeatModelRouteUnavailable)?;
-        let Some(route) = settings.default_route else {
-            return Err(RuntimeError::SeatModelRouteUnavailable);
-        };
-        Ok(SeatMessageExecution {
-            run,
-            work: None,
-            route,
-            max_output_tokens: None,
-        })
     }
 }

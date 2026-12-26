@@ -7,13 +7,12 @@ use hull_runtime::{
 };
 
 pub(super) async fn configured(root: &std::path::Path, provider: Arc<ScriptedProvider>) -> Runtime {
-    configured_with_default(root, provider, "host-away").await
+    configured_with_default(root, provider).await
 }
 
 async fn configured_with_default(
     root: &std::path::Path,
     provider: Arc<ScriptedProvider>,
-    default_route: &str,
 ) -> Runtime {
     let (route, provider_id) = route("host-away");
     let mut alternate = route.clone();
@@ -31,11 +30,13 @@ async fn configured_with_default(
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(RouteId::from(default_route)),
             configured_routes: vec![
                 RouteId::from("host-away"),
                 RouteId::from("host-away-alternate"),
             ],
+            route_summaries: ["host-away", "host-away-alternate"]
+                .map(crate::signed_in)
+                .into(),
             ..HostProviderRouteSettings::default()
         })
         .unwrap();
@@ -43,7 +44,7 @@ async fn configured_with_default(
 }
 
 async fn send_host_message(runtime: &Runtime, run: RunId, text: &str) {
-    crate::tell_seat(runtime, runtime.hull_seat_id(), "host-away", run, text).await;
+    crate::tell_seat(runtime, runtime.hull_seat_id(), run, text).await;
 }
 
 pub(super) async fn ask_while_present(root: &std::path::Path) -> hull_core::DecisionSnapshot {
@@ -303,8 +304,7 @@ async fn away_wake_keeps_pinned_route_after_default_change_and_restart() {
     let continuation = Arc::new(ScriptedProvider::new(vec![text_turn(
         "Continued on the saved route.",
     )]));
-    let reopened =
-        configured_with_default(root.path(), continuation.clone(), "host-away-alternate").await;
+    let reopened = configured_with_default(root.path(), continuation.clone()).await;
     assert_eq!(
         reopened
             .seat_model_selection(None, seat)

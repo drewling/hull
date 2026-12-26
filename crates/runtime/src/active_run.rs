@@ -22,6 +22,8 @@ pub(super) struct ActiveRun {
     pub(super) response_changed: watch::Sender<u64>,
     pub(super) live_response: Arc<std::sync::Mutex<Option<crate::ProvisionalOutput>>>,
     pub(super) output_sequence: Arc<std::sync::atomic::AtomicU64>,
+    /// The route and effort this turn was admitted with.
+    pub(super) request: std::sync::OnceLock<(crate::Route, Option<hull_providers::ProviderEffort>)>,
 }
 
 pub(super) struct ActiveRunGuard {

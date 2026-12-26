@@ -20,25 +20,19 @@ impl SeatView {
         if picker.submission_blocker().is_some() {
             return None;
         }
-        let route = picker.selected_route_id()?;
+        let (route, effort) = picker.effort()?;
         let settings = self.data.current_route_settings().ok()?;
         if settings.provider_config_unavailable
             || !settings.route_summaries.iter().any(|summary| {
-                &summary.id == route
+                summary.id == route
                     && summary.enabled
                     && summary.supports_effort
-                    && (summary.has_credential_metadata || summary.allows_keyless)
+                    && summary.can_run()
             })
         {
             return None;
         }
-        let effort = settings
-            .request_defaults
-            .iter()
-            .find_map(|(id, defaults)| (id == route).then(|| defaults.effort.clone()))
-            .flatten()
-            .filter(|effort| picker.effort_levels().contains(effort));
-        Some((route.clone(), effort))
+        Some((route, effort))
     }
 
     /// The effort levels the selected model advertises; none when its catalog lists none.
@@ -209,17 +203,20 @@ impl SeatView {
             cx.notify();
             return;
         }
-        let data = self.data.clone();
+        let data =
+            crate::runtime_data::RuntimeModelData::new(self.data.clone(), self.target.project);
         let target = self.target;
         let owner = self.effort_save_owner.clone();
         self.effort_task = Some(cx.spawn_in(window, async move |view, cx| {
-            let result = data
-                .save_seat_effort(target.project, target.seat, route.clone(), effort.clone())
-                .await;
+            let change = hull_core::SeatModelRoute {
+                route_id: route.as_str().to_owned(),
+                effort: Some(effort.clone().unwrap_or_default()),
+                speed: None,
+            };
+            let result = data.request_seat_model_change(target.seat, change).await;
             // The seat or window may close while the save finishes.
             drop(view.update_in(cx, |view, window, cx| {
                 view.effort_task = None;
-                // The seat may now be on another saved route of the same model.
                 if result.is_ok()
                     && view.target == target
                     && let Some(picker) = &view.model_picker

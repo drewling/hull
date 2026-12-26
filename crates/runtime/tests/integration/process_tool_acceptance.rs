@@ -266,9 +266,9 @@ fn generate_command(
                 hull_runtime::SeatMessageExecution {
                     run,
                     work: Some((Scope::new(project, None, None).unwrap(), task)),
-                    route,
                     max_output_tokens: Some(64),
                 },
+                route,
                 vec![Message::from_text(
                     Role::User,
                     "run the registered process tool",

@@ -130,13 +130,6 @@ fn a_model_saved_at_several_efforts_is_listed_once_for_each_account() {
     let route = |id: &str, account: Option<&str>, model: &str| {
         configured_summary(RouteId::from(id), id, account.map(RouteId::from), model)
     };
-    let effort = |id: &str, effort: &str| {
-        let defaults = hull_runtime::ProviderRequestDefaults {
-            effort: Some(effort.to_owned()),
-            ..Default::default()
-        };
-        (RouteId::from(id), defaults)
-    };
     let settings = HostProviderRouteSettings {
         route_summaries: vec![
             route("first", None, "astra"),
@@ -147,18 +140,10 @@ fn a_model_saved_at_several_efforts_is_listed_once_for_each_account() {
             route("terra-low", Some("first"), "terra"),
             route("second", None, "astra"),
         ],
-        request_defaults: vec![
-            effort("first", "low"),
-            effort("astra-high", "high"),
-            effort("luna-low", "low"),
-            effort("luna-high", "high"),
-            effort("terra-medium", "medium"),
-            effort("terra-low", "low"),
-        ],
         ..HostProviderRouteSettings::default()
     };
 
-    // The default is the second saved copy of its model: that copy is the ticked row, so picking
+    // The seat is on the second saved copy of its model: that copy is the ticked row, so picking
     // it again changes nothing.
     let shown = choices(&settings, Some("astra-high"), &[]);
 
@@ -179,9 +164,8 @@ fn a_model_saved_at_several_efforts_is_listed_once_for_each_account() {
         rows,
         [
             ("astra-high", "OpenAI-compatible 1", true),
-            // Another model keeps the current effort when it is saved at it.
-            ("luna-high", "OpenAI-compatible 1", false),
-            // Otherwise its first saved copy applies.
+            // Effort belongs to the seat, so any other model takes its first saved copy.
+            ("luna-low", "OpenAI-compatible 1", false),
             ("terra-medium", "OpenAI-compatible 1", false),
             ("second", "OpenAI-compatible 2", false),
         ]

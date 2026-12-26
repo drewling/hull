@@ -19,7 +19,6 @@ pub const DEFAULT_OPENROUTER_API_ENDPOINT: &str = "https://openrouter.ai/api/v1"
 
 #[derive(Deserialize)]
 pub struct RouteFile {
-    pub default_route: String,
     #[serde(default)]
     pub seat_preference: Option<String>,
     #[serde(default)]
@@ -112,13 +111,6 @@ impl RouteFile {
 
         self.validate_shared_credential_references(&credential_refs)?;
         self.validate_credential_routes()?;
-        if !self
-            .routes
-            .iter()
-            .any(|route| route.id == self.default_route)
-        {
-            return Err(crate::ProviderError::InvalidRequest);
-        }
         Ok(())
     }
 

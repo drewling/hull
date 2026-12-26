@@ -36,7 +36,6 @@ use crate::{ProviderRegistration, Runtime, RuntimeError};
 const CONFIG_FILE: &str = "provider-routes.json";
 
 const DEFAULT_OAUTH_ROUTES: &str = r#"{
-  "default_route": "openai_siwc",
   "routes": [
     {
       "id": "openai_siwc",
@@ -103,7 +102,6 @@ pub struct HostProviderRoutes {
     pub(crate) catalog_identities: Vec<(RouteId, CatalogIdentity)>,
     pub routes: Vec<Route>,
     pub providers: Vec<ProviderRegistration>,
-    pub default_route: Option<RouteId>,
     pub request_defaults: Vec<(RouteId, ProviderRequestDefaults)>,
     pub route_summaries: Vec<ConfiguredRouteSummary>,
     pub seat_preference: crate::SeatPreference,
@@ -116,7 +114,6 @@ impl HostProviderRoutes {
             catalog_identities: Vec::new(),
             routes: Vec::new(),
             providers: Vec::new(),
-            default_route: None,
             request_defaults: Vec::new(),
             route_summaries: Vec::new(),
             seat_preference: crate::SeatPreference::default(),
@@ -124,9 +121,8 @@ impl HostProviderRoutes {
         }
     }
 
-    pub(crate) fn settings(&self) -> HostProviderRouteSettings {
+    pub fn settings(&self) -> HostProviderRouteSettings {
         HostProviderRouteSettings {
-            default_route: self.default_route.clone(),
             request_defaults: self.request_defaults.clone(),
             configured_routes: self.routes.iter().map(|route| route.id.clone()).collect(),
             route_summaries: self.route_summaries.clone(),
@@ -138,12 +134,29 @@ impl HostProviderRoutes {
 /// Immutable host-side route selection data retained alongside the loaded Runtime.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct HostProviderRouteSettings {
-    pub default_route: Option<RouteId>,
     pub request_defaults: Vec<(RouteId, ProviderRequestDefaults)>,
     pub configured_routes: Vec<RouteId>,
     pub route_summaries: Vec<ConfiguredRouteSummary>,
     /// Startup ignored an unreadable or invalid route file and installed no providers.
     pub provider_config_unavailable: bool,
+}
+
+impl HostProviderRouteSettings {
+    /// The first enabled and signed-in route: what a seat that chose no model starts on.
+    #[must_use]
+    pub fn first_usable_route(&self) -> Option<&ConfiguredRouteSummary> {
+        self.route_summaries
+            .iter()
+            .find(|route| route.enabled && route.can_run())
+    }
+}
+
+impl ConfiguredRouteSummary {
+    /// The route has a credential, or needs none.
+    #[must_use]
+    pub const fn can_run(&self) -> bool {
+        self.has_credential_metadata || self.allows_keyless
+    }
 }
 
 /// Non-secret route details for user-facing model and setup status.
@@ -292,7 +305,7 @@ pub struct OAuthRouteProfile {
 
 /// Loads provider routes from `provider-routes.json` in `data_dir`.
 ///
-/// The file format is `{"default_route":"route-id","routes":[{"id":"route-id",
+/// The file format is `{"routes":[{"id":"route-id",
 /// "provider_id":"openai-primary","provider":"openai","endpoint":
 /// "https://api.openai.com/v1","model":"model-name","auth":"api_key"}]}`. The optional
 /// `auth` is `api_key` (the legacy default), `openai_siwc`, or
@@ -514,7 +527,6 @@ fn load_host_provider_routes_with_sources(
         catalog_identities,
         routes,
         providers,
-        default_route: Some(RouteId::from(file.default_route.as_str())),
         request_defaults,
         route_summaries,
         seat_preference,
@@ -525,6 +537,9 @@ fn load_host_provider_routes_with_sources(
 /// Older Hull copied its timeouts into every route it wrote, and seeded sign-in routes with an
 /// 8192-token output cap no one chose. Removes those copies so a route keeps only values someone
 /// set; the defaults live in `hull_providers`.
+///
+/// It also had a default model, named by `default_route`. That route moves to the front, so seats
+/// that chose no model still start on it. The key stays for a Hull that needs it.
 fn drop_copied_defaults(data_dir: &Path) -> Result<(), HostProviderConfigError> {
     let path = host_provider_routes_path(data_dir);
     // A missing file has nothing to clean, and a read-only one is the user's to keep.
@@ -534,7 +549,17 @@ fn drop_copied_defaults(data_dir: &Path) -> Result<(), HostProviderConfigError> 
         _ => {}
     }
     let mut editor = RouteEditor::open(data_dir)?;
+    let default = editor.document["default_route"].as_str().map(str::to_owned);
+    let routes = editor.routes_mut()?;
     let mut changed = false;
+    if let Some(index @ 1..) = default.and_then(|default| {
+        routes
+            .iter()
+            .position(|route| route["id"] == default.as_str())
+    }) {
+        routes[..=index].rotate_right(1);
+        changed = true;
+    }
     for route in editor
         .routes_mut()?
         .iter_mut()
@@ -636,24 +661,6 @@ pub fn initialize_host_provider_routes(data_dir: &Path) -> Result<(), HostProvid
         Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
         Err(error) => Err(HostProviderConfigError::Read(error.error)),
     }
-}
-
-/// Makes `route_id` the default route. The file is re-read first so other edits are kept.
-pub(crate) fn set_default_route(
-    data_dir: &Path,
-    route_id: &RouteId,
-) -> Result<(), HostProviderConfigError> {
-    initialize_host_provider_routes(data_dir)?;
-    let mut editor = RouteEditor::open(data_dir)?;
-    if !editor
-        .routes_mut()?
-        .iter()
-        .any(|route| route["id"].as_str() == Some(route_id.as_str()))
-    {
-        return Err(HostProviderConfigError::Invalid);
-    }
-    editor.document["default_route"] = route_id.as_str().into();
-    editor.save()
 }
 
 /// Replaces `path` with `bytes` through a temporary file in the same directory, so a reader sees

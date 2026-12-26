@@ -43,7 +43,6 @@ async fn project_command_failure_keeps_draft_then_user_can_send_once(
         .unwrap();
     runtime
         .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
-            default_route: Some(route.clone()),
             configured_routes: vec![route.clone()],
             route_summaries: vec![hull_runtime::ConfiguredRouteSummary {
                 enabled: true,

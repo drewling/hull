@@ -454,9 +454,9 @@ async fn run_task(
             crate::SeatMessageExecution {
                 run,
                 work: Some((Scope::of_project(project), task)),
-                route: RouteId::from("scripted-route"),
                 max_output_tokens: Some(max_output_tokens),
             },
+            RouteId::from("scripted-route"),
             vec![Message::from_text(Role::User, message.to_owned())],
             None,
         )

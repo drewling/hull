@@ -180,7 +180,7 @@ async fn seat_page_outcome(
     };
     let mut seats = Vec::with_capacity(page.seats.len());
     for (seat, saved, has_role_prompt, last_worked) in page.seats {
-        let (model, effort) = seat_model_and_effort(&registry, saved.as_ref());
+        let (model, effort) = seat_model_and_effort(runtime, &registry, saved.as_ref()).await;
         let mut row = serde_json::json!({"id": seat.id, "name": seat.name, "role": seat.role, "pod_id": seat.pod, "model": model, "effort": effort, "has_role_prompt": has_role_prompt});
         if let Some(last_worked) = last_worked {
             row["last_worked"] = last_worked.into();
@@ -274,24 +274,22 @@ async fn seat_page_outcome(
     }
 }
 
-pub(crate) fn seat_model_and_effort(
+/// The model and effort a seat's next turn sends.
+pub(crate) async fn seat_model_and_effort(
+    runtime: &Runtime,
     registry: &crate::RouteRegistry,
     saved: Option<&hull_core::SeatModelRoute>,
 ) -> (Option<String>, Option<String>) {
-    let crate::seat_model::SeatModelRouteStatus::Configured {
-        route_id, model, ..
-    } = crate::seat_model::resolve_target_status(registry, saved)
-    else {
-        return (None, None);
-    };
-    let effort = registry.host_settings.as_ref().and_then(|settings| {
-        settings
-            .request_defaults
-            .iter()
-            .find(|(id, _)| *id == route_id)
-            .and_then(|(_, defaults)| defaults.effort.clone())
-    });
-    (Some(model), effort)
+    match runtime.seat_route_status(registry, saved).await {
+        Ok(crate::seat_model::SeatModelRouteStatus::Configured { model, effort, .. }) => {
+            (Some(model), effort)
+        }
+        Ok(_) => (None, None),
+        Err(error) => {
+            tracing::warn!(%error, "a seat's model could not be read");
+            (None, None)
+        }
+    }
 }
 
 #[derive(Deserialize)]

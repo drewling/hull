@@ -13,10 +13,7 @@ use std::sync::Arc;
 
 mod route_recovery;
 
-fn spawn_busy_hull(
-    runtime: Runtime,
-    route: RouteId,
-) -> tokio::task::JoinHandle<Result<(), RuntimeError>> {
+fn spawn_busy_hull(runtime: Runtime) -> tokio::task::JoinHandle<Result<(), RuntimeError>> {
     tokio::spawn(async move {
         runtime
             .send_to_seat(DeliverSeatMessageInput {
@@ -26,7 +23,6 @@ fn spawn_busy_hull(
                 execution: SeatMessageExecution {
                     run: RunId::new(),
                     work: None,
-                    route,
                     max_output_tokens: None,
                 },
             })
@@ -239,7 +235,6 @@ async fn send_colliding_user_message(
             execution: SeatMessageExecution {
                 run: RunId::new(),
                 work: None,
-                route: RouteId::from("collision"),
                 max_output_tokens: None,
             },
         })
@@ -265,7 +260,7 @@ async fn startup_preserves_colliding_triage_and_delivers_unrelated_pending() {
         .with_gate(started.clone(), release.clone()),
     );
     let runtime = open_delayed_host(root.path(), host.clone(), "collision").await;
-    let first = spawn_busy_hull(runtime.clone(), RouteId::from("collision"));
+    let first = spawn_busy_hull(runtime.clone());
     tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
         .await
         .unwrap();
@@ -330,7 +325,7 @@ async fn automatic_claim_queued_while_away_admits_once_after_return_without_answ
         "Yes",
     );
     let runtime = open_delayed_host(root.path(), host.clone(), "automatic-return").await;
-    let first = spawn_busy_hull(runtime.clone(), RouteId::from("automatic-return"));
+    let first = spawn_busy_hull(runtime.clone());
     tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
         .await
         .unwrap();
@@ -384,9 +379,9 @@ async fn ask_for_triage(runtime: &Runtime, project: ProjectId, seat: SeatId) {
             SeatMessageExecution {
                 run: RunId::new(),
                 work: Some((hull_core::Scope::of_project(project), task)),
-                route: RouteId::from("lead-route"),
                 max_output_tokens: None,
             },
+            RouteId::from("lead-route"),
             vec![Message::from_text(Role::User, "Proceed")],
             None,
         )
@@ -440,7 +435,6 @@ async fn open_delayed_host(
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(RouteId::from(name)),
             ..HostProviderRouteSettings::default()
         })
         .unwrap();

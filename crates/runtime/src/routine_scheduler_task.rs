@@ -180,7 +180,7 @@ async fn scheduler_loop(
             let profile_stop = stop.clone();
             profile_tasks.spawn(async move {
                 if let Err(error) = profile_host
-                    .update_user_profile(None, crate::ProfileUpdate::WhenDue, profile_stop)
+                    .update_user_profile(crate::ProfileUpdate::WhenDue, profile_stop)
                     .await
                 {
                     tracing::warn!(%error, "automatic profile rewrite failed");

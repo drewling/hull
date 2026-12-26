@@ -44,11 +44,9 @@ async fn scheduler_fixture() -> SchedulerFixture {
         ])
         .with_gate(started.clone(), release.clone()),
     );
-    let (runtime, route) =
-        super::user_profile::profile_runtime(root.path(), provider.clone()).await;
+    let (runtime, _) = super::user_profile::profile_runtime(root.path(), provider.clone()).await;
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(route),
             ..HostProviderRouteSettings::default()
         })
         .unwrap();
@@ -243,11 +241,7 @@ async fn cancelled_settings_rewrite_waiting_on_automatic_rewrite_never_starts_a_
     let runtime = fixture.runtime.clone();
     let waiting = tokio::spawn(async move {
         runtime
-            .update_user_profile(
-                Some(hull_runtime::RouteId::from("profile")),
-                ProfileUpdate::WhenStale,
-                waiting_cancellation,
-            )
+            .update_user_profile(ProfileUpdate::WhenStale, waiting_cancellation)
             .await
     });
     tokio::task::yield_now().await;
@@ -269,7 +263,6 @@ async fn settings_rewrite_waiting_on_automatic_rewrite_rechecks_the_new_revision
     let settings = tokio::spawn(async move {
         runtime
             .update_user_profile(
-                Some(hull_runtime::RouteId::from("profile")),
                 ProfileUpdate::WhenDue,
                 tokio_util::sync::CancellationToken::new(),
             )

@@ -881,10 +881,10 @@ impl RuntimeProjectData {
         // Reject an unavailable route before any seat or task is created.
         if let Some(seat) = plan.explicit_seat {
             RuntimeModelData::new(self.host_data(), Some(project))
-                .resolve_seat_route(seat)
+                .check_seat_route(seat)
                 .await?;
         } else {
-            self.resolve_start_route()?;
+            self.check_start_route()?;
         }
         let runtime = self.runtime.clone();
         let ensure_seat = hull_runtime::EnsureNativeSeatForStart {

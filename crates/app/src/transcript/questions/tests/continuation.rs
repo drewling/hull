@@ -102,7 +102,6 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
         .unwrap();
     runtime
         .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
-            default_route: Some(route.clone()),
             ..hull_runtime::HostProviderRouteSettings::default()
         })
         .unwrap();
@@ -140,9 +139,9 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
                 SeatMessageExecution {
                     run: finished_run,
                     work: Some((Scope::of_project(project), task)),
-                    route: route.clone(),
                     max_output_tokens: Some(32),
                 },
+                route.clone(),
                 vec![original.clone()],
                 None,
             ))
@@ -162,9 +161,9 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
             SeatMessageExecution {
                 run,
                 work: Some((Scope::of_project(project), task)),
-                route: route.clone(),
                 max_output_tokens: Some(32),
             },
+            route.clone(),
             vec![original],
             None,
         ))
@@ -364,7 +363,6 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
             runtime.clone(),
             executor.handle().clone(),
             hull_runtime::HostProviderRouteSettings {
-                default_route: Some(route.clone()),
                 ..Default::default()
             },
         );
@@ -373,7 +371,7 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
         executor
             .block_on(runtime.register_host_project_context(root.path(), project))
             .unwrap();
-        crate::runtime_data::test_support::start_wake_scheduler(&consumer_data, route.clone());
+        crate::runtime_data::test_support::start_wake_scheduler(&consumer_data);
         executor.block_on(async {
             tokio::time::timeout(std::time::Duration::from_secs(5), async {
                 let next = loop {

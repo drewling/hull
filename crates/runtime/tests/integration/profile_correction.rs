@@ -194,12 +194,10 @@ async fn correction_is_bound_to_automatic_answer_and_stale_retry_cannot_restore_
     let provider = Arc::new(ScriptedProvider::new(vec![text_turn(
         "Prefers reversible choices.",
     )]));
-    let (reopened, route) =
-        super::user_profile::profile_runtime(root.path(), provider.clone()).await;
+    let (reopened, _) = super::user_profile::profile_runtime(root.path(), provider.clone()).await;
     assert_eq!(reopened.user_profile().await.unwrap(), recorded);
     reopened
         .update_user_profile(
-            Some(route),
             hull_runtime::ProfileUpdate::WhenStale,
             CancellationToken::new(),
         )

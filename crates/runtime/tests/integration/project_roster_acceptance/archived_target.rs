@@ -58,7 +58,6 @@ async fn every_seat_rejects_team_creation_in_an_archived_project() {
     crate::tell_seat(
         &runtime,
         runtime.hull_seat_id(),
-        route.clone(),
         RunId::new(),
         "Create the team",
     )

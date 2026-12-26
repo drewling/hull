@@ -14,6 +14,10 @@ pub enum SeatModelRouteStatus {
         provider_id: String,
         provider_name: String,
         model: String,
+        /// The effort the next turn sends; `None` leaves the model's own default.
+        effort: Option<String>,
+        /// The faster tier the next turn sends; `None` is the standard speed.
+        speed: Option<String>,
     },
     Unavailable {
         reason: SeatModelUnavailableReason,
@@ -88,7 +92,8 @@ pub enum RouteModelDiscovery {
 pub enum SeatModelUnavailableReason {
     HostRouteSettingsUnavailable,
     ProviderConfigurationUnavailable,
-    NoHostDefault,
+    /// The seat has chosen no model and no route is signed in.
+    NoModel,
     RouteRemoved,
     RouteDisabled,
     ProviderRegistrationMissing,
@@ -295,31 +300,17 @@ impl Runtime {
         data_dir: &std::path::Path,
         source_route: RouteId,
         model: String,
-        effort: Option<String>,
     ) -> Result<RouteId, RuntimeError> {
         let runtime = self.clone();
         let data_dir = data_dir.to_path_buf();
-        let supported_efforts = self
-            .recorded_models(&source_route)
-            .await?
-            .into_iter()
-            .find(|candidate| candidate.id == model)
-            .map(|candidate| candidate.supported_efforts)
-            .unwrap_or_default();
         tokio::task::spawn_blocking(move || {
             let _guard = runtime
                 .inner
                 .provider_config_writes
                 .lock()
                 .map_err(|_| RuntimeError::SeatModelRouteUnavailable)?;
-            let route = crate::host_config::ensure_catalog_route(
-                &data_dir,
-                &source_route,
-                &model,
-                effort.as_deref(),
-                &supported_efforts,
-            )
-            .map_err(|_| RuntimeError::SeatModelRouteUnavailable)?;
+            let route = crate::host_config::ensure_catalog_route(&data_dir, &source_route, &model)
+                .map_err(|_| RuntimeError::SeatModelRouteUnavailable)?;
             runtime
                 .refresh_host_provider_routes_admitted(&data_dir)
                 .map_err(|_| RuntimeError::SeatModelRouteUnavailable)?;
@@ -329,24 +320,79 @@ impl Runtime {
         .map_err(|_| RuntimeError::StoreWorkerFailed)?
     }
 
-    /// Resolves the route a seat's next turn uses. A seat with no saved route is saved to the
-    /// host default here, so a later default change does not switch it.
+    /// The route, effort and speed a seat's next turn sends. A seat with no saved model is saved
+    /// to the one it starts on, so connecting another provider later does not switch it.
     pub(crate) async fn resolve_seat_route(
         &self,
         registry: &RouteRegistry,
         project: Option<ProjectId>,
         seat: SeatId,
     ) -> Result<SeatModelRoute, RuntimeError> {
-        let selection = self.load_seat_model(project, seat).await?;
-        let route = resolve_target_route(registry, selection.current.as_ref())?;
-        if selection.current.is_none() {
-            let saved = route.clone();
+        let saved = self.load_seat_model(project, seat).await?.current;
+        let route = resolve_target_route(registry, saved.as_ref())?;
+        if saved.is_none() {
+            let start = route.clone();
             self.store_change(project, None, move |store| {
-                store.set_seat_model(project, seat, saved)
+                store.set_seat_model(project, seat, start)
             })
             .await?;
         }
+        self.sent(registry, route).await
+    }
+
+    /// What `route` sends: the model's default stands for an effort, and the standard speed for a
+    /// tier, that the model's recorded list does not offer. A model in no recorded list is
+    /// unknown, so the saved choice is sent.
+    async fn sent(
+        &self,
+        registry: &RouteRegistry,
+        mut route: SeatModelRoute,
+    ) -> Result<SeatModelRoute, RuntimeError> {
+        let id = RouteId::from(route.route_id.as_str());
+        let summary = registry.host_settings.as_ref().and_then(|settings| {
+            settings
+                .route_summaries
+                .iter()
+                .find(|summary| summary.id == id)
+        });
+        let source = summary
+            .and_then(|summary| summary.credential_route.clone())
+            .unwrap_or_else(|| id.clone());
+        let model = registry.routes.get(&id).map(|route| route.model.as_str());
+        let listed = self
+            .recorded_models(&source)
+            .await?
+            .into_iter()
+            .find(|listed| Some(listed.id.as_str()) == model);
+        let takes_effort = summary.is_none_or(|summary| summary.supports_effort);
+        route.effort = route.effort.filter(|effort| {
+            !effort.is_empty()
+                && takes_effort
+                && listed
+                    .as_ref()
+                    .is_none_or(|model| model.supported_efforts.contains(effort))
+        });
+        route.speed = route.speed.filter(|speed| {
+            listed
+                .as_ref()
+                .is_none_or(|model| model.speeds.iter().any(|tier| &tier.id == speed))
+        });
         Ok(route)
+    }
+
+    /// The route a seat's next turn uses and what it sends there.
+    pub(crate) async fn seat_route_status(
+        &self,
+        registry: &RouteRegistry,
+        saved: Option<&SeatModelRoute>,
+    ) -> Result<SeatModelRouteStatus, RuntimeError> {
+        let mut status = resolve_target_status(registry, saved);
+        if let SeatModelRouteStatus::Configured { effort, speed, .. } = &mut status {
+            let route = resolve_target_route(registry, saved)?;
+            let sent = self.sent(registry, route).await?;
+            (*effort, *speed) = (sent.effort, sent.speed);
+        }
+        Ok(status)
     }
 
     /// Reads durable seat route intent and resolves it against one current host-registry snapshot.
@@ -363,7 +409,9 @@ impl Runtime {
         let registry = self.route_registry_snapshot()?;
         let selection = self.load_seat_model(project, seat).await?;
         let route_settings = registry.host_settings.clone();
-        let current_route = resolve_target_status(&registry, selection.current.as_ref());
+        let current_route = self
+            .seat_route_status(&registry, selection.current.as_ref())
+            .await?;
         Ok(SeatModelSelectionView {
             selection,
             route_settings,
@@ -371,7 +419,8 @@ impl Runtime {
         })
     }
 
-    /// Saves a configured route using last-request-wins semantics.
+    /// Changes a seat's model, effort or speed using last-request-wins semantics. What `target`
+    /// leaves `None` stays as the seat has it.
     ///
     /// # Errors
     /// Returns an error if authorization fails, the target is
@@ -395,7 +444,24 @@ impl Runtime {
         target: SeatModelRoute,
     ) -> Result<SeatModelSelection, RuntimeError> {
         let registry = self.route_registry_snapshot()?;
-        resolve_target_route(&registry, Some(&target))?;
+        // What the seat runs on now, so an effort or speed the change does not name carries over.
+        let current = self
+            .load_seat_model(project, seat)
+            .await?
+            .current
+            .map(|current| pinned(&registry, current))
+            .or_else(|| resolve_target_route(&registry, None).ok());
+        let mut target = target;
+        if let Some(current) = current {
+            // The model's own effort must not turn into the new route's configured one.
+            let effort = current
+                .effort
+                .or_else(|| configured_effort(&registry, &target.route_id).map(|_| String::new()));
+            target.effort = target.effort.or(effort);
+            target.speed = target.speed.or(current.speed);
+        }
+        target.speed = target.speed.filter(|speed| !speed.is_empty());
+        let target = resolve_target_route(&registry, Some(&target))?;
         let selection = match project {
             Some(project_id) => {
                 self.store_change_with_team_definition(
@@ -420,37 +486,60 @@ impl Runtime {
     }
 }
 
+/// The effort a route is configured with.
+fn configured_effort(registry: &RouteRegistry, route_id: &str) -> Option<String> {
+    registry
+        .host_settings
+        .as_ref()?
+        .request_defaults
+        .iter()
+        .find(|(id, _)| id.as_str() == route_id)?
+        .1
+        .effort
+        .clone()
+}
+
+/// `route` with its configured effort written down. A selection that never chose one runs at that
+/// level, which must not be lost when the seat moves to another route.
+fn pinned(registry: &RouteRegistry, mut route: SeatModelRoute) -> SeatModelRoute {
+    route.effort = route
+        .effort
+        .or_else(|| configured_effort(registry, &route.route_id));
+    route
+}
+
+/// The route a seat with no saved model starts on. Without host settings a Runtime has only the
+/// routes it was built with, so only a single one is unambiguous.
+fn starting_route(registry: &RouteRegistry) -> Option<RouteId> {
+    match registry
+        .host_settings
+        .as_ref()
+        .filter(|settings| !settings.route_summaries.is_empty())
+    {
+        Some(settings) => settings.first_usable_route().map(|route| route.id.clone()),
+        None => (registry.routes.len() == 1)
+            .then(|| registry.routes.keys().next().cloned())
+            .flatten(),
+    }
+}
+
+/// The one rule for which route a saved selection, or none, runs on.
 pub(crate) fn resolve_target_route(
     registry: &RouteRegistry,
     target: Option<&SeatModelRoute>,
 ) -> Result<SeatModelRoute, RuntimeError> {
-    let route_id = match target {
-        None => registry
-            .host_settings
-            .as_ref()
-            .and_then(|settings| settings.default_route.as_ref())
-            .ok_or(RuntimeError::SeatModelRouteUnavailable)?
-            .as_str(),
-        Some(route) => route.route_id.as_str(),
-    };
-    if registry.host_settings.as_ref().is_some_and(|settings| {
-        settings
-            .route_summaries
-            .iter()
-            .any(|route| route.id.as_str() == route_id && !route.enabled)
-    }) {
-        return Err(RuntimeError::SeatModelRouteUnavailable);
-    }
-    let Some(configured_route) = registry.routes.get(&RouteId::from(route_id)) else {
+    let SeatModelRouteStatus::Configured { route_id, .. } = resolve_target_status(registry, target)
+    else {
         return Err(RuntimeError::SeatModelRouteUnavailable);
     };
-    if !registry.providers.contains_key(&configured_route.provider) {
-        return Err(RuntimeError::SeatModelRouteUnavailable);
-    }
-    Ok(SeatModelRoute {
-        route_id: route_id.to_owned(),
-        speed: target.and_then(|route| route.speed.clone()),
-    })
+    Ok(pinned(
+        registry,
+        SeatModelRoute {
+            route_id: route_id.as_str().to_owned(),
+            effort: target.and_then(|route| route.effort.clone()),
+            speed: target.and_then(|route| route.speed.clone()),
+        },
+    ))
 }
 
 pub(crate) fn resolve_target_status(
@@ -465,15 +554,13 @@ pub(crate) fn resolve_target_status(
         return unavailable(SeatModelUnavailableReason::ProviderConfigurationUnavailable);
     }
     let route_id = match target {
-        None => {
-            let Some(settings) = registry.host_settings.as_ref() else {
+        None => match starting_route(registry) {
+            Some(route) => route,
+            None if registry.host_settings.is_none() => {
                 return unavailable(SeatModelUnavailableReason::HostRouteSettingsUnavailable);
-            };
-            match settings.default_route.as_ref() {
-                Some(route) => route.clone(),
-                None => return unavailable(SeatModelUnavailableReason::NoHostDefault),
             }
-        }
+            None => return unavailable(SeatModelUnavailableReason::NoModel),
+        },
         Some(route) => RouteId::from(route.route_id.as_str()),
     };
     if registry.host_settings.as_ref().is_some_and(|settings| {
@@ -495,6 +582,8 @@ pub(crate) fn resolve_target_status(
         provider_id: route.provider.as_str().to_owned(),
         provider_name: provider.name.clone(),
         model: route.model.clone(),
+        effort: None,
+        speed: None,
     }
 }
 

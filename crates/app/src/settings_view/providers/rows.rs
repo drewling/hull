@@ -73,7 +73,6 @@ fn provider_tile(provider: &str, cx: &Context<SettingsView>) -> gpui::AnyElement
 pub(super) fn render_profile_row(
     index: usize,
     row: &ProviderProfileRow,
-    is_default: bool,
     cx: &mut Context<SettingsView>,
 ) -> gpui::AnyElement {
     let theme = cx.hull_theme();
@@ -82,10 +81,7 @@ pub(super) fn render_profile_row(
     let is_saved = has_saved_session(row.status);
     // A working account says what it is; a status is shown only when something is wrong or moving.
     let status_line = if is_saved && !row.busy {
-        let default = if is_default { " · Default" } else { "" };
-        div()
-            .child(format!("Subscription{default}"))
-            .into_any_element()
+        div().child("Subscription").into_any_element()
     } else {
         render_profile_status_line(row, cx)
     };
@@ -247,9 +243,8 @@ pub(super) fn render_saved_route_row(
 ) -> gpui::AnyElement {
     let row_id = format!("settings-provider-route-{index}");
     let (title, mode) = saved_route_names(route);
-    let default = if route.is_default { " · Default" } else { "" };
     let label = format!(
-        "Manage {} models; {mode}{default}; {}",
+        "Manage {} models; {mode}; {}",
         route.display_name,
         crate::model_display::name(&route.model_id),
     );
@@ -263,7 +258,7 @@ pub(super) fn render_saved_route_row(
         .child(provider_tile(route.provider_name, cx))
         .child(settings_row_text(
             div().min_w_0().truncate().child(title.to_owned()),
-            Some(format!("{mode}{default}")),
+            Some(mode.to_string()),
             cx,
         ))
         .child(Icon::new(IconName::ChevronRight).size(px(crate::theme::ICON_SIZE_SM)))
@@ -605,10 +600,7 @@ pub(super) fn render_connection_list(
                 .filter(move |(_, row)| row.option.provider == provider)
         })
         .map(|(index, row)| {
-            let is_default = routes
-                .iter()
-                .any(|route| route.route_id == row.option.route_id && route.is_default);
-            let header = render_profile_row(index, row, is_default, cx);
+            let header = render_profile_row(index, row, cx);
             provider_row_reveal(&row.option.route_id, header, &profiles.scroll, window, cx)
         })
         .collect::<Vec<_>>();

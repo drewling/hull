@@ -129,7 +129,6 @@ async fn a_send_to_a_busy_seat_is_delivered_once_the_way_the_app_sends_it() {
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(RouteId::from("primary")),
             configured_routes: vec![RouteId::from("primary")],
             ..HostProviderRouteSettings::default()
         })

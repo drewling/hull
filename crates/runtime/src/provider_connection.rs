@@ -5,7 +5,6 @@ mod reconnect;
 use thiserror::Error;
 
 use crate::auth::AuthProvider;
-use crate::host_config::set_default_route;
 use crate::{
     HostProviderConfigError, HostProviderRouteSettings, RouteId, RouteRegistry, Runtime,
     RuntimeError, auth, configured_oauth_profiles, initialize_host_provider_routes,
@@ -18,7 +17,6 @@ pub struct ProviderConnectionOption {
     pub route_id: RouteId,
     pub provider: AuthProvider,
     pub provider_name: &'static str,
-    pub selected: bool,
 }
 
 /// Current route configuration facts. Credential metadata does not guarantee provider connectivity
@@ -68,17 +66,11 @@ impl HostProviderRouteSettings {
                 reason: PROVIDER_CHECK_FAILED_MESSAGE,
             };
         }
-        let Some(route_id) = self.default_route.as_ref() else {
-            return ProviderRecoveryStatus::NoRoute;
-        };
         let Some(route) = self
-            .route_summaries
-            .iter()
-            .find(|route| &route.id == route_id)
+            .first_usable_route()
+            .or_else(|| self.route_summaries.iter().find(|route| route.enabled))
         else {
-            return ProviderRecoveryStatus::Unavailable {
-                reason: "The selected model is unavailable. Refresh provider settings and try again.",
-            };
+            return ProviderRecoveryStatus::NoRoute;
         };
         if let Some(provider) = route.oauth_provider
             && !route.has_credential_metadata
@@ -114,26 +106,12 @@ impl Runtime {
         data_dir: &Path,
     ) -> Result<Vec<ProviderConnectionOption>, ProviderConnectionError> {
         let profiles = profiles_for_connection(data_dir)?;
-        let routes = load_host_provider_routes(data_dir)?;
-        let selected_route = match self
-            .active_host_provider_route_settings()
-            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
-        {
-            Some(settings) => settings.default_route,
-            None => routes.default_route,
-        };
         Ok(profiles
             .into_iter()
-            .map(|profile| {
-                let provider_name = provider_name(profile.provider);
-                ProviderConnectionOption {
-                    selected: selected_route
-                        .as_ref()
-                        .is_some_and(|route| route.as_str() == profile.route_id.as_str()),
-                    route_id: RouteId::from(profile.route_id.as_str()),
-                    provider: profile.provider,
-                    provider_name,
-                }
+            .map(|profile| ProviderConnectionOption {
+                route_id: RouteId::from(profile.route_id.as_str()),
+                provider: profile.provider,
+                provider_name: provider_name(profile.provider),
             })
             .collect())
     }
@@ -164,10 +142,9 @@ impl Runtime {
             .route_registry
             .write()
             .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-        let has_default = settings.default_route.is_some();
         registry.host_settings = Some(settings);
         drop(registry);
-        if has_default && tokio::runtime::Handle::try_current().is_ok() {
+        if tokio::runtime::Handle::try_current().is_ok() {
             self.resume_away_triage();
         }
         Ok(())
@@ -290,7 +267,7 @@ impl Runtime {
         *current = registry;
         drop(current);
         self.inner.routine_scheduler_changed.notify_one();
-        if settings.default_route.is_some() && tokio::runtime::Handle::try_current().is_ok() {
+        if tokio::runtime::Handle::try_current().is_ok() {
             self.resume_away_triage();
             self.deliver_messages_waiting_for_a_model();
         }
@@ -320,27 +297,6 @@ fn provider_name(provider: AuthProvider) -> &'static str {
         AuthProvider::OpenAi => "OpenAI",
         AuthProvider::Anthropic => "Anthropic",
     }
-}
-
-fn select_connected_route(
-    data_dir: &Path,
-    route_id: &RouteId,
-    may_select: bool,
-) -> Result<(), ProviderConnectionError> {
-    let profile = find_profile(data_dir, route_id)?;
-    if auth::route_credential_reference(data_dir, profile.provider, &profile.route_id)?.is_none() {
-        return Err(ProviderConnectionError::ProfileUnavailable);
-    }
-    let routes = load_host_provider_routes(data_dir)?;
-    if may_select
-        && !matches!(
-            routes.settings().provider_recovery_status(),
-            ProviderRecoveryStatus::Configured { .. }
-        )
-    {
-        set_default_route(data_dir, route_id).map_err(ProviderConnectionError::Configuration)?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]

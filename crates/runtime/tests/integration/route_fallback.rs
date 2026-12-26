@@ -54,7 +54,7 @@ async fn runtime_at(
             ),
         );
     }
-    let configured_routes = routes.iter().map(|route| route.id.clone()).collect();
+    let configured_routes: Vec<_> = routes.iter().map(|route| route.id.clone()).collect();
     let registrations = providers
         .into_iter()
         .map(|(name, adapter)| ProviderRegistration {
@@ -68,7 +68,10 @@ async fn runtime_at(
         .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(RouteId::from("primary")),
+            route_summaries: configured_routes
+                .iter()
+                .map(|id| crate::signed_in(id.as_str()))
+                .collect(),
             configured_routes,
             request_defaults: [("primary", "low", 250), ("fallback", "high", 900)]
                 .map(|(id, effort, max)| {
@@ -88,7 +91,7 @@ async fn runtime_at(
 }
 
 fn message(run: RunId, seat: SeatId) -> DeliverSeatMessageInput {
-    crate::chat_input(seat, "primary", run, "Hello")
+    crate::chat_input(seat, run, "Hello")
 }
 
 #[tokio::test(start_paused = true)]
@@ -205,7 +208,6 @@ async fn connection_backoff_takes_a_correction_or_stop_before_retrying() {
             let queued = runtime
                 .send_to_seat(crate::chat_input(
                     seat,
-                    "primary",
                     correction,
                     "Use the corrected figures",
                 ))
@@ -482,8 +484,8 @@ async fn cancelling_a_held_provider_never_changes_routes() {
         .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(RouteId::from("primary")),
             configured_routes: vec![RouteId::from("primary"), RouteId::from("fallback")],
+            route_summaries: ["primary", "fallback"].map(crate::signed_in).into(),
             ..HostProviderRouteSettings::default()
         })
         .unwrap();

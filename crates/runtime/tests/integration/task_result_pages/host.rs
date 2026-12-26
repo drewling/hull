@@ -67,7 +67,6 @@ async fn send_host(runtime: &Runtime, run: RunId, text: &str) {
             execution: SeatMessageExecution {
                 run,
                 work: None,
-                route: RouteId::from("fixture"),
                 max_output_tokens: None,
             },
             message: Message::from_text(Role::User, text),

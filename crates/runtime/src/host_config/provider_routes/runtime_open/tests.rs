@@ -42,7 +42,6 @@ fn scripted_routes_runtime(data_dir: &Path, turns: Vec<crate::testing::Turn>) ->
         Runtime::new(store.clone(), data_dir.join("artifacts"), routes, providers).unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(route_ids[0].clone()),
             configured_routes: route_ids.to_vec(),
             ..HostProviderRouteSettings::default()
         })
@@ -194,7 +193,6 @@ async fn malformed_routes_allow_start_without_rewriting_config_or_replacing_data
             .unwrap();
     assert!(opened.route_settings.provider_config_unavailable);
     assert!(opened.route_settings.configured_routes.is_empty());
-    assert!(opened.route_settings.default_route.is_none());
     assert!(matches!(
         opened.route_settings.provider_recovery_status(),
         crate::ProviderRecoveryStatus::Unavailable {

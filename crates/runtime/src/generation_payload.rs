@@ -17,7 +17,6 @@ pub(super) struct GenerateInnerInput {
     pub(super) effort: Option<ProviderEffort>,
     pub(super) wake_admission: Option<(hull_core::WakeId, Option<String>)>,
     pub(super) route_registry: Option<RouteRegistry>,
-    pub(super) use_seat_model_selection: bool,
     pub(super) persist_user_turn: bool,
     pub(super) pending_message: Option<hull_store::PendingMessage>,
     pub(super) admission_receipt: Option<oneshot::Sender<RunAdmitted>>,

@@ -3,7 +3,7 @@
 use super::{
     HostProviderConfigError, configured_oauth_profiles, host_provider_routes_path,
     initialize_host_provider_routes, load_host_provider_routes,
-    load_host_provider_routes_with_manager_factory, set_default_route,
+    load_host_provider_routes_with_manager_factory,
 };
 use hull_core::ProjectId;
 use std::{
@@ -514,36 +514,6 @@ async fn host_http_server_that_ended_its_session_is_reconnected_by_the_next_run(
 }
 
 #[test]
-fn default_route_write_rejects_near_limit_rewrite_without_corrupting_config() {
-    let directory = tempfile::tempdir().unwrap();
-    let data_dir = directory.path();
-    initialize_host_provider_routes(data_dir).unwrap();
-    let path = host_provider_routes_path(data_dir);
-    let mut config: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    config["future_root"] = "".into();
-    let before_default = config["default_route"].as_str().unwrap().to_owned();
-    let next_default = "anthropic_subscription_oauth";
-    let minimal = serde_json::to_vec_pretty(&config).unwrap();
-    let mut next = config.clone();
-    next["default_route"] = next_default.into();
-    let growth = serde_json::to_vec_pretty(&next).unwrap().len() - minimal.len();
-    let filler_length = crate::MAX_PROJECT_FILE_BYTES - minimal.len() - growth / 2;
-    config["future_root"] = "x".repeat(filler_length).into();
-    let original = serde_json::to_vec_pretty(&config).unwrap();
-    next = config.clone();
-    next["default_route"] = next_default.into();
-    let updated = serde_json::to_vec_pretty(&next).unwrap();
-    assert_eq!(before_default, "openai_siwc");
-    assert!(original.len() <= crate::MAX_PROJECT_FILE_BYTES);
-    assert!(updated.len() > crate::MAX_PROJECT_FILE_BYTES);
-    fs::write(&path, &original).unwrap();
-
-    assert!(set_default_route(data_dir, &hull_providers::RouteId::from(next_default)).is_err());
-    assert_eq!(fs::read(&path).unwrap(), original);
-    assert!(serde_json::from_slice::<serde_json::Value>(&fs::read(&path).unwrap()).is_ok());
-}
-
-#[test]
 fn initializes_default_oauth_routes_and_never_overwrites_existing_config() {
     let directory = tempfile::tempdir().unwrap();
     let data_dir = directory.path().join("new-data");
@@ -551,7 +521,6 @@ fn initializes_default_oauth_routes_and_never_overwrites_existing_config() {
     let path = host_provider_routes_path(&data_dir);
     let contents = fs::read(&path).unwrap();
     let config: serde_json::Value = serde_json::from_slice(&contents).unwrap();
-    assert_eq!(config["default_route"], "openai_siwc");
     assert_eq!(config["routes"].as_array().unwrap().len(), 2);
     assert_eq!(config["routes"][0]["endpoint"], "https://api.openai.com/v1");
     assert_eq!(config["routes"][0]["model"], "gpt-6-luna");
@@ -653,7 +622,7 @@ fn shared_oauth_route_uses_base_profile_and_follows_its_sign_out() {
     let directory = tempfile::tempdir().unwrap();
     fs::write(
         host_provider_routes_path(directory.path()),
-        r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","auth":"openai_siwc","max_output_tokens":8192,"connect_timeout_seconds":10,"stream_idle_timeout_seconds":600},{"id":"other","provider_id":"openai-other","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6.1-sol","auth":"openai_siwc","credential_route":"main","max_output_tokens":32768,"connect_timeout_seconds":30,"stream_idle_timeout_seconds":null}]}"#,
+        r#"{"default_route":"main","routes":[{"id":"other","provider_id":"openai-other","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6.1-sol","auth":"openai_siwc","credential_route":"main","max_output_tokens":32768,"connect_timeout_seconds":30,"stream_idle_timeout_seconds":null},{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","auth":"openai_siwc","max_output_tokens":8192,"connect_timeout_seconds":10,"stream_idle_timeout_seconds":600}]}"#,
     ).unwrap();
     let auth = directory.path().join("provider-auth.json");
     fs::write(
@@ -664,7 +633,7 @@ fn shared_oauth_route_uses_base_profile_and_follows_its_sign_out() {
     let routes = load_host_provider_routes(directory.path()).unwrap();
     assert_eq!(routes.route_summaries.len(), 2);
     // Loading drops the old seed's cap and copied default timeouts from the file; values the user
-    // chose stay.
+    // chose stay. The route an older Hull called the default moves to the front.
     let caps: Vec<_> = routes
         .request_defaults
         .iter()

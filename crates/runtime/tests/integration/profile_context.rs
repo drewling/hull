@@ -58,7 +58,6 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
             execution: SeatMessageExecution {
                 run: RunId::new(),
                 work: None,
-                route: route.clone(),
                 max_output_tokens: None,
             },
         })
@@ -79,9 +78,9 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
                 SeatMessageExecution {
                     run: RunId::new(),
                     work: Some((Scope::of_project(project), task)),
-                    route: route.clone(),
                     max_output_tokens: None,
                 },
+                route.clone(),
                 vec![message()],
                 None,
             )
@@ -106,7 +105,6 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
             execution: SeatMessageExecution {
                 run: RunId::new(),
                 work: None,
-                route: route.clone(),
                 max_output_tokens: None,
             },
         })
@@ -128,7 +126,6 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
             execution: SeatMessageExecution {
                 run: RunId::new(),
                 work: None,
-                route,
                 max_output_tokens: None,
             },
         })

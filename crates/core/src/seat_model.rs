@@ -1,12 +1,17 @@
 use crate::{ProjectId, SeatId};
 use serde::{Deserialize, Serialize};
 
-/// A configured provider route selected for one seat.
+/// The model, effort and speed of one seat. Saved per seat, so changing one seat never changes
+/// another. In a change request `None` keeps what the seat has.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SeatModelRoute {
     pub route_id: String,
-    /// The faster service tier the user chose for this seat. Only the user's picker sets it, so
-    /// choosing a model in any other way returns the seat to the standard speed.
+    /// The reasoning effort; an empty string is the model's own default. `None` in a saved
+    /// selection runs at the level its route is configured with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// The faster service tier the user chose; an empty string in a change request returns to
+    /// the standard speed, which is saved as `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speed: Option<String>,
 }
@@ -27,6 +32,7 @@ impl SeatModelRoute {
         }
         Ok(Self {
             route_id,
+            effort: None,
             speed: None,
         })
     }
@@ -47,7 +53,8 @@ impl std::fmt::Display for InvalidSeatModelRoute {
 impl std::error::Error for InvalidSeatModelRoute {}
 
 /// Persisted per-seat model selection. `current` is saved intent, not proof that the provider is
-/// presently configured or reachable. An absent value means the host default route is used.
+/// presently configured or reachable. An absent value means the first
+/// signed-in route is used, and is saved when the seat first runs.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SeatModelSelection {
     pub project: Option<ProjectId>,

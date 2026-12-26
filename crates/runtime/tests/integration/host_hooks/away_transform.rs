@@ -84,14 +84,7 @@ async fn transformed_host_answer_fails_closed_when_effective_input_is_not_durabl
         .unwrap()
         .runtime;
     let run = RunId::new();
-    crate::tell_seat(
-        &runtime,
-        runtime.hull_seat_id(),
-        "local",
-        run,
-        "Answer the question",
-    )
-    .await;
+    crate::tell_seat(&runtime, runtime.hull_seat_id(), run, "Answer the question").await;
     let transcript = runtime
         .transcript_page(None, run, None, 100, 65536)
         .await

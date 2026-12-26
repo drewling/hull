@@ -175,8 +175,21 @@ async fn cli_work_and_seat_messages_stay_on_the_selected_route() {
             .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(RouteId::from("primary")),
             configured_routes: vec![RouteId::from("primary"), RouteId::from("fallback")],
+            route_summaries: ["primary", "fallback"]
+                .map(|id| hull_runtime::ConfiguredRouteSummary {
+                    id: RouteId::from(id),
+                    provider_id: id.into(),
+                    credential_route: None,
+                    model: "scripted-model".into(),
+                    enabled: true,
+                    provider_name: "Scripted",
+                    oauth_provider: None,
+                    allows_keyless: true,
+                    has_credential_metadata: false,
+                    supports_effort: true,
+                })
+                .into(),
             request_defaults: [("primary", "low", 250), ("fallback", "high", 900)]
                 .map(|(id, effort, max)| {
                     (

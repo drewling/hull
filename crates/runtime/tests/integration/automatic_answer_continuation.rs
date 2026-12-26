@@ -22,7 +22,6 @@ struct Harness {
     _root: tempfile::TempDir,
     runtime: Runtime,
     provider: Arc<ScriptedProvider>,
-    route: RouteId,
     project: ProjectId,
     seat: SeatId,
     task: TaskId,
@@ -45,10 +44,9 @@ async fn build_runtime(root: &Path, route: &RouteId, provider: &Arc<ScriptedProv
         .unwrap()
 }
 
-fn set_default_provider_route(runtime: &Runtime, route: &RouteId) {
+fn attach_host_settings(runtime: &Runtime) {
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(route.clone()),
             ..HostProviderRouteSettings::default()
         })
         .unwrap();
@@ -239,14 +237,13 @@ async fn harness_with_provider(provider: Arc<ScriptedProvider>) -> Harness {
     let (decision, option, decision_source_run) = create_block(&store, project, seat, task);
     drop(store);
     let runtime = build_runtime(root.path(), &route, &provider).await;
-    set_default_provider_route(&runtime, &route);
+    attach_host_settings(&runtime);
     runtime.pin_project_roots().await.unwrap();
     crate::set_away(&runtime, Actor::System).await;
     Harness {
         _root: root,
         runtime,
         provider,
-        route,
         project,
         seat,
         task,
@@ -445,7 +442,7 @@ async fn wake_dispatch_returns_after_durable_admission_while_provider_is_held() 
             .with_gate(started.clone(), release.clone()),
     );
     let h = Box::pin(harness_with_provider(provider.clone())).await;
-    set_default_provider_route(&h.runtime, &h.route);
+    attach_host_settings(&h.runtime);
     h.runtime
         .answer_decision(automatic_answer(&h))
         .await

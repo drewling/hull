@@ -118,9 +118,9 @@ async fn cancelling_code_mode_interrupts_javascript_and_drains_worker() {
                     SeatMessageExecution {
                         run,
                         work: Some((Scope::of_project(project), task)),
-                        route,
                         max_output_tokens: None,
                     },
+                    route,
                     vec![Message::from_text(Role::User, "Run code")],
                     None,
                 )
@@ -191,9 +191,9 @@ async fn code_mode_result(code: &str) -> String {
             SeatMessageExecution {
                 run,
                 work: Some((Scope::of_project(project), task)),
-                route,
                 max_output_tokens: None,
             },
+            route,
             vec![Message::from_text(Role::User, "Run code")],
             None,
         )
@@ -278,7 +278,6 @@ async fn seat_with_waiting_messages(
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(route.clone()),
             configured_routes: vec![route.clone()],
             ..HostProviderRouteSettings::default()
         })
@@ -304,7 +303,6 @@ async fn seat_with_waiting_messages(
             execution: SeatMessageExecution {
                 run,
                 work: Some((Scope::of_project(project), task)),
-                route: route.clone(),
                 max_output_tokens: None,
             },
         };

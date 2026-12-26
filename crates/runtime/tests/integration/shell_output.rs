@@ -173,7 +173,6 @@ fn project_shell_message(
         execution: SeatMessageExecution {
             run,
             work: Some((Scope::of_project(project), task)),
-            route: RouteId::from("scripted"),
             max_output_tokens: Some(512),
         },
     }
@@ -357,7 +356,7 @@ async fn concurrent_foreground_cancellation_reaps_child_without_replay() {
     let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
     let run = RunId::new();
     let delivery = runtime
-        .send_to_seat(shell_message(&runtime, run, "scripted"))
+        .send_to_seat(shell_message(&runtime, run))
         .await
         .unwrap();
     let marker = root.path().join("project/execution-count");
@@ -494,7 +493,7 @@ async fn shell_output_storage_failure_is_reported_without_replaying_the_command(
 
     let run = RunId::new();
     let completed = runtime
-        .send_to_seat(shell_message(&runtime, run, "scripted"))
+        .send_to_seat(shell_message(&runtime, run))
         .await
         .unwrap()
         .wait_for_completion()
@@ -516,7 +515,7 @@ async fn shell_output_storage_failure_is_reported_without_replaying_the_command(
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-fn shell_message(runtime: &Runtime, run: RunId, route: &str) -> DeliverSeatMessageInput {
+fn shell_message(runtime: &Runtime, run: RunId) -> DeliverSeatMessageInput {
     DeliverSeatMessageInput {
         steer_busy: false,
         seat: runtime.hull_seat_id(),
@@ -524,7 +523,6 @@ fn shell_message(runtime: &Runtime, run: RunId, route: &str) -> DeliverSeatMessa
         execution: SeatMessageExecution {
             run,
             work: None,
-            route: RouteId::from(route),
             max_output_tokens: Some(512),
         },
     }
@@ -564,7 +562,7 @@ async fn shell_output_can_be_reconstructed(action: &'static str, fail: bool) {
         .unwrap();
     let run = RunId::new();
     let result = runtime
-        .send_to_seat(shell_message(&runtime, run, "local"))
+        .send_to_seat(shell_message(&runtime, run))
         .await
         .unwrap()
         .wait_for_completion()
@@ -629,7 +627,6 @@ async fn idle_seat_wakes_once_with_the_failed_command_output() {
     let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
     runtime
         .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
-            default_route: Some(RouteId::from("scripted")),
             configured_routes: vec![RouteId::from("scripted")],
             ..hull_runtime::HostProviderRouteSettings::default()
         })
@@ -708,7 +705,6 @@ async fn held_source_turn_persists_shell_result_but_never_resumes_after_interrup
     let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
     runtime
         .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
-            default_route: Some(RouteId::from("scripted")),
             configured_routes: vec![RouteId::from("scripted")],
             ..hull_runtime::HostProviderRouteSettings::default()
         })
@@ -834,7 +830,6 @@ async fn unsaved_shell_result() -> (
     let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
     runtime
         .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
-            default_route: Some(RouteId::from("scripted")),
             configured_routes: vec![RouteId::from("scripted")],
             ..hull_runtime::HostProviderRouteSettings::default()
         })
@@ -987,7 +982,6 @@ async fn source_read_retires_a_durable_shell_wake_before_restart() {
     let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
     runtime
         .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
-            default_route: Some(RouteId::from("scripted")),
             configured_routes: vec![RouteId::from("scripted")],
             ..hull_runtime::HostProviderRouteSettings::default()
         })
@@ -1058,7 +1052,6 @@ async fn stopping_a_waking_command_cancels_its_wake() {
     let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
     runtime
         .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
-            default_route: Some(RouteId::from("scripted")),
             configured_routes: vec![RouteId::from("scripted")],
             ..hull_runtime::HostProviderRouteSettings::default()
         })
@@ -1104,7 +1097,6 @@ async fn commands_that_exit_while_their_turn_runs_reach_its_next_step() {
     let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
     runtime
         .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
-            default_route: Some(RouteId::from("scripted")),
             configured_routes: vec![RouteId::from("scripted")],
             ..hull_runtime::HostProviderRouteSettings::default()
         })
@@ -1171,7 +1163,6 @@ async fn a_stopped_seat_is_not_woken_by_commands_that_exit_later() {
     let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
     runtime
         .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
-            default_route: Some(RouteId::from("scripted")),
             configured_routes: vec![RouteId::from("scripted")],
             ..hull_runtime::HostProviderRouteSettings::default()
         })
@@ -1222,14 +1213,13 @@ async fn hull_chat_timer_wakes_it_after_the_turn_ends() {
     let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
     runtime
         .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
-            default_route: Some(RouteId::from("scripted")),
             configured_routes: vec![RouteId::from("scripted")],
             ..hull_runtime::HostProviderRouteSettings::default()
         })
         .unwrap();
 
     runtime
-        .send_to_seat(shell_message(&runtime, RunId::new(), "scripted"))
+        .send_to_seat(shell_message(&runtime, RunId::new()))
         .await
         .unwrap()
         .wait_for_completion()
@@ -1272,7 +1262,6 @@ async fn hull_chat_shell_runs_in_home_without_a_project_and_in_the_target_projec
     crate::tell_seat(
         &runtime,
         runtime.hull_seat_id(),
-        "scripted",
         RunId::new(),
         "Where am I?",
     )
@@ -1441,7 +1430,6 @@ async fn a_message_or_two_minutes_moves_a_foreground_command_to_the_background()
         let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
         runtime
             .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
-                default_route: Some(RouteId::from("scripted")),
                 configured_routes: vec![RouteId::from("scripted")],
                 ..hull_runtime::HostProviderRouteSettings::default()
             })
