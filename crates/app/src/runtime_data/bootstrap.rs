@@ -31,7 +31,7 @@ use hull_runtime::ProjectRuntimeContexts;
 #[cfg(test)]
 use hull_runtime::ReadAdmission;
 use hull_runtime::{
-    GitFileChange, GitFileDiff, HostProviderRouteSettings, Runtime, RuntimeError,
+    GitDiffs, GitFileChange, HostProviderRouteSettings, Runtime, RuntimeError,
     open_project_free_host_runtime,
 };
 pub(crate) use hull_runtime::{ProjectRecoveryIssue, ProjectRootRecoveryOutcome};
@@ -46,6 +46,7 @@ use std::{
     sync::{Arc, mpsc},
 };
 use tokio::{runtime::Handle, sync::oneshot, task::JoinError};
+use tokio_util::task::AbortOnDropHandle;
 
 pub const PROJECT_SEAT_LIMIT: usize = 500;
 
@@ -387,19 +388,37 @@ impl RuntimeHostData {
             .map_err(|error| error.to_string())
     }
 
-    pub(crate) async fn git_file_diff(
+    pub(crate) async fn git_diffs(
         &self,
-        root: PathBuf,
-        path: PathBuf,
-    ) -> Result<Option<GitFileDiff>, String> {
-        let root = self.resolve_user_file_path(None, root).await?;
-        validate_viewer_path(&path)?;
+        files: Vec<(PathBuf, PathBuf)>,
+    ) -> Result<GitDiffs, String> {
+        let mut confirmed: Vec<(PathBuf, PathBuf)> = Vec::new();
+        // Project folders are few and their files many, so each folder is confirmed once.
+        let mut folder = None;
+        for (root, path) in files {
+            if folder.as_ref().is_none_or(|(asked, _)| *asked != root) {
+                let resolved = self.resolve_user_file_path(None, root.clone()).await?;
+                validate_viewer_path(&resolved)?;
+                folder = Some((root, resolved));
+            }
+            confirmed.extend(folder.as_ref().map(|(_, root)| (root.clone(), path)));
+        }
         let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move { runtime.git_file_diff(root, path).await })
-            .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())
+        // A dropped read stops its Git processes instead of running on unheard.
+        let mut diffs = AbortOnDropHandle::new(
+            self.executor
+                .spawn(async move { runtime.git_diffs(confirmed).await }),
+        )
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
+        // One name that cannot be shown safely costs that file its diff, not the others theirs.
+        for (path, diff) in &mut diffs.files {
+            if let Err(reason) = validate_viewer_path(path) {
+                *diff = Err(reason);
+            }
+        }
+        Ok(diffs)
     }
 
     pub(crate) async fn read_user_confirmed_file(&self, path: PathBuf) -> Result<Vec<u8>, String> {

@@ -9,7 +9,7 @@ use gpui_component::{
     button::Button,
     input::{
         Copy, Editor, EditorState, GutterDecoration, LineDecoration, LineDecorationProvider,
-        SelectAll, TextDecoration, TextDecorationCollection,
+        SelectAll, TextDecorationCollection,
     },
     menu::{ContextMenuExt as _, PopupMenu},
     tooltip::Tooltip,
@@ -26,10 +26,12 @@ use hull_runtime::GitFileStatus;
 
 use crate::runtime_data::RuntimeHostData;
 use crate::transcript::links::CitedLines;
+use changes::ChangesRead;
 use file_menu::{MenuTarget, file_menu};
 use resize::FileDivider;
 pub(crate) use tree::file_tree_bindings;
 
+mod changes;
 mod file_menu;
 mod pdf;
 mod resize;
@@ -70,8 +72,11 @@ pub(super) enum FileContent {
     Loading,
     Markdown(gpui::SharedString),
     Source(Entity<EditorState>),
-    /// The diff, whether it was cut short, and the colouring of its removed lines.
-    GitChanges(Entity<EditorState>, bool, TextDecorationCollection),
+    LoadingChanges,
+    /// Why all changes could not be read.
+    ChangesError(Arc<str>),
+    /// Every changed file's diff, where each begins, and the styling of its lines.
+    GitChanges(Entity<EditorState>, ChangesRead, TextDecorationCollection),
     Image(Entity<Arc<Image>>),
     Pdf(PdfPages),
     Unsupported,
@@ -177,6 +182,8 @@ pub(crate) struct FilePreview {
     /// A folder event arrived while the first read was still in flight.
     refresh_after_initial_load: bool,
     reload_task: Option<Task<()>>,
+    /// Git changed while all changes was being read again.
+    changes_reload_queued: bool,
     /// Why the open file could not be re-read, while its last readable version stays drawn.
     stale: Option<Arc<str>>,
     /// Observes the open file's folder for its saves; dropped with the viewer.
@@ -326,6 +333,7 @@ impl FilePreview {
             text_identity: None,
             refresh_after_initial_load: false,
             reload_task: None,
+            changes_reload_queued: false,
             stale: None,
             file_watch: None,
             file_tree: None,
@@ -384,6 +392,7 @@ impl FilePreview {
     fn clear_open_file_state(&mut self) {
         self.file_viewer_task = None;
         self.reload_task = None;
+        self.changes_reload_queued = false;
         self.loaded = None;
         self.text_page = None;
         self.text_pages.clear();
@@ -453,50 +462,6 @@ impl FilePreview {
             })
             .ok();
         }));
-    }
-
-    fn request_git_diff(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(root) = self
-            .file_tree
-            .as_ref()
-            .and_then(|tree| tree.git_root_for(&path))
-        else {
-            return;
-        };
-        self.file_request_task = None;
-        self.clear_open_file_state();
-        self.file_viewer = Some(FileViewer {
-            path: path.clone(),
-            saved_evidence: false,
-            lines: None,
-            content: FileContent::Loading,
-        });
-        self.watch_open_file(&path, window, cx);
-        self.focus_file_preview(window, cx);
-        let data = self.data.clone();
-        self.file_viewer_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let result = data.git_file_diff(root, path.clone()).await;
-            this.update_in(cx, |this, window, cx| {
-                if this.file_viewer.as_ref().is_some_and(|viewer| {
-                    viewer.path == path && matches!(viewer.content, FileContent::Loading)
-                }) {
-                    let content = match result {
-                        Ok(Some(diff)) => git_diff_content(diff.text, diff.truncated, window, cx),
-                        Ok(None) => FileContent::Error("No uncommitted changes were found.".into()),
-                        Err(reason) => FileContent::Error(reason.into()),
-                    };
-                    if let Some(viewer) = &mut this.file_viewer {
-                        viewer.content = content;
-                    }
-                    if std::mem::take(&mut this.refresh_after_initial_load) {
-                        this.refresh_open_file(window, cx);
-                    }
-                    cx.notify();
-                }
-            })
-            .ok();
-        }));
-        cx.notify();
     }
 
     fn open_confirmed_file(
@@ -701,10 +666,15 @@ impl FilePreview {
     /// drawn and marks it stale until a read succeeds.
     pub(crate) fn refresh_open_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.refresh_file_directory(window, cx);
-        if let Some(path) = self.file_viewer.as_ref().and_then(|viewer| {
-            matches!(viewer.content, FileContent::GitChanges(..)).then(|| viewer.path.clone())
-        }) {
-            self.reload_git_diff(path, window, cx);
+        if self.showing_changes() {
+            // With the Changes list on, the folder refresh above has already asked Git.
+            if !self
+                .file_tree
+                .as_ref()
+                .is_some_and(|tree| tree.changes_only())
+            {
+                self.refresh_changes(cx);
+            }
             return;
         }
         if let Some(identity) = self.text_identity.clone()
@@ -743,11 +713,12 @@ impl FilePreview {
             return;
         }
         let Some((path, hash)) = self.loaded.clone() else {
-            if self
-                .file_viewer
-                .as_ref()
-                .is_some_and(|viewer| matches!(viewer.content, FileContent::Loading))
-            {
+            if self.file_viewer.as_ref().is_some_and(|viewer| {
+                matches!(
+                    viewer.content,
+                    FileContent::Loading | FileContent::LoadingChanges
+                )
+            }) {
                 self.refresh_after_initial_load = true;
             }
             return;
@@ -874,53 +845,6 @@ impl FilePreview {
                             this.text_identity = Some(page.identity);
                         }
                         this.stale = None;
-                    }
-                    Err(reason) => {
-                        this.stale = Some(
-                            format!("Couldn’t refresh; showing the last version. {reason}").into(),
-                        );
-                    }
-                }
-                cx.notify();
-            })
-            .ok();
-        }));
-    }
-
-    /// Reads the shown diff again, keeping it on screen until the new one arrives.
-    fn reload_git_diff(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(root) = self
-            .file_tree
-            .as_ref()
-            .and_then(|tree| tree.git_root_for(&path))
-        else {
-            return;
-        };
-        let data = self.data.clone();
-        self.reload_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let result = data.git_file_diff(root, path.clone()).await;
-            this.update_in(cx, |this, window, cx| {
-                let Some(viewer) = this
-                    .file_viewer
-                    .as_mut()
-                    .filter(|viewer| viewer.path == path)
-                else {
-                    return;
-                };
-                let FileContent::GitChanges(editor, truncated, removed) = &mut viewer.content
-                else {
-                    return;
-                };
-                match result {
-                    Ok(Some(diff)) => {
-                        replace_text(editor, &diff.text, window, cx);
-                        removed.set(removed_lines(editor, cx), cx);
-                        *truncated = diff.truncated;
-                        this.stale = None;
-                    }
-                    Ok(None) => {
-                        viewer.content =
-                            FileContent::Error("No uncommitted changes were found.".into());
                     }
                     Err(reason) => {
                         this.stale = Some(
@@ -1104,33 +1028,6 @@ impl FilePreview {
             .children(trailing)
     }
 
-    /// Steps through every changed file without leaving the diff, once the project tree is open.
-    fn render_change_pager(
-        &self,
-        viewer: &FileViewer,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::AnyElement> {
-        let tree = self.file_tree.as_ref()?;
-        let (index, total) = tree.change_position(&viewer.path);
-        let position = match index {
-            Some(index) => format!("Change {} of {total}", index + 1),
-            None => format!("{total} changes"),
-        };
-        let can_next = index.map_or(total > 0, |index| index + 1 < total);
-        Some(
-            self.render_pager(
-                "change",
-                "change",
-                position,
-                (index.is_some_and(|index| index > 0), can_next),
-                Self::step_change,
-                None,
-                cx,
-            )
-            .into_any_element(),
-        )
-    }
-
     fn render_pdf_pager(&self, pages: &PdfPages, cx: &mut Context<Self>) -> impl IntoElement {
         let path = self.file_viewer.as_ref().map(|viewer| viewer.path.clone());
         let open = crate::components::action_button(
@@ -1281,10 +1178,24 @@ impl FilePreview {
     /// project folder when there are several, the project name for a file at a single root, or
     /// the full folder outside a project.
     fn file_viewer_subtitle(&self, viewer: &FileViewer) -> String {
-        if matches!(viewer.content, FileContent::Browse) {
-            return "Project files".to_owned();
+        match viewer.content {
+            FileContent::Browse => return "Project files".to_owned(),
+            FileContent::LoadingChanges
+            | FileContent::ChangesError(_)
+            | FileContent::GitChanges(..) => {
+                let count = self
+                    .file_tree
+                    .as_ref()
+                    .map_or(0, |tree| tree.changed_paths().count());
+                return if count == 1 {
+                    "1 file".to_owned()
+                } else {
+                    format!("{count} files")
+                };
+            }
+            _ => {}
         }
-        let mut subtitle = viewer.path.parent().map_or_default(|parent| {
+        viewer.path.parent().map_or_default(|parent| {
             let folder = match self
                 .project_folders
                 .as_ref()
@@ -1300,22 +1211,7 @@ impl FilePreview {
                 None => parent.to_string_lossy(),
             };
             crate::format::without_control_and_bidi(&folder)
-        });
-        if let FileContent::GitChanges(_, truncated, _) = &viewer.content {
-            subtitle.push_str(" · Changes");
-            if let Some(status) = self
-                .file_tree
-                .as_ref()
-                .and_then(|tree| tree.status(&viewer.path))
-            {
-                subtitle.push_str(" · ");
-                subtitle.push_str(tree::git_status(status).1);
-            }
-            if *truncated {
-                subtitle.push_str(" (truncated)");
-            }
-        }
-        subtitle
+        })
     }
 
     pub(super) fn render_file_viewer(
@@ -1340,31 +1236,49 @@ impl FilePreview {
         let close_path = path.clone();
         let close_browse = matches!(viewer.content, FileContent::Browse);
         let tree_visible = self.file_browser_visible();
-        let title = path.file_name().map_or_else(
-            || label.clone(),
-            |name| crate::format::without_control_and_bidi(&name.to_string_lossy()),
+        let all_changes = matches!(
+            viewer.content,
+            FileContent::LoadingChanges
+                | FileContent::ChangesError(_)
+                | FileContent::GitChanges(..)
         );
+        let title = if all_changes {
+            "All changes".to_owned()
+        } else {
+            path.file_name().map_or_else(
+                || label.clone(),
+                |name| crate::format::without_control_and_bidi(&name.to_string_lossy()),
+            )
+        };
+        let (label, tooltip) = if all_changes {
+            (title.clone(), title.clone())
+        } else {
+            (label, tooltip)
+        };
         let subtitle = self.file_viewer_subtitle(viewer);
         let git_status = self
             .file_tree
             .as_ref()
             .and_then(|tree| tree.status(&viewer.path));
-        let showing_changes = matches!(viewer.content, FileContent::GitChanges(..));
-        let open_file_menu =
-            (!close_browse && git_status != Some(GitFileStatus::Deleted)).then(|| {
-                let (path, saved_evidence, weak) =
-                    (path.clone(), viewer.saved_evidence, cx.weak_entity());
-                std::rc::Rc::new(
-                    move |menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>| {
-                        let target = if saved_evidence {
-                            MenuTarget::SavedEvidence
-                        } else {
-                            MenuTarget::File
-                        };
-                        file_menu(menu, &path, target, &weak, window, cx)
-                    },
-                )
-            });
+        let picked = self.picked_change();
+        // All changes is about no one file until the list picks one.
+        let has_file_menu = !close_browse
+            && git_status != Some(GitFileStatus::Deleted)
+            && (!all_changes || picked.is_some());
+        let open_file_menu = has_file_menu.then(|| {
+            let (path, saved_evidence, weak) =
+                (path.clone(), viewer.saved_evidence, cx.weak_entity());
+            std::rc::Rc::new(
+                move |menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>| {
+                    let target = if saved_evidence {
+                        MenuTarget::SavedEvidence
+                    } else {
+                        MenuTarget::File
+                    };
+                    file_menu(menu, &path, target, &weak, window, cx)
+                },
+            )
+        });
         div()
             .id("file-viewer")
             .debug_selector(|| "file-viewer".into())
@@ -1451,7 +1365,24 @@ impl FilePreview {
                                 None => path.into_any_element(),
                             }),
                     )
-                    .when_some(git_status, |header, status| {
+                    .when_some(picked, |header, path| {
+                        header.child(
+                            crate::components::action_button(
+                                "open-changed-file",
+                                crate::components::ActionVariant::Default,
+                                crate::components::ActionSize::Small,
+                            )
+                            .label("Open file")
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| {
+                                    if this.active {
+                                        this.open_confirmed_file(path.clone(), None, window, cx);
+                                    }
+                                },
+                            )),
+                        )
+                    })
+                    .when_some(git_status.filter(|_| !all_changes), |header, status| {
                         let file_path = viewer.path.clone();
                         let changes_path = viewer.path.clone();
                         header
@@ -1463,7 +1394,7 @@ impl FilePreview {
                                         crate::components::ActionSize::Small,
                                     )
                                     .label("File")
-                                    .selected(!showing_changes)
+                                    .selected(true)
                                     .on_click(cx.listener(
                                         move |this, _, window, cx| {
                                             if this.active {
@@ -1485,11 +1416,14 @@ impl FilePreview {
                                     crate::components::ActionSize::Small,
                                 )
                                 .label("Changes")
-                                .selected(showing_changes)
                                 .on_click(cx.listener(
                                     move |this, _, window, cx| {
                                         if this.active {
-                                            this.request_git_diff(changes_path.clone(), window, cx);
+                                            this.show_changes(
+                                                Some(changes_path.clone()),
+                                                window,
+                                                cx,
+                                            );
                                         }
                                     },
                                 )),
@@ -1661,41 +1595,44 @@ impl FilePreview {
                                         | FileContent::Image(_)
                                         | FileContent::Unsupported
                                         | FileContent::Loading
+                                        | FileContent::LoadingChanges
+                                        | FileContent::ChangesError(_)
                                         | FileContent::Error(_)
                                         | FileContent::ResolutionError(_)
                                 ),
                                 |body| body.flex().flex_col(),
                             )
                             .child(self.render_file_content(viewer, cx))
-                            // Rendered Markdown has its own menu for selected text.
-                            .map(|content| match open_file_menu {
-                                Some(menu)
-                                    if !matches!(viewer.content, FileContent::Markdown(_)) =>
+                            .map(|content| {
+                                let editor = match &viewer.content {
+                                    FileContent::Source(editor)
+                                    | FileContent::GitChanges(editor, ..) => Some(editor.clone()),
+                                    _ => None,
+                                };
+                                // Rendered Markdown has its own menu for selected text.
+                                if matches!(viewer.content, FileContent::Markdown(_))
+                                    || (editor.is_none() && open_file_menu.is_none())
                                 {
-                                    let editor = match &viewer.content {
-                                        FileContent::Source(editor)
-                                        | FileContent::GitChanges(editor, ..) => {
-                                            Some(editor.clone())
-                                        }
-                                        _ => None,
-                                    };
-                                    content
-                                        .context_menu(move |popup, window, cx| {
-                                            let popup = match &editor {
-                                                Some(editor) => popup
-                                                    .action_context(
-                                                        editor.read(cx).focus_handle(cx),
-                                                    )
-                                                    .menu("Copy", Box::new(Copy))
-                                                    .menu("Select All", Box::new(SelectAll))
-                                                    .separator(),
-                                                None => popup,
-                                            };
-                                            menu(popup, window, cx)
-                                        })
-                                        .into_any_element()
+                                    return content.into_any_element();
                                 }
-                                _ => content.into_any_element(),
+                                content
+                                    .context_menu(move |popup, window, cx| {
+                                        let popup = match &editor {
+                                            Some(editor) => popup
+                                                .action_context(editor.read(cx).focus_handle(cx))
+                                                .menu("Copy", Box::new(Copy))
+                                                .menu("Select All", Box::new(SelectAll)),
+                                            None => popup,
+                                        };
+                                        match &open_file_menu {
+                                            Some(menu) if editor.is_some() => {
+                                                menu(popup.separator(), window, cx)
+                                            }
+                                            Some(menu) => menu(popup, window, cx),
+                                            None => popup,
+                                        }
+                                    })
+                                    .into_any_element()
                             }),
                     )
                     .when(tree_visible && tree_progress >= 1., |body| {
@@ -1707,7 +1644,9 @@ impl FilePreview {
                     FileContent::Pdf(pages) => {
                         Some(self.render_pdf_pager(pages, cx).into_any_element())
                     }
-                    FileContent::GitChanges(..) => self.render_change_pager(viewer, cx),
+                    FileContent::LoadingChanges
+                    | FileContent::ChangesError(_)
+                    | FileContent::GitChanges(..) => None,
                     _ => self.render_text_pager(cx),
                 },
                 ParentElement::child,
@@ -1731,27 +1670,49 @@ impl FilePreview {
                     |preview| preview.child("Select a file to preview"),
                 )
                 .into_any_element(),
-            FileContent::Loading => div()
-                .id("file-viewer-loading")
-                .role(gpui::Role::Status)
-                .aria_label("Opening file…")
-                .debug_selector(|| "file-viewer-loading".into())
-                .my_auto()
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap(px(spacing::XS))
-                .child(crate::hull_spinner::hull_spinner(ICON_SIZE, true, cx))
-                .child(
-                    div()
-                        .debug_selector(|| "file-viewer-loading-label".into())
-                        .text_size(px(crate::theme::LARGE_BODY_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("Opening file…"),
+            FileContent::Loading | FileContent::LoadingChanges => {
+                let reading = if matches!(viewer.content, FileContent::Loading) {
+                    "Opening file…"
+                } else {
+                    "Reading changes…"
+                };
+                div()
+                    .id("file-viewer-loading")
+                    .role(gpui::Role::Status)
+                    .aria_label(reading)
+                    .debug_selector(|| "file-viewer-loading".into())
+                    .my_auto()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(spacing::XS))
+                    .child(crate::hull_spinner::hull_spinner(ICON_SIZE, true, cx))
+                    .child(
+                        div()
+                            .debug_selector(|| "file-viewer-loading-label".into())
+                            .text_size(px(crate::theme::LARGE_BODY_SIZE))
+                            .text_color(theme.text_muted)
+                            .child(reading),
+                    )
+                    .test_support()
+                    .into_any_element()
+            }
+            FileContent::ChangesError(failure) => file_viewer_error(
+                "Couldn’t read the changes.",
+                Some(failure),
+                crate::components::action_button(
+                    "retry-changes",
+                    crate::components::ActionVariant::Default,
+                    crate::components::ActionSize::Default,
                 )
-                .test_support()
-                .into_any_element(),
+                .on_click(cx.listener(|this, _, window, cx| {
+                    if this.active {
+                        this.open_changes(window, cx);
+                    }
+                })),
+                theme,
+            ),
             FileContent::Error(failure) | FileContent::ResolutionError(failure) => {
                 file_viewer_error(
                     "Couldn’t open this file.",
@@ -2330,52 +2291,6 @@ fn replace_text(
             state.set_selected_range_with_direction(selection, reversed, cx);
         }
     });
-}
-
-fn git_diff_content(
-    text: String,
-    truncated: bool,
-    window: &mut Window,
-    cx: &mut Context<FilePreview>,
-) -> FileContent {
-    match file_content(
-        std::path::Path::new("changes.diff"),
-        text.into_bytes(),
-        1,
-        None,
-        true,
-        window,
-        cx,
-    ) {
-        FileContent::Source(editor) => {
-            // The diff's own line numbers say nothing about the file.
-            editor.update(cx, |state, cx| state.set_line_number(false, window, cx));
-            let lines = removed_lines(&editor, cx);
-            let removed = editor.update(cx, |state, cx| {
-                state.create_decorations_collection(lines, cx)
-            });
-            FileContent::GitChanges(editor, truncated, removed)
-        }
-        _ => FileContent::Error("The changes could not be shown as text.".into()),
-    }
-}
-
-/// The kit's diff grammar colors removed lines as keywords; they should read as removals.
-fn removed_lines(editor: &Entity<EditorState>, cx: &gpui::App) -> Vec<TextDecoration> {
-    let style = gpui::HighlightStyle {
-        color: Some(cx.hull_theme().status_error.into()),
-        ..Default::default()
-    };
-    let mut end = 0;
-    let text = editor.read(cx).value();
-    text.split_inclusive('\n')
-        .filter_map(|line| {
-            let start = end;
-            end += line.len();
-            line.starts_with('-')
-                .then(|| TextDecoration::new(start..end, style))
-        })
-        .collect()
 }
 
 /// The byte range of the cited lines, or `None` when the file ends before them.

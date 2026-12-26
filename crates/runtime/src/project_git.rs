@@ -1,7 +1,9 @@
 //! Read-only Git projections for project file viewers.
 
 use crate::bounded_process::{read_limited, terminate_process_group};
+use futures_util::stream::{self, StreamExt as _};
 use std::{
+    collections::BTreeMap,
     io,
     path::{Component, Path, PathBuf},
     process::Stdio,
@@ -14,6 +16,9 @@ use crate::{Runtime, RuntimeError};
 use hull_core::{ProjectId, SeatId};
 
 const OUTPUT_LIMIT: usize = 1024 * 1024;
+/// How much one review reads before leaving the rest for a later one.
+const REVIEW_FILES: usize = 100;
+const PARALLEL_DIFFS: usize = 8;
 const EXCLUDES_QUERY: &[&str] = &[
     "config",
     "--includes",
@@ -59,6 +64,15 @@ pub struct GitFileDiff {
     pub truncated: bool,
 }
 
+/// The diffs of the first files of a changeset that fit one read.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GitDiffs {
+    /// Each changed file with its diff, or why Git could not show it.
+    pub files: Vec<(PathBuf, Result<GitFileDiff, String>)>,
+    /// How many of the requested files were reached, unchanged ones included.
+    pub read: usize,
+}
+
 impl Runtime {
     /// The branch of the seat's working folder. `None` for a detached checkout, a folder outside
     /// Git or a lookup Git refuses.
@@ -76,14 +90,14 @@ impl Runtime {
         changes(&root, Path::new(".")).await
     }
 
-    /// Returns the unified diff from `HEAD` for a changed file below `root`.
+    /// Returns the unified diffs from `HEAD` for changed files, each given as its project
+    /// folder and its path below it, in order and as far as one read reaches.
     /// An untracked file (or an unborn worktree) is diffed against `/dev/null`.
-    pub async fn git_file_diff(
+    pub async fn git_diffs(
         &self,
-        root: PathBuf,
-        path: PathBuf,
-    ) -> Result<Option<GitFileDiff>, RuntimeError> {
-        git_file_diff(&root, &path).await
+        files: Vec<(PathBuf, PathBuf)>,
+    ) -> Result<GitDiffs, RuntimeError> {
+        git_diffs(&files).await
     }
 }
 
@@ -192,22 +206,48 @@ async fn changes(root: &Path, target: &Path) -> Result<Vec<GitFileChange>, Runti
     parse_status(&bytes, Path::new(prefix.trim_suffix('\n')))
 }
 
-async fn git_file_diff(root: &Path, path: &Path) -> Result<Option<GitFileDiff>, RuntimeError> {
-    let relative = path.strip_prefix(root).map_err(|_| invalid_path())?;
-    if relative.as_os_str().is_empty()
-        || !relative
-            .components()
-            .all(|c| matches!(c, Component::Normal(_)))
-    {
-        return Err(invalid_path());
+async fn git_diffs(files: &[(PathBuf, PathBuf)]) -> Result<GitDiffs, RuntimeError> {
+    let mut statuses = BTreeMap::new();
+    let mut wanted = Vec::new();
+    for (root, path) in files.iter().take(REVIEW_FILES) {
+        let relative = path.strip_prefix(root).map_err(|_| invalid_path())?;
+        if relative.as_os_str().is_empty()
+            || !relative
+                .components()
+                .all(|c| matches!(c, Component::Normal(_)))
+        {
+            return Err(invalid_path());
+        }
+        if !statuses.contains_key(root) {
+            statuses.insert(root, changes(root, Path::new(".")).await?);
+        }
+        let change = statuses[root].iter().find(|item| item.path == relative);
+        wanted.push((root.clone(), path.clone(), change.cloned()));
     }
-    let Some(change) = changes(root, relative)
-        .await?
-        .into_iter()
-        .find(|item| item.path == relative)
-    else {
-        return Ok(None);
+    let mut reads = stream::iter(wanted.into_iter().map(|(root, path, change)| async move {
+        let change = change?;
+        let diff = file_diff(&root, &change).await;
+        Some((path, diff.map_err(|err| err.to_string())))
+    }))
+    .buffered(PARALLEL_DIFFS);
+    let mut diffs = GitDiffs {
+        files: Vec::new(),
+        read: 0,
     };
+    let mut bytes = 0;
+    while bytes < OUTPUT_LIMIT
+        && let Some(read) = reads.next().await
+    {
+        diffs.read += 1;
+        if let Some((path, diff)) = read {
+            bytes += diff.as_ref().map_or(0, |diff| diff.text.len());
+            diffs.files.push((path, diff));
+        }
+    }
+    Ok(diffs)
+}
+
+async fn file_diff(root: &Path, change: &GitFileChange) -> Result<GitFileDiff, RuntimeError> {
     let mut args = vec![
         "diff",
         "--relative",
@@ -224,14 +264,14 @@ async fn git_file_diff(root: &Path, path: &Path) -> Result<Option<GitFileDiff>, 
     } else {
         args.extend(["HEAD", "--"]);
     }
-    let (bytes, truncated) = git(root, &args, Some(relative)).await?;
+    let (bytes, truncated) = git(root, &args, Some(&change.path)).await?;
     let mut text = String::from_utf8_lossy_owned(bytes);
     // The viewer already names the file, so start at the first change. A binary or mode-only
     // change has none and keeps Git's header, which is all it says.
     if let Some(at) = text.find("\n@@ ") {
         text.drain(..=at);
     }
-    Ok(Some(GitFileDiff { text, truncated }))
+    Ok(GitFileDiff { text, truncated })
 }
 
 async fn git(
@@ -398,23 +438,22 @@ mod tests {
             assert!(entries.contains(&change), "{path}");
         }
 
-        let modified = git_file_diff(&project, &project.join("modified.txt"))
-            .await
-            .unwrap()
-            .unwrap();
+        let files = ["modified.txt", "clean.txt", "new.txt"]
+            .map(|name| (project.clone(), project.join(name)));
+        let diffs = git_diffs(&files).await.unwrap();
+        assert_eq!(diffs.read, 3);
+        let [(_, Ok(modified)), (_, Ok(untracked))] = &diffs.files[..] else {
+            panic!("{diffs:?}");
+        };
         assert!(modified.text.starts_with("@@ "), "{}", modified.text);
         assert!(modified.text.contains("-before"));
         assert!(modified.text.contains("+after"));
-        let untracked = git_file_diff(&project, &project.join("new.txt"))
-            .await
-            .unwrap()
-            .unwrap();
         assert!(untracked.text.contains("+new"));
-        assert!(
-            git_file_diff(&project, &project.join("../other"))
-                .await
-                .is_err()
-        );
+        let outside = [(project.clone(), project.join("../other"))];
+        assert!(git_diffs(&outside).await.is_err());
+        // One read stops at its file limit; the caller asks again for the rest.
+        let many = vec![files[0].clone(); REVIEW_FILES + 1];
+        assert_eq!(git_diffs(&many).await.unwrap().read, REVIEW_FILES);
         run_git(repository.path(), ["config", "filter.example.clean", "cat"]);
         assert!(changes(&project, Path::new(".")).await.is_err());
     }
@@ -428,12 +467,8 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        assert!(
-            git_file_diff(outside.path(), &outside.path().join("missing.txt"))
-                .await
-                .unwrap()
-                .is_none()
-        );
+        let missing = [(outside.path().into(), outside.path().join("missing.txt"))];
+        assert!(git_diffs(&missing).await.unwrap().files.is_empty());
 
         let repository = tempdir().unwrap();
         run_git(repository.path(), ["init"]);
@@ -447,11 +482,10 @@ mod tests {
             }]
         );
         run_git(repository.path(), ["add", "first.txt"]);
-        let diff = git_file_diff(repository.path(), &file)
+        let diffs = git_diffs(&[(repository.path().into(), file)])
             .await
-            .unwrap()
             .unwrap();
-        assert!(diff.text.contains("+first"));
+        assert!(diffs.files[0].1.as_ref().unwrap().text.contains("+first"));
     }
 
     #[tokio::test]

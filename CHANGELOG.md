@@ -2,6 +2,16 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.65 (2026-12-26) — Whole Picture
+
+### New
+
+- Review uncommitted changes together in Project files > Changes. Choose a file to jump to its diff or load it if it falls outside the current view.
+
+### Improved
+
+- Hull asks seats to check which data they counted and to verify totals that arrive without supporting details.
+
 ## v0.1.1-beta.64 (2026-12-26) — Next Step
 
 ### New

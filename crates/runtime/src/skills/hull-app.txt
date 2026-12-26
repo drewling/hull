@@ -38,7 +38,7 @@ Recurring or one-off work: a seat uses project.create_routine without target for
 - Background commands run inside the open Hull app and do not survive a restart. Quitting Hull stops them without a wake, and so does a `hull -p` or `hull seat send` that runs without the app when it exits.
 
 ## Other app features
-- Browse project files: Cmd-K > Browse project files from any screen with a project selected (Project home opens the lead chat with the tree), or the folder beside the team chats button in a project chat's header. A seat header's changes count opens this tree filtered to changed files.
+- Browse project files: Cmd-K > Browse project files from any screen with a project selected (Project home opens the lead chat with the tree), or the folder beside the team chats button in a project chat's header. A seat header's changes count opens this tree filtered to changed files, with all their uncommitted diffs in one view beside it; choosing a file scrolls to its diff, and Open file shows the file itself.
 - Git steps in a seat's changed-files view: Hull shows its current branch, a clean count of commits still to push, and at most one next step. Clicking it sends that request to the idle seat. It never commits, pushes or opens a pull request by itself. Wait for the seat's result before claiming the step happened.
 - Skills: Settings > Skills manages reusable instructions and public GitHub sources; github_skill_install works only from a source the user added and enabled.
 - Skills (SKILL.md) and Markdown commands load from .agents and .claude in the project and the home folder, linked skill folders and command subfolders (/frontend:component) included. $ARGUMENTS is what was typed after the name; $0 is its first word, as in Claude Code.

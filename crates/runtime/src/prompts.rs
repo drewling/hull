@@ -83,7 +83,7 @@ prompts! {
     Report: "report", "Finishing an assignment", "Added to work whose answer goes back to the sender.",
         EDITABLE, include_str!("prompts/report.txt");
     Reply: "reply", "Delivered answer", "After the answer to a seat's own request.",
-        EDITABLE, "This is the completed result of your request. Do not acknowledge it with another message; use it to continue the requested work or report it to the user.";
+        EDITABLE, "This is the completed result of your request. Do not acknowledge it with another message; use it to continue the requested work or report it to the user. A count or total that does not show what was counted is unverified: check the source yourself before reporting it.";
     ResultFollowUp: "result-follow-up", "Following up on a result", "When you reply to a delivered result.",
         EDITABLE, "Answer their message in that context.";
     FreshStart: "fresh-start", "Fresh start", "The first turn of a chat that starts with a task.",
