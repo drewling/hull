@@ -38,8 +38,8 @@ async fn open_runtime(root: &std::path::Path, provider: Arc<ScriptedProvider>) -
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(RouteId::from("route-a")),
             configured_routes: vec![RouteId::from("route-a"), RouteId::from("route-b")],
+            route_summaries: ["route-a", "route-b"].map(crate::signed_in).into(),
             ..HostProviderRouteSettings::default()
         })
         .unwrap();
@@ -66,7 +66,6 @@ async fn host_lead_keeps_its_model_for_the_running_turn_and_uses_the_new_one_aft
     );
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(RouteId::from("route-b")),
             configured_routes: vec![RouteId::from("route-a"), RouteId::from("route-b")],
             ..HostProviderRouteSettings::default()
         })
@@ -167,14 +166,13 @@ fn host_model_message(seat: SeatId, run: RunId) -> DeliverSeatMessageInput {
         execution: SeatMessageExecution {
             run,
             work: None,
-            route: RouteId::from("route-b"),
             max_output_tokens: Some(32),
         },
     }
 }
 
 #[tokio::test]
-async fn unselected_seat_pins_the_default_at_first_admission() {
+async fn unselected_seat_keeps_the_model_it_started_on() {
     let root = tempfile::tempdir().unwrap();
     let provider = Arc::new(ScriptedProvider::new(vec![text_turn("Done")]));
     let runtime = open_runtime(root.path(), provider).await;
@@ -193,7 +191,8 @@ async fn unselected_seat_pins_the_default_at_first_admission() {
         .active_host_provider_route_settings()
         .unwrap()
         .unwrap();
-    settings.default_route = Some(RouteId::from("route-b"));
+    // The first signed-in route is where a seat that chose nothing starts.
+    settings.route_summaries = ["route-b", "route-a"].map(crate::signed_in).into();
     runtime
         .set_initial_host_provider_route_settings(settings.clone())
         .unwrap();
@@ -216,7 +215,7 @@ async fn unselected_seat_pins_the_default_at_first_admission() {
         selected
     );
 
-    settings.default_route = Some(RouteId::from("route-a"));
+    settings.route_summaries.reverse();
     runtime
         .set_initial_host_provider_route_settings(settings)
         .unwrap();
@@ -315,7 +314,6 @@ async fn saved_explicit_sentinel_route_survives_restart_without_host_settings() 
     let runtime = sentinel_runtime(root.path(), provider).await;
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(RouteId::from("seat-model-selection")),
             configured_routes: vec![RouteId::from("seat-model-selection")],
             ..HostProviderRouteSettings::default()
         })
@@ -368,7 +366,6 @@ async fn unavailable_provider_settings_block_saved_explicit_sentinel_route() {
     let runtime = sentinel_runtime(root.path(), provider.clone()).await;
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(RouteId::from("seat-model-selection")),
             configured_routes: vec![RouteId::from("seat-model-selection")],
             ..HostProviderRouteSettings::default()
         })

@@ -33,7 +33,6 @@ async fn open_sender_runtime(
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(RouteId::from("lead-route")),
             configured_routes: vec![RouteId::from("lead-route")],
             ..HostProviderRouteSettings::default()
         })

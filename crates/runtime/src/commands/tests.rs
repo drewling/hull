@@ -10,42 +10,87 @@ fn write(root: &Path, relative: &str, body: &str) -> PathBuf {
 }
 
 #[test]
-fn malformed_quotes_missing_arguments_and_escaping_context_files_fail_closed() {
+fn context_files_outside_the_project_fail_closed() {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
-    let outside = temp.path().join("outside.md");
     let user = temp.path().join("user");
-    let source = write(
-        &project,
-        ".agents/commands/triage.md",
-        "Need $2 and @../outside.md",
-    );
-    fs::write(outside, "not allowed").unwrap();
-    let registry =
-        CommandRegistry::discover(Some(&project), Some(&user), &SkillRegistry::default());
-
-    assert_eq!(
-        registry.parse("/triage 'unterminated"),
-        Err(CommandError::InvalidArguments)
-    );
-    let missing = registry.parse("/triage only-one").unwrap().unwrap();
-    assert_eq!(
-        registry.expand(&missing, Some(&project)),
-        Err(CommandError::MissingArgument(2))
-    );
     write(
         &project,
         ".agents/commands/triage.md",
         "Read @../outside.md",
     );
-    let refreshed =
+    fs::write(temp.path().join("outside.md"), "not allowed").unwrap();
+    let registry =
         CommandRegistry::discover(Some(&project), Some(&user), &SkillRegistry::default());
-    let invocation = refreshed.parse("/triage ok value").unwrap().unwrap();
+    let invocation = registry.parse("/triage ok value").unwrap().unwrap();
     assert_eq!(
-        refreshed.expand(&invocation, Some(&project)),
+        registry.expand(&invocation, Some(&project)),
         Err(CommandError::ContextFile)
     );
-    assert!(source.exists());
+}
+
+#[test]
+fn commands_count_arguments_from_zero_and_namespace_subfolders() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    write(
+        &project,
+        ".claude/commands/frontend/component.md",
+        "---\nargument-hint: $1\n---\n0=$0 1=$1 i=$ARGUMENTS[0] none=$2 price=\\$1 all=$ARGUMENTS",
+    );
+    write(&project, ".claude/commands/plain.md", "Review.");
+    let skill =
+        "---\ndisable-model-invocation: true\n---\nShip $ARGUMENTS from ${CLAUDE_SKILL_DIR}.";
+    write(&project, ".claude/skills/ship/SKILL.md", skill);
+    let skills = SkillRegistry::discover(Some(&project), None);
+    let registry = CommandRegistry::discover(Some(&project), None, &skills);
+    let layer = |message: &str| {
+        registry
+            .expand_message(message)
+            .unwrap()
+            .unwrap()
+            .instruction_layer
+    };
+
+    let expanded = layer("/frontend:component \"a b\" c");
+    assert!(
+        expanded.contains("0=a b 1=c i=a b none=$2 price=$1 all=\"a b\" c"),
+        "{expanded}"
+    );
+    assert!(!expanded.contains("argument-hint"));
+    // A stray quote is text, and arguments nothing takes follow the body.
+    assert!(layer("/plain why doesn't it").contains("Review.\n\nARGUMENTS: why doesn't it"));
+    assert!(layer("/plain ask @someone").ends_with("ARGUMENTS: ask @someone\n</hull-command>"));
+    // Only the user may run this skill, so typing it carries the body.
+    let ship = layer("/ship now");
+    assert!(ship.contains("Ship now from "), "{ship}");
+    assert!(ship.contains(".claude/skills/ship."), "{ship}");
+}
+
+#[test]
+fn nested_command_folders_share_the_discovery_limit() {
+    let temp = tempfile::tempdir().unwrap();
+    let commands = temp.path().join("commands");
+    write(&commands, "nested/one.txt", "not a command");
+    write(&commands, "nested/two.txt", "not a command");
+    let mut remaining_entries = 2;
+    let mut candidates = Vec::new();
+    let mut diagnostics = Vec::new();
+
+    assert!(discover_directory(
+        (&commands, ""),
+        "project commands",
+        CommandScope::Project,
+        0,
+        &mut remaining_entries,
+        &mut candidates,
+        &mut diagnostics,
+    ));
+    assert_eq!(remaining_entries, 0);
+    assert_eq!(
+        diagnostics.last().map(|diagnostic| diagnostic.kind),
+        Some(CommandDiagnosticKind::IncompleteDiscovery)
+    );
 }
 
 #[test]
@@ -56,7 +101,7 @@ fn context_files_leave_inline_at_text_literal_and_expand_paths_with_spaces() {
     write(
         &project,
         ".agents/commands/triage.md",
-        r#"Email name@example.com. Read @"docs/release notes.md" and keep $1."#,
+        r#"Email name@example.com. Read @"docs/release notes.md" and keep $0."#,
     );
     write(&project, "example.com", "must stay private");
     write(&project, "docs/release notes.md", "release details");

@@ -24,11 +24,39 @@ use crate::{
     theme::{ActiveHullTheme as _, spacing},
 };
 
+/// The server chose these bytes, so only a small still picture is handed to the renderer.
+fn icon_image(bytes: Vec<u8>) -> Option<std::sync::Arc<gpui::Image>> {
+    let format = if bytes.trim_ascii_start().starts_with(b"<") {
+        // An embedded image would be decoded at whatever size it claims.
+        let embeds = bytes
+            .windows(6)
+            .any(|tag| tag.eq_ignore_ascii_case(b"<image") || tag.eq_ignore_ascii_case(b":image"));
+        if bytes.len() > 64 * 1024 || embeds {
+            return None;
+        }
+        gpui::ImageFormat::Svg
+    } else {
+        let format = image::guess_format(&bytes).ok()?;
+        let (width, height) = image::ImageReader::with_format(std::io::Cursor::new(&bytes), format)
+            .into_dimensions()
+            .ok()?;
+        if width.max(height) > 1024 || format == image::ImageFormat::Gif {
+            return None;
+        }
+        gpui::ImageFormat::from_mime_type(format.to_mime_type())?
+    };
+    Some(std::sync::Arc::new(gpui::Image::from_bytes(format, bytes)))
+}
+
 pub(super) struct McpSettingsView {
     data: Option<RuntimeHostData>,
     runtime_starting: bool,
     servers: Option<Vec<HostMcpSummary>>,
+    /// The servers' own icons by name, for light and dark.
+    icons: HashMap<String, [std::sync::Arc<gpui::Image>; 2]>,
     task: Option<Task<()>>,
+    /// Kept separately so clearing the loaded server-list task does not cancel icon loading.
+    icons_task: Option<Task<()>>,
     context: CancellationToken,
     dialog_context: CancellationToken,
     pending_action: Option<actions::PendingAction>,
@@ -62,7 +90,9 @@ impl McpSettingsView {
             data: None,
             runtime_starting: false,
             servers: None,
+            icons: HashMap::new(),
             task: None,
+            icons_task: None,
             context: CancellationToken::new(),
             dialog_context: CancellationToken::new(),
             pending_action: None,
@@ -103,9 +133,11 @@ impl McpSettingsView {
             self.pending_action = None;
             self.notice = None;
             self.task.take();
+            self.icons_task.take();
             self.testing = None;
             self.test_results.clear();
             self.servers = None;
+            self.icons.clear();
             self.busy = false;
             self.error = None;
             self.read_error = None;
@@ -133,6 +165,7 @@ impl McpSettingsView {
         };
         self.read_error = None;
         self.read_dismissed = false;
+        self.icons_task.take();
         self.testing = None;
         self.test_results.clear();
         self.sync_read_toast(cx);
@@ -145,7 +178,7 @@ impl McpSettingsView {
                 return;
             }
             drop(this.update(cx, |view, cx| {
-                view.task = None;
+                view.icons_task = view.task.take();
                 view.pending_action = None;
                 view.error = None;
                 match result {
@@ -158,6 +191,25 @@ impl McpSettingsView {
                 }
                 cx.notify();
             }));
+            // Icons may come from the network, so the list never waits for them.
+            let icons = data
+                .submit_project_command(|runtime| async move { runtime.host_mcp_icons().await })
+                .await;
+            if !context.is_cancelled() {
+                drop(this.update(cx, |view, cx| {
+                    view.icons_task = None;
+                    if let Ok(icons) = icons {
+                        view.icons = icons
+                            .into_iter()
+                            .filter_map(|icon| {
+                                let images = [icon_image(icon.light)?, icon_image(icon.dark)?];
+                                Some((icon.server, images))
+                            })
+                            .collect();
+                    }
+                    cx.notify();
+                }));
+            }
         }));
     }
 
@@ -467,13 +519,16 @@ impl McpSettingsView {
                 .when(failed, |status| status.text_color(theme.status_error))
                 .child(status_label)
         });
+        let mark = match self.icons.get(&server.name) {
+            Some(images) => gpui::img(images[usize::from(theme.dark)].clone())
+                .size(px(crate::theme::ICON_SIZE))
+                .into_any_element(),
+            None => gpui_component::Icon::new(gpui_kit::assets::IconName::Server)
+                .text_color(theme.text_muted)
+                .into_any_element(),
+        };
         settings_row_shell()
-            .child(
-                settings_tile(cx).child(
-                    gpui_component::Icon::new(gpui_kit::assets::IconName::Server)
-                        .text_color(theme.text_muted),
-                ),
-            )
+            .child(settings_tile(cx).child(mark))
             .child(settings_row_text(title, status, cx))
             .when(needs_sign_in, |row| {
                 row.child(

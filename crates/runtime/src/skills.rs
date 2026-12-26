@@ -9,6 +9,8 @@ mod index;
 pub(crate) mod management;
 mod metadata;
 
+pub(crate) use metadata::split_frontmatter;
+
 use hull_core::ContentHash;
 use std::{
     collections::BTreeMap,
@@ -93,6 +95,8 @@ pub struct SkillMetadata {
     pub disable_model_invocation: bool,
     /// Lower-priority definitions with the same name, retained for visible collision diagnostics.
     pub shadowed_sources: Vec<PathBuf>,
+    /// The skill folder is a link; `source` is the file it leads to, which Hull does not delete.
+    pub linked: bool,
 }
 
 impl SkillMetadata {
@@ -152,6 +156,24 @@ pub struct LoadedSkill {
     pub body: String,
 }
 
+impl LoadedSkill {
+    /// The body with `arguments` and Claude Code's folder variables filled in.
+    /// Built-in guides are not templates: their `$0` and `$NAME` are shell.
+    pub(crate) fn expanded(&self, arguments: &str, project_root: Option<&Path>) -> String {
+        if self.metadata.scope == SkillScope::BuiltIn {
+            return self.body.clone();
+        }
+        let mut body = crate::commands::expand_arguments(&self.body, arguments);
+        if let Some(folder) = self.metadata.source.parent() {
+            body = body.replace("${CLAUDE_SKILL_DIR}", &folder.to_string_lossy());
+        }
+        if let Some(root) = project_root {
+            body = body.replace("${CLAUDE_PROJECT_DIR}", &root.to_string_lossy());
+        }
+        body
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum SkillLoadError {
     #[error("skill is not available")]
@@ -175,11 +197,14 @@ struct DiscoverySource<'a> {
     id: &'a SkillSourceId,
     scope: SkillScope,
     priority: usize,
+    /// The project a skill link must stay inside.
+    confine: Option<&'a Path>,
 }
 
 enum SkillDirectoryScanEntry {
     ReservedStaging,
     Directory(PathBuf),
+    DanglingLink(PathBuf),
     Other,
     Unreadable {
         path: PathBuf,
@@ -358,6 +383,7 @@ impl DiscoveryState {
                     id: &source_id,
                     scope,
                     priority,
+                    confine: (scope == SkillScope::Project).then_some(root),
                 };
                 discovery.discover_root(&skills_root, &source, directory_limit);
                 priority += 1;
@@ -382,6 +408,7 @@ impl DiscoveryState {
                         definition_hash: None,
                         disable_model_invocation: false,
                         shadowed_sources: Vec::new(),
+                        linked: false,
                     },
                     priority,
                 }),
@@ -432,6 +459,17 @@ impl DiscoveryState {
                     }
                     directories.push(path);
                 }
+                SkillDirectoryScanEntry::DanglingLink(path) => {
+                    eligible_entries += 1;
+                    if eligible_entries > directory_limit {
+                        break;
+                    }
+                    self.diagnostics.push(SkillDiagnostic {
+                        source: path,
+                        message: "skill link points to a folder that does not exist".into(),
+                        kind: SkillDiagnosticKind::Definition,
+                    });
+                }
                 SkillDirectoryScanEntry::Other => {
                     eligible_entries += 1;
                     if eligible_entries > directory_limit {
@@ -481,9 +519,17 @@ impl DiscoveryState {
                 {
                     SkillDirectoryScanEntry::ReservedStaging
                 }
-                Ok(file_type) if file_type.is_dir() && !file_type.is_symlink() => {
+                Ok(file_type) if file_type.is_dir() => {
                     SkillDirectoryScanEntry::Directory(entry.path())
                 }
+                // Claude Code and Codex follow a linked skill folder.
+                Ok(file_type) if file_type.is_symlink() => match fs::metadata(entry.path()) {
+                    Ok(target) if target.is_dir() => {
+                        SkillDirectoryScanEntry::Directory(entry.path())
+                    }
+                    Ok(_) => SkillDirectoryScanEntry::Other,
+                    Err(_) => SkillDirectoryScanEntry::DanglingLink(entry.path()),
+                },
                 Ok(_) => SkillDirectoryScanEntry::Other,
                 Err(error) => SkillDirectoryScanEntry::Unreadable {
                     path: entry.path(),
@@ -500,7 +546,7 @@ impl DiscoveryState {
     }
 
     fn open_skill_directory(&mut self, skills_root: &Path) -> Option<fs::ReadDir> {
-        let metadata = match fs::symlink_metadata(skills_root) {
+        let metadata = match fs::metadata(skills_root) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
             Err(error) => {
@@ -511,7 +557,7 @@ impl DiscoveryState {
                 return None;
             }
         };
-        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        if !metadata.is_dir() {
             return None;
         }
         match fs::read_dir(skills_root) {
@@ -527,38 +573,48 @@ impl DiscoveryState {
     }
 
     fn discover_skill(&mut self, directory: &Path, source: &DiscoverySource<'_>) {
-        let path = directory.join("SKILL.md");
+        // The real folder, so a skill reached through two links loads once.
+        let Ok(folder) = fs::canonicalize(directory) else {
+            return;
+        };
+        let path = folder.join("SKILL.md");
+        if self
+            .candidates
+            .iter()
+            .any(|candidate| candidate.metadata.source == path)
+        {
+            return;
+        }
+        let linked = fs::symlink_metadata(directory).is_ok_and(|entry| entry.is_symlink());
         let Some((frontmatter, definition_hash)) = self.read_frontmatter(&path) else {
             return;
         };
-        let Some(name) = frontmatter.name else {
+        if linked
+            && source.confine.is_some_and(|root| {
+                !fs::canonicalize(root).is_ok_and(|root| folder.starts_with(root))
+            })
+        {
             self.diagnostics.push(SkillDiagnostic {
-                source: path,
-                message: "skill metadata requires non-empty `name` and `description`".into(),
-                kind: SkillDiagnosticKind::Definition,
-            });
-            return;
-        };
-        let Some(description) = frontmatter.description else {
-            self.invalid_definition_names.push(name);
-            self.diagnostics.push(SkillDiagnostic {
-                source: path,
-                message: "skill metadata requires non-empty `name` and `description`".into(),
-                kind: SkillDiagnosticKind::Definition,
-            });
-            return;
-        };
-        if !metadata::valid_name(&name) || description.trim().is_empty() {
-            if metadata::valid_name(&name) {
-                self.invalid_definition_names.push(name);
-            }
-            self.diagnostics.push(SkillDiagnostic {
-                source: path,
-                message: "skill metadata has an invalid name or empty description".into(),
+                source: directory.join("SKILL.md"),
+                message: "skill link leads outside the project and was not loaded".into(),
                 kind: SkillDiagnosticKind::Definition,
             });
             return;
         }
+        let name = frontmatter
+            .name
+            .filter(|name| !name.trim().is_empty())
+            .or_else(|| directory.file_name()?.to_str().map(str::to_owned))
+            .unwrap_or_default();
+        if !metadata::valid_name(&name) {
+            self.diagnostics.push(SkillDiagnostic {
+                source: path,
+                message: "skill name must use lowercase letters, digits and hyphens".into(),
+                kind: SkillDiagnosticKind::Definition,
+            });
+            return;
+        }
+        let description = frontmatter.description.unwrap_or_default();
         self.candidates.push(Candidate {
             metadata: SkillMetadata {
                 name,
@@ -569,6 +625,7 @@ impl DiscoveryState {
                 definition_hash: Some(definition_hash),
                 disable_model_invocation: frontmatter.disable_model_invocation,
                 shadowed_sources: Vec::new(),
+                linked,
             },
             priority: source.priority,
         });

@@ -79,6 +79,9 @@ fn each_rewrite_frees_answer_evidence_for_the_largest_text() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let correction = DecisionId::new();
+    store
+        .record_profile_correction("Likes long recaps.", "Keep it short.")
+        .unwrap();
     let connection = rusqlite::Connection::open(directory.path().join("hull.sqlite3")).unwrap();
     let sources = std::iter::once(ProfileEvidenceSource::Override(correction))
         .chain((0..8).map(|_| ProfileEvidenceSource::Answer(DecisionId::new())));
@@ -101,6 +104,13 @@ fn each_rewrite_frees_answer_evidence_for_the_largest_text() {
     assert!(prepared.evidence.iter().any(
         |item| matches!(item.source, ProfileEvidenceSource::Override(id) if id == correction)
     ));
+    // What the user told Hull is kept like any other correction.
+    assert!(
+        prepared
+            .evidence
+            .iter()
+            .any(|item| item.text.contains("Keep it short."))
+    );
 
     // Escaping counts: quotes double in the stored JSON.
     assert!(matches!(

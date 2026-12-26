@@ -5,7 +5,7 @@ use hull_core::{
 };
 use hull_runtime::{
     HostProviderRouteSettings, ProjectRecoveryIssue, ProjectRootRecoveryOutcome,
-    ProjectRuntimeContexts, ProviderError, RouteId, Runtime, RuntimeChange,
+    ProjectRuntimeContexts, ProviderError, Runtime, RuntimeChange,
     testing::{ScriptedProvider, answered_host_wake, run_starts, scripted_question, text_turn},
 };
 use std::{path::Path, sync::Arc, time::Duration};
@@ -23,7 +23,6 @@ async fn wait_until(mut condition: impl FnMut() -> bool) {
 
 fn host_route_settings() -> HostProviderRouteSettings {
     HostProviderRouteSettings {
-        default_route: Some(RouteId::from("host-wake-test")),
         ..Default::default()
     }
 }

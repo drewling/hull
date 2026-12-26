@@ -67,11 +67,10 @@ impl ModelPicker {
             }
             .to_owned();
         };
-        // A seat with no saved route runs on the host default, so show that model.
         if matches!(
             selection.current_route,
             SeatModelRouteStatus::Unavailable {
-                reason: SeatModelUnavailableReason::NoHostDefault
+                reason: SeatModelUnavailableReason::NoModel
             }
         ) {
             return super::NO_MODEL_SELECTED.to_owned();
@@ -91,25 +90,23 @@ impl ModelPicker {
         let busy = self.loading || self.saving;
         let mut rows = match (&self.settings, &self.selection) {
             (Some(settings), Some(_)) if !self.unavailable() => {
+                // A seat with no saved model has the one it will start on ticked.
                 let saved = self
                     .selection
                     .as_ref()
                     .and_then(|view| view.selection.current.as_ref())
                     .map(|route| route.route_id.as_str());
-                choices::choices(settings, saved, &self.discovered_models)
+                let ticked = self
+                    .selected_route_id()
+                    .map(hull_runtime::RouteId::as_str)
+                    .or(saved);
+                choices::choices(settings, ticked, &self.discovered_models)
             }
             _ => Vec::new(),
         };
         let connect_only =
             rows.len() == 1 && rows[0].target == Some(ModelChoiceTarget::OpenSettings);
-        let speed = self.saved_speed();
         for row in &mut rows {
-            // Picking the ticked row changes nothing, its speed included.
-            if row.selected
-                && let Some(ModelChoiceTarget::Configured(target)) = &mut row.target
-            {
-                target.speed.clone_from(&speed);
-            }
             row.disabled |= busy && row.is_model();
         }
         // One way to try again: after a failed load of the models or of the saved selection.

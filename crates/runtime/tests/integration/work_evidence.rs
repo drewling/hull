@@ -243,7 +243,6 @@ async fn fixture(
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
-            default_route: Some(route),
             configured_routes: vec![RouteId::from("primary")],
             ..Default::default()
         })
@@ -286,7 +285,6 @@ async fn run_task(
             execution: SeatMessageExecution {
                 run,
                 work: Some((Scope::of_project(project), task)),
-                route: RouteId::from("primary"),
                 max_output_tokens: None,
             },
         })

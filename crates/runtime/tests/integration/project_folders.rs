@@ -86,9 +86,9 @@ async fn a_project_with_two_folders_resolves_each_path_to_the_folder_it_names() 
             hull_runtime::SeatMessageExecution {
                 run,
                 work: Some((Scope::of_project(project), task)),
-                route,
                 max_output_tokens: Some(256),
             },
+            route,
             vec![Message::from_text(
                 Role::User,
                 "Read both READMEs and note the API.",

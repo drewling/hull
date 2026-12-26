@@ -1,83 +1,6 @@
 use super::*;
 
 #[test]
-fn malformed_arguments_and_invalid_template_do_not_reach_the_provider() {
-    let fixture = ComposerStartFixture::new();
-    let command_path = fixture.root.join(".agents/commands/review.md");
-    std::fs::create_dir_all(command_path.parent().unwrap()).unwrap();
-    std::fs::write(&command_path, "Review $1").unwrap();
-
-    let result = fixture.executor.block_on(async {
-        fixture
-            .runtime
-            .create_seat(
-                fixture.project,
-                fixture.owner,
-                "Reviewer".into(),
-                "worker".into(),
-            )
-            .await
-            .unwrap();
-        let seat = fixture
-            .runtime
-            .seat_view_snapshot(fixture.project, 10)
-            .await
-            .unwrap()
-            .seats
-            .into_iter()
-            .find(|seat| seat.seat == fixture.owner)
-            .expect("the command test seat is available");
-
-        fixture
-            .data
-            .send_seat_message(
-                seat,
-                "  /review 'unclosed".into(),
-                hull_core::RunId::new(),
-                Vec::new(),
-                false,
-            )
-            .await
-    });
-
-    assert!(matches!(
-        result,
-        Err(error)
-            if error == "Command arguments could not be read. Check the quoting and required arguments."
-    ));
-    std::fs::write(&command_path, "Review $999999999999999999999999999999").unwrap();
-    let overflow = fixture.executor.block_on(async {
-        let seat = fixture
-            .runtime
-            .seat_view_snapshot(fixture.project, 10)
-            .await
-            .unwrap()
-            .seats
-            .into_iter()
-            .find(|seat| seat.seat == fixture.owner)
-            .unwrap();
-        fixture
-            .data
-            .send_seat_message(
-                seat,
-                "/review file".into(),
-                hull_core::RunId::new(),
-                Vec::new(),
-                false,
-            )
-            .await
-    });
-    assert!(
-        matches!(overflow, Err(error) if error == "The command could not be loaded. Check its file and any referenced project files, then try again.")
-    );
-    assert_eq!(fixture.provider.request_count(), 0);
-    fixture
-        .executor
-        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
-        .unwrap();
-}
-
-#[test]
 fn quitting_interrupts_the_answered_message_and_keeps_the_waiting_ones() {
     let fixture = ComposerStartFixture::new();
     fixture.executor.block_on(async {
@@ -190,7 +113,7 @@ fn quitting_interrupts_the_answered_message_and_keeps_the_waiting_ones() {
 }
 
 #[test]
-fn compaction_refuses_unavailable_seat_model_even_when_host_has_a_default() {
+fn compaction_refuses_unavailable_seat_model_even_when_another_is_signed_in() {
     let fixture = ComposerStartFixture::new();
     fixture.executor.block_on(async {
         fixture
@@ -216,7 +139,6 @@ fn compaction_refuses_unavailable_seat_model_even_when_host_has_a_default() {
             .unwrap();
         let mut replacement = settings.route_summaries[0].clone();
         replacement.id = hull_runtime::RouteId::from("different-default");
-        settings.default_route = Some(replacement.id.clone());
         settings.configured_routes = vec![replacement.id.clone()];
         settings.route_summaries[0].enabled = false;
         settings.route_summaries.push(replacement);

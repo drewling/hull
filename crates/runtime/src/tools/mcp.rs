@@ -91,7 +91,7 @@ impl McpServerRegistration {
     }
 }
 
-pub(crate) fn matches_name(pattern: &str, name: &str) -> bool {
+fn matches_name(pattern: &str, name: &str) -> bool {
     pattern
         .strip_suffix('*')
         .map_or(pattern == name, |prefix| name.starts_with(prefix))
@@ -117,7 +117,7 @@ impl HostMcpTestFailure {
         match self {
             Self::NeedsSignIn => SIGN_IN_NEEDED,
             Self::CommandNotFound(_) => "Its command was not found.",
-            Self::InvalidConfig => "Its settings in mcp.json are invalid.",
+            Self::InvalidConfig(_) => "Its settings in mcp.json are invalid.",
             Self::TimedOut => "It didn’t answer in time.",
             Self::CouldNotConnect => "Check its command or URL.",
             Self::NoValidTools => "It listed no usable tools.",

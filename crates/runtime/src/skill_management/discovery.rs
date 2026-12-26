@@ -163,7 +163,7 @@ pub(super) fn definition_view(
         shadowed_by,
         shadowed_by_if_enabled,
         would_be_active,
-        can_delete: metadata.scope != SkillScope::BuiltIn,
+        can_delete: metadata.scope != SkillScope::BuiltIn && !metadata.linked,
         can_disable: true,
         github: None,
     }

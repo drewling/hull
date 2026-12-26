@@ -191,6 +191,12 @@ pub enum ToolOutcome {
     Cancelled,
 }
 
+impl ToolOutcome {
+    /// The error code of a call Hull did not run because its turn was already waiting on the
+    /// user. It is a pause, not a failure.
+    pub const AWAITING_USER: &str = "awaiting_user";
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ToolResult {
     call_id: ToolCallId,

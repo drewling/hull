@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 use super::{ProviderProfiles, SettingsEvent, SettingsView};
 use crate::components::{settings_row_shell, settings_row_text, settings_section};
 use crate::model_catalog;
-use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
+use crate::theme::spacing;
 use gpui_kit::base::CheckboxState;
 
 /// How many of the provider's models are initially visible.
@@ -49,13 +49,12 @@ impl SettingsView {
 pub(super) struct ModelPage {
     focus: Option<ModelFocus>,
     route: RouteId,
-    /// The live list, plus any chosen or default model the provider did not report.
+    /// The live list, plus any chosen model the provider did not report.
     models: Vec<ProviderModel>,
     selected: HashSet<String>,
     /// Models ticked or unticked here, which stay in view wherever they sit in the list.
     touched: HashSet<String>,
     show_older: bool,
-    default_model: Option<String>,
     saving: bool,
     loading: bool,
     error: Option<String>,
@@ -84,7 +83,6 @@ impl ModelPage {
             selected: HashSet::new(),
             touched: HashSet::new(),
             show_older: false,
-            default_model: None,
             saving: false,
             loading: false,
             error: None,
@@ -102,7 +100,6 @@ impl ModelPage {
                 page.selected.insert(model);
             }
         }
-        page.sync_default(settings);
         page
     }
 
@@ -117,24 +114,8 @@ impl ModelPage {
             .filter(move |item| item.id == base || item.credential_route.as_ref() == Some(&base))
     }
 
-    /// The host default model of this provider stays chosen and listed.
-    pub(super) fn sync_default(&mut self, settings: &HostProviderRouteSettings) {
-        let default_model = self
-            .routes(settings)
-            .find(|item| Some(&item.id) == settings.default_route.as_ref())
-            .map(|item| item.model.clone());
-        self.default_model = default_model;
-        if let Some(model) = self.default_model.clone() {
-            if !self.models.iter().any(|item| item.id == model) {
-                self.models.push(saved_model(&model));
-            }
-            self.selected.insert(model);
-        }
-    }
-
     fn apply_live(&mut self, live: Vec<ProviderModel>) {
-        let kept =
-            |id: &String| self.selected.contains(id) || self.default_model.as_ref() == Some(id);
+        let kept = |id: &String| self.selected.contains(id);
         let mut models = live;
         for saved in &self.models {
             if kept(&saved.id) && !models.iter().any(|item| item.id == saved.id) {
@@ -150,13 +131,11 @@ impl ModelPage {
         group: gpui::Div,
         cx: &mut Context<SettingsView>,
     ) -> gpui::Div {
-        let theme = cx.hull_theme();
         let route = self.route.clone();
         let current = |index: usize, id: &String| {
             index < INITIAL_MODELS
                 || self.selected.contains(id)
                 || self.touched.contains(id)
-                || self.default_model.as_ref() == Some(id)
                 || self.focus.as_ref().is_some_and(|focus| &focus.model == id)
         };
         let older = self
@@ -187,7 +166,6 @@ impl ModelPage {
                     Some(id) => format!("{name}, {id}"),
                     None => name.clone(),
                 };
-                let is_default = self.default_model.as_ref() == Some(&model.id);
                 let (id, route) = (model.id.clone(), route.clone());
                 let weak = cx.weak_entity();
                 let focus = self.focus.as_ref().filter(|target| target.model == id);
@@ -201,24 +179,15 @@ impl ModelPage {
                         ))
                     })
                     .child(settings_row_text(name.clone(), shared_id, cx))
-                    .when(is_default, |row| {
-                        row.child(
-                            div()
-                                .flex_shrink_0()
-                                .text_size(px(META_SIZE))
-                                .text_color(theme.text_muted)
-                                .child("Default"),
-                        )
-                    })
                     .child(
                         crate::components::checkbox(
                             format!("provider-model-{id}"),
-                            if is_default || self.selected.contains(&id) {
+                            if self.selected.contains(&id) {
                                 CheckboxState::Checked
                             } else {
                                 CheckboxState::Unchecked
                             },
-                            is_default || self.saving,
+                            self.saving,
                             cx,
                         )
                         .flex_shrink_0()
@@ -374,8 +343,7 @@ impl ProviderProfiles {
             .or_insert_with(|| cx.focus_handle().tab_stop(true));
         self.model_drafts
             .entry(base.clone())
-            .or_insert_with(|| ModelPage::new(base.clone(), &settings))
-            .sync_default(&settings);
+            .or_insert_with(|| ModelPage::new(base.clone(), &settings));
         self.find_models(&base, cx);
     }
 

@@ -124,12 +124,6 @@ async fn setup_moves_to_another_mac_without_credentials_and_with_commands_off() 
     let second = tempfile::tempdir().unwrap();
     let runtime = open(second.path()).await;
     let plan = runtime.plan_setup_import(exported.clone()).await.unwrap();
-    assert!(
-        plan.providers
-            .iter()
-            .any(|item| item.name == "Default model"
-                && item.detail.as_deref() == Some("claude-sonnet-5-5"))
-    );
     assert_eq!(plan.shortcuts[0].change, SetupChange::Add);
     assert_eq!(plan.skill_repositories[0].name, "anthropics/skills");
     for expected in [
@@ -170,7 +164,6 @@ async fn setup_moves_to_another_mac_without_credentials_and_with_commands_off() 
     runtime.apply_setup_import(plan, choices).await.unwrap();
 
     let routes = read_json(&second.path().join("provider-routes.json"));
-    assert_eq!(routes["default_route"], "work-key");
     let imported_route = routes["routes"]
         .as_array()
         .unwrap()

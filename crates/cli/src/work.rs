@@ -3,7 +3,7 @@ use hull_core::{
     Actor, Message, ProjectId, Role, RunId, RunState, Scope, SeatId, SeatViewSnapshot, TaskId,
 };
 use hull_core::{CreateWorkInput, TaskState};
-use hull_runtime::{RouteId, Runtime, SeatModelRouteStatus, SeatModelUnavailableReason};
+use hull_runtime::{Runtime, SeatModelRouteStatus, SeatModelUnavailableReason};
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::Path};
 
@@ -29,47 +29,50 @@ pub(super) async fn work_create(
     let requested_seat = seat
         .map(|seat| parse_id::<SeatId>(seat, "seat"))
         .transpose()?;
-    let (start_route, mut queued_reason) = if let Some(seat) = requested_seat {
-        let selection = runtime.seat_model_selection(project, seat).await?;
-        let route_status = Some(&selection.current_route);
-        let no_host_default = matches!(
-            route_status,
-            Some(SeatModelRouteStatus::Unavailable {
-                reason: SeatModelUnavailableReason::NoHostDefault
-            })
-        );
-        let selected_route = match route_status {
-            Some(SeatModelRouteStatus::Configured { route_id, .. }) => Some(route_id.clone()),
-            Some(SeatModelRouteStatus::Unavailable { .. }) | None => None,
-        };
-        let route = match selected_route {
-            Some(route) => configured_work_route(data_dir, Some(route)).await?,
-            None => None,
-        };
-        let reason = route.is_none().then_some(if no_host_default {
-            "no configured provider route; work remains queued"
-        } else {
-            "the selected seat route is unavailable; work remains queued without host-default fallback"
-        });
-        (route, reason)
-    } else {
-        let route = configured_work_route(data_dir, None).await?;
-        let reason = route
-            .is_none()
-            .then_some("no configured provider route; work remains queued");
-        (route, reason)
+    let settings = super::load_host_routes(data_dir).await?.settings();
+    let ensure = |candidate_seat| {
+        runtime.ensure_native_seat_for_start(hull_runtime::EnsureNativeSeatForStart {
+            project,
+            candidate_seat,
+            explicitly_selected_seat: requested_seat,
+        })
     };
-    let seat = if start_route.is_some() {
-        runtime
-            .ensure_native_seat_for_start(hull_runtime::EnsureNativeSeatForStart {
-                project,
-                candidate_seat: requested_seat.unwrap_or_else(SeatId::new),
-                explicitly_selected_seat: requested_seat,
-            })
+    let nothing_signed_in = "no configured provider route; work remains queued";
+    // With nothing signed in, a Hull with no chosen seat gains none.
+    let picked = match requested_seat {
+        Some(seat) => Some(seat),
+        None if settings.first_usable_route().is_some() => Some(ensure(SeatId::new()).await?),
+        None => None,
+    };
+    let mut queued_reason = match picked {
+        Some(seat) => match runtime
+            .seat_model_selection(project, seat)
             .await?
-    } else {
-        let roster = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
-        queue_work_owner(&roster, requested_seat)?
+            .current_route
+        {
+            SeatModelRouteStatus::Configured { route_id, .. }
+                if settings
+                    .route_summaries
+                    .iter()
+                    .any(|route| route.id == route_id && route.can_run()) =>
+            {
+                None
+            }
+            SeatModelRouteStatus::Unavailable {
+                reason: SeatModelUnavailableReason::NoModel,
+            } => Some(nothing_signed_in),
+            _ => Some("the selected seat route is unavailable; work remains queued"),
+        },
+        None => Some(nothing_signed_in),
+    };
+    let start = queued_reason.is_none();
+    let seat = match picked {
+        Some(seat) if start => ensure(seat).await?,
+        Some(seat) if requested_seat.is_none() => seat,
+        _ => {
+            let roster = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
+            queue_work_owner(&roster, requested_seat)?
+        }
     };
     let title = task_title(prompt);
     let task = TaskId::new();
@@ -92,13 +95,12 @@ pub(super) async fn work_create(
         scope,
         run: RunId::new(),
     };
-    let use_seat_model = requested_seat.is_some();
-    let start_result = match start_route {
+    let start_result = match start {
         // The running app owns the run; its result lands on the work for `work status`.
-        Some(route) if detach => {
+        true if detach => {
             let (runtime, run) = (runtime.clone(), created.run);
             tokio::spawn(async move {
-                let started = start_created_work(&runtime, created, message, route, use_seat_model);
+                let started = start_created_work(&runtime, created, message);
                 if let Err(error) = Box::pin(started).await {
                     // A failed run already carries its error. Only block work that never ended.
                     if let Ok(Some((_, RunState::Failed))) =
@@ -114,17 +116,8 @@ pub(super) async fn work_create(
             });
             Some((run, "starting", "queued"))
         }
-        Some(route) => Some(
-            Box::pin(start_created_work(
-                runtime,
-                created,
-                message,
-                route,
-                use_seat_model,
-            ))
-            .await?,
-        ),
-        None => None,
+        true => Some(Box::pin(start_created_work(runtime, created, message)).await?),
+        false => None,
     };
     let mut status = start_result
         .as_ref()
@@ -321,8 +314,6 @@ async fn start_created_work(
     runtime: &Runtime,
     work: CreatedWorkContext,
     message: Message,
-    route: RouteId,
-    use_seat_model_selection: bool,
 ) -> Result<(RunId, &'static str, &'static str), CliError> {
     let CreatedWorkContext {
         project,
@@ -338,7 +329,7 @@ async fn start_created_work(
             work: (scope, task),
             owner: seat,
             message,
-            route: (!use_seat_model_selection).then_some(route),
+            route: None,
             effort: None,
             max_output_tokens: None,
         })
@@ -417,27 +408,6 @@ fn task_state_name(state: TaskState) -> &'static str {
         TaskState::Cancelled => "cancelled",
         TaskState::Pending => "queued",
     }
-}
-
-async fn configured_work_route(
-    data_dir: &Path,
-    selected_route: Option<RouteId>,
-) -> Result<Option<RouteId>, CliError> {
-    let config = super::load_host_routes(data_dir).await?;
-    let Some(route) = selected_route.or(config.default_route) else {
-        return Ok(None);
-    };
-    let Some(summary) = config
-        .route_summaries
-        .iter()
-        .find(|summary| summary.id == route)
-    else {
-        return Ok(None);
-    };
-    if !summary.has_credential_metadata && !summary.allows_keyless {
-        return Ok(None);
-    }
-    Ok(Some(route))
 }
 
 fn task_title(prompt: &str) -> String {

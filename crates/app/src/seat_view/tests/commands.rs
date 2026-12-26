@@ -11,7 +11,7 @@ async fn project_command_failure_keeps_draft_then_user_can_send_once(
     let root = tempfile::tempdir().unwrap();
     let commands = root.path().join(".agents/commands");
     std::fs::create_dir_all(&commands).unwrap();
-    std::fs::write(commands.join("review.md"), "Review $1").unwrap();
+    std::fs::write(commands.join("review.md"), "Review $0 @notes.md").unwrap();
     let provider_started = Arc::new(Notify::new());
     let provider_release = Arc::new(Notify::new());
     let provider = Arc::new(
@@ -43,7 +43,6 @@ async fn project_command_failure_keeps_draft_then_user_can_send_once(
         .unwrap();
     runtime
         .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
-            default_route: Some(route.clone()),
             configured_routes: vec![route.clone()],
             route_summaries: vec![hull_runtime::ConfiguredRouteSummary {
                 enabled: true,
@@ -111,7 +110,7 @@ async fn project_command_failure_keeps_draft_then_user_can_send_once(
         window.draw(cx).clear(cx);
         view.update(cx, |view, cx| view.focus_composer(window, cx));
     });
-    window.simulate_input("/review 'unclosed");
+    window.simulate_input("/review changes");
     window.update(|window, cx| window.draw(cx).clear(cx));
     let send = window.debug_bounds("seat-chat.send").expect("send control");
     window.simulate_click(send.center(), Modifiers::default());
@@ -122,9 +121,11 @@ async fn project_command_failure_keeps_draft_then_user_can_send_once(
         let view = view.read(cx);
         assert_eq!(
             view.composer_error.as_deref(),
-            Some("Command arguments could not be read. Check the quoting and required arguments.")
+            Some(
+                "The command could not be loaded. Check its file and any referenced project files, then try again."
+            )
         );
-        assert_eq!(view.editor.read(cx).value(), "/review 'unclosed");
+        assert_eq!(view.editor.read(cx).value(), "/review changes");
     });
     settle_toasts(window);
     assert!(
@@ -144,13 +145,9 @@ async fn project_command_failure_keeps_draft_then_user_can_send_once(
             .total_count,
         0
     );
+    std::fs::write(root.path().join("notes.md"), "notes").unwrap();
     window.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.editor.update(cx, |editor, cx| {
-                editor.replace_all("/review changes", window, cx);
-            });
-            view.focus_composer(window, cx);
-        });
+        view.update(cx, |view, cx| view.focus_composer(window, cx));
         window.draw(cx).clear(cx);
     });
     let send = window.debug_bounds("seat-chat.send").expect("send control");

@@ -1,11 +1,6 @@
 use super::RuntimeHostData;
 use hull_runtime::HostProviderRouteSettings;
 
-pub(super) struct ResolvedStartRoute {
-    pub(super) route: hull_runtime::RouteId,
-    pub(super) defaults: hull_runtime::ProviderRequestDefaults,
-}
-
 fn connect_reason(provider_name: &str) -> String {
     format!("Connect {provider_name} to start work.")
 }
@@ -22,43 +17,38 @@ impl RuntimeHostData {
         Ok(active.unwrap_or_else(|| self.route_settings.clone()))
     }
 
-    pub(super) fn resolve_start_route(&self) -> Result<ResolvedStartRoute, String> {
+    /// Refuses new work when nothing is signed in, before any seat or task is created.
+    pub(super) fn check_start_route(&self) -> Result<(), String> {
         let settings = self.current_route_settings()?;
-        Self::resolve_start_route_with_settings(&settings)
+        if settings.first_usable_route().is_some() {
+            return Ok(());
+        }
+        Err(settings
+            .route_summaries
+            .iter()
+            .find(|route| route.enabled)
+            .map_or_else(
+                || "No model is set up. Add a provider in Settings.".to_owned(),
+                |route| connect_reason(route.provider_name),
+            ))
     }
 
-    pub(super) fn resolve_start_route_with_settings(
-        settings: &HostProviderRouteSettings,
-    ) -> Result<ResolvedStartRoute, String> {
-        let route = settings
-            .default_route
-            .as_ref()
-            .ok_or_else(|| "No default model is set up.".to_owned())?;
-        Self::resolve_route_with_settings(settings, route)
-    }
-
-    pub(super) fn resolve_route_with_settings(
+    /// Refuses a route that is not signed in, naming what to connect.
+    pub(super) fn check_route(
         settings: &HostProviderRouteSettings,
         route: &hull_runtime::RouteId,
-    ) -> Result<ResolvedStartRoute, String> {
+    ) -> Result<(), String> {
         let summary = settings
             .route_summaries
             .iter()
             .find(|summary| &summary.id == route)
             .ok_or_else(|| {
-                "The default model is not available. Check provider settings.".to_owned()
+                "The selected model is unavailable. Check provider settings.".to_owned()
             })?;
-        if !summary.has_credential_metadata && !summary.allows_keyless {
+        if !summary.can_run() {
             return Err(connect_reason(summary.provider_name));
         }
-        let route = summary.id.clone();
-        let defaults = settings
-            .request_defaults
-            .iter()
-            .find(|(configured, _)| *configured == route)
-            .map(|(_, defaults)| defaults.clone())
-            .unwrap_or_default();
-        Ok(ResolvedStartRoute { route, defaults })
+        Ok(())
     }
 }
 
@@ -71,7 +61,6 @@ mod tests {
     fn route_admission_allows_only_explicit_keyless_or_configured_credentials() {
         let route = RouteId::from("route");
         let mut settings = HostProviderRouteSettings {
-            default_route: Some(route.clone()),
             route_summaries: vec![ConfiguredRouteSummary {
                 id: route.clone(),
                 enabled: true,
@@ -86,14 +75,14 @@ mod tests {
             }],
             ..HostProviderRouteSettings::default()
         };
-        assert!(RuntimeHostData::resolve_route_with_settings(&settings, &route).is_err());
+        assert!(RuntimeHostData::check_route(&settings, &route).is_err());
         settings.route_summaries[0].oauth_provider = Some(hull_runtime::auth::AuthProvider::OpenAi);
-        assert!(RuntimeHostData::resolve_route_with_settings(&settings, &route).is_err());
+        assert!(RuntimeHostData::check_route(&settings, &route).is_err());
         settings.route_summaries[0].has_credential_metadata = true;
-        assert!(RuntimeHostData::resolve_route_with_settings(&settings, &route).is_ok());
+        assert!(RuntimeHostData::check_route(&settings, &route).is_ok());
         settings.route_summaries[0].oauth_provider = None;
         settings.route_summaries[0].has_credential_metadata = false;
         settings.route_summaries[0].allows_keyless = true;
-        assert!(RuntimeHostData::resolve_route_with_settings(&settings, &route).is_ok());
+        assert!(RuntimeHostData::check_route(&settings, &route).is_ok());
     }
 }

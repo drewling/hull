@@ -267,7 +267,7 @@ impl Render for InstructionsView {
                     div()
                         .text_size(px(META_SIZE))
                         .text_color(theme.text_muted)
-                        .child("Also included: AGENTS.md and CLAUDE.md in each project folder."),
+                        .child("Also included: AGENTS.md and CLAUDE.md in each project folder. Add another file with @ and its path, such as @~/.claude/CLAUDE.md."),
                 )
                 .into_any_element()
         };

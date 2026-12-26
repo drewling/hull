@@ -10,7 +10,7 @@ use std::{
 #[derive(Debug)]
 pub(super) enum MetadataReadError {
     Io(std::io::Error),
-    MissingFrontmatter,
+    UnclosedFrontmatter,
     TooLarge,
     Invalid {
         name: Option<String>,
@@ -35,13 +35,13 @@ pub(super) fn metadata_read_diagnostic(
         MetadataReadError::Io(_) | MetadataReadError::TooLarge => {
             SkillDiagnosticKind::IncompleteDiscovery
         }
-        MetadataReadError::MissingFrontmatter | MetadataReadError::Invalid { .. } => {
+        MetadataReadError::UnclosedFrontmatter | MetadataReadError::Invalid { .. } => {
             SkillDiagnosticKind::Definition
         }
     };
     let message = match error {
         MetadataReadError::Io(error) => format!("skill metadata could not be read: {error}"),
-        MetadataReadError::MissingFrontmatter => "skill must start with YAML frontmatter".into(),
+        MetadataReadError::UnclosedFrontmatter => "skill frontmatter has no closing `---`".into(),
         MetadataReadError::TooLarge => "skill file is larger than the project file limit".into(),
         MetadataReadError::Invalid { name, line } => {
             if let Some(name) = name {
@@ -68,11 +68,11 @@ pub(super) fn read_frontmatter(
             _ => MetadataReadError::Io(error),
         })?
         .ok_or(MetadataReadError::TooLarge)?;
-    let Some((yaml, _body)) = split_frontmatter(&content) else {
-        return Err(MetadataReadError::MissingFrontmatter);
+    let Some((yaml, body)) = split_frontmatter(&content) else {
+        return Err(MetadataReadError::UnclosedFrontmatter);
     };
     let definition_hash = ContentHash::sha256(content.as_bytes());
-    let frontmatter = parse_frontmatter(yaml).map_err(|error| match error {
+    let mut frontmatter = parse_frontmatter(yaml).map_err(|error| match error {
         Some(error) => MetadataReadError::Invalid {
             name: plain_value(yaml, "name")
                 .filter(|name| valid_name(name))
@@ -88,6 +88,22 @@ pub(super) fn read_frontmatter(
             line: None,
         },
     })?;
+    // As Claude Code: without a description, the body's first line describes the skill.
+    if frontmatter
+        .description
+        .as_deref()
+        .is_none_or(|description| description.trim().is_empty())
+    {
+        frontmatter.description = Some(
+            body.lines()
+                .map(|line| line.trim_start_matches('#').trim())
+                .find(|line| !line.is_empty())
+                .unwrap_or_default()
+                .chars()
+                .take(160)
+                .collect(),
+        );
+    }
     Ok((frontmatter, definition_hash))
 }
 
@@ -103,6 +119,9 @@ fn plain_value<'a>(yaml: &'a str, key: &str) -> Option<&'a str> {
 }
 
 fn parse_frontmatter(yaml: &str) -> Result<Frontmatter, Option<serde_yaml_ng::Error>> {
+    if yaml.trim().is_empty() {
+        return Ok(Frontmatter::default());
+    }
     match serde_yaml_ng::from_str(yaml) {
         Ok(frontmatter) => Ok(frontmatter),
         // Claude Code reads unquoted values such as `description: Modes: (1) ...`, so do the same.
@@ -164,8 +183,10 @@ pub(super) fn parse_skill_body<'a>(
 ) -> Result<&'a str, SkillLoadError> {
     let (frontmatter, body) = split_frontmatter(content).ok_or(SkillLoadError::Changed)?;
     let metadata = parse_frontmatter(frontmatter).map_err(|_| SkillLoadError::Changed)?;
-    if metadata.name.as_deref() != Some(expected_name)
-        || metadata.description.as_deref().is_none_or(str::is_empty)
+    // Without a `name`, the folder names the skill.
+    if metadata
+        .name
+        .is_some_and(|name| !name.trim().is_empty() && name != expected_name)
     {
         return Err(SkillLoadError::Changed);
     }
@@ -185,10 +206,12 @@ fn read_bounded_text(path: &Path) -> std::io::Result<Option<String>> {
     }
 }
 
-fn split_frontmatter(content: &str) -> Option<(&str, &str)> {
-    let first_line_end = content.find('\n')? + 1;
+/// The YAML between the `---` lines and the text after them; the YAML is empty when the file
+/// does not open with `---`, and `None` means it never closes.
+pub(crate) fn split_frontmatter(content: &str) -> Option<(&str, &str)> {
+    let first_line_end = content.find('\n').map_or(content.len(), |end| end + 1);
     if content[..first_line_end].trim_end_matches(['\r', '\n']) != "---" {
-        return None;
+        return Some(("", content));
     }
     let rest = &content[first_line_end..];
     let mut offset = 0;

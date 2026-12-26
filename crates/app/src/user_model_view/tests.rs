@@ -24,7 +24,6 @@ async fn confirming_reset_removes_the_profile_and_evidence(test_cx: &mut gpui::T
     ));
     executor
         .block_on(runtime.update_user_profile(
-            Some(hull_runtime::RouteId::from("host-wake-test")),
             hull_runtime::ProfileUpdate::WhenStale,
             tokio_util::sync::CancellationToken::new(),
         ))

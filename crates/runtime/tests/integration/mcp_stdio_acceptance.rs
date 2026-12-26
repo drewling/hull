@@ -269,9 +269,9 @@ async fn generate_command(
             hull_runtime::SeatMessageExecution {
                 run: RunId::new(),
                 work: Some((Scope::new(project, None, None).unwrap(), task)),
-                route: RouteId::from(ROUTE),
                 max_output_tokens: Some(64),
             },
+            RouteId::from(ROUTE),
             vec![Message::from_text(
                 Role::User,
                 "call the discovered echo tool",

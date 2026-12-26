@@ -272,7 +272,6 @@ async fn main() -> Result<(), Failure> {
             let execution = SeatMessageExecution {
                 run: RunId::new(),
                 work: Some((Scope::of_project(project), task)),
-                route: route.clone(),
                 max_output_tokens: Some(64),
             };
             let mut content = vec![ContentBlock::Text {
@@ -286,7 +285,7 @@ async fn main() -> Result<(), Failure> {
                     }),
             );
             let message = Message::new(MessageId::new(), Role::User, content);
-            runtime.generate(seat, execution, vec![message], None)
+            runtime.generate(seat, execution, route.clone(), vec![message], None)
         });
         for result in futures_util::future::join_all(runs).await {
             result?;

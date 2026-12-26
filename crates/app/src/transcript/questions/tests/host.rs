@@ -57,7 +57,6 @@ async fn inline_host_question_retries_same_command_and_host_consumer_continues_o
             execution: SeatMessageExecution {
                 run,
                 work: None,
-                route: route.clone(),
                 max_output_tokens: None,
             },
         }))
@@ -197,7 +196,7 @@ async fn inline_host_question_retries_same_command_and_host_consumer_continues_o
         admitted.try_recv(),
         Err(tokio::sync::broadcast::error::TryRecvError::Empty)
     ));
-    test_support::start_wake_scheduler(&data, route);
+    test_support::start_wake_scheduler(&data);
     drop(blocked_reads);
     window.update(|window, cx| answer_focus.focus(window, cx));
     window.simulate_keystrokes("r");

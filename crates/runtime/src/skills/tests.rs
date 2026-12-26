@@ -215,3 +215,61 @@ fn unavailable_project_root_keeps_user_skills_and_builtins_available() {
             .any(|diagnostic| diagnostic.kind == SkillDiagnosticKind::IncompleteDiscovery)
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn linked_skill_folders_load_once_and_without_frontmatter() {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    let user = temp.path().join("user");
+    let outside = temp.path().join("tools/real");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("SKILL.md"), "# Tool from elsewhere\n\nSteps.").unwrap();
+    for skills in [user.join(".claude/skills"), project.join(".claude/skills")] {
+        fs::create_dir_all(&skills).unwrap();
+    }
+    fs::create_dir_all(user.join(".agents/skills")).unwrap();
+    symlink(&outside, user.join(".agents/skills/tool")).unwrap();
+    symlink(&outside, user.join(".claude/skills/tool")).unwrap();
+    symlink(temp.path().join("gone"), user.join(".claude/skills/gone")).unwrap();
+    symlink(&outside, project.join(".claude/skills/escape")).unwrap();
+
+    let registry = SkillRegistry::discover(Some(&project), Some(&user));
+
+    let tool = registry.load("tool").unwrap();
+    assert_eq!(tool.metadata.description, "Tool from elsewhere");
+    assert!(tool.metadata.linked && tool.metadata.shadowed_sources.is_empty());
+    assert!(tool.body.ends_with("Steps."));
+    assert!(registry.load("escape").is_err());
+    // The agent is told why, not only that the skill is unavailable.
+    let refused = crate::skill_tool::invoke_registry(
+        &registry,
+        false,
+        Some(&project),
+        (Some("escape"), ""),
+        None,
+        0,
+    );
+    assert!(format!("{refused:?}").contains("leads outside the project"));
+    let reasons = registry
+        .diagnostics()
+        .iter()
+        .map(|diagnostic| diagnostic.message.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        reasons,
+        [
+            "skill link leads outside the project and was not loaded",
+            "skill link points to a folder that does not exist",
+        ]
+    );
+}
+
+#[test]
+fn a_built_in_guide_is_not_a_template() {
+    let skill = SkillRegistry::discover(None, None)
+        .load("hull-app")
+        .unwrap();
+    assert_eq!(skill.expanded("typed words", None), skill.body);
+}

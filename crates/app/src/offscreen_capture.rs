@@ -62,7 +62,6 @@ pub(crate) fn failed_image_runtime(
         ))
         .map_err(|_| crate::runtime_data::HostStartupIssue::Runtime)?;
     let settings = HostProviderRouteSettings {
-        default_route: Some(route.clone()),
         configured_routes: vec![route.clone()],
         route_summaries: vec![ConfiguredRouteSummary {
             id: route,

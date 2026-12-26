@@ -39,7 +39,6 @@ async fn hull_and_project_seats_share_one_host_mcp_session() {
             execution: hull_runtime::SeatMessageExecution {
                 run: RunId::new(),
                 work: None,
-                route: RouteId::from(ROUTE),
                 max_output_tokens: Some(64),
             },
             message: Message::from_text(Role::User, "Call echo"),

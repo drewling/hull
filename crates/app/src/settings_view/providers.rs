@@ -6,14 +6,12 @@ use std::{
 };
 
 use gpui::{
-    AppContext, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Task, Window, div, px,
+    AppContext, Context, FocusHandle, IntoElement, ParentElement, Styled, Task, Window, div, px,
 };
 use gpui_component::input::InputState;
 use gpui_component::{
     Disableable, h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
-    popover::Popover,
 };
 
 mod completion;
@@ -40,10 +38,7 @@ use hull_runtime::{
     auth::{OAuthCredentialObservationState, OAuthProfileCredentialObservation},
 };
 
-const SETTINGS_DEFAULT_MODEL_WIDTH: f32 = 320.0;
 const AUTO_COMPACT_PERCENT_CHOICES: [u8; 5] = [70, 80, 85, 90, 95];
-
-struct DefaultModelToast;
 
 #[derive(Default)]
 pub(super) struct ProviderProfiles {
@@ -54,9 +49,6 @@ pub(super) struct ProviderProfiles {
     load_error: Option<Rc<()>>,
     load_error_dismissed: bool,
     route_management: RouteManagement,
-    default_retry: Option<Rc<hull_runtime::RouteId>>,
-    default_saving: bool,
-    default_task: Option<Task<()>>,
     /// The account whose own page is showing, instead of the list.
     model_page: Option<hull_runtime::RouteId>,
     /// That page's Back button.
@@ -171,9 +163,6 @@ impl ProviderProfiles {
             return;
         };
 
-        if let Ok(settings) = data.current_route_settings() {
-            self.sync_model_defaults(&settings);
-        }
         self.route_management.set_data(Some(data), cx);
         self.reload_profiles(cx);
     }
@@ -210,13 +199,7 @@ impl ProviderProfiles {
                 .copied()
                 .unwrap_or_default()
                 > 1;
-            let label = multiple.then(|| {
-                if option.selected {
-                    "Default model".to_owned()
-                } else {
-                    format!("Model {ordinal}")
-                }
-            });
+            let label = multiple.then(|| format!("Model {ordinal}"));
             let previous = previous_rows.iter().find(|row| {
                 row.option.route_id == option.route_id && row.option.provider == option.provider
             });
@@ -279,155 +262,8 @@ impl ProviderProfiles {
             )
     }
 
-    fn render_default_model(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<SettingsView>,
-    ) -> impl gpui::IntoElement {
-        let settings = self
-            .data
-            .as_ref()
-            .and_then(|data| data.current_route_settings().ok());
-        let selected = self.default_retry.as_deref().cloned().or_else(|| {
-            settings
-                .as_ref()
-                .and_then(|settings| settings.default_route.clone())
-        });
-        let routes = settings.as_ref().map(|settings| &settings.route_summaries);
-        let selected_route = routes.and_then(|routes| {
-            routes
-                .iter()
-                .find(|route| Some(&route.id) == selected.as_ref())
-        });
-        let available = selected_route.is_some_and(|route| {
-            route.enabled && (route.has_credential_metadata || route.allows_keyless)
-        });
-        let label = selected_route.map_or_else(
-            || "No models available".to_owned(),
-            |route| {
-                let name = crate::model_display::name(&route.model);
-                if available {
-                    name
-                } else {
-                    format!("Unavailable · {name}")
-                }
-            },
-        );
-        // The chat picker's rows, so a model appears once per account here too.
-        let choices = settings.as_ref().map_or_default(|settings| {
-            crate::model_picker::choices::choices(
-                settings,
-                selected.as_ref().map(hull_runtime::RouteId::as_str),
-                &[],
-            )
-        });
-        let disabled = self.default_saving
-            || !choices.iter().any(|choice| {
-                !choice.disabled
-                    && matches!(
-                        choice.target,
-                        Some(crate::composer_pill::ModelChoiceTarget::Configured(_))
-                    )
-            });
-        let select = crate::components::select_trigger("settings-default-model", disabled, cx)
-            .label(label)
-            .max_w(px(SETTINGS_DEFAULT_MODEL_WIDTH))
-            .disabled(disabled);
-        let select = if disabled {
-            select.into_any_element()
-        } else {
-            let menu = window
-                .use_keyed_state("settings-default-model-menu", cx, |_, _| {
-                    std::rc::Rc::new(std::cell::RefCell::<
-                        Option<gpui::Entity<crate::composer_pill::model_menu::ModelMenu>>,
-                    >::new(None))
-                })
-                .read(cx)
-                .clone();
-            let on_close = menu.clone();
-            let weak = cx.weak_entity();
-            let handler: crate::composer_pill::ModelChoiceListener =
-                std::rc::Rc::new(move |target, window, cx| {
-                    if let crate::composer_pill::ModelChoiceTarget::Configured(route) = target {
-                        weak.update(cx, |view, cx| {
-                            view.provider_profiles.save_default(
-                                hull_runtime::RouteId::from(route.route_id.as_str()),
-                                window,
-                                cx,
-                            );
-                        })
-                        .ok();
-                    }
-                });
-            Popover::new("settings-default-model-popover")
-                .appearance(false)
-                .trigger(select)
-                .on_open_change(move |open, _, _| {
-                    if !open {
-                        *on_close.borrow_mut() = None;
-                    }
-                })
-                .content(move |_, window, cx| {
-                    if let Some(menu) = menu.borrow().clone() {
-                        return menu;
-                    }
-                    let instance = cx.new(|cx| {
-                        crate::composer_pill::model_menu::ModelMenu::new(
-                            choices.clone(),
-                            Some(handler.clone()),
-                            None,
-                            window,
-                            cx,
-                        )
-                    });
-                    let current_menu = std::rc::Rc::downgrade(&menu);
-                    let popover = cx.entity().downgrade();
-                    window
-                        .subscribe(
-                            &instance,
-                            cx,
-                            move |sender, _: &gpui::DismissEvent, window, cx| {
-                                let current = current_menu.upgrade().is_some_and(|cache| {
-                                    cache
-                                        .borrow()
-                                        .as_ref()
-                                        .is_some_and(|menu| menu.entity_id() == sender.entity_id())
-                                });
-                                if current && let Some(popover) = popover.upgrade() {
-                                    popover.update(cx, |state, cx| state.dismiss(window, cx));
-                                }
-                            },
-                        )
-                        .detach();
-                    *menu.borrow_mut() = Some(instance.clone());
-                    instance
-                })
-                .into_any_element()
-        };
-        let help = if selected_route.is_some() && !available {
-            "Saved default is unavailable. Choose another model."
-        } else {
-            "New seats start with this model."
-        };
-        let mut content =
-            settings_group(cx).child(settings_row("Default model", Some(help), cx).child(select));
-        use crate::toast_stack::ToastWindowExt as _;
-        if let Some(route) = self.default_retry.clone()
-            && !self.default_saving
-            && !window.has_toast::<DefaultModelToast>(cx)
-        {
-            content = content.child(settings_row_shell().child(crate::components::error_state(
-                "settings-default-model-content-retry",
-                "Couldn’t change the default model.",
-                false,
-                cx.listener(move |view, _, window, cx| {
-                    view.provider_profiles
-                        .retry_default_save(&route, window, cx);
-                }),
-                cx,
-            )));
-        }
-        let content = content
+    fn render_new_seats(&self, cx: &mut Context<SettingsView>) -> impl gpui::IntoElement {
+        let content = settings_group(cx)
             .child(self.render_seat_preference(cx))
             .child(self.render_auto_compact_percent(cx));
         settings_section("New seats", None, content, cx)
@@ -571,98 +407,6 @@ impl ProviderProfiles {
         .detach();
     }
 
-    fn retry_default_save(
-        &mut self,
-        failure: &Rc<hull_runtime::RouteId>,
-        window: &mut Window,
-        cx: &mut Context<SettingsView>,
-    ) {
-        if !self.default_saving
-            && self
-                .default_retry
-                .as_ref()
-                .is_some_and(|live| Rc::ptr_eq(live, failure))
-        {
-            self.save_default(failure.as_ref().clone(), window, cx);
-        }
-    }
-
-    fn save_default(
-        &mut self,
-        route: hull_runtime::RouteId,
-        window: &mut Window,
-        cx: &mut Context<SettingsView>,
-    ) {
-        let Some(data) = self.data.clone() else {
-            return;
-        };
-        use crate::toast_stack::ToastWindowExt as _;
-        window.remove_toast::<DefaultModelToast>(cx);
-        let window_handle = window.window_handle();
-        self.default_saving = true;
-        self.default_retry = None;
-        self.default_task = Some(cx.spawn(async move |this, cx| {
-            let result = data.set_default_provider_route(route.clone()).await;
-            cx.update_window(window_handle, |_, window, cx| {
-                this.update(cx, |view, cx| {
-                    let profiles = &mut view.provider_profiles;
-                    profiles.default_saving = false;
-                    if result.is_err() {
-                        let failure = Rc::new(route);
-                        profiles.default_retry = Some(failure.clone());
-                        Self::show_default_error(failure, window, cx);
-                    } else {
-                        profiles.route_management.load_snapshot(data.clone(), cx);
-                        cx.emit(SettingsEvent::ProviderChanged);
-                    }
-                    cx.notify();
-                })
-                .ok();
-            })
-            .ok();
-        }));
-        cx.notify();
-    }
-
-    fn show_default_error(
-        failure: Rc<hull_runtime::RouteId>,
-        window: &mut Window,
-        cx: &mut Context<SettingsView>,
-    ) {
-        let weak = cx.weak_entity();
-        use crate::toast_stack::ToastWindowExt as _;
-        window.push_toast(
-            crate::toast_stack::Notice::error()
-                .id::<DefaultModelToast>()
-                .content(|| {
-                    use gpui_kit::TestSupportExt as _;
-                    div()
-                        .id("default-model-error")
-                        .role(gpui::Role::Status)
-                        .aria_label("Couldn’t change the default model.")
-                        .text_size(px(BODY_SIZE))
-                        .font_weight(gpui::FontWeight::NORMAL)
-                        .child("Couldn’t change the default model.")
-                        .test_support()
-                        .into_any_element()
-                })
-                .action(move |_, _| {
-                    let weak = weak.clone();
-                    let failure = failure.clone();
-                    crate::components::toast_retry("settings-default-model-retry").on_click(
-                        move |_, window, cx| {
-                            weak.update(cx, |view, cx| {
-                                view.provider_profiles
-                                    .retry_default_save(&failure, window, cx);
-                            })
-                            .ok();
-                        },
-                    )
-                }),
-            cx,
-        );
-    }
-
     pub(super) fn render(
         &self,
         runtime_starting: bool,
@@ -703,7 +447,7 @@ impl ProviderProfiles {
                 .flex_col()
                 .gap(px(spacing::LG))
                 .child(settings_section("Connected", None, connected, cx))
-                .child(self.render_default_model(_window, cx))
+                .child(self.render_new_seats(cx))
         };
         settings_page(
             "Providers",
@@ -718,12 +462,6 @@ impl ProviderProfiles {
     /// Leaving the Providers page returns it to the list.
     pub(super) fn close_account_page(&mut self) {
         self.model_page = None;
-    }
-
-    fn sync_model_defaults(&mut self, settings: &hull_runtime::HostProviderRouteSettings) {
-        for page in self.model_drafts.values_mut() {
-            page.sync_default(settings);
-        }
     }
 
     fn observe_row(&mut self, index: usize, cx: &mut Context<SettingsView>) {

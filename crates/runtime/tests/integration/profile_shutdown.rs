@@ -26,10 +26,9 @@ async fn shutdown_cancels_and_joins_a_pending_forget_rebuild() {
             .with_gate(started.clone(), release)
             .with_gate_drop_observation(dropped.clone()),
     );
-    let (runtime, route) = super::user_profile::profile_runtime(root.path(), provider).await;
+    let (runtime, _) = super::user_profile::profile_runtime(root.path(), provider).await;
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(route),
             ..HostProviderRouteSettings::default()
         })
         .unwrap();

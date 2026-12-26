@@ -31,6 +31,10 @@ pub(crate) fn discover(
             id: &source.id,
             scope: source.scope,
             priority,
+            confine: source
+                .fixed_project_root
+                .then_some(source.project_root.as_deref())
+                .flatten(),
         };
         discovery.discover_root(&source.path, &context, directory_limit);
         priority += 1;

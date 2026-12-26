@@ -21,7 +21,12 @@ impl Runtime {
         self.store_call(move |store| {
             let result = operation(store)?;
             drop(changes.send(RuntimeChange::Data { project, decision }));
-            scheduler.notify_one();
+            // An answered question saves the turn that resumes its seat.
+            if decision.is_some() {
+                scheduler.owe_reply();
+            } else {
+                scheduler.notify_one();
+            }
             Ok(result)
         })
         .await

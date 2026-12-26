@@ -150,7 +150,7 @@ pub struct ProjectSeatCursor {
 /// One page of the project roster.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectSeatPage {
-    /// Each seat's saved route, absent when it uses the host default, and whether it has
+    /// Each seat's saved route, absent until it first runs, and whether it has
     /// standing instructions (a non-blank role prompt), and when its latest run last worked.
     pub seats: Vec<(
         SeatRecord,

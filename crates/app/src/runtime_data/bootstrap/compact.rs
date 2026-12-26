@@ -45,11 +45,11 @@ impl RuntimeProjectData {
         if seat.project != self.project {
             return Err("Select a seat in this project before compacting.".to_owned());
         }
-        let route = super::RuntimeModelData::new(self.host_data(), Some(self.project))
-            .resolve_seat_route(seat.seat)
+        super::RuntimeModelData::new(self.host_data(), Some(self.project))
+            .check_seat_route(seat.seat)
             .await?;
         self.host_data()
-            .compact_context(Some(self.project), seat.seat, compact, route)
+            .compact_context(Some(self.project), seat.seat, compact)
             .await
     }
 }
@@ -60,7 +60,6 @@ impl super::RuntimeHostData {
         project: Option<hull_core::ProjectId>,
         seat_id: hull_core::SeatId,
         compact: CompactCommand,
-        route: super::provider_routes::ResolvedStartRoute,
     ) -> Result<(), String> {
         let runtime = self.runtime.clone();
         self.tracker
@@ -68,10 +67,10 @@ impl super::RuntimeHostData {
                 let input = CompactContextInput {
                     project,
                     seat: seat_id,
-                    route: route.route,
+                    route: None,
                     what_to_keep: compact.what_to_keep,
-                    effort: route.defaults.effort,
-                    max_output_tokens: route.defaults.max_output_tokens,
+                    effort: None,
+                    max_output_tokens: None,
                     cancellation: CancellationToken::new(),
                 };
                 runtime.compact_context(input).await.map(|_| ())

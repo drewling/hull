@@ -81,7 +81,6 @@ async fn a_message_to_a_working_seat_is_answered_beside_the_turn_and_still_reach
             execution: SeatMessageExecution {
                 run: RunId::new(),
                 work: None,
-                route: RouteId::from("scripted-route"),
                 max_output_tokens: None,
             },
             steer_busy: true,
@@ -203,7 +202,6 @@ async fn a_message_to_a_working_seat_is_answered_beside_the_turn_and_still_reach
             execution: SeatMessageExecution {
                 run: RunId::new(),
                 work: None,
-                route: RouteId::from("scripted-route"),
                 max_output_tokens: None,
             },
             messages: Vec::new(),
@@ -293,7 +291,6 @@ async fn a_silent_follow_up_leaves_work_waiting_on_a_teammate() {
             execution: SeatMessageExecution {
                 run: RunId::new(),
                 work: Some((Scope::of_project(ids.project), request)),
-                route: RouteId::from("scripted-route"),
                 max_output_tokens: None,
             },
             steer_busy: true,

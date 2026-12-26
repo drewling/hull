@@ -132,7 +132,6 @@ async fn runtime_with_routine_tool(
 
 fn route_settings(route: RouteId) -> HostProviderRouteSettings {
     HostProviderRouteSettings {
-        default_route: Some(route.clone()),
         request_defaults: Vec::new(),
         configured_routes: vec![route.clone()],
         route_summaries: vec![ConfiguredRouteSummary {

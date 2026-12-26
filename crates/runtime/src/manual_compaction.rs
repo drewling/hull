@@ -19,7 +19,8 @@ use tokio_util::sync::CancellationToken;
 pub struct CompactContextInput {
     pub project: Option<ProjectId>,
     pub seat: SeatId,
-    pub route: RouteId,
+    /// `None` runs on the seat's own model, effort and speed.
+    pub route: Option<RouteId>,
     pub what_to_keep: Option<String>,
     pub effort: Option<ProviderEffort>,
     pub max_output_tokens: Option<u32>,
@@ -80,7 +81,7 @@ impl Drop for CompactionGuard {
             self.runtime
                 .inner
                 .notify_queued_seat_messages((self.change.project, seat));
-            self.runtime.inner.routine_scheduler_changed.notify_one();
+            self.runtime.inner.routine_scheduler_changed.owe_reply();
         }
     }
 }
@@ -171,6 +172,7 @@ struct PreparedManualCompaction {
     target: CompactionTarget,
     older: Vec<Message>,
     limits: CompactionLimits,
+    effort: Option<ProviderEffort>,
 }
 
 struct CompactionPrefixInput<'a> {
@@ -213,7 +215,7 @@ impl Runtime {
                 older: prepared.older.clone(),
                 request: Vec::new(),
                 limits: prepared.limits,
-                effort: input.effort,
+                effort: prepared.effort,
                 what_to_keep: input.what_to_keep,
                 cancellation: input.cancellation.clone(),
                 dispatch_context: (input.project, input.seat),
@@ -271,9 +273,34 @@ impl Runtime {
             return Err(RuntimeError::ContextCompactionUnavailable);
         }
 
-        let (route, adapter) = self.compaction_route(&input.route)?;
+        let registry = self.route_registry_snapshot()?;
+        let chosen = match &input.route {
+            Some(_) => None,
+            None => Some(self.resolve_seat_route(&registry, project, seat).await?),
+        };
+        let route_id = input.route.clone().unwrap_or_else(|| {
+            RouteId::from(
+                chosen
+                    .as_ref()
+                    .map_or_default(|chosen| chosen.route_id.as_str()),
+            )
+        });
+        let defaults = crate::generation_setup::request_settings(
+            &registry,
+            &route_id,
+            &crate::ProviderRequestDefaults {
+                effort: input.effort.clone(),
+                max_output_tokens: input.max_output_tokens,
+            },
+        );
+        let (mut route, adapter) = self.compaction_route(&route_id)?;
+        let effort = match &chosen {
+            Some(chosen) if input.effort.is_none() => chosen.effort.clone(),
+            _ => defaults.effort,
+        };
+        route.service_tier = chosen.and_then(|chosen| chosen.speed);
         let limits = self
-            .compaction_limits(&route, &*adapter, input.max_output_tokens)
+            .compaction_limits(&route, &*adapter, defaults.max_output_tokens)
             .await;
         let older = self
             .older_compaction_prefix(CompactionPrefixInput {
@@ -282,7 +309,7 @@ impl Runtime {
                 adapter: adapter.clone(),
                 history,
                 limits,
-                effort: input.effort.clone(),
+                effort: effort.clone(),
             })
             .await?;
         Ok(PreparedManualCompaction {
@@ -291,6 +318,7 @@ impl Runtime {
             target,
             older,
             limits,
+            effort,
         })
     }
 

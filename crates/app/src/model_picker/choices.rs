@@ -1,9 +1,9 @@
 //! Turns the saved route, enabled Settings models and safe live OpenAI candidates into menu rows,
-//! for the chat picker and the Default model menu.
+//! for the chat picker.
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use hull_core::SeatModelRoute;
-use hull_runtime::{ConfiguredRouteSummary, HostProviderRouteSettings, RouteId};
+use hull_runtime::{ConfiguredRouteSummary, HostProviderRouteSettings};
 
 use super::DiscoveredModel;
 use crate::composer_pill::{ModelChoiceTarget, ModelPickerChoice};
@@ -48,34 +48,6 @@ fn account_names(settings: &HostProviderRouteSettings) -> HashMap<String, String
         .collect()
 }
 
-/// The saved copy of a model that picking it uses. Each effort is saved as its own route, so the
-/// copy at the current effort wins, and switching model keeps how hard Hull thinks. Without one,
-/// the first saved copy applies.
-fn copy_to_pick<'a>(
-    settings: &'a HostProviderRouteSettings,
-    first: &'a ConfiguredRouteSummary,
-    current_effort: Option<&str>,
-) -> &'a ConfiguredRouteSummary {
-    let key = identity(first, &first.model);
-    settings
-        .route_summaries
-        .iter()
-        .find(|route| {
-            route.enabled
-                && identity(route, &route.model) == key
-                && effort(settings, &route.id) == current_effort
-        })
-        .unwrap_or(first)
-}
-
-fn effort<'a>(settings: &'a HostProviderRouteSettings, route: &RouteId) -> Option<&'a str> {
-    settings
-        .request_defaults
-        .iter()
-        .find(|(id, _)| id == route)
-        .and_then(|(_, defaults)| defaults.effort.as_deref())
-}
-
 pub(crate) fn choices(
     settings: &HostProviderRouteSettings,
     selected: Option<&str>,
@@ -110,10 +82,6 @@ pub(crate) fn choices(
     );
     // Settings → Providers decides which models are offered: a route exists and is enabled for
     // each model checked there. The saved model stays listed, even when it is no longer enabled.
-    let current_effort = summaries
-        .iter()
-        .find(|route| is_selected_route(route))
-        .and_then(|route| effort(settings, &route.id));
     for route in summaries {
         let is_selected = is_selected_route(route);
         let key = identity(route, &route.model);
@@ -122,11 +90,6 @@ pub(crate) fn choices(
         if !listed {
             continue;
         }
-        let target = if is_selected {
-            route
-        } else {
-            copy_to_pick(settings, route, current_effort)
-        };
         groups
             .entry((signed_out(route), route.provider_name))
             .or_default()
@@ -136,8 +99,10 @@ pub(crate) fn choices(
                 model_id: Some(crate::format::without_control_and_bidi(&route.model)),
                 selected: is_selected,
                 disabled: !route.enabled || signed_out(route),
+                // Only the model: the seat keeps its effort and speed.
                 target: Some(ModelChoiceTarget::Configured(SeatModelRoute {
-                    route_id: target.id.as_str().to_owned(),
+                    route_id: route.id.as_str().to_owned(),
+                    effort: None,
                     speed: None,
                 })),
                 ..Default::default()

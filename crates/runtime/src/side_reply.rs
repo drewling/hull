@@ -12,7 +12,7 @@ use hull_core::{
     AttemptId, ContentBlock, Message, Role, RunId, RunRecord, Scope, TodoPlan, ToolOutcome,
     TranscriptRecord,
 };
-use hull_providers::{ProviderRequest, RouteId};
+use hull_providers::ProviderRequest;
 use std::{fmt::Write as _, sync::Arc};
 
 /// Answered messages a seat has not read, and how the newest one was to run.
@@ -50,7 +50,12 @@ impl Runtime {
             let cancellation = active.replies.child_token();
             let reply = tokio::time::timeout(
                 DEADLINE,
-                runtime.write_side_reply(key, active_run, &message, cancellation.clone()),
+                runtime.write_side_reply(
+                    key,
+                    (active_run, &active),
+                    &message,
+                    cancellation.clone(),
+                ),
             )
             .await;
             let delivered = match reply {
@@ -164,10 +169,14 @@ impl Runtime {
     async fn write_side_reply(
         &self,
         (project, seat): SeatKey,
-        run: RunId,
+        (run, active): (RunId, &ActiveRun),
         message: &Message,
         cancellation: tokio_util::sync::CancellationToken,
     ) -> Result<Option<(AttemptId, String)>, RuntimeError> {
+        // The turn's own model, effort and speed. A turn not yet admitted reads the message.
+        let Some((route, effort)) = active.request.get().cloned() else {
+            return Ok(None);
+        };
         let Some(record) = self
             .store_call(move |store| store.run_record(project, run))
             .await?
@@ -183,8 +192,7 @@ impl Runtime {
                 ))
             })
             .await?;
-        let (route, provider) =
-            self.route_provider_snapshot(&RouteId::from(record.route_id.as_str()))?;
+        let (_, provider) = self.route_provider_snapshot(&route.id)?;
         let request = ProviderRequest::new(
             route.clone(),
             vec![
@@ -197,6 +205,7 @@ impl Runtime {
             Arc::default(),
             None,
         )
+        .with_effort(effort)
         .with_cache_key(format!("{seat}-reply"));
         let turn = self
             .run_provider(

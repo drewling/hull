@@ -12,6 +12,8 @@ the text shows all of it. Forget sits on the first line. Selecting Forget replac
 row's action with Confirm and Cancel, so the affected evidence stays visible. Reset asks for
 confirmation before forgetting all evidence and clearing the profile.
 
+Each profile point is a row. Tell Hull shows on the row under the pointer or with keyboard focus; it opens Hull chat with the point quoted in the composer. Hull records what the user says as a correction and rewrites the profile, and the correction appears under "What this is based on".
+
 ## States
 
 | State | What shows |

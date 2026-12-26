@@ -19,7 +19,6 @@ async fn open_runtime(root: &std::path::Path, provider: &Arc<ScriptedProvider>) 
         .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(RouteId::from("hull-route")),
             configured_routes: vec![RouteId::from("hull-route")],
             ..HostProviderRouteSettings::default()
         })
@@ -63,7 +62,6 @@ async fn hull_chat_adds_a_folder_once_before_any_project_exists() {
     crate::tell_seat(
         &runtime,
         runtime.hull_seat_id(),
-        "hull-route",
         RunId::new(),
         "Add the garden folder",
     )
@@ -169,7 +167,6 @@ async fn fresh_project_seats_receive_project_tools_without_opening_the_project()
                 execution: SeatMessageExecution {
                     run: RunId::new(),
                     work: Some((Scope::of_project(project), task)),
-                    route: RouteId::from("hull-route"),
                     max_output_tokens: None,
                 },
             })
@@ -257,7 +254,6 @@ async fn a_team_seat_reads_an_outside_folder_without_adding_a_project() {
             execution: SeatMessageExecution {
                 run: RunId::new(),
                 work: Some((Scope::of_project(project), task)),
-                route: RouteId::from("hull-route"),
                 max_output_tokens: None,
             },
         })

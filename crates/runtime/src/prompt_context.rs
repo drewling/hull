@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 mod generation;
 mod instruction_file;
+mod sources;
 pub(super) use generation::prepare_generation_instructions;
 use instruction_file::read_instruction_file;
 
@@ -68,6 +69,8 @@ pub struct PromptContextSnapshot {
 pub(crate) struct LoadedPromptInstructions {
     pub layers: Vec<PromptContextLayer>,
     pub diagnostics: Vec<String>,
+    /// Instructions the user asked for that were left out; shown in the chat.
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -119,6 +122,7 @@ impl Runtime {
             .collect::<Vec<_>>()
             .join("\n\n");
         let mut diagnostics = instructions.diagnostics;
+        diagnostics.extend(instructions.warnings);
         diagnostics.push(
             "Tool and MCP schemas are sent separately from this text projection and are not token-counted here.".into(),
         );
@@ -293,15 +297,16 @@ pub(crate) async fn load_prompt_instructions(
                 .await
                 .map_err(context_source_error)?;
             if let Some(loaded) = load_instruction_path(&path, &boundary, &mut loading).await? {
-                if loaded.truncated {
-                    diagnostics.push(truncation_diagnostic(&loaded.path));
-                }
-                layers.push(layer(
+                // The user's own file may import from anywhere, such as `~/.claude/CLAUDE.md`.
+                push_with_imports(
                     PromptLayerKind::GlobalInstructions,
-                    Some(loaded.path),
-                    loaded.text,
-                    loaded.truncated,
-                ));
+                    loaded,
+                    None,
+                    &mut loading,
+                    &mut layers,
+                    &mut diagnostics,
+                )
+                .await?;
             }
         }
     } else {
@@ -338,6 +343,7 @@ pub(crate) async fn load_prompt_instructions(
     Ok(LoadedPromptInstructions {
         layers,
         diagnostics,
+        warnings: loading.warnings,
     })
 }
 
@@ -359,35 +365,128 @@ async fn append_project_instruction_layers(
     }
     for directory in directories {
         let agents = directory.join("AGENTS.md");
-        let claude = directory.join("CLAUDE.md");
+        // Claude Code keeps project instructions in either place.
+        let claude = [
+            directory.join("CLAUDE.md"),
+            directory.join(".claude/CLAUDE.md"),
+        ];
         let agents_exists = path_exists(&agents).await?;
-        let claude_exists = path_exists(&claude).await?;
-        let selected = if agents_exists {
-            if claude_exists {
+        let mut files = Vec::new();
+        for path in claude {
+            if !path_exists(&path).await? {
+                continue;
+            }
+            if agents_exists {
                 diagnostics.push(format!(
                     "{} is ignored because {} is present and takes precedence.",
-                    claude.display(),
+                    path.display(),
                     agents.display()
                 ));
+            } else {
+                files.push(path);
             }
-            Some(agents)
-        } else if claude_exists {
-            Some(claude)
-        } else {
-            None
-        };
-        if let Some(path) = selected
-            && let Some(loaded) = load_instruction_path(&path, root, loading).await?
-        {
-            if loaded.truncated {
-                diagnostics.push(truncation_diagnostic(&loaded.path));
+        }
+        if agents_exists {
+            files.push(agents.clone());
+        }
+        files.push(directory.join("CLAUDE.local.md"));
+        let (rules_directory, rules_root) = (directory.clone(), root.to_path_buf());
+        let rules =
+            tokio::task::spawn_blocking(move || sources::rule_files(&rules_directory, &rules_root))
+                .await
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        let first_rule = files.len();
+        files.extend(rules);
+        for (index, path) in files.into_iter().enumerate() {
+            // A shared file linked in from outside the project is left out, not a failed run.
+            let linked_outside = tokio::fs::canonicalize(&path)
+                .await
+                .is_ok_and(|canonical| !canonical.starts_with(root));
+            if linked_outside && path != agents && path != directory.join("CLAUDE.md") {
+                loading.warnings.push(format!(
+                    "{} links outside the project, so it was not loaded.",
+                    path.display()
+                ));
+                continue;
             }
-            layers.push(layer(
-                PromptLayerKind::ProjectInstructions,
-                Some(loaded.path),
-                loaded.text,
-                loaded.truncated,
-            ));
+            if let Some(mut loaded) = load_instruction_path(&path, root, loading).await? {
+                if index >= first_rule {
+                    loaded.text = sources::rule_text(&loaded.text);
+                }
+                push_with_imports(
+                    PromptLayerKind::ProjectInstructions,
+                    loaded,
+                    Some(root),
+                    loading,
+                    layers,
+                    diagnostics,
+                )
+                .await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Adds a loaded file, then the files it imports with `@path`. Imports from a project file stay
+/// inside `boundary`, so a repository cannot pull the user's files into a prompt.
+async fn push_with_imports(
+    kind: PromptLayerKind,
+    loaded: LoadedText,
+    boundary: Option<&Path>,
+    loading: &mut InstructionLoading,
+    layers: &mut Vec<PromptContextLayer>,
+    diagnostics: &mut Vec<String>,
+) -> Result<(), RuntimeError> {
+    let mut pending = Vec::new();
+    let mut next = Some((loaded, 0));
+    while let Some((loaded, depth)) = next.take() {
+        if loaded.truncated {
+            diagnostics.push(truncation_diagnostic(&loaded.path));
+        }
+        let base = loaded.path.parent().unwrap_or(Path::new("/"));
+        let mut imports = sources::imports(&loaded.text, base);
+        imports.reverse();
+        pending.extend(
+            imports
+                .into_iter()
+                .map(|path| (path, loaded.path.clone(), depth + 1)),
+        );
+        layers.push(layer(
+            kind,
+            Some(loaded.path),
+            loaded.text,
+            loaded.truncated,
+        ));
+        while let Some((path, from, depth)) = pending.pop() {
+            // An `@word` that names no file is just text.
+            let Ok(canonical) = tokio::fs::canonicalize(&path).await else {
+                continue;
+            };
+            if !canonical.is_file() {
+                continue;
+            }
+            let left_out =
+                |reason: &str| format!("{} imports {}, {reason}", from.display(), path.display());
+            if boundary.is_some_and(|root| !canonical.starts_with(root)) {
+                loading.warnings.push(left_out(
+                    "which is outside the project, so it was not loaded. Import it from Hull instructions in Settings instead.",
+                ));
+            } else if depth > sources::MAX_IMPORT_DEPTH {
+                loading.warnings.push(left_out(
+                    "more than four imports deep, so it was not loaded.",
+                ));
+            } else if loading.first_load(&canonical).await? {
+                match read_instruction_file(canonical, None, &mut loading.bytes).await {
+                    Ok(loaded) => {
+                        next = Some((loaded, depth));
+                        break;
+                    }
+                    Err(_) => loading
+                        .warnings
+                        .push(left_out("which could not be read as text.")),
+                }
+            }
         }
     }
     Ok(())
@@ -477,9 +576,10 @@ pub(crate) async fn project_root(
 }
 
 async fn path_exists(path: &Path) -> Result<bool, RuntimeError> {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
     match tokio::fs::metadata(path).await {
         Ok(_) => Ok(true),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) if matches!(error.kind(), NotFound | NotADirectory) => Ok(false),
         Err(error) => Err(context_source_error(error)),
     }
 }
@@ -490,6 +590,7 @@ async fn path_exists(path: &Path) -> Result<bool, RuntimeError> {
 struct InstructionLoading {
     bytes: usize,
     files: HashSet<(u64, u64)>,
+    warnings: Vec<String>,
 }
 
 impl InstructionLoading {
@@ -509,7 +610,14 @@ async fn load_instruction_path(
 ) -> Result<Option<LoadedText>, RuntimeError> {
     let canonical = match tokio::fs::canonicalize(path).await {
         Ok(path) => path,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Ok(None);
+        }
         Err(error) => return Err(context_source_error(error)),
     };
     if !canonical.starts_with(boundary) {

@@ -32,7 +32,7 @@ async fn setup(root: &std::path::Path) -> (Runtime, Arc<ScriptedProvider>) {
 }
 
 fn input(runtime: &Runtime, text: &str, run: RunId) -> DeliverSeatMessageInput {
-    crate::chat_input(runtime.hull_seat_id(), "route", run, text)
+    crate::chat_input(runtime.hull_seat_id(), run, text)
 }
 
 #[tokio::test]

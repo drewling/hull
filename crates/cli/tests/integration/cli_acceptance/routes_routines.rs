@@ -306,7 +306,7 @@ async fn work_create_uses_the_saved_route_and_does_not_fall_back_if_it_disappear
     assert_eq!(queued["status"], "queued");
     assert_eq!(
         queued["start_reason"],
-        "the selected seat route is unavailable; work remains queued without host-default fallback"
+        "the selected seat route is unavailable; work remains queued"
     );
     assert!(matches!(
         provider.requests.try_recv(),
@@ -758,7 +758,6 @@ async fn killed_project_chat_wake_reopens_interrupted_without_replay() {
             execution: SeatMessageExecution {
                 run: source,
                 work,
-                route: RouteId::from("route-b"),
                 max_output_tokens: None,
             },
         })

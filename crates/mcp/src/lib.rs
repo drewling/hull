@@ -9,6 +9,7 @@ mod oauth;
 mod sse;
 
 pub use oauth::sign_in;
+pub use rmcp::model::{Icon, IconTheme};
 
 use std::{
     collections::{HashMap, HashSet},
@@ -172,6 +173,7 @@ pub struct McpSession {
     retiring: std::sync::Mutex<bool>,
     admitted: tokio_util::task::TaskTracker,
     instructions: Option<String>,
+    icons: Vec<Icon>,
     /// Set when the server ended this session or the connection dropped; nothing can use it again.
     lost: AtomicBool,
     last_call_outcome: AtomicU8,
@@ -562,13 +564,15 @@ impl McpSession {
                 })
             }
         }?;
-        let instructions = service
-            .peer_info()
-            .ok_or_else(|| {
-                McpError::Connection("MCP server did not negotiate a protocol version".into())
-            })?
-            .instructions
-            .clone();
+        let info = service.peer_info().ok_or_else(|| {
+            McpError::Connection("MCP server did not negotiate a protocol version".into())
+        })?;
+        let instructions = info.instructions.clone();
+        let icons = info
+            .server_info
+            .as_ref()
+            .and_then(|server| server.icons.clone())
+            .unwrap_or_default();
         Ok(Self {
             key,
             peer: service.peer().clone(),
@@ -580,6 +584,7 @@ impl McpSession {
             retiring: std::sync::Mutex::new(false),
             admitted: tokio_util::task::TaskTracker::new(),
             instructions,
+            icons,
             lost: AtomicBool::new(false),
             last_call_outcome: AtomicU8::new(McpCallOutcome::Unknown as u8),
         })
@@ -589,6 +594,12 @@ impl McpSession {
     #[must_use]
     pub fn instructions(&self) -> Option<&str> {
         self.instructions.as_deref()
+    }
+
+    /// The icons the server declared for itself. Untrusted addresses.
+    #[must_use]
+    pub fn icons(&self) -> &[Icon] {
+        &self.icons
     }
 
     #[must_use]

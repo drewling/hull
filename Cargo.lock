@@ -2814,7 +2814,7 @@ dependencies = [
 [[package]]
 name = "gpui-base"
 version = "1.1.0"
-source = "git+https://github.com/drewling/gpui-kit?rev=4812282fdc619bf193575c90a13128a307c29373#4812282fdc619bf193575c90a13128a307c29373"
+source = "git+https://github.com/drewling/gpui-kit?rev=16205e2414086ece82682d8926ae33a30e2de260#16205e2414086ece82682d8926ae33a30e2de260"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -2858,7 +2858,7 @@ dependencies = [
 [[package]]
 name = "gpui-component"
 version = "1.1.0"
-source = "git+https://github.com/drewling/gpui-kit?rev=4812282fdc619bf193575c90a13128a307c29373#4812282fdc619bf193575c90a13128a307c29373"
+source = "git+https://github.com/drewling/gpui-kit?rev=16205e2414086ece82682d8926ae33a30e2de260#16205e2414086ece82682d8926ae33a30e2de260"
 dependencies = [
  "anyhow",
  "core-text",
@@ -4149,6 +4149,7 @@ dependencies = [
 name = "hull-runtime"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "block2 0.6.2",
  "core-foundation",
  "dispatch2",
@@ -4169,6 +4170,7 @@ dependencies = [
  "image",
  "jiff 1.1.1",
  "libc",
+ "markdown",
  "objc2-core-graphics",
  "regex",
  "reqwest 0.13.5",
@@ -6749,9 +6751,9 @@ dependencies = [
 
 [[package]]
 name = "proc-macro2"
-version = "1.0.107"
+version = "1.0.108"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
+checksum = "1963008aae6e8f70ab88410a96388f7c8b11b0e49e6bc8f346fbb2fb4f25985c"
 dependencies = [
  "unicode-ident",
 ]

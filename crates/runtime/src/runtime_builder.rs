@@ -23,6 +23,8 @@ pub(super) struct RuntimeInner {
     pub(super) shell_environment: ShellEnvironmentState,
     pub(super) hook_config_paths: Option<hooks::HookConfigPaths>,
     pub(super) hook_config_cache: Arc<Mutex<hooks::HookConfigCache>>,
+    /// Each seat chat's `SessionStart` context; None once the chat was cleared.
+    pub(super) session_starts: Mutex<HashMap<SeatId, Option<crate::hook_runtime::SessionContext>>>,
     pub(super) host_project: Mutex<Option<ProjectId>>,
     pub(super) route_registry: RwLock<RouteRegistry>,
     pub(super) provider_config_writes: Mutex<()>,
@@ -82,7 +84,7 @@ pub(super) struct RuntimeInner {
     pub(super) network_path: std::sync::OnceLock<tokio::sync::watch::Receiver<bool>>,
     /// Wakes `shutdown` when a run registers, so a cancelling shutdown can cancel it too.
     pub(super) run_registered: tokio::sync::Notify,
-    pub(super) routine_scheduler_changed: Arc<tokio::sync::Notify>,
+    pub(super) routine_scheduler_changed: Arc<crate::routine_scheduler_task::SchedulerSignal>,
     pub(super) routine_scheduler_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// The host contexts supplied by the app. Shell completions may start the scheduler before
     /// the app has restored its projects, so a later app start upgrades this slot in place.
@@ -440,6 +442,7 @@ impl Runtime {
                         | "add_project"
                         | "search_chat_history"
                         | "answer_decision"
+                        | "correct_profile"
                         | "github_skill_install"
                         | "mcp_servers"
                 )
@@ -474,6 +477,7 @@ impl Runtime {
                 shell_environment,
                 hook_config_paths,
                 hook_config_cache: Arc::default(),
+                session_starts: Mutex::default(),
                 host_project: Mutex::new(None),
                 route_registry: RwLock::new(super::RouteRegistry {
                     catalog_identities: HashMap::new(),
@@ -525,7 +529,7 @@ impl Runtime {
                 tool_activity: Arc::new(super::tool_activity::ToolActivityRegistry::default()),
                 network_path: std::sync::OnceLock::new(),
                 run_registered: tokio::sync::Notify::new(),
-                routine_scheduler_changed: Arc::new(tokio::sync::Notify::new()),
+                routine_scheduler_changed: Arc::default(),
                 routine_scheduler_task: Mutex::new(None),
                 routine_scheduler_contexts: Mutex::new(None),
                 shutdown: tokio_util::sync::CancellationToken::new(),

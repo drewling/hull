@@ -4,14 +4,89 @@ use crate::{
 };
 use hull_core::{ProjectId, Timestamp};
 use std::{
-    sync::{Arc, Weak},
+    sync::{Arc, Mutex, PoisonError, Weak},
     time::Duration,
 };
+use tokio::sync::{Notify, futures::Notified};
 use tokio_util::sync::CancellationToken;
 
 const PROJECT_PAGE_SIZE: usize = 100;
 const ROUTINE_PAGE_SIZE: usize = 200;
 const CLOCK_RESYNC_SECONDS: i64 = 60;
+
+/// Wakes the scheduler, and remembers that a saved reply may be waiting for its next scan. Work
+/// is not finished until that scan has admitted the reply or found that it cannot run now.
+#[derive(Default)]
+pub(crate) struct SchedulerSignal {
+    changed: Notify,
+    replies: Mutex<ReplyScan>,
+}
+
+#[derive(Clone, Copy, Default, Eq, PartialEq)]
+enum ReplyScan {
+    /// No scheduler is running, so nothing here will send a saved reply.
+    #[default]
+    Off,
+    Settled,
+    Owed,
+    Scanning,
+}
+
+impl SchedulerSignal {
+    /// Scans again, for a change that leaves no turn waiting on it.
+    pub(crate) fn notify_one(&self) {
+        self.changed.notify_one();
+    }
+
+    /// Scans again because a turn may now be due: a result or answer was saved, or a seat was
+    /// freed. Call it before whatever it follows stops counting as outstanding.
+    pub(crate) fn owe_reply(&self) {
+        {
+            let mut replies = self.replies();
+            if *replies != ReplyScan::Off {
+                *replies = ReplyScan::Owed;
+            }
+        }
+        self.notify_one();
+    }
+
+    pub(crate) fn owes_reply(&self) -> bool {
+        matches!(*self.replies(), ReplyScan::Owed | ReplyScan::Scanning)
+    }
+
+    fn notified(&self) -> Notified<'_> {
+        self.changed.notified()
+    }
+
+    fn set_running(&self, running: bool) {
+        *self.replies() = if running {
+            ReplyScan::Owed
+        } else {
+            ReplyScan::Off
+        };
+    }
+
+    fn begin_scan(&self) {
+        let mut replies = self.replies();
+        if *replies == ReplyScan::Owed {
+            *replies = ReplyScan::Scanning;
+        }
+    }
+
+    /// Whether this scan settled what was owed. A reply owed since it began stays owed.
+    fn end_scan(&self) -> bool {
+        let mut replies = self.replies();
+        let settled = *replies == ReplyScan::Scanning;
+        if settled {
+            *replies = ReplyScan::Settled;
+        }
+        settled
+    }
+
+    fn replies(&self) -> std::sync::MutexGuard<'_, ReplyScan> {
+        self.replies.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
 
 impl crate::Runtime {
     /// Starts the single Runtime-owned scheduler on the current Tokio driver. With `contexts`,
@@ -43,11 +118,16 @@ impl crate::Runtime {
             self.inner.routine_scheduler_changed.notify_one();
             return Ok(());
         }
+        if self.inner.shutdown.is_cancelled() {
+            return Ok(());
+        }
         let handle = tokio::runtime::Handle::try_current()
             .map_err(|_| crate::RuntimeError::StoreWorkerFailed)?;
         let weak = Arc::downgrade(&self.inner);
         let changed = Arc::clone(&self.inner.routine_scheduler_changed);
         let stop = self.inner.shutdown.clone();
+        // Results and answers saved before this launch are still owed their turns.
+        changed.set_running(true);
         *task = Some(handle.spawn(async move {
             scheduler_loop(weak, changed, stop).await;
         }));
@@ -66,13 +146,14 @@ impl crate::Runtime {
             task.await
                 .map_err(|_| crate::RuntimeError::StoreWorkerFailed)?;
         }
+        self.inner.routine_scheduler_changed.set_running(false);
         Ok(())
     }
 }
 
 async fn scheduler_loop(
     runtime: Weak<crate::RuntimeInner>,
-    changed: Arc<tokio::sync::Notify>,
+    changed: Arc<SchedulerSignal>,
     stop: CancellationToken,
 ) {
     let mut pending_deadline = None;
@@ -99,7 +180,7 @@ async fn scheduler_loop(
             let profile_stop = stop.clone();
             profile_tasks.spawn(async move {
                 if let Err(error) = profile_host
-                    .update_user_profile(None, crate::ProfileUpdate::WhenDue, profile_stop)
+                    .update_user_profile(crate::ProfileUpdate::WhenDue, profile_stop)
                     .await
                 {
                     tracing::warn!(%error, "automatic profile rewrite failed");
@@ -113,10 +194,14 @@ async fn scheduler_loop(
             .lock()
             .ok()
             .and_then(|contexts| contexts.as_ref().and_then(Weak::upgrade));
+        changed.begin_scan();
         let scanned_deadline = match scan_and_fire(&host, contexts.as_deref(), now, &stop).await {
             Ok(deadline) => deadline,
             Err(_) => resync_deadline(now),
         };
+        if changed.end_scan() {
+            drop(host.inner.changes.send(crate::RuntimeChange::Settled));
+        }
         if let Some(deadline) = scanned_deadline {
             pending_deadline =
                 Some(pending_deadline.map_or(deadline, |current: Timestamp| current.min(deadline)));
@@ -339,6 +424,20 @@ async fn dispatch_due_wake(
         }
         Ok(crate::WakeDispatchStart::Unavailable { wake, reason }) => {
             tracing::debug!(?project, %wake, ?reason, "scheduled wake remains pending until prerequisites are available");
+            // A wake can fall due with nothing written, so open views would not otherwise read
+            // that its seat's model is unavailable.
+            if project.is_some()
+                && matches!(
+                    reason,
+                    crate::WakeUnavailableReason::RouteUnavailable
+                        | crate::WakeUnavailableReason::ProviderSettingsUnavailable
+                )
+            {
+                drop(runtime.inner.changes.send(crate::RuntimeChange::Data {
+                    project,
+                    decision: None,
+                }));
+            }
             Ok(None)
         }
         Ok(crate::WakeDispatchStart::Stopped { .. }) => Ok(None),

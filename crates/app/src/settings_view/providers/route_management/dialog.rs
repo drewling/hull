@@ -164,6 +164,8 @@ fn render_add_content(
     content
         .min_h_0()
         .overflow_hidden()
+        // The choices are full-width rows that keep the dialog's inset themselves.
+        .when(display.provider.is_none(), |content| content.px_0())
         .when_some(back, |content, back| {
             content.child(h_flex().w_full().justify_start().child(back))
         })
@@ -358,8 +360,8 @@ fn render_provider_choice(
         .h_auto()
         .rounded_none()
         .min_h(px(PROVIDER_CHOICE_MIN_HEIGHT))
-        .px(px(spacing::SM))
-        .py(px(spacing::XS))
+        .px(px(crate::components::DIALOG_INSET))
+        .py(px(spacing::COMPACT))
         .accessibility_label(format!("{title}. {description}"))
         .child(
             h_flex()
@@ -378,8 +380,7 @@ fn render_provider_choice(
                         .child(
                             div()
                                 .whitespace_normal()
-                                .text_size(px(crate::theme::LARGE_BODY_SIZE))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_size(px(crate::theme::BODY_SIZE))
                                 .child(title),
                         )
                         .child(

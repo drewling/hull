@@ -301,12 +301,6 @@ pub(super) fn from_status(
         // work or diagnose sign-in based on this flag alone.
         ProviderRecoveryStatus::Configured { .. } => None,
         ProviderRecoveryStatus::Unavailable { reason } => {
-            let reason = match *reason {
-                "The selected model is unavailable. Refresh provider settings and try again." => {
-                    "Selected model unavailable."
-                }
-                reason => reason,
-            };
             let message = if options_failed {
                 "Couldn’t read provider settings."
             } else {

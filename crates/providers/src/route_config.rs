@@ -19,7 +19,10 @@ pub const DEFAULT_OPENROUTER_API_ENDPOINT: &str = "https://openrouter.ai/api/v1"
 
 #[derive(Deserialize)]
 pub struct RouteFile {
-    pub default_route: String,
+    /// An older Hull's default model. Reading moves that route to the front, so seats that chose
+    /// no model still start on it.
+    #[serde(default)]
+    default_route: Option<String>,
     #[serde(default)]
     pub seat_preference: Option<String>,
     #[serde(default)]
@@ -40,6 +43,10 @@ impl RouteFile {
     fn prepare_inner(&mut self, allow_loopback: bool) -> Result<(), crate::ProviderError> {
         for route in &mut self.routes {
             route.apply_preset()?;
+        }
+        let default = self.default_route.as_deref();
+        if let Some(index) = default.and_then(|id| self.routes.iter().position(|r| r.id == id)) {
+            self.routes[..=index].rotate_right(1);
         }
         self.validate(allow_loopback)
     }
@@ -112,13 +119,6 @@ impl RouteFile {
 
         self.validate_shared_credential_references(&credential_refs)?;
         self.validate_credential_routes()?;
-        if !self
-            .routes
-            .iter()
-            .any(|route| route.id == self.default_route)
-        {
-            return Err(crate::ProviderError::InvalidRequest);
-        }
         Ok(())
     }
 

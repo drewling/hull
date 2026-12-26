@@ -53,11 +53,6 @@ async fn model_save_reports_refresh_failure_after_persisting_the_selection() {
     std::fs::write(&auth_path, b"{").unwrap();
 
     assert!(matches!(
-        runtime.save_provider_models(data_dir, &base, &["model-b".into()]),
-        Err(HostProviderConfigError::Invalid)
-    ));
-    assert_eq!(std::fs::read(&path).unwrap(), original);
-    assert!(matches!(
         runtime.save_provider_models(data_dir, &base, &["model-a".into(), "model-b".into()]),
         Err(HostProviderConfigError::ModelsSavedRefreshFailed)
     ));
@@ -291,61 +286,90 @@ async fn editing_one_route_keeps_the_others_and_never_rewrites_an_unreadable_fil
     std::fs::write(&path, document).unwrap();
     let runtime = new_runtime(data_dir);
 
-    runtime
-        .set_default_provider_route(data_dir, &hull_providers::RouteId::from("b"))
-        .unwrap();
+    runtime.set_auto_compact_percent(data_dir, 80).unwrap();
     let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     let mut expected: serde_json::Value = serde_json::from_str(document).unwrap();
-    expected["default_route"] = "b".into();
+    expected["auto_compact_percent"] = 80.into();
     assert_eq!(saved, expected);
 
     std::fs::write(&path, b"{").unwrap();
-    assert!(
-        runtime
-            .set_default_provider_route(data_dir, &hull_providers::RouteId::from("a"))
-            .is_err()
-    );
+    assert!(runtime.set_auto_compact_percent(data_dir, 70).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), b"{");
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
-async fn changing_a_seats_effort_never_makes_two_copies_of_a_route() {
+async fn a_seats_effort_and_speed_are_its_own_and_survive_a_model_change() {
     let directory = tempfile::tempdir().unwrap();
     let data_dir = directory.path();
     let path = crate::host_provider_routes_path(data_dir);
-    let document = r#"{"default_route":"low","routes":[
-        {"id":"low","provider_id":"low","provider":"openai","endpoint":"https://api.openai.com/v1","model":"m","effort":"low"},
-        {"id":"medium","provider_id":"medium","credential_route":"low","provider":"openai","endpoint":"https://api.openai.com/v1","model":"m","effort":"medium"}]}"#;
+    let document = r#"{"routes":[
+        {"id":"a","provider_id":"a","provider":"chat_completions","preset":"ollama","model":"first","effort":"low"},
+        {"id":"b","provider_id":"b","provider":"chat_completions","preset":"ollama","model":"second","effort":"high"}]}"#;
     std::fs::write(&path, document).unwrap();
     let runtime = new_runtime(data_dir);
     runtime.refresh_host_provider_routes(data_dir).unwrap();
+    let (project, worker) = (hull_core::ProjectId::new(), hull_core::SeatId::new());
+    runtime
+        .create_project(project, "Effort".into(), data_dir.to_owned())
+        .await
+        .unwrap();
+    runtime
+        .create_seat(project, worker, "Worker".into(), "worker".into())
+        .await
+        .unwrap();
     let hull = runtime.hull_seat_id();
-    let seat_route = async || {
-        let view = runtime.seat_model_selection(None, hull).await.unwrap();
-        view.selection.current.unwrap().route_id
-    };
-    let change = async |route: &str, effort: &str| {
-        runtime
-            .set_seat_effort(data_dir, None, hull, &route.into(), Some(effort.into()))
+    let change = async |project: Option<hull_core::ProjectId>,
+                        seat,
+                        route: &str,
+                        effort: Option<&str>,
+                        speed: Option<&str>| {
+        let target = hull_core::SeatModelRoute {
+            route_id: route.into(),
+            effort: effort.map(str::to_owned),
+            speed: speed.map(str::to_owned),
+        };
+        let saved = runtime
+            .request_seat_model_change(project, seat, target)
             .await
+            .unwrap()
+            .current
             .unwrap();
+        (saved.route_id, saved.effort, saved.speed)
+    };
+    let own = |route: &str, effort: &str, speed: Option<&str>| {
+        (
+            route.to_owned(),
+            Some(effort.to_owned()),
+            speed.map(str::to_owned),
+        )
     };
 
-    // A saved route already runs at medium: the seat moves to it and no route is edited.
-    change("low", "medium").await;
-    assert_eq!(seat_route().await, "medium");
-    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(
-        saved,
-        serde_json::from_str::<serde_json::Value>(document).unwrap()
+        change(Some(project), worker, "a", None, None).await,
+        own("a", "low", None)
     );
-
-    // None runs at high, so the seat's own route changes.
-    change("medium", "high").await;
-    assert_eq!(seat_route().await, "medium");
-    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    assert_eq!(saved["routes"][0]["effort"], "low");
-    assert_eq!(saved["routes"][1]["effort"], "high");
+    assert_eq!(
+        change(None, hull, "a", Some("medium"), Some("priority")).await,
+        own("a", "medium", Some("priority"))
+    );
+    // Another model keeps both, whatever its route was configured with.
+    assert_eq!(
+        change(None, hull, "b", None, None).await,
+        own("b", "medium", Some("priority"))
+    );
+    assert_eq!(
+        change(None, hull, "b", Some(""), Some("")).await,
+        own("b", "", None)
+    );
+    let other = runtime
+        .seat_model_selection(project, worker)
+        .await
+        .unwrap()
+        .selection
+        .current
+        .unwrap();
+    assert_eq!(other.effort.as_deref(), Some("low"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), document);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

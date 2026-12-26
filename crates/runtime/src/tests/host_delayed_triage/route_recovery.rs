@@ -46,7 +46,21 @@ async fn open_route_fixture(
 fn set_triage_route(runtime: &Runtime, enabled: bool) {
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: enabled.then(|| RouteId::from("hull-route")),
+            route_summaries: enabled
+                .then(|| crate::ConfiguredRouteSummary {
+                    id: RouteId::from("hull-route"),
+                    provider_id: "scripted".into(),
+                    credential_route: None,
+                    model: "scripted".into(),
+                    enabled: true,
+                    provider_name: "Scripted",
+                    oauth_provider: None,
+                    allows_keyless: true,
+                    has_credential_metadata: false,
+                    supports_effort: false,
+                })
+                .into_iter()
+                .collect(),
             ..HostProviderRouteSettings::default()
         })
         .unwrap();
@@ -238,7 +252,6 @@ async fn hull_pages_active_work_without_exposing_archived_projects() {
             execution: SeatMessageExecution {
                 run: RunId::new(),
                 work: None,
-                route: RouteId::from("hull-route"),
                 max_output_tokens: None,
             },
         })
@@ -306,9 +319,9 @@ async fn away_transition_routes_waiting_question_when_drain_starts_after_commit(
             SeatMessageExecution {
                 run: RunId::new(),
                 work: Some((hull_core::Scope::of_project(project), task)),
-                route: RouteId::from("lead-route"),
                 max_output_tokens: None,
             },
+            RouteId::from("lead-route"),
             vec![Message::from_text(Role::User, "Proceed")],
             None,
         )

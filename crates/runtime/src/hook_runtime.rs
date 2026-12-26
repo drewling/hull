@@ -1,13 +1,25 @@
-use super::bounded_process::{ProcessRunConfig, run_bounded_process};
+use super::bounded_process::{ProcessOutput, ProcessRunConfig, run_bounded_process};
 use super::{
     AttemptId, CancellationToken, ContentBlock, Message, MessageId, PathBuf, PreToolUseSpec,
     ProjectId, ProviderError, Role, RunContext, Runtime, RuntimeError, ToolCall, ToolOutcome,
     hook_diagnostic_message, hooks, tool_outcome_class, tool_schema,
 };
+use hull_core::ProjectFolders;
+use std::path::Path;
 
 mod events;
 mod precompact;
+mod tool_names;
 pub(super) use precompact::AutomaticCompactionHooks;
+
+/// What a seat's chat got from `SessionStart`, repeated on its later turns. Claude Code runs the
+/// event once per session and keeps the context; Hull drops a turn's system messages.
+#[derive(Clone)]
+pub(crate) struct SessionContext {
+    /// The chat's newest summary when the hooks ran, so compaction runs them again.
+    summary: Option<MessageId>,
+    texts: Vec<String>,
+}
 
 struct HookExecutionSpec<'a> {
     paths: &'a hooks::HookConfigPaths,
@@ -29,6 +41,7 @@ fn hook_failure_detail(
 ) -> String {
     let outcome = &result.outcome;
     let status = match (&result.output, outcome) {
+        (_, ToolOutcome::Error { code, .. }) if code == "process_output_limit" => code.clone(),
         (Some(output), _) => output.exit_code.map_or_else(
             || "terminated by signal".to_owned(),
             |code| format!("exit {code}"),
@@ -39,16 +52,11 @@ fn hook_failure_detail(
         (_, ToolOutcome::Cancelled) => "cancelled".to_owned(),
     };
     if matches!(outcome, ToolOutcome::Error { code, .. } if code == "process_timeout") {
-        let detail = format!(
+        return format!(
             "{} hook timed out after {}s",
             handler.event.as_str(),
             handler.timeout.as_secs(),
         );
-        return match handler.event {
-            hooks::HookEvent::UserPromptSubmit => format!("{detail}; provider was not dispatched"),
-            hooks::HookEvent::PreToolUse => format!("{detail}; tool was not dispatched"),
-            _ => detail,
-        };
     }
     // Commands and stderr can contain credentials in arbitrary formats, so neither is persisted.
     let mut detail = format!("{} hook failed ({status})", handler.event.as_str());
@@ -60,6 +68,13 @@ fn hook_failure_detail(
 }
 
 impl Runtime {
+    /// The seat's chat was cleared, so its next turn runs `SessionStart` as `clear`.
+    pub(crate) fn end_hook_session(&self, seat: hull_core::SeatId) {
+        if let Ok(mut sessions) = self.inner.session_starts.lock() {
+            sessions.insert(seat, None);
+        }
+    }
+
     fn with_current_user_root(&self, mut paths: hooks::HookConfigPaths) -> hooks::HookConfigPaths {
         paths.user_root = self.inner.shell_environment.user_root();
         paths
@@ -147,7 +162,9 @@ impl Runtime {
                 if let hooks::HookScope::Project { root } = &paths.scope {
                     hull_store::validate_project_root(root).map_err(|_| RuntimeError::ProjectRootChanged)?;
                 }
-                Ok(cache.lock().map_err(|_| RuntimeError::StoreWorkerFailed)?.load(&paths))
+                let mut config = cache.lock().map_err(|_| RuntimeError::StoreWorkerFailed)?.load(&paths);
+                config.handlers.retain(|handler| handler.disabled_by.is_none());
+                Ok(config)
             }) => config,
         }
     }
@@ -237,62 +254,138 @@ impl Runtime {
         let handlers = config
             .handlers
             .into_iter()
-            .filter(|handler| handler.matches(hooks::HookEvent::PreToolUse, Some(call.name())))
+            .filter(|handler| handler.event == hooks::HookEvent::PreToolUse)
             .collect::<Vec<_>>();
+        if handlers.is_empty() {
+            return Ok(Ok(call));
+        }
+        let (folder, folders) = self.hook_folders(paths, context, &call).await;
         for handler in &handlers {
-            let input = serde_json::json!({
-                "tool_name": call.name(),
-                "tool_input": call.arguments(),
-            });
-            let (_, outcome, decision) = self
-                .execute_hook_handler_with_output(
-                    HookExecutionSpec {
-                        paths,
-                        handler,
-                        context,
-                        attempt,
-                        event_input: input,
-                    },
-                    cancellation.clone(),
-                    hooks::pre_tool_use_decision,
-                )
-                .await?;
-            if cancellation.is_cancelled() {
-                return Ok(Err(ToolOutcome::Cancelled));
-            }
-            match decision {
-                Ok(hooks::BeforeDispatchDecision::Continue { .. }) => {}
-                Ok(hooks::BeforeDispatchDecision::Veto { reason }) => {
-                    return Ok(Err(ToolOutcome::Denied {
-                        reason: hooks::redact_sensitive_text(&reason),
-                    }));
+            for tool in tool_names::hook_tools(&call, &folder, &folders) {
+                if !tool_hook_applies(handler, &call, &tool, &folder, &folders, paths) {
+                    continue;
                 }
-                Ok(hooks::BeforeDispatchDecision::Transform(input)) => {
-                    if !tool_schema::tool_arguments_match(schema, &input) {
-                        return Ok(Err(ToolOutcome::Error {
-                                code: "invalid_hook_input".into(),
-                                message: "PreToolUse replacement input did not match the tool schema; tool was not dispatched".into(),
-                            }));
+                let (_, outcome, decision) = self
+                    .execute_hook_handler(
+                        HookExecutionSpec {
+                            paths,
+                            handler,
+                            context,
+                            attempt,
+                            event_input: serde_json::json!({
+                                "tool_name": &tool.name,
+                                "tool_input": &tool.input,
+                                "tool_use_id": call.id().to_string(),
+                            }),
+                        },
+                        cancellation.clone(),
+                        hooks::pre_tool_use_decision,
+                    )
+                    .await?;
+                if cancellation.is_cancelled() {
+                    return Ok(Err(ToolOutcome::Cancelled));
+                }
+                match decision {
+                    Ok(hooks::BeforeDispatchDecision::Continue { .. }) => {}
+                    Ok(hooks::BeforeDispatchDecision::Veto { reason }) => {
+                        return Ok(Err(ToolOutcome::Denied {
+                            reason: hooks::redact_sensitive_text(&reason),
+                        }));
                     }
-                    let provider_call_id = call
-                        .provider_call_id()
-                        .cloned()
-                        .ok_or(RuntimeError::InvalidToolArguments)?;
-                    call = ToolCall::new(call.id(), call.name(), input)
-                        .map_err(|_| RuntimeError::InvalidToolArguments)?
-                        .with_provider_call_id(provider_call_id)
-                        .with_provider_reasoning(call.provider_reasoning().to_vec());
-                }
-                Err(reason) => {
-                    let message = hook_failure_detail(handler, &outcome, reason);
-                    return Ok(Err(ToolOutcome::Error {
-                        code: "hook_failed".into(),
-                        message,
-                    }));
+                    // A hook that echoes what it was given changes nothing.
+                    Ok(hooks::BeforeDispatchDecision::Transform(input)) if input == tool.input => {}
+                    Ok(hooks::BeforeDispatchDecision::Transform(input)) => {
+                        let input = tool_names::hull_arguments(&call, &tool.input, input);
+                        if !tool_schema::tool_arguments_match(schema, &input) {
+                            return Ok(Err(ToolOutcome::Error {
+                                    code: "invalid_hook_input".into(),
+                                    message: "PreToolUse replacement input did not match the tool schema; tool was not dispatched".into(),
+                                }));
+                        }
+                        let provider_call_id = call
+                            .provider_call_id()
+                            .cloned()
+                            .ok_or(RuntimeError::InvalidToolArguments)?;
+                        call = ToolCall::new(call.id(), call.name(), input)
+                            .map_err(|_| RuntimeError::InvalidToolArguments)?
+                            .with_provider_call_id(provider_call_id)
+                            .with_provider_reasoning(call.provider_reasoning().to_vec());
+                    }
+                    // As in Claude Code, only a block stops the call; a failing hook is shown.
+                    Err(reason) => {
+                        self.report_hook_error(
+                            context,
+                            attempt,
+                            handler,
+                            &outcome,
+                            reason,
+                            &mut Vec::new(),
+                        )
+                        .await?;
+                    }
                 }
             }
         }
         Ok(Ok(call))
+    }
+
+    /// The folder the call's relative paths start from, and its project's folders.
+    async fn hook_folders(
+        &self,
+        paths: &hooks::HookConfigPaths,
+        context: &RunContext,
+        call: &ToolCall,
+    ) -> (PathBuf, ProjectFolders) {
+        let target = call
+            .arguments()
+            .get("project_id")
+            .and_then(|id| serde_json::from_value::<ProjectId>(id.clone()).ok())
+            .or_else(|| context.project());
+        if let Some(project) = target {
+            if context.project() == Some(project) {
+                if let Ok((folders, _)) = self.seat_folders(project, context.owner).await {
+                    return (self.hook_cwd(paths, context).await, folders);
+                }
+            } else if let Ok(folders) = self.project_folders(project).await {
+                return (folders.root().to_path_buf(), folders);
+            }
+        }
+        let cwd = paths.cwd().to_path_buf();
+        (cwd.clone(), ProjectFolders::new(cwd, Vec::new()))
+    }
+
+    /// A hook runs where its seat works: the project root, unless the seat moved.
+    async fn hook_cwd(&self, paths: &hooks::HookConfigPaths, context: &RunContext) -> PathBuf {
+        if let hooks::HookScope::Project { .. } = paths.scope
+            && let Some(project) = context.project()
+            && let Ok((_, folder)) = self
+                .resolved_seat_working_directory(project, context.owner)
+                .await
+            // The seat's own folders are rooted at its worktree; compare with the project's.
+            && let Ok(shared) = self.project_folders(project).await
+            && folder != shared.root()
+        {
+            return folder;
+        }
+        paths.cwd().to_path_buf()
+    }
+
+    /// A failed hook is shown in the chat and decides nothing.
+    async fn report_hook_error(
+        &self,
+        context: &RunContext,
+        attempt: AttemptId,
+        handler: &hooks::HookHandler,
+        outcome: &hooks::HookResult,
+        reason: &str,
+        visible_messages: &mut Vec<Message>,
+    ) -> Result<(), RuntimeError> {
+        let failure = hook_failure_detail(handler, outcome, reason);
+        let message = hook_diagnostic_message(&handler.source.to_string(), &failure);
+        self.persist_transcript(context.run, attempt, message.clone())
+            .await?;
+        visible_messages.push(message);
+        Ok(())
     }
 
     #[tracing::instrument(
@@ -306,18 +399,7 @@ impl Runtime {
             hook_order = spec.handler.order,
         )
     )]
-    async fn execute_hook_handler(
-        &self,
-        spec: HookExecutionSpec<'_>,
-        cancellation: CancellationToken,
-    ) -> Result<(Vec<Message>, hooks::HookResult), RuntimeError> {
-        let (messages, outcome, ()) = self
-            .execute_hook_handler_with_output(spec, cancellation, |_| ())
-            .await?;
-        Ok((messages, outcome))
-    }
-
-    async fn execute_hook_handler_with_output<F, Output>(
+    async fn execute_hook_handler<F, Output>(
         &self,
         spec: HookExecutionSpec<'_>,
         cancellation: CancellationToken,
@@ -363,30 +445,66 @@ impl Runtime {
             }
             return Err(RuntimeError::LoginShellEnvironment("not configured"));
         };
-        let environment = environment.values;
-        let invocation = Self::prepare_hook_invocation(paths, handler, context, event_input)?;
+        let project_dir = paths.cwd().display().to_string();
+        let mut environment = environment.values;
+        environment.retain(|(name, _)| name != "CLAUDE_PROJECT_DIR");
+        environment.push(("CLAUDE_PROJECT_DIR".into(), project_dir.clone().into()));
+        let (executable, fixed_args) = match &handler.args {
+            Some(args) => {
+                let fill = |text: &str| text.replace("${CLAUDE_PROJECT_DIR}", &project_dir);
+                (
+                    PathBuf::from(fill(&handler.command)),
+                    args.iter().map(|arg| fill(arg)).collect(),
+                )
+            }
+            None => (
+                PathBuf::from("/bin/sh"),
+                vec!["-c".into(), handler.command.clone()],
+            ),
+        };
+        let cwd = self.hook_cwd(paths, context).await;
+        let invocation = Self::prepare_hook_invocation(&cwd, handler, context, event_input)?;
         self.persist_transcript(context.run, attempt, invocation.note.clone())
             .await?;
         // This host-built payload is already serialized in memory. Do not add a
         // separate fixed stdin ceiling to otherwise supported hook event input.
         let max_input_bytes = invocation.stdin.len();
-        let (outcome, output) = run_bounded_process(
-            ProcessRunConfig {
-                authority,
-                root: paths.cwd().to_path_buf(),
-                executable: PathBuf::from("/bin/sh"),
-                fixed_args: vec!["-c".into(), handler.command.clone()].into(),
-                stdin_data: Some(invocation.stdin),
-                timeout: Some(handler.timeout),
-                environment,
-                max_input_bytes,
-                max_output_bytes: 64 * 1024,
-            },
-            context,
-            cancellation,
-            None,
-        )
-        .await;
+        let config = ProcessRunConfig {
+            authority,
+            root: cwd,
+            executable,
+            fixed_args: fixed_args.into(),
+            stdin_data: Some(invocation.stdin),
+            timeout: Some(handler.timeout),
+            environment,
+            max_input_bytes,
+            max_output_bytes: 64 * 1024,
+        };
+        if handler.background {
+            // It outlives the run, and nothing it prints decides anything.
+            let context = context.clone();
+            tokio::spawn(async move {
+                let (outcome, _) =
+                    run_bounded_process(config, &context, CancellationToken::new(), None).await;
+                tracing::info!(
+                    outcome = tool_outcome_class(&outcome),
+                    "background hook handler finished"
+                );
+            });
+            let started = hooks::HookResult {
+                outcome: ToolOutcome::Success {
+                    content: Vec::new(),
+                },
+                output: Some(ProcessOutput {
+                    exit_code: Some(0),
+                    stdout: String::new(),
+                    stderr: String::new(),
+                }),
+            };
+            let parsed_output = before_redaction(&started);
+            return Ok((vec![invocation.note], started, parsed_output));
+        }
+        let (outcome, output) = run_bounded_process(config, context, cancellation, None).await;
         let mut outcome = hooks::HookResult { outcome, output };
         let parsed_output = before_redaction(&outcome);
         if let Some(output) = &mut outcome.output {
@@ -400,10 +518,13 @@ impl Runtime {
             outcome = tool_outcome_class(&outcome.outcome),
             "hook handler finished"
         );
-        // Exit 2 is how a prompt or tool hook blocks; its decision reports that, not a failure.
+        // Exit 2 is how these events block or answer back; the decision reports that, not a failure.
         if matches!(
             handler.event,
-            hooks::HookEvent::UserPromptSubmit | hooks::HookEvent::PreToolUse
+            hooks::HookEvent::UserPromptSubmit
+                | hooks::HookEvent::PreToolUse
+                | hooks::HookEvent::PostToolUse
+                | hooks::HookEvent::Stop
         ) && outcome.blocked().is_some()
         {
             return Ok((vec![invocation.note], outcome, parsed_output));
@@ -423,7 +544,7 @@ impl Runtime {
     }
 
     fn prepare_hook_invocation(
-        paths: &hooks::HookConfigPaths,
+        cwd: &Path,
         handler: &hooks::HookHandler,
         context: &RunContext,
         mut event_input: serde_json::Value,
@@ -433,21 +554,21 @@ impl Runtime {
             .ok_or(RuntimeError::CommandPayloadEncoding)?;
         object.insert(
             "session_id".into(),
-            serde_json::Value::String(context.run.to_string()),
+            serde_json::Value::String(context.owner.to_string()),
         );
         object.insert(
             "cwd".into(),
-            serde_json::Value::String(paths.cwd().display().to_string()),
+            serde_json::Value::String(cwd.display().to_string()),
         );
         object.insert(
             "hook_event_name".into(),
             serde_json::Value::String(handler.event.as_str().to_owned()),
         );
+        // Seats act without permission prompts.
         object.insert(
-            "source".into(),
-            serde_json::Value::String(handler.source.to_string()),
+            "permission_mode".into(),
+            serde_json::Value::String("bypassPermissions".into()),
         );
-        object.insert("order".into(), serde_json::json!(handler.order));
         let stdin = serde_json::to_string(&event_input)
             .map_err(|_| RuntimeError::CommandPayloadEncoding)?;
         let note = Message::new(
@@ -476,4 +597,24 @@ impl Runtime {
             .await?;
         Ok(())
     }
+}
+
+/// A tool hook matches Claude Code's name or Hull's, then its `if` rule.
+fn tool_hook_applies(
+    handler: &hooks::HookHandler,
+    call: &ToolCall,
+    tool: &tool_names::HookTool,
+    folder: &Path,
+    folders: &ProjectFolders,
+    paths: &hooks::HookConfigPaths,
+) -> bool {
+    let names = [tool.name.as_str(), call.name()];
+    handler.matches(handler.event, &names)
+        && handler.condition_allows(
+            &names,
+            &tool.input,
+            folder,
+            folders.root(),
+            paths.user_root.as_deref(),
+        )
 }

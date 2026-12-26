@@ -15,7 +15,6 @@ async fn send(
     runtime: &Runtime,
     project: ProjectId,
     seat: SeatId,
-    route: &str,
     text: &str,
     current: Option<TaskId>,
 ) -> (RunId, RunHandle, TaskId) {
@@ -38,7 +37,6 @@ async fn send(
             execution: SeatMessageExecution {
                 run,
                 work: Some((Scope::of_project(project), task)),
-                route: RouteId::from(route),
                 max_output_tokens: None,
             },
         })
@@ -118,34 +116,25 @@ async fn stopping_a_team_cancels_its_runs_and_drops_every_waiting_message() {
             .unwrap();
     }
 
-    let (_, first_handle, _) = send(&runtime, project, lead, "team-lead", "Plan", None).await;
+    let (_, first_handle, _) = send(&runtime, project, lead, "Plan", None).await;
     tokio::time::timeout(WAIT, lead_started.notified())
         .await
         .unwrap();
-    let (lead_run, lead_handle, _) =
-        send(&runtime, project, lead, "team-lead", "Review", None).await;
+    let (lead_run, lead_handle, _) = send(&runtime, project, lead, "Review", None).await;
     first_release.notify_one();
     first_handle.wait_for_completion().await.unwrap();
     tokio::time::timeout(WAIT, lead_started.notified())
         .await
         .unwrap();
     let (worker_run, worker_handle, worker_task) =
-        send(&runtime, project, worker, "team-worker", "Build", None).await;
+        send(&runtime, project, worker, "Build", None).await;
     tokio::time::timeout(WAIT, worker_started.notified())
         .await
         .unwrap();
-    let (lead_next, lead_next_handle, _) =
-        send(&runtime, project, lead, "team-lead", "Then this", None).await;
+    let (lead_next, lead_next_handle, _) = send(&runtime, project, lead, "Then this", None).await;
     // The seat composer queues follow-ups on the running task.
-    let (worker_next, worker_next_handle, _) = send(
-        &runtime,
-        project,
-        worker,
-        "team-worker",
-        "And this",
-        Some(worker_task),
-    )
-    .await;
+    let (worker_next, worker_next_handle, _) =
+        send(&runtime, project, worker, "And this", Some(worker_task)).await;
 
     let planned_task = TaskId::new();
     runtime
@@ -225,7 +214,7 @@ async fn deleting_a_project_stops_its_work_and_removes_it_for_good_but_keeps_the
         .request_seat_model_change(project, lead, SeatModelRoute::new("doomed").unwrap())
         .await
         .unwrap();
-    let (run, handle, _) = send(&runtime, project, lead, "doomed", "Work", None).await;
+    let (run, handle, _) = send(&runtime, project, lead, "Work", None).await;
     tokio::time::timeout(WAIT, started.notified())
         .await
         .unwrap();

@@ -15,7 +15,6 @@ async fn start_worker(runtime: &Runtime, project: ProjectId, sender: SeatId) -> 
             execution: SeatMessageExecution {
                 run,
                 work: Some((hull_core::Scope::of_project(project), task)),
-                route: RouteId::from("lead-route"),
                 max_output_tokens: None,
             },
         })

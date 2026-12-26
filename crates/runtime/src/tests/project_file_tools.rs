@@ -875,7 +875,6 @@ async fn read_image_turn(
             execution: crate::SeatMessageExecution {
                 run,
                 work,
-                route: RouteId::from("local"),
                 max_output_tokens: None,
             },
         })
@@ -1100,7 +1099,6 @@ async fn hull_chat_and_seats_see_a_local_image_by_path() {
             execution: crate::SeatMessageExecution {
                 run: RunId::new(),
                 work: Some((Scope::of_project(project), task)),
-                route,
                 max_output_tokens: None,
             },
         })

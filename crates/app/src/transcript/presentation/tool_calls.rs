@@ -399,6 +399,9 @@ fn tool_group_summary(
 ) -> String {
     let (mut commands, mut read, mut images, mut edited, mut other) = (0, 0, 0, 0, 0);
     for (call, result) in calls {
+        if is_withheld(*result) {
+            continue;
+        }
         // A call that showed the agent images counts as those images.
         let looked_at = looked_at(*result).len();
         if looked_at > 0 {
@@ -465,6 +468,7 @@ fn tool_group_outcomes(
     let (mut done, mut failed, mut denied, mut cancelled) = (0, 0, 0, 0);
     for (_, result) in calls {
         match result.map(ToolResult::outcome) {
+            _ if is_withheld(*result) => {}
             Some(hull_core::ToolOutcome::Success { .. }) => done += 1,
             Some(hull_core::ToolOutcome::Error { .. }) => failed += 1,
             Some(hull_core::ToolOutcome::Denied { .. }) => denied += 1,
@@ -489,7 +493,12 @@ fn tool_group_outcomes(
 fn leading_problem<'a>(
     calls: &[(&hull_core::ToolCall, Option<&'a ToolResult>)],
 ) -> Option<&'a ToolResult> {
-    let results = || calls.iter().filter_map(|(_, result)| *result);
+    let results = || {
+        calls
+            .iter()
+            .filter_map(|(_, result)| *result)
+            .filter(|result| !is_withheld(Some(result)))
+    };
     results()
         .find(|result| is_failure_or_denied(Some(result)))
         .or_else(|| {
@@ -513,6 +522,13 @@ fn tool_call_title(
     result: Option<&ToolResult>,
     live: Option<&hull_runtime::LiveShellOutput>,
 ) -> String {
+    if is_withheld(result) {
+        let (tool_name, _) = tool_name_display(call.name());
+        return match decode_provider_tool_name(call.name()).as_deref() {
+            Some("project.ask_user") => "Another question not asked yet".to_owned(),
+            _ => format!("{} not run", sentence_case_tool_name(&tool_name)),
+        };
+    }
     let images = looked_at(result).len();
     if images > 1 {
         return format!("Read {images} images");
@@ -748,7 +764,7 @@ fn render_tool_call_card(
     let expanded = disclosure.is_some_and(crate::components::DisclosureState::is_open);
     let result = tool_result(call, message_key, render_context);
     let live = render_context.live_shell.get(&call.id());
-    let file_details = tool_file_card_details(call, result);
+    let file_details = tool_file_card_details(call, result).filter(|_| !is_withheld(result));
     let unloaded = result.is_none()
         && !render_context
             .tool_pairs
@@ -964,6 +980,7 @@ fn tool_call_status(result: Option<&ToolResult>, cx: &gpui::App) -> (&'static st
         Some(hull_core::ToolOutcome::Error { code, .. }) if code == "tool_unavailable" => {
             ("Unavailable", theme.status_error)
         }
+        Some(_) if is_withheld(result) => ("Not run", theme.text_muted),
         Some(hull_core::ToolOutcome::Error { .. }) => ("Failed", theme.status_error),
         Some(hull_core::ToolOutcome::Denied { .. }) => ("Denied", theme.status_error),
         Some(hull_core::ToolOutcome::Cancelled) => ("Cancelled", theme.text_muted),
@@ -973,6 +990,7 @@ fn tool_call_status(result: Option<&ToolResult>, cx: &gpui::App) -> (&'static st
 
 fn visible_tool_call_title(name: &str, result: Option<&ToolResult>) -> String {
     match result.map(ToolResult::outcome) {
+        _ if is_withheld(result) => name.to_owned(),
         Some(hull_core::ToolOutcome::Error { code, .. }) if code != "tool_unavailable" => {
             format!("{name} · Failed")
         }
@@ -985,7 +1003,16 @@ fn is_failure_or_denied(result: Option<&ToolResult>) -> bool {
     matches!(
         result.map(ToolResult::outcome),
         Some(hull_core::ToolOutcome::Error { code, .. }) if code != "tool_unavailable"
-    ) || is_denied_result(result)
+    ) && !is_withheld(result)
+        || is_denied_result(result)
+}
+
+/// Held back because the turn was already waiting on the user.
+fn is_withheld(result: Option<&ToolResult>) -> bool {
+    matches!(
+        result.map(ToolResult::outcome),
+        Some(hull_core::ToolOutcome::Error { code, .. }) if code == hull_core::ToolOutcome::AWAITING_USER
+    )
 }
 
 fn is_denied_result(result: Option<&ToolResult>) -> bool {
@@ -1062,6 +1089,11 @@ pub(in crate::transcript) fn tool_result_details_text(result: Option<&ToolResult
                         parts.join("\n")
                     }
                 }
+            }
+            hull_core::ToolOutcome::Error { code, .. }
+                if code == hull_core::ToolOutcome::AWAITING_USER =>
+            {
+                "Not run, because Hull was already waiting for your answer.".to_owned()
             }
             hull_core::ToolOutcome::Error { code, message } => {
                 if let Some(summary) = super::pre_tool_use_error_summary(code, message) {
@@ -1551,6 +1583,33 @@ mod collapsed_success_display_tests {
                 true
             ),
             "1 done, 1 failed"
+        );
+
+        // A call held behind an open question is a pause, not a failure.
+        let question = ToolCall::new(
+            hull_core::ToolCallId::new(),
+            "project.ask_user",
+            serde_json::json!({"question":"Publish anyway?"}),
+        )
+        .unwrap();
+        let held = ToolResult::new(
+            question.id(),
+            ToolOutcome::Error {
+                code: ToolOutcome::AWAITING_USER.into(),
+                message: "Not run".into(),
+            },
+        );
+        assert_eq!(
+            super::tool_call_title(&question, Some(&held), None),
+            "Another question not asked yet"
+        );
+        assert!(!super::is_failure_or_denied(Some(&held)));
+        assert_eq!(
+            tool_group_outcomes(
+                &[(&calls[0], Some(&success)), (&question, Some(&held))],
+                false
+            ),
+            ""
         );
     }
 }

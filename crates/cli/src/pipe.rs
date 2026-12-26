@@ -33,22 +33,22 @@ pub async fn run_pipe_prompt(
     if super::is_help_request(prompt) {
         return super::help::dispatch(runtime, project, None, prompt).await;
     }
-    let route_config = super::load_host_routes(data_dir).await?;
-    let default_route = route_config.default_route.as_ref().ok_or_else(|| {
-        CliError(
-            "No provider route is configured. Add one in Settings > Providers, then retry.".into(),
-        )
-    })?;
-    let summary = route_config
-        .route_summaries
-        .iter()
-        .find(|summary| &summary.id == default_route)
-        .ok_or_else(|| CliError("the default provider route is not available".into()))?;
-    if !summary.has_credential_metadata && !summary.allows_keyless {
-        return Err(CliError(format!(
-            "Sign in to {} to start work.",
-            summary.provider_name
-        )));
+    let settings = super::load_host_routes(data_dir).await?.settings();
+    // Checked before the seat is made, so a Hull with nothing signed in gains no seat.
+    if settings.first_usable_route().is_none() {
+        return Err(CliError(
+            settings
+                .route_summaries
+                .iter()
+                .find(|route| route.enabled)
+                .map_or_else(
+                    || {
+                        "No provider route is configured. Add one in Settings > Providers, then retry."
+                            .into()
+                    },
+                    |route| format!("Sign in to {} to start work.", route.provider_name),
+                ),
+        ));
     }
     let seat = runtime
         .ensure_native_seat_for_start(hull_runtime::EnsureNativeSeatForStart {
@@ -57,6 +57,24 @@ pub async fn run_pipe_prompt(
             explicitly_selected_seat: None,
         })
         .await?;
+    // The pipe seat may have its own model, signed in or not.
+    if let hull_runtime::SeatModelRouteStatus::Configured {
+        route_id,
+        provider_name,
+        ..
+    } = runtime
+        .seat_model_selection(project, seat)
+        .await?
+        .current_route
+        && settings
+            .route_summaries
+            .iter()
+            .any(|route| route.id == route_id && !route.can_run())
+    {
+        return Err(CliError(format!(
+            "Sign in to {provider_name} to start work."
+        )));
+    }
     let before_usage = pipe_seat_usage(runtime, project, seat).await?;
     let run = Box::pin(send_message(
         runtime,

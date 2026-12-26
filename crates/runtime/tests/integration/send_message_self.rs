@@ -64,7 +64,6 @@ async fn project_send_message_rejects_self_target_without_saving_work() {
             execution: SeatMessageExecution {
                 run: caller_run,
                 work: Some((Scope::of_project(project), caller_task)),
-                route: route_id,
                 max_output_tokens: None,
             },
         })

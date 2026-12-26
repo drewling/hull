@@ -152,9 +152,8 @@ impl SeatView {
             editor.set_selected_range(end..end, cx);
         });
         if !existing.is_empty() {
-            self.composer_notice = Some(
-                "Command inserted before your existing draft. Review before sending.".to_owned(),
-            );
+            self.composer_notice =
+                Some("Added before your existing draft. Review before sending.".to_owned());
         }
         self.focus_composer(window, cx);
         cx.notify();
@@ -330,7 +329,9 @@ impl SeatView {
             ),
             auto_compact_percent: self.data.runtime.auto_compact_percent(),
             context_window_tokens: picker.and_then(|picker| picker.context_window_tokens()),
-            effort: self.route_effort(cx).filter(|_| !effort_levels.is_empty()),
+            effort: self
+                .route_effort(cx)
+                .filter(|(_, effort)| effort.is_some() || !effort_levels.is_empty()),
             effort_levels,
             effort_saving: self.effort_task.is_some(),
             speeds: picker.map_or_default(|picker| picker.speeds().to_vec()),
@@ -447,7 +448,8 @@ impl SeatView {
                     let target = crate::composer_pill::ModelChoiceTarget::Configured(
                         hull_core::SeatModelRoute {
                             route_id: route.as_str().to_owned(),
-                            speed: speed.clone(),
+                            effort: None,
+                            speed: Some(speed.clone().unwrap_or_default()),
                         },
                     );
                     picker.update(cx, |picker, cx| picker.select(target, window, cx));

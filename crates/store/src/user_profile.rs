@@ -1,6 +1,6 @@
 use crate::{Store, StoreError, parse_id, parse_timestamp};
 use hull_core::{
-    EventId, ProfileEvidence, ProfileEvidenceSource, Timestamp, USER_PROFILE_MAX_BYTES,
+    DecisionId, EventId, ProfileEvidence, ProfileEvidenceSource, Timestamp, USER_PROFILE_MAX_BYTES,
     USER_PROFILE_MAX_EVIDENCE, USER_PROFILE_MAX_TEXT_BYTES, UserProfileSnapshot,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
@@ -36,6 +36,33 @@ impl Store {
             let snapshot = read_profile(&transaction)?;
             transaction.commit()?;
             Ok(snapshot)
+        })
+    }
+
+    /// Records that the user said a learned point is wrong, for the next rewrite.
+    ///
+    /// # Errors
+    /// Returns a limit error when the retained evidence has no room, or a database error.
+    pub fn record_profile_correction(
+        &self,
+        point: &str,
+        correction: &str,
+    ) -> Result<(), StoreError> {
+        // The shape the Learned page reads: what the user said, then what it was about.
+        let text = serde_json::json!({
+            "question": bounded_evidence_field(point, 512),
+            "user_correction": bounded_evidence_field(correction, 1024),
+        });
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            record_explicit_correction(
+                &transaction,
+                ProfileEvidenceSource::Override(DecisionId::new()),
+                &text.to_string(),
+            )?;
+            transaction.commit()?;
+            Ok(())
         })
     }
 
@@ -253,12 +280,12 @@ pub(crate) fn record_decision_evidence(
 /// Unlike automatic evidence retention, an explicit correction must not evict earlier evidence.
 pub(crate) fn record_explicit_correction(
     transaction: &Transaction<'_>,
-    decision: hull_core::DecisionId,
+    source: ProfileEvidenceSource,
     text: &str,
 ) -> Result<(), StoreError> {
     let evidence = ProfileEvidence {
         id: EventId::new(),
-        source: ProfileEvidenceSource::Override(decision),
+        source,
         text: text.to_owned(),
         at: Timestamp::now(),
     };

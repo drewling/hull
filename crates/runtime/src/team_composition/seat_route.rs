@@ -244,13 +244,6 @@ impl Runtime {
             .current;
         let registry = self.route_registry_snapshot().map_err(unavailable)?;
         let settings = registry.host_settings.clone().unwrap_or_default();
-        let route_effort = |route: &RouteId| {
-            settings
-                .request_defaults
-                .iter()
-                .find(|(id, _)| id == route)
-                .and_then(|(_, defaults)| defaults.effort.clone())
-        };
         let creator_summary = creator_route.as_ref().and_then(|current| {
             settings
                 .route_summaries
@@ -282,7 +275,11 @@ impl Runtime {
             ));
         }
         if model.is_none() && source.is_none() && effort.is_none() && creator_summary.is_none() {
-            return Ok(creator_route);
+            // Only the user chooses a faster tier.
+            return Ok(creator_route.map(|route| SeatModelRoute {
+                speed: None,
+                ..route
+            }));
         }
         let source = match (source.as_deref(), model.as_ref()) {
             (None, None) => creator_summary.map(|route| {
@@ -355,9 +352,6 @@ impl Runtime {
             signed_in_and_resolvable(&registry, route)
                 && route.model == model
                 && route.credential_route.as_ref().unwrap_or(&route.id) == &choice.source_route
-                && effort
-                    .as_ref()
-                    .is_none_or(|effort| route_effort(&route.id).as_ref() == Some(effort))
         };
         let existing = creator_summary
             .filter(usable)
@@ -371,62 +365,41 @@ impl Runtime {
                     .data_dir
                     .clone()
                     .ok_or_else(|| unavailable(RuntimeError::SeatModelRouteUnavailable))?;
-                self.ensure_catalog_route_admitted(
-                    &data_dir,
-                    choice.source_route.clone(),
-                    model,
-                    effort,
-                )
-                .await
-                .map_err(unavailable)?
+                self.ensure_catalog_route_admitted(&data_dir, choice.source_route.clone(), model)
+                    .await
+                    .map_err(unavailable)?
             }
         };
         Ok(Some(SeatModelRoute {
             route_id: route.as_str().to_owned(),
+            effort: Some(effort.unwrap_or_default()),
             speed: None,
         }))
     }
 }
 
-/// Prefer the user's default route; otherwise inherit only an effort every configured alias
-/// agrees on.
+/// An effort only when every route for this model on this account agrees on it.
 fn saved_effort_for(
     settings: &crate::HostProviderRouteSettings,
     registry: &crate::RouteRegistry,
     source: &RouteId,
     model: &str,
 ) -> Option<String> {
-    let matching = || {
-        settings.route_summaries.iter().filter(|route| {
+    let mut efforts = settings
+        .route_summaries
+        .iter()
+        .filter(|route| {
             signed_in_and_resolvable(registry, route)
                 && route.model == model
                 && route.credential_route.as_ref().unwrap_or(&route.id) == source
         })
-    };
-    let effort = |route: &crate::ConfiguredRouteSummary| {
-        settings
-            .request_defaults
-            .iter()
-            .find(|(id, _)| id == &route.id)
-            .and_then(|(_, defaults)| defaults.effort.clone())
-    };
-    saved_effort_from(
-        settings.default_route.as_ref(),
-        matching().map(|route| (route.id.clone(), effort(route))),
-    )
-}
-
-fn saved_effort_from(
-    default: Option<&RouteId>,
-    aliases: impl IntoIterator<Item = (RouteId, Option<String>)>,
-) -> Option<String> {
-    let aliases = aliases.into_iter().collect::<Vec<_>>();
-    if let Some(default) = default
-        && let Some((_, effort)) = aliases.iter().find(|(route, _)| route == default)
-    {
-        return effort.clone();
-    }
-    let mut efforts = aliases.into_iter().map(|(_, effort)| effort);
+        .map(|route| {
+            settings
+                .request_defaults
+                .iter()
+                .find(|(id, _)| id == &route.id)
+                .and_then(|(_, defaults)| defaults.effort.clone())
+        });
     let first = efforts.next()?;
     efforts
         .all(|candidate| candidate == first)
@@ -440,10 +413,10 @@ fn signed_in_and_resolvable(
 ) -> bool {
     let target = SeatModelRoute {
         route_id: route.id.as_str().to_owned(),
+        effort: None,
         speed: None,
     };
-    (route.oauth_provider.is_none() || route.has_credential_metadata)
-        && crate::seat_model::resolve_target_route(registry, Some(&target)).is_ok()
+    route.can_run() && crate::seat_model::resolve_target_route(registry, Some(&target)).is_ok()
 }
 
 #[cfg(test)]
@@ -485,29 +458,5 @@ mod tests {
             Some("high")
         );
         assert!(choice.efforts.iter().any(|effort| effort == "low"));
-    }
-
-    #[test]
-    fn default_route_effort_wins_over_conflicting_aliases() {
-        let effort = saved_effort_from(
-            Some(&RouteId::from("default")),
-            [
-                (RouteId::from("earlier"), Some("low".into())),
-                (RouteId::from("default"), Some("high".into())),
-            ],
-        );
-        assert_eq!(effort.as_deref(), Some("high"));
-    }
-
-    #[test]
-    fn conflicting_alias_efforts_fall_back_to_the_preference() {
-        let effort = saved_effort_from(
-            None,
-            [
-                (RouteId::from("one"), Some("low".into())),
-                (RouteId::from("two"), Some("high".into())),
-            ],
-        );
-        assert_eq!(effort, None);
     }
 }

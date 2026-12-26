@@ -65,7 +65,6 @@ async fn run_hull_chat(root: &Path) -> Vec<Message> {
             execution: SeatMessageExecution {
                 run,
                 work: None,
-                route: RouteId::from("local"),
                 max_output_tokens: Some(64),
             },
         })

@@ -300,9 +300,9 @@ async fn successful_wait_for_reply_ends_the_delegator_turn_without_another_model
             crate::SeatMessageExecution {
                 run,
                 work: Some((Scope::of_project(project), sender_task)),
-                route: RouteId::from("scripted-route"),
                 max_output_tokens: None,
             },
+            RouteId::from("scripted-route"),
             vec![Message::from_text(Role::User, "delegate")],
             None,
         )
@@ -344,7 +344,6 @@ async fn a_new_seats_brief_leads_its_first_delegated_provider_request_only() {
     let runtime = test_runtime_with_tools(root.path(), provider.clone(), Vec::new());
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(RouteId::from("scripted-route")),
             configured_routes: vec![RouteId::from("scripted-route")],
             ..HostProviderRouteSettings::default()
         })
@@ -565,7 +564,6 @@ fn messaging_runtime(
     );
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(RouteId::from("scripted-route")),
             configured_routes: vec![RouteId::from("scripted-route")],
             ..HostProviderRouteSettings::default()
         })
@@ -635,7 +633,6 @@ async fn admitted_pending_message_is_consumed_before_provider_turn() {
     let runtime = test_runtime_with_tools(root.path(), provider.clone(), Vec::new());
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(RouteId::from("scripted-route")),
             configured_routes: vec![RouteId::from("scripted-route")],
             ..HostProviderRouteSettings::default()
         })
@@ -976,7 +973,6 @@ async fn busy_seat_runtime_with_tools(
 pub(super) async fn set_up_busy_seat(runtime: &Runtime, root: &std::path::Path, ids: BusySeat) {
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(RouteId::from("scripted-route")),
             configured_routes: vec![RouteId::from("scripted-route")],
             ..HostProviderRouteSettings::default()
         })
@@ -1031,7 +1027,6 @@ fn user_input(ids: BusySeat, blocks: Vec<ContentBlock>) -> crate::DeliverSeatMes
         execution: crate::SeatMessageExecution {
             run: RunId::new(),
             work: Some((Scope::of_project(ids.project), ids.task)),
-            route: RouteId::from("scripted-route"),
             max_output_tokens: None,
         },
     }
@@ -1422,7 +1417,6 @@ async fn a_reply_already_consumed_with_its_group_clears_the_hull_queue_without_a
         execution: crate::SeatMessageExecution {
             run: RunId::new(),
             work: None,
-            route: RouteId::from("scripted-route"),
             max_output_tokens: None,
         },
     };
@@ -2211,7 +2205,6 @@ async fn a_notice_reaches_the_turn_answering_the_user() {
             execution: crate::SeatMessageExecution {
                 run: RunId::new(),
                 work: project.map(|project| (Scope::of_project(project), task)),
-                route: RouteId::from("scripted-route"),
                 max_output_tokens: None,
             },
         };
@@ -2287,6 +2280,7 @@ async fn messages_wait_for_a_missing_model_and_start_once_one_is_chosen() {
                 ids.bravo,
                 hull_core::SeatModelRoute {
                     route_id: "gone".into(),
+                    effort: None,
                     speed: None,
                 },
             )
@@ -2354,6 +2348,7 @@ async fn messages_wait_for_a_missing_model_and_start_once_one_is_chosen() {
             ids.bravo,
             hull_core::SeatModelRoute {
                 route_id: "scripted-route".into(),
+                effort: None,
                 speed: None,
             },
         )
@@ -2409,7 +2404,6 @@ async fn busy_seat_runtime_again(
     let runtime = test_runtime_with_tools(root, provider, Vec::new());
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(RouteId::from("scripted-route")),
             configured_routes: vec![RouteId::from("scripted-route")],
             ..HostProviderRouteSettings::default()
         })

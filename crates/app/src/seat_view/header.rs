@@ -232,7 +232,7 @@ impl SeatView {
     }
 
     /// Focus moves to the button first, so closing the panel returns it here.
-    fn browse_project_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn browse_project_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.files_focus.focus(window, cx);
         self.file_preview
             .update(cx, |preview, cx| preview.open_project_files(window, cx));

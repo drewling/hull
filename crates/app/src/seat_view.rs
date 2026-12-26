@@ -1088,7 +1088,7 @@ impl SeatView {
                     .update_in(cx, |view, window, cx| {
                         let target = view.target;
                         let change = match event {
-                            Some(RuntimeChange::Tools { .. }) => return,
+                            Some(RuntimeChange::Tools { .. } | RuntimeChange::Settled) => return,
                             Some(RuntimeChange::SeatWorkingDirectory { project, seat }) => {
                                 if target
                                     == (SeatViewTarget {

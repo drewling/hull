@@ -63,17 +63,7 @@ fn insert_seat(
         first_brief,
         ..
     } = input;
-    let initial_model = initial_model
-        .map(|route| {
-            hull_core::SeatModelRoute::new(route.route_id)
-                .map_err(|_| {
-                    StoreError::Team(crate::TeamErrorKind::InvalidSeatInput(
-                        crate::SeatInputKind::ModelRoute,
-                    ))
-                })
-                .and_then(|target| serde_json::to_string(&target).map_err(StoreError::from))
-        })
-        .transpose()?;
+    let initial_model = crate::seat_model::route_json(initial_model.as_ref())?;
     if !crate::valid_team_text(&role) {
         return Err(StoreError::Team(crate::TeamErrorKind::InvalidSeatInput(
             crate::SeatInputKind::Role,

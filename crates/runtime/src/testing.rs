@@ -4,8 +4,7 @@ pub use crate::read_admission::foreground_read_count;
 pub use hull_providers::testing::*;
 
 use crate::{
-    DecisionInboxFilter, DecisionReadContext, DeliverSeatMessageInput, RouteId,
-    SeatMessageExecution,
+    DecisionInboxFilter, DecisionReadContext, DeliverSeatMessageInput, SeatMessageExecution,
 };
 use crate::{RunChange, Runtime, RuntimeChange};
 use hull_core::{
@@ -61,7 +60,6 @@ pub async fn answered_host_wake(
             execution: SeatMessageExecution {
                 run: RunId::new(),
                 work: None,
-                route: RouteId::from("host-wake-test"),
                 max_output_tokens: None,
             },
         })

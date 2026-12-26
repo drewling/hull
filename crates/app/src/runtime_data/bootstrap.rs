@@ -564,9 +564,6 @@ impl RuntimeProjectData {
             match result {
                 Ok(command) => command,
                 Err(error @ hull_runtime::commands::CommandError::BuiltInWithAttachments) => return Err(error.to_string()),
-                Err(hull_runtime::commands::CommandError::InvalidArguments) => {
-                    return Err("Command arguments could not be read. Check the quoting and required arguments.".to_owned());
-                }
                 Err(_) => return Err("The command could not be loaded. Check its file and any referenced project files, then try again.".to_owned()),
             }
         } else {
@@ -884,10 +881,10 @@ impl RuntimeProjectData {
         // Reject an unavailable route before any seat or task is created.
         if let Some(seat) = plan.explicit_seat {
             RuntimeModelData::new(self.host_data(), Some(project))
-                .resolve_seat_route(seat)
+                .check_seat_route(seat)
                 .await?;
         } else {
-            self.resolve_start_route()?;
+            self.check_start_route()?;
         }
         let runtime = self.runtime.clone();
         let ensure_seat = hull_runtime::EnsureNativeSeatForStart {

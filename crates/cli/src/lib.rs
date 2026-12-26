@@ -5,7 +5,7 @@ use hull_core::{
     Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, SeatModelRoute, TaskId, Timestamp,
 };
 use hull_runtime::ProviderEffort;
-use hull_runtime::{ProviderRequestDefaults, auth::AuthProvider};
+use hull_runtime::auth::AuthProvider;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{

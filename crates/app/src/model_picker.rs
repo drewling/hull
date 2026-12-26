@@ -28,7 +28,6 @@ pub(super) struct DiscoveredModel {
 fn has_no_configured_model(settings: Option<&HostProviderRouteSettings>) -> bool {
     settings.is_some_and(|settings| {
         !settings.provider_config_unavailable
-            && settings.default_route.is_none()
             && settings.configured_routes.is_empty()
             && settings.route_summaries.is_empty()
     })
@@ -392,21 +391,25 @@ impl ModelPicker {
         self.selected_model().map_or(&[], |model| &model.speeds)
     }
 
-    fn saved_speed(&self) -> Option<String> {
-        self.selection
-            .as_ref()?
-            .selection
-            .current
-            .as_ref()?
-            .speed
-            .clone()
+    /// The selected route and the effort the seat sends there.
+    pub(crate) fn effort(&self) -> Option<(hull_runtime::RouteId, Option<String>)> {
+        match &self.selection.as_ref()?.current_route {
+            SeatModelRouteStatus::Configured {
+                route_id, effort, ..
+            } => Some((route_id.clone(), effort.clone())),
+            _ => None,
+        }
     }
 
-    /// The selected route and its saved speed, when there is a speed to choose.
+    /// The selected route and the speed the seat sends there, when there is a speed to choose.
     pub(crate) fn speed(&self) -> Option<(hull_runtime::RouteId, Option<String>)> {
-        let speed = self.saved_speed();
-        (speed.is_some() || !self.speeds().is_empty())
-            .then(|| Some((self.selected_route_id()?.clone(), speed)))?
+        match &self.selection.as_ref()?.current_route {
+            SeatModelRouteStatus::Configured {
+                route_id, speed, ..
+            } => (speed.is_some() || !self.speeds().is_empty())
+                .then(|| (route_id.clone(), speed.clone())),
+            _ => None,
+        }
     }
 
     pub(super) fn signed_out_model_with_alternative(
@@ -415,19 +418,11 @@ impl ModelPicker {
         if self.loading || self.unavailable() {
             return None;
         }
-        let selection = self.selection.as_ref()?;
         let settings = self
             .settings
             .as_ref()
             .filter(|settings| !settings.provider_config_unavailable)?;
-        let route_id = self.selected_route_id().or_else(|| {
-            selection
-                .selection
-                .current
-                .is_none()
-                .then_some(settings.default_route.as_ref())
-                .flatten()
-        })?;
+        let route_id = self.selected_route_id()?;
         let signed_out = settings.route_summaries.iter().find(|route| {
             &route.id == route_id
                 && route.oauth_provider.is_some()

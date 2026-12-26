@@ -1,17 +1,16 @@
 use super::RunHandle;
 use crate::{RunAdmitted, Runtime, RuntimeError};
 use hull_core::{ContentBlock, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId};
-use hull_providers::RouteId;
 use std::{collections::VecDeque, sync::Arc};
 use tokio::sync::oneshot;
 
-/// Execution settings used by a user-initiated seat message.
+/// Execution settings used by a user-initiated seat message. The model, effort and speed come
+/// from the seat when the run is admitted.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SeatMessageExecution {
     pub run: RunId,
     /// None for the Hull lead, which runs with no project and no task.
     pub work: Option<(Scope, TaskId)>,
-    pub route: RouteId,
     pub max_output_tokens: Option<u32>,
 }
 
@@ -408,7 +407,8 @@ impl Runtime {
                     Ok(
                         crate::RuntimeChange::Tools { .. }
                         | crate::RuntimeChange::Transcript(_)
-                        | crate::RuntimeChange::Todo { .. },
+                        | crate::RuntimeChange::Todo { .. }
+                        | crate::RuntimeChange::Settled,
                     ) => {}
                     Ok(crate::RuntimeChange::Run(change)) if change.owner != owner => {}
                     Ok(crate::RuntimeChange::Data {
@@ -1027,27 +1027,16 @@ impl Runtime {
             }
         }
         let execution = input.execution;
-        // Project pending deliveries are constructed internally without a caller-supplied route.
-        // Their execution placeholder must not become a fallback when a real route shares its name.
-        let route_id = if pending_message.as_ref().is_some_and(|pending| {
-            pending.user_message.is_none() || pending.from_seat != pending.seat
-        }) && execution.work.is_some()
-        {
-            None
-        } else {
-            Some(execution.route)
-        };
         let generation = self.generate_operation(crate::generation_payload::GenerateInnerInput {
             run: execution.run,
             work: execution.work,
             owner: input.seat,
-            route_id,
+            route_id: None,
             messages: vec![input.message],
             max_output_tokens: execution.max_output_tokens,
             effort: None,
             wake_admission: None,
             route_registry: None,
-            use_seat_model_selection: true,
             persist_user_turn: true,
             pending_message,
             admission_receipt: Some(admission_sender),

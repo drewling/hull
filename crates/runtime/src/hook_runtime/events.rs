@@ -1,8 +1,8 @@
 use super::{
     AttemptId, CancellationToken, ContentBlock, Message, MessageId, Role, RunContext, Runtime,
-    RuntimeError, ToolCall, ToolOutcome, hook_diagnostic_message, hooks,
+    RuntimeError, ToolCall, ToolOutcome, hooks,
 };
-use super::{HookExecutionSpec, hook_failure_detail};
+use super::{HookExecutionSpec, SessionContext, tool_hook_applies, tool_names};
 
 impl Runtime {
     pub(crate) async fn run_user_prompt_submit_hooks(
@@ -20,7 +20,7 @@ impl Runtime {
         let handlers = config
             .handlers
             .into_iter()
-            .filter(|handler| handler.matches(hooks::HookEvent::UserPromptSubmit, None))
+            .filter(|handler| handler.matches(hooks::HookEvent::UserPromptSubmit, &[]))
             .collect::<Vec<_>>();
         if handlers.is_empty() {
             return Ok((
@@ -34,7 +34,7 @@ impl Runtime {
         let mut veto = None;
         for handler in handlers {
             let (mut messages, outcome, decision) = self
-                .execute_hook_handler_with_output(
+                .execute_hook_handler(
                     HookExecutionSpec {
                         paths: &paths,
                         handler: &handler,
@@ -69,18 +69,15 @@ impl Runtime {
                     break;
                 }
                 Err(reason) => {
-                    let failure = hook_failure_detail(&handler, &outcome, reason);
-                    let diagnostic = hook_diagnostic_message(&handler.source.to_string(), &failure);
-                    self.persist_transcript(context.run, attempt, diagnostic.clone())
-                        .await?;
-                    transcript.push(diagnostic);
-                    self.persist_hook_completion(
+                    self.report_hook_error(
                         context,
                         attempt,
-                        "UserPromptSubmit: failed".into(),
+                        &handler,
+                        &outcome,
+                        reason,
+                        &mut transcript,
                     )
                     .await?;
-                    return Err(RuntimeError::HookFailed(failure));
                 }
             }
         }
@@ -123,60 +120,80 @@ impl Runtime {
         let handlers = config
             .handlers
             .into_iter()
-            .filter(|handler| handler.matches(hooks::HookEvent::PostToolUse, Some(call.name())));
-        let mut handlers = handlers.peekable();
+            .filter(|handler| handler.event == hooks::HookEvent::PostToolUse)
+            .collect::<Vec<_>>();
         let mut succeeded = true;
-        if handlers.peek().is_none() {
+        if handlers.is_empty() {
             return Ok((visible_messages, succeeded));
         }
+        let (folder, folders) = self.hook_folders(&paths, context, call).await;
+        let tools = tool_names::hook_tools(call, &folder, &folders);
         // Encoded once, and only when a handler will read it: a large result is not copied for nothing.
-        let outcome =
-            serde_json::to_value(tool_outcome).map_err(|_| RuntimeError::CommandPayloadEncoding)?;
-        for handler in handlers {
-            let event_input = serde_json::json!({
-                "tool_name": call.name(),
-                "tool_input": call.arguments(),
-                "tool_result": outcome,
-            });
-            let (_, process_outcome) = self
-                .execute_hook_handler(
-                    HookExecutionSpec {
-                        paths: &paths,
-                        handler: &handler,
-                        context,
-                        attempt,
-                        event_input,
-                    },
-                    cancellation.clone(),
-                )
-                .await?;
-            match hooks::post_tool_use_feedback(&process_outcome) {
-                Ok(Some(feedback)) => {
-                    let message = Message::new(
-                        MessageId::new(),
-                        Role::System,
-                        vec![ContentBlock::Text {
-                            text: format!(
-                                "Feedback from PostToolUse hook for {}:\n{}",
-                                call.name(),
-                                hooks::redact_sensitive_text(&feedback)
-                            ),
-                        }],
-                    );
-                    self.persist_transcript(context.run, attempt, message.clone())
-                        .await?;
-                    visible_messages.push(message);
+        let mut response = None;
+        for mut handler in handlers {
+            // Away triage waits for this call's hooks to succeed, so none may run unwatched.
+            handler.background &= call.name() != "project.ask_user";
+            for tool in &tools {
+                if !tool_hook_applies(&handler, call, tool, &folder, &folders, &paths) {
+                    continue;
                 }
-                Ok(None) => {}
-                Err(reason) => {
-                    succeeded = false;
-                    self.persist_hook_text(
-                        context,
-                        attempt,
-                        format!("Hook diagnostic from {}: {reason}", handler.source),
-                        &mut visible_messages,
+                let response = match &response {
+                    Some(response) => response,
+                    None => response.insert(
+                        serde_json::to_value(tool_outcome)
+                            .map_err(|_| RuntimeError::CommandPayloadEncoding)?,
+                    ),
+                };
+                let event_input = serde_json::json!({
+                    "tool_name": &tool.name,
+                    "tool_input": &tool.input,
+                    "tool_response": response,
+                    "tool_use_id": call.id().to_string(),
+                });
+                let (_, outcome, feedback) = self
+                    .execute_hook_handler(
+                        HookExecutionSpec {
+                            paths: &paths,
+                            handler: &handler,
+                            context,
+                            attempt,
+                            event_input,
+                        },
+                        cancellation.clone(),
+                        hooks::post_tool_use_feedback,
                     )
                     .await?;
+                succeeded &= matches!(outcome.outcome, ToolOutcome::Success { .. });
+                match feedback {
+                    Ok(Some(feedback)) => {
+                        let message = Message::new(
+                            MessageId::new(),
+                            Role::System,
+                            vec![ContentBlock::Text {
+                                text: format!(
+                                    "Feedback from PostToolUse hook for {}:\n{}",
+                                    call.name(),
+                                    hooks::redact_sensitive_text(&feedback)
+                                ),
+                            }],
+                        );
+                        self.persist_transcript(context.run, attempt, message.clone())
+                            .await?;
+                        visible_messages.push(message);
+                    }
+                    Ok(None) => {}
+                    Err(reason) => {
+                        succeeded = false;
+                        self.report_hook_error(
+                            context,
+                            attempt,
+                            &handler,
+                            &outcome,
+                            reason,
+                            &mut visible_messages,
+                        )
+                        .await?;
+                    }
                 }
             }
         }
@@ -199,9 +216,9 @@ impl Runtime {
         for handler in config
             .handlers
             .into_iter()
-            .filter(|handler| handler.matches(hooks::HookEvent::Stop, None))
+            .filter(|handler| handler.matches(hooks::HookEvent::Stop, &[]))
         {
-            let (_, outcome) = self
+            let (_, outcome, decision) = self
                 .execute_hook_handler(
                     HookExecutionSpec {
                         paths,
@@ -211,18 +228,21 @@ impl Runtime {
                         event_input: event_input.clone(),
                     },
                     cancellation.clone(),
+                    hooks::stop_decision,
                 )
                 .await?;
-            match hooks::stop_decision(&outcome) {
+            match decision {
                 Ok(hooks::StopDecision::Complete) => {}
                 Ok(hooks::StopDecision::Continue { reason }) => {
                     continuation.get_or_insert(reason);
                 }
                 Err(reason) => {
-                    self.persist_hook_text(
+                    self.report_hook_error(
                         context,
                         attempt,
-                        format!("Hook diagnostic from {}: {reason}", handler.source),
+                        &handler,
+                        &outcome,
+                        reason,
                         &mut visible_messages,
                     )
                     .await?;
@@ -260,12 +280,14 @@ impl Runtime {
         Ok(())
     }
 
+    /// Runs `SessionStart` when the seat's chat starts, resumes, is cleared or is compacted,
+    /// and repeats its context on the turns between.
     pub(crate) async fn run_session_start_hooks(
         &self,
         paths: hooks::HookConfigPaths,
         context: &RunContext,
         attempt: AttemptId,
-        matcher: &str,
+        history: &[Message],
         cancellation: CancellationToken,
     ) -> Result<Vec<Message>, RuntimeError> {
         let config = self.load_hook_config(&paths, cancellation.clone()).await?;
@@ -273,20 +295,47 @@ impl Runtime {
             .persist_hook_config_diagnostics(context, attempt, config.diagnostics, true)
             .await?;
 
+        let summary = history
+            .iter()
+            .rev()
+            .find(|message| message.covered_up_to().is_some())
+            .map(Message::id);
+        let previous = self
+            .inner
+            .session_starts
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+            .get(&context.owner)
+            .cloned();
+        let source = match &previous {
+            None if history.is_empty() => Some("startup"),
+            None => Some("resume"),
+            Some(None) => Some("clear"),
+            Some(Some(session)) if session.summary != summary => Some("compact"),
+            Some(Some(_)) => None,
+        };
         let mut handler_count = 0;
+        let mut texts = previous
+            .flatten()
+            .filter(|_| source.is_none())
+            .map(|session| session.texts)
+            .unwrap_or_default();
         for handler in config.handlers {
-            if !handler.matches(hooks::HookEvent::SessionStart, Some(matcher)) {
+            let Some(source) = source else {
+                break;
+            };
+            if !handler.matches(hooks::HookEvent::SessionStart, &[source]) {
                 continue;
             }
             handler_count += 1;
-            let (messages, _, context_result) = self
-                .execute_hook_handler_with_output(
+            let (messages, outcome, context_result) = self
+                .execute_hook_handler(
                     HookExecutionSpec {
                         paths: &paths,
                         handler: &handler,
                         context,
                         attempt,
-                        event_input: serde_json::json!({ "matcher": matcher }),
+                        event_input: serde_json::json!({ "source": source }),
                     },
                     cancellation.clone(),
                     hooks::session_start_context,
@@ -294,29 +343,36 @@ impl Runtime {
                 .await?;
             transcript.extend(messages);
             match context_result {
-                Ok(Some(text)) => {
-                    let message = Message::from_text(
-                        Role::System,
-                        format!("{}{text}", hooks::SESSION_START_CONTEXT_LABEL),
-                    );
-                    self.persist_transcript(context.run, attempt, message.clone())
-                        .await?;
-                    transcript.push(message);
-                }
-                Ok(None) => {}
-                Err(message) => {
-                    self.persist_hook_text(
+                Ok(text) => texts.extend(text),
+                Err(reason) => {
+                    self.report_hook_error(
                         context,
                         attempt,
-                        format!(
-                            "SessionStart hook output from {}: {message}",
-                            handler.source
-                        ),
+                        &handler,
+                        &outcome,
+                        reason,
                         &mut transcript,
                     )
-                    .await?
+                    .await?;
                 }
             }
+        }
+        for text in &texts {
+            let message = Message::from_text(
+                Role::System,
+                format!("{}{text}", hooks::SESSION_START_CONTEXT_LABEL),
+            );
+            self.persist_transcript(context.run, attempt, message.clone())
+                .await?;
+            transcript.push(message);
+        }
+        // A stopped run may not have heard every hook, so its next turn asks again.
+        if !cancellation.is_cancelled() {
+            self.inner
+                .session_starts
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                .insert(context.owner, Some(SessionContext { summary, texts }));
         }
         if handler_count > 0 {
             self.persist_hook_completion(

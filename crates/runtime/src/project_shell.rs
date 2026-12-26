@@ -21,12 +21,6 @@ enum ForegroundWait {
     Moved(&'static str),
 }
 
-#[derive(Default)]
-struct ShellCompletionDelivery {
-    saved: bool,
-    failed: bool,
-}
-
 /// Background commands from one run. A saved batch supersedes its individual reservations.
 #[derive(Clone, Default)]
 pub struct ShellActivity {
@@ -555,12 +549,8 @@ impl Runtime {
         project: Option<hull_core::ProjectId>,
         owner: hull_core::SeatId,
     ) {
-        let mut delivery = self.deliver_shell_completions(project, owner).await;
-        if delivery.failed {
-            delivery.saved |= self.deliver_shell_completions(project, owner).await.saved;
-        }
-        if delivery.saved {
-            self.start_shell_completion_scheduler();
+        if !self.deliver_shell_completions(project, owner).await {
+            self.deliver_shell_completions(project, owner).await;
         }
     }
 
@@ -588,7 +578,7 @@ impl Runtime {
         }
         let mut unsaved = false;
         for (project, owner) in self.inner.shell_tasks.outstanding_seats() {
-            unsaved |= self.deliver_shell_completions(project, owner).await.failed;
+            unsaved |= !self.deliver_shell_completions(project, owner).await;
         }
         if unsaved {
             tracing::error!(
@@ -603,11 +593,11 @@ impl Runtime {
     /// runs must not claim routine work before the app has supplied its project contexts.
     pub(super) fn start_shell_completion_scheduler(&self) {
         if self.start_routine_scheduler(None).is_ok() {
-            self.inner.routine_scheduler_changed.notify_one();
+            self.inner.routine_scheduler_changed.owe_reply();
         }
     }
 
-    /// Returns whether a completion wake was made durable and whether a durable write failed.
+    /// Returns whether every durable write succeeded.
     /// The worker always persists a completed result; scheduler dispatch is
     /// deliberately separate so busy seats do not lose output on process exit.
     /// Once stored, the normal wake dispatcher owns busy-seat backoff and delivery.
@@ -615,9 +605,9 @@ impl Runtime {
         &self,
         project: Option<hull_core::ProjectId>,
         owner: hull_core::SeatId,
-    ) -> ShellCompletionDelivery {
+    ) -> bool {
         let mut completions = self.inner.shell_tasks.take_completions_for(owner);
-        let mut delivery = ShellCompletionDelivery::default();
+        let mut saved_all = true;
         while let Some(completion) = completions.pop() {
             if self
                 .inner
@@ -628,7 +618,7 @@ impl Runtime {
                 self.inner
                     .shell_tasks
                     .finish_delivery(&completion.id, false);
-                delivery.failed = true;
+                saved_all = false;
                 continue;
             }
             let run = completion.run;
@@ -685,7 +675,8 @@ impl Runtime {
                 .await;
             match saved {
                 Ok(retained) if !retained.is_empty() => {
-                    delivery.saved = true;
+                    // Owed before the command stops counting, so the work never looks finished.
+                    self.start_shell_completion_scheduler();
                     for task_id in &task_ids {
                         self.inner
                             .shell_tasks
@@ -695,7 +686,6 @@ impl Runtime {
                         project,
                         decision: None,
                     }));
-                    self.inner.routine_scheduler_changed.notify_one();
                 }
                 Ok(_) => {
                     // The reservation was stopped before this worker reached the store. It did
@@ -723,11 +713,11 @@ impl Runtime {
                     for task_id in &task_ids {
                         self.inner.shell_tasks.finish_delivery(task_id, false);
                     }
-                    delivery.failed = true;
+                    saved_all = false;
                 }
             }
         }
-        delivery
+        saved_all
     }
 }
 

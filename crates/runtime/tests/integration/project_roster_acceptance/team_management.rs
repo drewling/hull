@@ -79,7 +79,6 @@ async fn team_fixture(
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
-            default_route: Some(RouteId::from("cheap")),
             configured_routes: routes.iter().map(|(id, _)| RouteId::from(*id)).collect(),
             route_summaries: routes
                 .iter()

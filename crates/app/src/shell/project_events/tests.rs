@@ -237,7 +237,6 @@ async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
         .unwrap();
     runtime
         .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
-            default_route: Some(RouteId::from("team-route")),
             configured_routes: vec![RouteId::from("team-route")],
             route_summaries: vec![hull_runtime::ConfiguredRouteSummary {
                 id: RouteId::from("team-route"),
@@ -701,7 +700,6 @@ async fn a_delivered_result_opens_clears_and_comes_back(test_cx: &mut gpui::Test
         .unwrap();
         runtime
             .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
-                default_route: Some(route.clone()),
                 ..Default::default()
             })
             .unwrap();
@@ -729,7 +727,6 @@ async fn a_delivered_result_opens_clears_and_comes_back(test_cx: &mut gpui::Test
                 execution: hull_runtime::SeatMessageExecution {
                     run: RunId::new(),
                     work: Some((scope, task)),
-                    route: route.clone(),
                     max_output_tokens: None,
                 },
             })

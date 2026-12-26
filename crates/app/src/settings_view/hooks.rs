@@ -21,7 +21,6 @@ use crate::format::without_control_and_bidi;
 use crate::theme::{ActiveHullTheme as _, spacing};
 use crate::toast_stack::{Notice, ToastWindowExt as _};
 
-const DEFAULT_TIMEOUT_SECONDS: u64 = 60;
 const PROJECT_SELECT_WIDTH: f32 = 220.0;
 
 /// A new hooks.json: an empty list to add the first command to.
@@ -34,6 +33,7 @@ fn source_label(source: HookSource) -> &'static str {
         HookSource::UserClaudeSettings => "~/.claude/settings.json (user)",
         HookSource::ProjectHooks => "hooks.json (project)",
         HookSource::ProjectClaudeSettings => ".claude/settings.json (project)",
+        HookSource::ProjectLocalClaudeSettings => ".claude/settings.local.json (project)",
     }
 }
 
@@ -324,7 +324,7 @@ fn hook_row(
     mono: gpui::SharedString,
     cx: &gpui::App,
 ) -> gpui::Div {
-    let never_runs = handler.never_runs();
+    let never_runs = handler.never_runs().map(without_control_and_bidi);
     let matcher = handler
         .matcher
         .as_deref()
@@ -334,18 +334,29 @@ fn hook_row(
     meta.extend(
         matcher
             .as_ref()
-            .filter(|_| !never_runs)
+            .filter(|_| never_runs.is_none())
             .map(|matcher| format!("Only {matcher}")),
     );
+    meta.extend(
+        handler
+            .condition
+            .as_deref()
+            .filter(|_| never_runs.is_none())
+            .map(|rule| format!("If {}", without_control_and_bidi(rule))),
+    );
     meta.push(source_label(handler.source).to_owned());
-    if handler.timeout.as_secs() != DEFAULT_TIMEOUT_SECONDS {
+    if handler.timeout != handler.event.default_timeout() {
         meta.push(format!("{}s timeout", handler.timeout.as_secs()));
     }
     let skipped = handler
         .skipped_duplicates
         .iter()
         .map(|source| format!("Also in {}; it runs once.", source_label(*source)));
-    let command = without_control_and_bidi(&handler.command);
+    let command = std::iter::once(&handler.command)
+        .chain(handler.args.iter().flatten())
+        .map(|part| without_control_and_bidi(part))
+        .collect::<Vec<_>>()
+        .join(" ");
     let full = command.clone();
     let mut lines = vec![
         div()
@@ -364,15 +375,18 @@ fn hook_row(
             .chain(skipped)
             .map(|line| div().child(line).into_any_element()),
     );
-    if never_runs {
-        let matcher = matcher.unwrap_or_default();
-        lines.push(
-            div()
-                .text_color(cx.hull_theme().status_waiting)
-                .child(format!("Never runs: nothing in Hull matches “{matcher}”."))
-                .into_any_element(),
-        );
-    }
+    let warning = handler
+        .disabled_by
+        .map(|source| format!("Off: disableAllHooks is set in {}.", source_label(source)))
+        .or_else(|| {
+            never_runs.map(|rule| format!("Never runs: nothing in Hull matches “{rule}”."))
+        });
+    lines.extend(warning.map(|warning| {
+        div()
+            .text_color(cx.hull_theme().status_waiting)
+            .child(warning)
+            .into_any_element()
+    }));
     settings_row(when_text(handler.event), lines, cx)
 }
 

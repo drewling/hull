@@ -1,12 +1,17 @@
 use hull_core::ContentHash;
 use hull_mcp::{HttpHeaders, StdioServer};
 use serde::Deserialize;
-#[cfg(target_os = "macos")]
-use std::path::PathBuf;
-use std::{collections::BTreeMap, ffi::OsString, path::Path};
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
 use thiserror::Error;
 
-use crate::{McpServerFailure, McpServerRegistration};
+use crate::{HostMcpTransport, McpServerFailure, McpServerRegistration, ShellEnvironment};
+
+/// Login-shell variables `${VAR}` reads; never Hull's own process environment.
+type Variables = [(OsString, OsString)];
 
 /// Safe errors for loading MCP server configuration.
 #[derive(Debug, Error)]
@@ -17,12 +22,45 @@ pub enum HostMcpConfigError {
     Invalid,
     #[error("MCP configuration is invalid")]
     InvalidJson(#[source] serde_json::Error),
+    #[error("MCP server transport is not supported")]
+    Unsupported(&'static str),
+    #[error("MCP server uses the unset variable {0}")]
+    Unset(String),
+}
+
+impl HostMcpConfigError {
+    /// Why the server is not used, in words for the user. Never carries a configured value.
+    pub(crate) fn reason(&self) -> String {
+        match self {
+            Self::Unsupported(reason) => (*reason).into(),
+            Self::Unset(name) => {
+                format!("It uses ${{{name}}}, which your shell environment does not set.")
+            }
+            _ => "Its settings in mcp.json are invalid.".into(),
+        }
+    }
+}
+
+/// How an entry connects, read as Claude Code and Codex do: `streamable-http` is HTTP, and an
+/// entry with a `url` and no `type` or `command` is remote.
+pub(crate) fn transport(server: &serde_json::Value) -> HostMcpTransport {
+    match server.get("type") {
+        Some(value) => match value.as_str() {
+            Some("stdio") => HostMcpTransport::Stdio,
+            // The HTTP client falls back to the older SSE transport by itself.
+            Some("http" | "streamable-http" | "sse") => HostMcpTransport::Http,
+            _ => HostMcpTransport::Unknown,
+        },
+        None if server.get("url").is_some() && server.get("command").is_none() => {
+            HostMcpTransport::Http
+        }
+        None if server.is_object() => HostMcpTransport::Stdio,
+        None => HostMcpTransport::Unknown,
+    }
 }
 
 #[derive(Deserialize)]
 struct ProjectMcpServer {
-    #[serde(default, rename = "type")]
-    transport: Option<String>,
     #[serde(default)]
     command: Option<String>,
     #[serde(default)]
@@ -48,7 +86,7 @@ fn desktop_helper() -> Option<PathBuf> {
     driver.is_file().then_some(driver)
 }
 #[cfg(not(target_os = "macos"))]
-fn desktop_helper() -> Option<std::path::PathBuf> {
+fn desktop_helper() -> Option<PathBuf> {
     None
 }
 
@@ -141,10 +179,14 @@ fn bundled_desktop_helper(computer_use: &serde_json::Value) -> Option<PathBuf> {
 /// The host MCP servers from `mcp.json`.
 pub(crate) fn host_mcp_servers(
     data_dir: &Path,
+    environment: Option<&ShellEnvironment>,
 ) -> std::io::Result<(Vec<McpServerRegistration>, Vec<McpServerFailure>)> {
     let servers =
         with_builtin_mcp_servers(crate::host_mcp_registry::read_host_mcp_registry(data_dir)?);
-    Ok(load_host_mcp_servers(servers))
+    Ok(load_host_mcp_servers(
+        servers,
+        environment.map_or(&[], ShellEnvironment::values),
+    ))
 }
 
 /// Asks macOS, in Hull's name, for the Accessibility and Screen Recording access the built-in
@@ -219,59 +261,77 @@ fn default_enabled() -> bool {
     true
 }
 
+/// An unset `${VAR}` saves: the server list then says which variable to set.
 pub(crate) fn validate_host_mcp_import(name: &str, value: &serde_json::Value) -> bool {
     let Some(mut server) = value.as_object().cloned() else {
         return false;
     };
     server.insert("enabled".into(), true.into());
-    let (registrations, failures) = load_host_mcp_servers(BTreeMap::from([(
-        name.to_owned(),
-        serde_json::Value::Object(server),
-    )]));
-    failures.is_empty() && registrations.len() == 1
+    matches!(
+        parse_host_mcp_server(name, &serde_json::Value::Object(server), &[]),
+        Ok(Some(_)) | Err(HostMcpConfigError::Unset(_))
+    )
 }
 
 pub(crate) fn load_host_mcp_servers(
     servers: BTreeMap<String, serde_json::Value>,
+    variables: &Variables,
 ) -> (Vec<McpServerRegistration>, Vec<McpServerFailure>) {
     let mut registrations = Vec::new();
     let mut failures = Vec::new();
     for (name, value) in servers {
-        let parsed = serde_json::from_value::<ProjectMcpServer>(value.clone())
-            .map_err(|_| HostMcpConfigError::Invalid)
-            .and_then(|server| {
-                if !server.enabled {
-                    return Ok(None);
-                }
-                if name.trim().is_empty() {
-                    return Err(HostMcpConfigError::Invalid);
-                }
-                let bytes = serde_json::to_vec(&value).map_err(HostMcpConfigError::InvalidJson)?;
-                let revision = ContentHash::sha256(&bytes);
-                let registration = match server.transport.as_deref().unwrap_or("stdio") {
-                    "stdio" => {
-                        let cwd = server.cwd.as_deref().ok_or(HostMcpConfigError::Invalid)?;
-                        let cwd = Path::new(cwd);
-                        if !cwd.is_absolute() || !cwd.is_dir() {
-                            return Err(HostMcpConfigError::Invalid);
-                        }
-                        parse_stdio_server(cwd, &name, &server, revision)?
-                    }
-                    "http" if server.cwd.is_none() => parse_http_server(&name, &server, revision)?,
-                    _ => return Err(HostMcpConfigError::Invalid),
-                };
-                Ok(Some(registration.with_tools(server.tools)))
-            });
-        match parsed {
+        match parse_host_mcp_server(&name, &value, variables) {
             Ok(Some(registration)) => registrations.push(registration),
             Ok(None) => {}
-            Err(_) => failures.push(McpServerFailure {
+            Err(error) => failures.push(McpServerFailure {
                 server: name,
-                reason: "Its settings in mcp.json are invalid.".into(),
+                reason: error.reason(),
             }),
         }
     }
     (registrations, failures)
+}
+
+/// One `mcp.json` entry ready to connect, or `None` when it is switched off.
+pub(crate) fn parse_host_mcp_server(
+    name: &str,
+    value: &serde_json::Value,
+    variables: &Variables,
+) -> Result<Option<McpServerRegistration>, HostMcpConfigError> {
+    let server = serde_json::from_value::<ProjectMcpServer>(value.clone())
+        .map_err(|_| HostMcpConfigError::Invalid)?;
+    if !server.enabled {
+        return Ok(None);
+    }
+    if name.trim().is_empty() {
+        return Err(HostMcpConfigError::Invalid);
+    }
+    let bytes = serde_json::to_vec(value).map_err(HostMcpConfigError::InvalidJson)?;
+    let revision = ContentHash::sha256(&bytes);
+    let registration = match transport(value) {
+        HostMcpTransport::Stdio => {
+            let cwd = server
+                .cwd
+                .as_deref()
+                .map(PathBuf::from)
+                .or_else(std::env::home_dir)
+                .ok_or(HostMcpConfigError::Invalid)?;
+            if !cwd.is_absolute() || !cwd.is_dir() {
+                return Err(HostMcpConfigError::Invalid);
+            }
+            parse_stdio_server(&cwd, name, &server, revision, variables)?
+        }
+        HostMcpTransport::Http if server.cwd.is_none() => {
+            parse_http_server(name, &server, revision, variables)?
+        }
+        HostMcpTransport::Http => return Err(HostMcpConfigError::Invalid),
+        HostMcpTransport::Unknown => {
+            return Err(HostMcpConfigError::Unsupported(
+                "Hull connects to MCP servers over stdio or HTTP only.",
+            ));
+        }
+    };
+    Ok(Some(registration.with_tools(server.tools)))
 }
 
 fn parse_stdio_server(
@@ -279,7 +339,9 @@ fn parse_stdio_server(
     name: &str,
     server: &ProjectMcpServer,
     revision: ContentHash,
+    variables: &Variables,
 ) -> Result<McpServerRegistration, HostMcpConfigError> {
+    let expand = |value: &str| expand_mcp_value(value, variables);
     if server.url.is_some() || !server.headers.is_empty() {
         return Err(HostMcpConfigError::Invalid);
     }
@@ -287,14 +349,14 @@ fn parse_stdio_server(
         .command
         .as_deref()
         .ok_or(HostMcpConfigError::Invalid)
-        .and_then(expand_mcp_value)?;
+        .and_then(expand)?;
     if command.trim().is_empty() {
         return Err(HostMcpConfigError::Invalid);
     }
     let arguments = server
         .args
         .iter()
-        .map(|value| expand_mcp_value(value).map(OsString::from))
+        .map(|value| expand(value).map(OsString::from))
         .collect::<Result<Vec<_>, _>>()?;
     let environment = server
         .env
@@ -303,7 +365,7 @@ fn parse_stdio_server(
             if key.is_empty() || key.contains('=') || key.contains('\0') {
                 return Err(HostMcpConfigError::Invalid);
             }
-            expand_mcp_value(value).map(|value| (OsString::from(key), OsString::from(value)))
+            expand(value).map(|value| (OsString::from(key), OsString::from(value)))
         })
         .collect::<Result<Vec<_>, _>>()?;
     let config = StdioServer {
@@ -319,7 +381,9 @@ fn parse_http_server(
     name: &str,
     server: &ProjectMcpServer,
     revision: ContentHash,
+    variables: &Variables,
 ) -> Result<McpServerRegistration, HostMcpConfigError> {
+    let expand = |value: &str| expand_mcp_value(value, variables);
     if server.command.is_some() || !server.args.is_empty() || !server.env.is_empty() {
         return Err(HostMcpConfigError::Invalid);
     }
@@ -327,14 +391,14 @@ fn parse_http_server(
         .url
         .as_deref()
         .ok_or(HostMcpConfigError::Invalid)
-        .and_then(expand_mcp_value)?;
+        .and_then(expand)?;
     if !crate::host_config::valid_endpoint(&endpoint) {
         return Err(HostMcpConfigError::Invalid);
     }
     let headers = server
         .headers
         .iter()
-        .map(|(name, value)| expand_mcp_value(value).map(|value| (name.clone(), value)))
+        .map(|(name, value)| expand(value).map(|value| (name.clone(), value)))
         .collect::<Result<Vec<_>, _>>()?;
     let headers = HttpHeaders::new(headers).map_err(|_| HostMcpConfigError::Invalid)?;
     Ok(McpServerRegistration::host_http(
@@ -342,7 +406,8 @@ fn parse_http_server(
     ))
 }
 
-fn expand_mcp_value(value: &str) -> Result<String, HostMcpConfigError> {
+/// `${VAR}` and `${VAR:-default}`, as in Claude Code's `.mcp.json`.
+fn expand_mcp_value(value: &str, variables: &Variables) -> Result<String, HostMcpConfigError> {
     let mut expanded = String::with_capacity(value.len());
     let mut remaining = value;
     while let Some(start) = remaining.find("${") {
@@ -363,10 +428,14 @@ fn expand_mcp_value(value: &str) -> Result<String, HostMcpConfigError> {
         {
             return Err(HostMcpConfigError::Invalid);
         }
-        match default {
-            Some(default) => expanded.push_str(default),
-            None => return Err(HostMcpConfigError::Invalid),
-        }
+        let set = variables
+            .iter()
+            .find(|(key, _)| key == name)
+            .and_then(|(_, value)| value.to_str());
+        expanded.push_str(
+            set.or(default)
+                .ok_or_else(|| HostMcpConfigError::Unset(name.to_owned()))?,
+        );
         remaining = tail;
     }
     expanded.push_str(remaining);

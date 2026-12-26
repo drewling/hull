@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::skills::{SkillDiagnosticKind, SkillRegistry, SkillScope};
+use crate::skills::{SkillDiagnosticKind, SkillRegistry, SkillScope, split_frontmatter};
 use thiserror::Error;
 
 mod context_files;
@@ -144,8 +144,6 @@ pub enum CommandError {
     BuiltInWithAttachments,
     #[error("command arguments are malformed")]
     InvalidArguments,
-    #[error("command arguments are malformed")]
-    MissingArgument(usize),
     #[error("command content is missing or changed")]
     Changed,
     #[error("command content could not be read")]
@@ -333,8 +331,7 @@ impl CommandRegistry {
     /// Resolve a slash invocation using the longest registered name before parsing its arguments.
     ///
     /// # Errors
-    /// Returns [`CommandError::NotFound`] for an unknown slash command and
-    /// [`CommandError::InvalidArguments`] for malformed quoting or argument limits.
+    /// Returns [`CommandError::NotFound`] for an unknown slash command.
     pub fn parse(&self, original_message: &str) -> Result<Option<CommandInvocation>, CommandError> {
         let text = original_message.trim_start();
         if !text.starts_with('/') {
@@ -345,7 +342,7 @@ impl CommandRegistry {
         };
         Ok(Some(CommandInvocation {
             entry: entry.clone(),
-            arguments: parse_arguments(rest).ok_or(CommandError::InvalidArguments)?,
+            arguments: split_arguments(rest),
             original_message: original_message.to_owned(),
         }))
     }
@@ -377,25 +374,34 @@ impl CommandRegistry {
         &self,
         original_message: &str,
     ) -> Result<Option<ExpandedCommand>, CommandError> {
-        let invocation = match self.parse(original_message) {
-            Ok(Some(invocation)) => invocation,
-            Ok(None) => return Ok(None),
-            // A built-in with malformed arguments is still a built-in, not a bad custom prompt.
-            Err(CommandError::InvalidArguments)
-                if self
-                    .matching_entry(original_message)
-                    .is_some_and(|entry| entry.kind == CommandKind::BuiltIn) =>
-            {
-                return Err(CommandError::BuiltIn);
-            }
-            Err(error) => return Err(error),
+        let Some(invocation) = self.parse(original_message)? else {
+            return Ok(None);
         };
         match invocation.entry.kind {
             CommandKind::BuiltIn => Err(CommandError::BuiltIn),
-            // The model loads a skill through the skill tool, so the message stays as typed.
-            CommandKind::Skill => Ok(None),
+            CommandKind::Skill => self.expand_user_only_skill(&invocation),
             CommandKind::Custom => self.expand(&invocation, self.project_root()).map(Some),
         }
+    }
+
+    /// The model loads a skill through the skill tool, so the message stays as typed. A skill
+    /// with `disable-model-invocation` is the user's alone to run, so typing it expands it here.
+    fn expand_user_only_skill(
+        &self,
+        invocation: &CommandInvocation,
+    ) -> Result<Option<ExpandedCommand>, CommandError> {
+        let name = &invocation.entry.name;
+        if !self
+            .skills
+            .entries()
+            .iter()
+            .any(|skill| &skill.name == name && skill.disable_model_invocation)
+        {
+            return Ok(None);
+        }
+        let skill = self.skills.load(name).map_err(|_| CommandError::Changed)?;
+        let body = skill.expanded(typed_arguments(invocation), self.project_root());
+        Ok(Some(labeled_layer(invocation, &body)))
     }
 
     fn matching_entry_and_rest<'registry, 'text>(
@@ -426,7 +432,7 @@ impl CommandRegistry {
         project_root: Option<&Path>,
     ) -> Result<ExpandedCommand, CommandError> {
         let source = invocation.entry.source.as_deref();
-        let body = {
+        let content = {
             let source = source.ok_or(CommandError::Changed)?;
             let command_root = source.parent().ok_or(CommandError::Changed)?;
             let canonical_root =
@@ -437,22 +443,42 @@ impl CommandRegistry {
             }
             read_project_file(&canonical_source)?
         };
-        let expanded = expand_arguments(&body, &invocation.arguments)?;
-        let expanded = context_files::expand_context_files(&expanded, project_root)?;
-        Ok(ExpandedCommand {
-            entry: invocation.entry.clone(),
-            original_message: invocation.original_message.clone(),
-            instruction_layer: format!(
-                "<hull-command name=\"/{}\" source=\"{}\">\n{}\n</hull-command>",
-                invocation.entry.name,
-                match invocation.entry.scope {
-                    Some(CommandScope::Project) => "project",
-                    Some(CommandScope::User) => "user",
-                    None => "built-in",
-                },
-                expanded.trim()
-            ),
-        })
+        let body = split_frontmatter(&content).map_or(content.as_str(), |(_, body)| body);
+        let typed = typed_arguments(invocation);
+        let (body, used) = fill_arguments(body, typed);
+        // Only the command's own text names files: an `@word` typed after it is just a word.
+        let expanded = context_files::expand_context_files(&body, project_root)?;
+        Ok(labeled_layer(
+            invocation,
+            &append_unused_arguments(expanded, used, typed),
+        ))
+    }
+}
+
+/// Everything typed after the command's name.
+fn typed_arguments(invocation: &CommandInvocation) -> &str {
+    invocation
+        .original_message
+        .trim_start()
+        .strip_prefix('/')
+        .and_then(|text| text.strip_prefix(&invocation.entry.name))
+        .map_or("", str::trim)
+}
+
+fn labeled_layer(invocation: &CommandInvocation, body: &str) -> ExpandedCommand {
+    ExpandedCommand {
+        entry: invocation.entry.clone(),
+        original_message: invocation.original_message.clone(),
+        instruction_layer: format!(
+            "<hull-command name=\"/{}\" source=\"{}\">\n{}\n</hull-command>",
+            invocation.entry.name,
+            match invocation.entry.scope {
+                Some(CommandScope::Project) => "project",
+                Some(CommandScope::User) => "user",
+                None => "built-in",
+            },
+            body.trim()
+        ),
     }
 }
 
@@ -488,48 +514,77 @@ pub fn parse_clear_command(text: &str) -> Result<bool, CommandError> {
     Ok(false)
 }
 
-fn expand_arguments(body: &str, arguments: &[String]) -> Result<String, CommandError> {
+/// Claude Code's placeholders: `$ARGUMENTS` is what was typed, `$0`, `$1`, … and
+/// `$ARGUMENTS[0]`, … are its words counted from zero, and `\$` keeps one literal. A placeholder
+/// with no word stays as written; arguments that nothing takes follow the body.
+pub(crate) fn expand_arguments(body: &str, typed: &str) -> String {
+    let (expanded, used) = fill_arguments(body, typed);
+    append_unused_arguments(expanded, used, typed)
+}
+
+fn append_unused_arguments(body: String, used: bool, typed: &str) -> String {
+    if used || typed.is_empty() {
+        body
+    } else {
+        format!("{}\n\nARGUMENTS: {typed}", body.trim_end())
+    }
+}
+
+/// The body with its placeholders filled, and whether any took what was typed.
+fn fill_arguments(body: &str, typed: &str) -> (String, bool) {
+    let words = split_arguments(typed);
     let mut expanded = String::with_capacity(body.len());
-    let mut chars = body.char_indices().peekable();
-    while let Some((_, character)) = chars.next() {
-        if character != '$' {
-            expanded.push(character);
-            continue;
-        }
-        let Some(&(start, next)) = chars.peek() else {
+    let mut used = false;
+    let mut rest = body;
+    while let Some((before, after)) = rest.split_once('$') {
+        let digits = |text: &str| text.bytes().take_while(u8::is_ascii_digit).count();
+        // The token's length after `$`, and which word it names; `None` is all of them.
+        let token = if let Some(tail) = after.strip_prefix("ARGUMENTS") {
+            let index = tail
+                .strip_prefix('[')
+                .and_then(|tail| tail.split_once(']'))
+                .filter(|(index, _)| !index.is_empty() && digits(index) == index.len());
+            Some(index.map_or(("ARGUMENTS".len(), None), |(index, _)| {
+                ("ARGUMENTS[]".len() + index.len(), Some(index))
+            }))
+        } else {
+            let length = digits(after);
+            (length > 0).then(|| (length, Some(&after[..length])))
+        };
+        let Some((length, index)) = token else {
+            expanded.push_str(before);
             expanded.push('$');
+            rest = after;
             continue;
         };
-        if next == 'A' && body[start..].starts_with("ARGUMENTS") {
-            for _ in "ARGUMENTS".chars() {
-                chars.next();
-            }
-            expanded.push_str(&arguments.join(" "));
-        } else if next.is_ascii_digit() {
-            let mut digits = String::new();
-            while let Some((_, digit)) = chars.peek().copied() {
-                if !digit.is_ascii_digit() {
-                    break;
-                }
-                digits.push(digit);
-                chars.next();
-            }
-            // An unreadable placeholder is a fault in the command file, not in what was typed.
-            let index = digits.parse::<usize>().map_err(|_| CommandError::Changed)?;
-            if index == 0 {
-                expanded.push('$');
-                expanded.push_str(&digits);
-            } else {
-                let argument = arguments
-                    .get(index - 1)
-                    .ok_or(CommandError::MissingArgument(index))?;
-                expanded.push_str(argument);
-            }
+        rest = &after[length..];
+        if let Some(before) = before.strip_suffix('\\')
+            && !before.ends_with('\\')
+        {
+            expanded.push_str(before);
+            expanded.push('$');
+            expanded.push_str(&after[..length]);
+            continue;
+        }
+        expanded.push_str(before);
+        let value = match index {
+            None => Some(typed),
+            Some(index) => index
+                .parse::<usize>()
+                .ok()
+                .and_then(|index| words.get(index))
+                .map(String::as_str),
+        };
+        if let Some(value) = value {
+            used = true;
+            expanded.push_str(value);
         } else {
             expanded.push('$');
+            expanded.push_str(&after[..length]);
         }
     }
-    Ok(expanded)
+    expanded.push_str(rest);
+    (expanded, used)
 }
 
 fn discover_candidates(
@@ -539,6 +594,7 @@ fn discover_candidates(
 ) -> (Vec<Candidate>, bool) {
     let mut candidates = Vec::new();
     let mut truncated = false;
+    let mut remaining_entries = MAX_DIRECTORY_ENTRIES;
     for (scope, root) in [
         (CommandScope::Project, project_root),
         (CommandScope::User, user_root),
@@ -557,10 +613,11 @@ fn discover_candidates(
                 }
             );
             if discover_directory(
-                &directory,
+                (&directory, ""),
                 &source_label,
                 scope,
                 (usize::from(scope == CommandScope::User) * 2) + folder_priority,
+                &mut remaining_entries,
                 &mut candidates,
                 diagnostics,
             ) {
@@ -575,11 +632,13 @@ fn discover_candidates(
     (candidates, truncated)
 }
 
+/// `prefix` namespaces a subfolder's commands: `frontend/component.md` is `/frontend:component`.
 fn discover_directory(
-    directory: &Path,
+    (directory, prefix): (&Path, &str),
     source_label: &str,
     scope: CommandScope,
     priority: usize,
+    remaining_entries: &mut usize,
     candidates: &mut Vec<Candidate>,
     diagnostics: &mut Vec<CommandDiagnostic>,
 ) -> bool {
@@ -601,7 +660,8 @@ fn discover_directory(
     let mut files = Vec::new();
     let mut had_entry_error = false;
     let mut entries = entries;
-    for entry in entries.by_ref().take(MAX_DIRECTORY_ENTRIES) {
+    for entry in entries.by_ref().take(*remaining_entries) {
+        *remaining_entries -= 1;
         match entry {
             Ok(entry) => files.push(entry.path()),
             Err(_) => had_entry_error = true,
@@ -627,14 +687,46 @@ fn discover_directory(
         );
     }
     files.sort();
+    let mut truncated = reached_scan_limit || had_entry_error;
     for path in &files {
-        add_command_candidate(path, source_label, scope, priority, candidates, diagnostics);
+        let Ok(kind) = fs::symlink_metadata(path) else {
+            continue;
+        };
+        // Linked folders are not followed, so the walk cannot loop.
+        if kind.is_dir()
+            && let Some(folder) = path.file_name().and_then(|name| name.to_str())
+        {
+            truncated |= discover_directory(
+                (path, &format!("{prefix}{folder}:")),
+                source_label,
+                scope,
+                priority,
+                remaining_entries,
+                candidates,
+                diagnostics,
+            );
+        } else if kind.is_symlink() && path.is_dir() {
+            diagnostics.push(CommandDiagnostic {
+                source: path.clone(),
+                message: "linked command folders are not read".to_owned(),
+                kind: CommandDiagnosticKind::Definition,
+            });
+        } else {
+            add_command_candidate(
+                (path, prefix),
+                source_label,
+                scope,
+                priority,
+                candidates,
+                diagnostics,
+            );
+        }
     }
-    reached_scan_limit || had_entry_error
+    truncated
 }
 
 fn add_command_candidate(
-    path: &Path,
+    (path, prefix): (&Path, &str),
     source_label: &str,
     scope: CommandScope,
     priority: usize,
@@ -652,7 +744,8 @@ fn add_command_candidate(
         });
         return;
     };
-    if !valid_name(name) {
+    let name = format!("{prefix}{name}");
+    if !name.split(':').all(valid_name) {
         diagnostics.push(CommandDiagnostic {
             source: path.to_path_buf(),
             message: "command filename must use lowercase letters, digits, hyphens or underscores"
@@ -664,7 +757,7 @@ fn add_command_candidate(
     let description = command_description(path, source_label, diagnostics);
     candidates.push(Candidate {
         entry: CommandEntry {
-            name: name.to_owned(),
+            name,
             description,
             source: Some(path.to_path_buf()),
             kind: CommandKind::Custom,
@@ -765,7 +858,8 @@ fn valid_name(name: &str) -> bool {
         })
 }
 
-fn parse_arguments(text: &str) -> Option<Vec<String>> {
+/// Shell-style words, so quotes keep spaces together. A stray quote, as in "don't", is just text.
+fn split_arguments(text: &str) -> Vec<String> {
     let mut args = Vec::new();
     let mut current = String::new();
     let mut quote = None;
@@ -802,12 +896,12 @@ fn parse_arguments(text: &str) -> Option<Vec<String>> {
         }
     }
     if escaped || quote.is_some() {
-        return None;
+        return text.split_whitespace().map(str::to_owned).collect();
     }
     if started {
         args.push(current);
     }
-    Some(args)
+    args
 }
 
 fn read_project_file(path: &Path) -> Result<String, CommandError> {

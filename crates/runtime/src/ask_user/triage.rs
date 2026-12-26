@@ -2,10 +2,16 @@ use hull_core::{DecisionId, Timestamp};
 use serde_json::json;
 
 pub(crate) async fn route_waiting_away_questions(runtime: &crate::Runtime) {
-    if runtime
-        .hull_lead_execution(hull_core::RunId::new())
-        .is_err()
-    {
+    // Without a model for Hull chat the question stays in the Inbox.
+    if !matches!(
+        runtime
+            .seat_model_selection(None, runtime.hull_seat_id())
+            .await,
+        Ok(crate::SeatModelSelectionView {
+            current_route: crate::SeatModelRouteStatus::Configured { .. },
+            ..
+        })
+    ) {
         return;
     }
     let snapshot = match runtime.store_call(|store| store.next_away_triage()).await {

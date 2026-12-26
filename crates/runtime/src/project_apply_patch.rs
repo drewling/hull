@@ -37,6 +37,55 @@ pub(crate) fn map_patch_targets(patch: &str, resolve: impl Fn(&str) -> String) -
         .collect()
 }
 
+/// One file of a patch, as a tool hook is told about it.
+pub(crate) enum PatchedFile {
+    Added(String),
+    /// The lines the patch expects and the lines it leaves, context included.
+    Updated {
+        old: String,
+        new: String,
+    },
+    Deleted,
+}
+
+fn joined(lines: Vec<String>) -> String {
+    lines
+        .into_iter()
+        .flat_map(|line| [line, "\n".into()])
+        .collect()
+}
+
+/// Each file a patch touches, with the new file's text when it adds one. Empty when the patch
+/// does not parse.
+pub(crate) fn patch_files(patch: &str) -> Vec<(String, PatchedFile)> {
+    parse::parse_patch(patch)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|operation| match operation {
+            parse::Operation::Add { path, lines } => (path, PatchedFile::Added(joined(lines))),
+            parse::Operation::Update { path, hunks } => {
+                let (mut old, mut new) = (Vec::new(), Vec::new());
+                for line in hunks.into_iter().flat_map(|hunk| hunk.lines) {
+                    match line {
+                        parse::HunkLine::Context(text) => {
+                            old.push(text.clone());
+                            new.push(text);
+                        }
+                        parse::HunkLine::Remove(text) => old.push(text),
+                        parse::HunkLine::Add(text) => new.push(text),
+                    }
+                }
+                let changed = PatchedFile::Updated {
+                    old: joined(old),
+                    new: joined(new),
+                };
+                (path, changed)
+            }
+            parse::Operation::Delete { path } => (path, PatchedFile::Deleted),
+        })
+        .collect()
+}
+
 pub(crate) fn patch_targets_are_absolute(patch: &str) -> bool {
     parse::parse_patch(patch).is_ok_and(|operations| {
         !operations.is_empty()

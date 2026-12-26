@@ -30,13 +30,9 @@ fn seed_stale_profile(root: &std::path::Path, text: &str) {
         .unwrap();
 }
 
-async fn update(runtime: &Runtime, route: &RouteId) -> Result<(), RuntimeError> {
+async fn update(runtime: &Runtime) -> Result<(), RuntimeError> {
     runtime
-        .update_user_profile(
-            Some(route.clone()),
-            ProfileUpdate::WhenStale,
-            CancellationToken::new(),
-        )
+        .update_user_profile(ProfileUpdate::WhenStale, CancellationToken::new())
         .await
 }
 
@@ -47,8 +43,8 @@ async fn profile_rewrite_uses_one_tool_free_call_without_a_chat_run() {
     let provider = Arc::new(ScriptedProvider::new(vec![text_turn(
         "Prefers careful releases.",
     )]));
-    let (runtime, route_id) = profile_runtime(root.path(), provider.clone()).await;
-    update(&runtime, &route_id).await.unwrap();
+    let (runtime, _) = profile_runtime(root.path(), provider.clone()).await;
+    update(&runtime).await.unwrap();
     let profile = runtime.user_profile().await.unwrap();
     assert_eq!(profile.text, "Prefers careful releases.");
     assert!(!profile.rewrite_required);
@@ -86,22 +82,18 @@ async fn rejected_profile_rewrites_never_publish_or_dispatch_tools() {
             serde_json::json!({"command":"exit 1"}),
         ),
     ]));
-    let (runtime, route) = profile_runtime(root.path(), provider.clone()).await;
+    let (runtime, _) = profile_runtime(root.path(), provider.clone()).await;
     assert!(matches!(
-        update(&runtime, &route).await,
+        update(&runtime).await,
         Err(RuntimeError::ProviderOutputLimitExceeded)
     ));
-    // Opening the profile again does not pay for the same failed revision.
-    update(&runtime, &route).await.unwrap();
-    assert_eq!(provider.request_count(), 1);
-    let profile = runtime.user_profile().await.unwrap();
-    assert_eq!(profile.text, "Original profile");
-    runtime
-        .set_profile_learning(profile.revision, true)
-        .await
-        .unwrap();
+    assert_eq!(
+        runtime.user_profile().await.unwrap().text,
+        "Original profile"
+    );
+    // Opening the profile again retries the same revision.
     assert!(matches!(
-        update(&runtime, &route).await,
+        update(&runtime).await,
         Err(RuntimeError::InvalidUserModelRewriteOutput)
     ));
     assert_eq!(

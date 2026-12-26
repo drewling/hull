@@ -36,7 +36,7 @@ pub(crate) fn read_provider_request(socket: &mut std::net::TcpStream) -> serde_j
     }
 }
 
-/// A loopback chat provider, written into `root` as the default route, that answers `connections`
+/// A loopback chat provider, written into `root` as its only route, that answers `connections`
 /// requests. Call each reply to finish it or drop it after cancellation.
 /// A request that mentions `forbidden` fails the test.
 pub(crate) fn gated_provider(
@@ -141,11 +141,10 @@ pub(crate) fn host_without_projects(runtime: Runtime, executor: Handle) -> Runti
     }
 }
 
-pub(crate) fn start_wake_scheduler(data: &RuntimeHostData, route: hull_runtime::RouteId) {
+pub(crate) fn start_wake_scheduler(data: &RuntimeHostData) {
     let _enter = data.executor.enter();
     data.runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(route),
             ..HostProviderRouteSettings::default()
         })
         .unwrap();
@@ -345,9 +344,9 @@ pub(crate) fn ask_routed_question(data: &RuntimeProjectData) -> AnswerDecisionIn
                 SeatMessageExecution {
                     run: RunId::new(),
                     work: Some((scope, task)),
-                    route: RouteId::from("host-wake-test"),
                     max_output_tokens: None,
                 },
+                RouteId::from("host-wake-test"),
                 messages,
                 None,
             )

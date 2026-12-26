@@ -54,7 +54,6 @@ async fn ask_from_project_chat(garden: &Garden, task: TaskId) -> hull_core::Deci
             execution: SeatMessageExecution {
                 run: source_run,
                 work: Some((Scope::of_project(garden.project), task)),
-                route: RouteId::from("lead-route"),
                 max_output_tokens: None,
             },
         })

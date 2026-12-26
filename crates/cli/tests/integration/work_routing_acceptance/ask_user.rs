@@ -26,7 +26,6 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
-            default_route: Some(route_id.clone()),
             ..hull_runtime::HostProviderRouteSettings::default()
         })
         .unwrap();
@@ -64,9 +63,9 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
             hull_runtime::SeatMessageExecution {
                 run,
                 work: Some((Scope::new(project, None, None).unwrap(), task)),
-                route: route_id.clone(),
                 max_output_tokens: Some(64),
             },
+            route_id.clone(),
             vec![Message::new(
                 message_id,
                 Role::User,

@@ -56,7 +56,6 @@ async fn send(runtime: &Runtime, project: ProjectId, work: (SeatId, TaskId, RunI
             execution: SeatMessageExecution {
                 run: work.2,
                 work: Some((Scope::of_project(project), work.1)),
-                route: RouteId::from("fixture"),
                 max_output_tokens: None,
             },
             message: Message::from_text(Role::User, text),

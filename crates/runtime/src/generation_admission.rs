@@ -74,8 +74,7 @@ pub(super) async fn prepare(
 ) -> Result<Box<GenerationActivation>, RuntimeError> {
     add_operator_instructions(runtime, &mut input).await?;
     let wake_admission = input.wake_admission.take();
-    let route_resolved = input.route_registry.is_some();
-    let mut route_registry = match input.route_registry.take() {
+    let route_registry = match input.route_registry.take() {
         Some(registry) => registry,
         None => runtime.route_registry_snapshot()?,
     };
@@ -89,30 +88,46 @@ pub(super) async fn prepare(
 
     add_seat_role_instructions(runtime, &mut input).await?;
 
-    if input.use_seat_model_selection && !route_resolved {
-        prepare_seat_model_selection(runtime, &mut input, &mut route_registry).await?;
-    }
-
+    // Senders name no route: the seat's model, effort and speed are decided here, once.
+    let chosen = match &input.route_id {
+        Some(_) => None,
+        None => Some(
+            runtime
+                .resolve_seat_route(&route_registry, input.project(), input.owner)
+                .await?,
+        ),
+    };
+    let route_id = input.route_id.take().unwrap_or_else(|| {
+        hull_providers::RouteId::from(
+            chosen
+                .as_ref()
+                .map_or_default(|chosen| chosen.route_id.as_str()),
+        )
+    });
+    let requested = input.effort.take();
     let mut routes = generation_setup::prepare_generation_routes(
         route_registry,
-        input
-            .route_id
-            .as_ref()
-            .ok_or(RuntimeError::SeatModelRouteUnavailable)?,
+        &route_id,
         &crate::ProviderRequestDefaults {
-            effort: input.effort.take(),
+            effort: requested
+                .clone()
+                .or_else(|| chosen.as_ref().and_then(|chosen| chosen.effort.clone())),
             max_output_tokens: input.max_output_tokens,
         },
     )?;
-    if input.use_seat_model_selection {
-        let selected = runtime
-            .load_seat_model(input.project(), input.owner)
-            .await?;
-        routes.route.service_tier = selected
-            .current
-            .filter(|selected| selected.route_id == routes.route.id.as_str())
-            .and_then(|selected| selected.speed);
+    if let Some(chosen) = chosen {
+        // The seat's "model default" is not the route's configured level.
+        if requested.is_none() && chosen.effort.is_none() {
+            routes.defaults.effort = None;
+        }
+        routes.route.service_tier = chosen.speed;
     }
+    // A quick reply runs as this turn does.
+    drop(
+        active_run
+            .request
+            .set((routes.route.clone(), routes.defaults.effort.clone())),
+    );
 
     let ((admission, fresh), transcript_history) =
         prepare_first_admission(runtime, &input, &routes, wake_admission).await?;
@@ -126,6 +141,7 @@ pub(super) async fn prepare(
         }
     }
     if fresh {
+        runtime.end_hook_session(input.owner);
         input.messages.insert(
             0,
             Message::new(
@@ -196,30 +212,6 @@ pub(super) async fn prepare(
         default_system_message,
         cancellation: active_run.cancellation.clone(),
     }))
-}
-
-async fn prepare_seat_model_selection(
-    runtime: &Runtime,
-    input: &mut GenerateInnerInput,
-    registry: &mut crate::RouteRegistry,
-) -> Result<(), RuntimeError> {
-    let project = input.project();
-    let owner = input.owner;
-    if registry.host_settings.is_none()
-        && let Some(route) = input
-            .route_id
-            .as_ref()
-            .filter(|route| registry.routes.contains_key(*route))
-    {
-        registry.host_settings = Some(crate::HostProviderRouteSettings {
-            default_route: Some(route.clone()),
-            configured_routes: registry.routes.keys().cloned().collect(),
-            ..crate::HostProviderRouteSettings::default()
-        });
-    }
-    let route = runtime.resolve_seat_route(registry, project, owner).await?;
-    input.route_id = Some(hull_providers::RouteId::from(route.route_id.as_str()));
-    Ok(())
 }
 
 async fn prepare_first_admission(

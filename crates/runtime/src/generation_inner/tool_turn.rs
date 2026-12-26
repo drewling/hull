@@ -106,8 +106,8 @@ pub(super) async fn run(
                 call,
                 ToolResult::new(call_id,
                     ToolOutcome::Error {
-                        code: "awaiting_user".to_owned(),
-                        message: "This tool call was not dispatched because the run is waiting for the user's answer."
+                        code: ToolOutcome::AWAITING_USER.to_owned(),
+                        message: "Not run: this turn is already waiting for the user's answer. Make this call again after the answer if it is still needed."
                             .to_owned(),
                     },
                 ),
@@ -217,15 +217,20 @@ pub(super) async fn run(
                 "tool result message invariant violated".into(),
             ));
         };
-        let (feedback, post_hooks_succeeded) = runtime
-            .run_post_tool_use_hooks(
-                context,
-                attempt,
-                &effective_call,
-                result.outcome(),
-                cancellation.clone(),
-            )
-            .await?;
+        // As in Claude Code, `PostToolUse` follows a call that worked.
+        let (feedback, post_hooks_succeeded) = if succeeded {
+            runtime
+                .run_post_tool_use_hooks(
+                    context,
+                    attempt,
+                    &effective_call,
+                    result.outcome(),
+                    cancellation.clone(),
+                )
+                .await?
+        } else {
+            (Vec::new(), true)
+        };
         if let Some(message) = feedback.last() {
             *last_anchor = Some(message.id());
         }

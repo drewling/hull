@@ -28,7 +28,6 @@ async fn send(
             execution: SeatMessageExecution {
                 run: RunId::new(),
                 work: work.map(|(project, task)| (Scope::of_project(project), task)),
-                route: RouteId::from("rewind"),
                 max_output_tokens: None,
             },
         })

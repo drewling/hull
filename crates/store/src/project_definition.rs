@@ -462,19 +462,7 @@ fn insert_definition_seat(
     seat: &ImportProjectDefinitionSeat,
     now: Timestamp,
 ) -> Result<(), StoreError> {
-    let model = input
-        .initial_model
-        .as_ref()
-        .map(|route| {
-            hull_core::SeatModelRoute::new(&route.route_id)
-                .map_err(|_| {
-                    StoreError::Team(crate::TeamErrorKind::InvalidSeatInput(
-                        crate::SeatInputKind::ModelRoute,
-                    ))
-                })
-                .and_then(|target| serde_json::to_string(&target).map_err(StoreError::from))
-        })
-        .transpose()?;
+    let model = crate::seat_model::route_json(input.initial_model.as_ref())?;
     transaction.execute(
         "INSERT INTO seats(id,project_id,name,role,created_at,model_route_current_json) VALUES(?1,?2,?3,?4,?5,?6)",
         params![

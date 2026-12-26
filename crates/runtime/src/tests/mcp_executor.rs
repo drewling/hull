@@ -162,7 +162,6 @@ impl Case {
                         execution: crate::SeatMessageExecution {
                             run: self.run,
                             work: None,
-                            route: RouteId::from("scripted-route"),
                             max_output_tokens: Some(64),
                         },
                     })
@@ -205,8 +204,8 @@ async fn host_and_project_mcp_calls_share_hook_validation_and_cancellation() {
         assert!(matches!(case.outcome().await, ToolOutcome::Denied { .. }));
         assert!(logged_texts(&case.log).is_empty());
 
-        // A hook answer Hull cannot apply never reaches the server.
-        let (case, _root) = start(scope, &hook_output("\"updatedInput\":\"bad\""), None).await;
+        // A rewrite Hull cannot apply never reaches the server.
+        let (case, _root) = start(scope, &hook_output("\"updatedInput\":{\"text\":1}"), None).await;
         case.call().await.unwrap();
         let outcome = case.outcome().await;
         assert!(
@@ -260,7 +259,6 @@ async fn local_tool_dispatch_does_not_wait_for_host_mcp_reconnect() {
             execution: crate::SeatMessageExecution {
                 run,
                 work: None,
-                route: RouteId::from("scripted-route"),
                 max_output_tokens: Some(64),
             },
         }),
@@ -317,7 +315,7 @@ async fn a_silent_server_delays_no_turn_and_reads_as_connecting() {
         vec![route],
         vec![registration],
         Vec::new(),
-        crate::project_mcp_config::host_mcp_servers(&data)
+        crate::project_mcp_config::host_mcp_servers(&data, None)
             .unwrap()
             .0,
         Some(crate::hooks::HookConfigPaths {
@@ -339,7 +337,6 @@ async fn a_silent_server_delays_no_turn_and_reads_as_connecting() {
                 execution: crate::SeatMessageExecution {
                     run: RunId::new(),
                     work: None,
-                    route: RouteId::from("scripted-route"),
                     max_output_tokens: Some(64),
                 },
             })
@@ -451,7 +448,6 @@ async fn code_mode_overlaps_only_read_only_mcp_calls() {
                 execution: crate::SeatMessageExecution {
                     run: RunId::new(),
                     work: None,
-                    route: RouteId::from("scripted-route"),
                     max_output_tokens: Some(64),
                 },
             })

@@ -485,7 +485,7 @@ mod tests {
         );
 
         runtime
-            .finish_reconnect(data_dir, route.clone(), None)
+            .finish_reconnect(data_dir, route.clone())
             .await
             .unwrap();
 

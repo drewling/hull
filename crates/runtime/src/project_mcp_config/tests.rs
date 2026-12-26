@@ -1,37 +1,59 @@
-use super::validate_host_mcp_import;
+use super::{load_host_mcp_servers, validate_host_mcp_import};
+use crate::McpTransportConfig;
 use serde_json::json;
-use std::process::Command;
+use std::collections::BTreeMap;
 
 #[test]
-fn host_mcp_never_expands_a_process_environment_value() {
-    // Set a synthetic value in the child without mutating the concurrent test process.
-    let output = Command::new(std::env::current_exe().unwrap())
-        .arg("--exact")
-        .arg("project_mcp_config::tests::host_secret_expansion_child")
-        .env("HULL_MCP_TEST_SECRET", "fixture-host-secret")
-        .env("HULL_MCP_SECRET_TEST_CHILD", "1")
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "secret expansion child failed");
-    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
-}
-
-#[test]
-fn host_secret_expansion_child() {
-    if std::env::var_os("HULL_MCP_SECRET_TEST_CHILD").is_none() {
-        return;
-    }
-    assert_eq!(
-        std::env::var("HULL_MCP_TEST_SECRET").as_deref(),
-        Ok("fixture-host-secret")
-    );
+fn entries_from_claude_code_and_codex_load_or_say_why_not() {
     let directory = tempfile::tempdir().unwrap();
-    let fixtures = [
-        json!({"type":"http", "url":"https://mcp.example.test/${HULL_MCP_TEST_SECRET}"}),
-        json!({"type":"http", "url":"https://mcp.example.test/tools", "headers":{"Authorization":"Bearer ${HULL_MCP_TEST_SECRET}"}}),
-        json!({"command":"fixture-server", "cwd":directory.path(), "env":{"TOKEN":"${HULL_MCP_TEST_SECRET}"}}),
-    ];
-    for fixture in fixtures {
-        assert!(!validate_host_mcp_import("fixture", &fixture));
-    }
+    let entries = [
+        ("untyped-url", json!({"url":"https://mcp.example.test/a"})),
+        ("streamable", json!({"type":"streamable-http", "url":"${BASE:-https://mcp.example.test}/b", "headers":{"Authorization":"Bearer ${TOKEN}"}})),
+        ("no-cwd", json!({"command":"${TOKEN}-server", "args":["${EMPTY:-unused}"]})),
+        ("cwd", json!({"command":"server", "cwd":directory.path()})),
+        ("sse", json!({"type":"sse", "url":"https://mcp.example.test/sse"})),
+        ("unset", json!({"url":"https://mcp.example.test/${HOME}"})),
+    ]
+    .map(|(name, value)| (name.to_owned(), value));
+    // `HOME` is set in this process: only the given shell variables are read.
+    let shell =
+        [("TOKEN", "shell-token"), ("EMPTY", "")].map(|(key, value)| (key.into(), value.into()));
+
+    let (registrations, failures) = load_host_mcp_servers(BTreeMap::from(entries.clone()), &shell);
+
+    let server = |name: &str| {
+        &registrations
+            .iter()
+            .find(|registration| registration.key.server() == name)
+            .unwrap()
+            .transport
+    };
+    assert!(matches!(
+        server("untyped-url"),
+        McpTransportConfig::StreamableHttp { .. }
+    ));
+    assert!(matches!(
+        server("streamable"),
+        McpTransportConfig::StreamableHttp { endpoint, .. } if endpoint == "https://mcp.example.test/b"
+    ));
+    assert!(matches!(
+        server("no-cwd"),
+        McpTransportConfig::Stdio(stdio)
+            if stdio.program.as_os_str() == "shell-token-server"
+                && stdio.arguments == [""]
+                && Some(&stdio.working_directory) == std::env::home_dir().as_ref()
+    ));
+    assert!(matches!(
+        server("sse"),
+        McpTransportConfig::StreamableHttp { .. }
+    ));
+    assert_eq!(registrations.len(), 5);
+    let reasons = failures
+        .iter()
+        .map(|failure| (failure.server.as_str(), failure.reason.as_str()))
+        .collect::<BTreeMap<_, _>>();
+    assert!(reasons["unset"].contains("${HOME}"));
+    assert!(!format!("{failures:?}").contains("shell-token"));
+    // Saving does not need the variable to be set yet.
+    assert!(validate_host_mcp_import("unset", &entries[5].1));
 }

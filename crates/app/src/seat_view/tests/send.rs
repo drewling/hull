@@ -704,7 +704,6 @@ impl HullChatResponseFixture {
 
     fn host_route_settings(route_id: RouteId) -> hull_runtime::HostProviderRouteSettings {
         hull_runtime::HostProviderRouteSettings {
-            default_route: Some(route_id.clone()),
             configured_routes: vec![route_id.clone()],
             route_summaries: vec![hull_runtime::ConfiguredRouteSummary {
                 id: route_id,
@@ -1547,9 +1546,9 @@ async fn stop_button_cancels_an_externally_started_run_in_an_open_seat(
                     hull_runtime::SeatMessageExecution {
                         run,
                         work: Some((Scope::new(project, None, None).unwrap(), task)),
-                        route: RouteId::from("seat-stop-test-route"),
                         max_output_tokens: Some(8),
                     },
+                    RouteId::from("seat-stop-test-route"),
                     Vec::new(),
                     None,
                 )

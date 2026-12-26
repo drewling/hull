@@ -20,9 +20,9 @@ Job: find a setting and change it, with every page built the same way.
 
 ## Providers
 [Light](../previews/settings-providers-new-seats-light.png), [dark](../previews/settings-providers-new-seats-dark.png).
-- **Connected:** one row per account, subscription or saved key, with its tile. The line under the name says the plan or key type, then " · Default". A status shows only when something is wrong. A row opens the account's page.
-- **Account page:** back link "Providers", then Models, "Shown in the model menu", one checkbox row per model. The first six the provider lists, every ticked one and the default come first; the rest sit behind "Show more models". Two models that read the same name show their ID on a second line. An account that lost access shows the status and its Sign in action under the title. Disconnect is after the group.
-- **New seats:** Default model ("New seats start with this model.", or why it is unavailable), Reasoning ("Used when you haven’t picked an effort for the model.") and Auto-compact at ("Shorten a long chat when it is this full."). Each menu is as wide as its value.
+- **Connected:** one row per account, subscription or saved key, with its tile. The line under the name says the plan or key type. A status shows only when something is wrong. A row opens the account's page.
+- **Account page:** back link "Providers", then Models, "Shown in the model menu", one checkbox row per model. The first six the provider lists and every ticked one come first; the rest sit behind "Show more models". Two models that read the same name show their ID on a second line. An account that lost access shows the status and its Sign in action under the title. Disconnect is after the group.
+- **New seats:** Reasoning ("Used when you haven’t picked an effort for the model.") and Auto-compact at ("Shorten a long chat when it is this full."). Each menu is as wide as its value.
 
 ## General
 [Frame](../previews/settings-voice-busy-light.png). Subtitle "Messages, dictation and this Mac."
@@ -46,7 +46,7 @@ Job: find a setting and change it, with every page built the same way.
 Left out, because the theme code cannot support them cleanly: text size (Cmd +, - and 0 already zoom all text), accent colour (contrast pairs are checked for one accent), code font and size (the terminal measures fixed Menlo cells) and compact spacing (spacing is constant).
 
 ## Instructions
-[Frame](../previews/settings-instructions-light.png). The editor grows with its text and fills the height left on the page. Below it, Reset to default and Save at the right, then one muted sentence: "Also included: AGENTS.md and CLAUDE.md in each project folder." Save appears only when there are changes. Reset to default puts the default back and turns into Undo reset until the text changes, so the previous text can be recovered.
+[Frame](../previews/settings-instructions-light.png). The editor grows with its text and fills the height left on the page. Below it, Reset to default and Save at the right, then one muted sentence: "Also included: AGENTS.md and CLAUDE.md in each project folder. Add another file with @ and its path, such as @~/.claude/CLAUDE.md." Save appears only when there are changes. Reset to default puts the default back and turns into Undo reset until the text changes, so the previous text can be recovered.
 
 ## Skills
 [List](../previews/skills-list-update-available-light.png), [skill page](../previews/skill-update-up-to-date-light.png). Search, then groups "Yours", "This project" and, when there are any, "Built in", then Installing with the permission to install. A row is a tile, the name, one line of description and the switch; the whole row opens the skill. The skill page has the shared back link above its title, Source as a shared row and Delete skill… after the last row.

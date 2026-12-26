@@ -3,7 +3,6 @@ use hull_core::{
     ProjectRelativePath, Role, RunId, Scope, SeatId, TaskId, TodoItem, TodoItemId, TodoStatus,
     ToolOutcome,
 };
-use hull_providers::RouteId;
 use hull_runtime::{
     DecisionReadContext, DeliverSeatMessageInput, Runtime, RuntimeError, RuntimeStoreErrorKind,
     SeatMessageExecution, ShutdownMode, ToolRegistration,
@@ -60,7 +59,6 @@ async fn send(runtime: &Runtime, project: ProjectId, seat: SeatId, task: TaskId,
             execution: SeatMessageExecution {
                 run: RunId::new(),
                 work: Some((Scope::of_project(project), task)),
-                route: RouteId::from("fixture"),
                 max_output_tokens: None,
             },
             message: Message::from_text(Role::User, text),

@@ -221,9 +221,11 @@ impl Runtime {
             .map(|paths| paths.user_data_dir.clone())
             .ok_or(RuntimeError::InvalidToolRegistration)?;
         let auth_directory = auth_directory(&data_dir);
+        let environment = self.inner.shell_environment.current();
+        let shell = environment.clone();
         let (registrations, mut failures) = self
             .blocking_call(move || {
-                crate::project_mcp_config::host_mcp_servers(&data_dir)
+                crate::project_mcp_config::host_mcp_servers(&data_dir, shell.as_ref())
                     .map_err(|_| RuntimeError::StoreWorkerFailed)
             })
             .await?;
@@ -243,7 +245,6 @@ impl Runtime {
             .cloned()
             .collect();
         self.retire_host_mcp_sessions(&removed).await?;
-        let environment = self.inner.shell_environment.current();
         {
             let mut context = self
                 .inner

@@ -53,13 +53,22 @@ impl Runtime {
     }
 }
 
+/// The root file seats load, so saving never adds an `AGENTS.md` that hides an existing one.
+/// A `.claude` folder linked out of the project is not the project's: saving through it would
+/// overwrite the user's own file.
 fn source_path(root: &Path) -> PathBuf {
-    let agents = root.join("AGENTS.md");
-    if path_exists_or_is_link(&agents) || !path_exists_or_is_link(&root.join("CLAUDE.md")) {
-        agents
-    } else {
-        root.join("CLAUDE.md")
-    }
+    let inside = |path: &PathBuf| {
+        let real = |path: &Path| std::fs::canonicalize(path).ok();
+        path.parent()
+            .and_then(real)
+            .zip(real(root))
+            .is_some_and(|(folder, root)| folder.starts_with(root))
+    };
+    ["AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md"]
+        .map(|name| root.join(name))
+        .into_iter()
+        .find(|path| path_exists_or_is_link(path) && inside(path))
+        .unwrap_or_else(|| root.join("AGENTS.md"))
 }
 
 fn path_exists_or_is_link(path: &Path) -> bool {
@@ -174,5 +183,19 @@ mod tests {
         symlink(target, root.path().join("AGENTS.md")).unwrap();
 
         assert!(read(root.path().to_path_buf()).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_claude_folder_is_not_the_projects_instructions() {
+        let root = tempfile::tempdir().unwrap();
+        let personal = tempfile::tempdir().unwrap();
+        std::fs::write(personal.path().join("CLAUDE.md"), "personal").unwrap();
+        std::os::unix::fs::symlink(personal.path(), root.path().join(".claude")).unwrap();
+
+        let instructions = read(root.path().to_path_buf()).unwrap();
+
+        assert_eq!(instructions.text, None);
+        assert!(instructions.path.ends_with("AGENTS.md"));
     }
 }

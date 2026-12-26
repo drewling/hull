@@ -9,26 +9,6 @@ use tokio_util::sync::CancellationToken;
 use super::RuntimeHostData;
 
 impl RuntimeHostData {
-    pub(crate) async fn set_default_provider_route(
-        &self,
-        route: hull_runtime::RouteId,
-    ) -> Result<(), ProviderConnectionError> {
-        let data_dir = provider_data_dir(self)?;
-        let guard = self
-            .tracker
-            .begin_operation()
-            .ok_or(ProviderConnectionError::RuntimeUnavailable)?;
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn_blocking(move || {
-                let _guard = guard;
-                runtime.set_default_provider_route(&data_dir, &route)
-            })
-            .await
-            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
-            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)
-    }
-
     pub(crate) fn seat_preference(&self) -> hull_runtime::SeatPreference {
         self.data_dir()
             .map_or_default(|dir| self.runtime.seat_preference(std::path::Path::new(dir)))
@@ -72,31 +52,6 @@ impl RuntimeHostData {
             .spawn_blocking(move || {
                 let _guard = guard;
                 runtime.set_auto_compact_percent(&data_dir, percent)
-            })
-            .await
-            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
-            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)
-    }
-
-    pub(crate) async fn save_seat_effort(
-        &self,
-        project: Option<hull_core::ProjectId>,
-        seat: hull_core::SeatId,
-        route: hull_runtime::RouteId,
-        effort: Option<hull_runtime::ProviderEffort>,
-    ) -> Result<(), ProviderConnectionError> {
-        let data_dir = provider_data_dir(self)?;
-        let guard = self
-            .tracker
-            .begin_operation()
-            .ok_or(ProviderConnectionError::RuntimeUnavailable)?;
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                runtime
-                    .set_seat_effort(&data_dir, project, seat, &route, effort)
-                    .await
             })
             .await
             .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?

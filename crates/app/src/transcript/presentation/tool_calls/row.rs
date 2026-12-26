@@ -245,6 +245,11 @@ fn tool_call_status_icon(result: &ToolResult) -> gpui_kit::assets::IconName {
         hull_core::ToolOutcome::Success { .. } => gpui_kit::assets::IconName::Check,
         hull_core::ToolOutcome::Denied { .. } => gpui_kit::assets::IconName::X,
         hull_core::ToolOutcome::Cancelled => gpui_kit::assets::IconName::CircleX,
+        hull_core::ToolOutcome::Error { code, .. }
+            if code == hull_core::ToolOutcome::AWAITING_USER =>
+        {
+            gpui_kit::assets::IconName::CircleMinus
+        }
         hull_core::ToolOutcome::Error { code, .. } if code != "tool_unavailable" => {
             gpui_kit::assets::IconName::X
         }

@@ -19,13 +19,26 @@ pub enum ShutdownMode {
 }
 
 impl Runtime {
-    /// Whether a turn, background command or its delivery still needs Hull awake.
+    /// Whether Hull still has work to finish: a background command, a turn, a message being
+    /// delivered, or a saved result or answer whose turn has not been admitted yet. Anything
+    /// that exits, restarts or sleeps once Hull is done asks only this.
     #[must_use]
     pub fn has_outstanding_work(&self) -> bool {
-        self.inner
+        // In the order work moves: a command, its saved result, then the turn that reads it.
+        if self
+            .inner
             .shell_tasks
             .outstanding_run(|_, _| true)
             .is_some()
+        {
+            return true;
+        }
+        // Held across the signal, so no turn can start or end between the two reads.
+        let Ok(active) = self.inner.active.lock() else {
+            return true;
+        };
+        !active.is_empty()
+            || self.inner.routine_scheduler_changed.owes_reply()
             || self
                 .inner
                 .seat_deliveries
@@ -38,11 +51,6 @@ impl Runtime {
                 .map_or(true, |queues| {
                     queues.values().any(|queue| !queue.messages.is_empty())
                 })
-            || self
-                .inner
-                .active
-                .lock()
-                .map_or(true, |active| !active.is_empty())
     }
 
     /// The originating run of a background command still stoppable in this project.

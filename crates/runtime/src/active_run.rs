@@ -22,6 +22,8 @@ pub(super) struct ActiveRun {
     pub(super) response_changed: watch::Sender<u64>,
     pub(super) live_response: Arc<std::sync::Mutex<Option<crate::ProvisionalOutput>>>,
     pub(super) output_sequence: Arc<std::sync::atomic::AtomicU64>,
+    /// The route and effort this turn was admitted with.
+    pub(super) request: std::sync::OnceLock<(crate::Route, Option<hull_providers::ProviderEffort>)>,
 }
 
 pub(super) struct ActiveRunGuard {
@@ -31,16 +33,16 @@ pub(super) struct ActiveRunGuard {
 
 impl Drop for ActiveRunGuard {
     fn drop(&mut self) {
-        let removed = self
-            .inner
-            .active
-            .lock()
-            .ok()
-            .and_then(|mut active| active.remove(&self.run));
+        let removed = self.inner.active.lock().ok().and_then(|mut active| {
+            // Before the run stops counting: a result saved during this turn, or one that found
+            // the seat busy, is due once it ends. The scan this wakes waits on this lock, so it
+            // finds the seat free.
+            self.inner.routine_scheduler_changed.owe_reply();
+            active.remove(&self.run)
+        });
         if let Some(active) = removed {
             self.inner
                 .notify_queued_seat_messages((active.project, active.owner));
-            self.inner.routine_scheduler_changed.notify_one();
         }
     }
 }

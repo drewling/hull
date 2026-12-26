@@ -22,7 +22,6 @@ pub use chat_history::{ChatHistoryMatch, ChatHistoryPage};
 pub(crate) mod code_mode;
 pub(crate) mod host;
 mod mcp;
-pub(crate) use mcp::matches_name;
 pub(crate) mod mcp_servers;
 pub(crate) mod messaging;
 mod project;
@@ -1433,6 +1432,11 @@ impl RuntimeTool for SkillTool {
                 .get("name")
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_owned);
+            let arguments = call
+                .arguments()
+                .get("arguments")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned);
             let query = call
                 .arguments()
                 .get("query")
@@ -1447,7 +1451,7 @@ impl RuntimeTool for SkillTool {
             Ok(crate::skill_tool::configured(
                 &context.runtime,
                 (context.run.project(), context.project_root, user_root),
-                (name, query, offset),
+                (name, arguments, query, offset),
                 cancellation,
             )
             .await)
@@ -1601,6 +1605,10 @@ impl ToolRegistration {
                     "name": {
                         "type": "string",
                         "description": "Load this skill by its registered name."
+                    },
+                    "arguments": {
+                        "type": "string",
+                        "description": "With name: what follows the skill's name, as typed. Fills $ARGUMENTS and $0, $1… in the skill."
                     },
                     "query": {
                         "type": "string",

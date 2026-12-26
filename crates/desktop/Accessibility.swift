@@ -12,22 +12,49 @@ func axGet(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
   return value
 }
 
+func windowID(_ window: AXUIElement) -> CGWindowID? {
+  var number: CGWindowID = 0
+  return windowNumber(window, &number) == .success ? number : nil
+}
+
+let screenReader = "AXEnhancedUserInterface"
+private var browsers: [pid_t: Bool] = [:]
+private var turnedOn: Set<pid_t> = []
+
+/// Chromium gives a page's controls no press, and a restored window no content at all, until a
+/// screen reader asks for them. Without this, a click on a web button reports success and does
+/// nothing.
+private func showPages(_ pid: pid_t, _ app: AXUIElement) {
+  let browser = browsers[pid] ?? isBrowser(pid)
+  browsers[pid] = browser
+  guard browser, axGet(app, screenReader) as? Bool != true else { return }
+  // Chromium answers that this is not implemented, and turns it on two seconds later.
+  AXUIElementSetAttributeValue(app, screenReader as CFString, kCFBooleanTrue)
+  guard axGet(app, screenReader) as? Bool == true else { return browsers[pid] = false }
+  turnedOn.insert(pid)
+  RunLoop.current.run(until: Date(timeIntervalSinceNow: 2.3))
+}
+
+/// Screen reader mode slows a browser, so it goes back as it was when the run ends.
+func leavePages() {
+  for pid in turnedOn {
+    AXUIElementSetAttributeValue(
+      AXUIElementCreateApplication(pid), screenReader as CFString, kCFBooleanFalse)
+  }
+}
+
 func axWindow(_ pid: pid_t, _ id: CGWindowID) throws -> AXUIElement {
   guard pid > 0, id > 0 else { throw ToolError("Invalid pid or window_id") }
   guard AXIsProcessTrusted() else {
     throw ToolError("Hull needs Accessibility access in System Settings > Privacy & Security.")
   }
   let app = AXUIElementCreateApplication(pid)
+  showPages(pid, app)
   var windows = axGet(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
   for window in windows {
     windows += axGet(window, "AXSheets") as? [AXUIElement] ?? []
   }
-  guard
-    let window = windows.first(where: {
-      var number: CGWindowID = 0
-      return windowNumber($0, &number) == .success && number == id
-    })
-  else {
+  guard let window = windows.first(where: { windowID($0) == id }) else {
     throw ToolError(
       "Window no longer available to Accessibility for this pid. Refresh list_windows.")
   }
@@ -300,6 +327,10 @@ extension Desktop {
       }
       result["snapshot_id"] = snapshot.id
       result["truncated"] = snapshot.partial
+    }
+    if isCovered(id) {
+      result["covered"] =
+        "Other windows hide all of this one, so it may have stopped drawing: this screenshot and tree can be old. Clicks and typing still arrive, so do not repeat them. To see the result, set_window_frame it where it shows, for instance on an agent_display."
     }
     let pixelsOnly =
       args["capture_mode"] as? String == "vision"

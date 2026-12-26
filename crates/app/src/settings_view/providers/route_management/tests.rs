@@ -346,7 +346,7 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
             view.provider_profiles
                 .route_management
                 .routes()
-                .and_then(|routes| routes.iter().find(|route| route.is_default))
+                .and_then(|routes| routes.first())
                 .map(|route| {
                     (
                         route.provider_name,
@@ -550,7 +550,7 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
             let route_management = &view.provider_profiles.route_management;
             route_management
                 .routes()
-                .and_then(|routes| routes.iter().find(|route| route.is_default))
+                .and_then(|routes| routes.first())
                 .map(|route| {
                     (
                         route.provider_name,

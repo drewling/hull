@@ -42,9 +42,9 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
             crate::SeatMessageExecution {
                 run,
                 work: Some((Scope::new(project, None, None).unwrap(), task)),
-                route: RouteId::from("scripted-route"),
                 max_output_tokens: Some(1024),
             },
+            RouteId::from("scripted-route"),
             vec![source_message],
             None,
         )
@@ -109,9 +109,9 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
             crate::SeatMessageExecution {
                 run: RunId::new(),
                 work: Some((Scope::new(project, None, None).unwrap(), followup_task)),
-                route: RouteId::from("scripted-route"),
                 max_output_tokens: Some(1024),
             },
+            RouteId::from("scripted-route"),
             vec![Message::from_text(
                 Role::User,
                 "continue the same conversation",
@@ -279,9 +279,9 @@ async fn failed_generation_after_automatic_compaction_discards_prior_reading() {
             crate::SeatMessageExecution {
                 run,
                 work: Some((Scope::of_project(project), next_task)),
-                route: RouteId::from("scripted-route"),
                 max_output_tokens: Some(1024),
             },
+            RouteId::from("scripted-route"),
             vec![Message::from_text(Role::User, "inspect the large output")],
             None,
         )

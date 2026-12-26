@@ -180,6 +180,7 @@ impl Runtime {
             error => error,
         })?;
         self.invalidate_context_usage(seat);
+        self.end_hook_session(seat);
         self.discard_side_replies(|key| key == (project, seat));
         Ok(())
     }
@@ -358,7 +359,7 @@ impl Runtime {
     }
 }
 
-/// Marks an idle seat with waiting messages whose model cannot be reached.
+/// Marks an idle seat with waiting messages or due wakes whose model cannot be reached.
 fn flag_unavailable_models(
     store: &hull_store::Store,
     registry: &crate::RouteRegistry,
@@ -368,11 +369,22 @@ fn flag_unavailable_models(
     if registry.host_settings.is_none() {
         return Ok(());
     }
-    let waiting: std::collections::HashSet<_> = store
+    let mut waiting: std::collections::HashSet<_> = store
         .pending_messages(Some(project))?
         .iter()
         .map(|message| message.seat)
         .collect();
+    let due = store.pending_wakes_due_page(
+        project,
+        hull_core::Timestamp::now(),
+        None,
+        hull_core::MAX_DUE_WAKE_PAGE_SIZE,
+    )?;
+    waiting.extend(due.wakes.iter().map(|wake| match wake.target {
+        hull_core::WakeTarget::Host { seat, .. }
+        | hull_core::WakeTarget::Project { seat, .. }
+        | hull_core::WakeTarget::ProjectChat { seat, .. } => seat,
+    }));
     for seat in seats {
         if seat.execution == hull_core::ExecutionState::Idle
             && waiting.contains(&seat.seat)

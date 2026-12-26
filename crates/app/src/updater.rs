@@ -259,9 +259,10 @@ async fn install_and_restart(
         });
         return Err(error.to_string());
     }
+    // Drain, never cancel: a turn admitted since the wait above finishes before the restart.
     // A failed shutdown leaves Runtime open with results it could not save, so Hull stays open
     // and a later quit can retry. Once Runtime has stopped, a failed swap restarts this version.
-    if let Err(error) = runtime_host.shutdown(ShutdownMode::CancelActive).await {
+    if let Err(error) = runtime_host.shutdown(ShutdownMode::Drain).await {
         cx.update(|cx| {
             cx.global::<crate::quit_warning::QuitWarningState>()
                 .cancel_shutdown()

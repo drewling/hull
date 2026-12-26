@@ -68,7 +68,6 @@ impl RuntimeHostData {
             .tracker
             .begin_cancellable_operation(cancellation.clone())
             .ok_or(ProfileChangeError::Closing)?;
-        let route = self.resolve_start_route().map(|route| route.route);
         let runtime = self.runtime.clone();
         self.executor
             .spawn(async move {
@@ -97,16 +96,20 @@ impl RuntimeHostData {
                     .await
                     .map_err(|_| ProfileChangeError::Rebuild)?;
                 if profile.learning_enabled && !profile.evidence.is_empty() {
-                    let route = route.map_err(|_| ProfileChangeError::RebuildRoute)?;
                     let update = if matches!(change, ProfileChange::Rewrite) {
                         hull_runtime::ProfileUpdate::WhenStale
                     } else {
                         hull_runtime::ProfileUpdate::WhenDue
                     };
                     runtime
-                        .update_user_profile(Some(route), update, cancellation)
+                        .update_user_profile(update, cancellation)
                         .await
-                        .map_err(|_| ProfileChangeError::Rebuild)?;
+                        .map_err(|error| match error {
+                            hull_runtime::RuntimeError::SeatModelRouteUnavailable => {
+                                ProfileChangeError::RebuildRoute
+                            }
+                            _ => ProfileChangeError::Rebuild,
+                        })?;
                 }
                 Ok(())
             })
