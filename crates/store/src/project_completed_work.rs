@@ -27,6 +27,10 @@ pub(crate) type CompletedWorkRow = (
 /// requester, so it shows once accepted. Dismissal filters apply after this ranking, so clearing
 /// a revision never revives its predecessor. Only assignments saved by earlier versions have
 /// revisions.
+///
+/// A request that joined an earlier one from the same requester, then got a turn of its own while
+/// that one was still open and only replied, was reporting progress: the earlier result replaces
+/// it. A turn that used a tool did work of its own, so its result stays.
 pub(crate) const DELIVERIES: &str = "deliveries AS (
      SELECT t.rowid AS task_row, t.id, t.revision AS task_revision, t.accepted_at,
             t.outcome_declared_at, t.mission_id AS mission, t.slice_id AS slice,
@@ -37,7 +41,17 @@ pub(crate) const DELIVERIES: &str = "deliveries AS (
      FROM (SELECT *, rowid, reply_message_id IS NOT NULL
                   AND reply_message_id IS json_extract(input_json,'$[0].id') AS reply
            FROM tasks WHERE project_id=?1 AND state='completed' AND outcome_revision IS NOT NULL) t
-     WHERE t.accepted_at IS NOT NULL OR (t.delivery_requested=1 AND NOT t.reply))";
+     WHERE t.accepted_at IS NOT NULL OR (t.delivery_requested=1 AND NOT t.reply
+         AND NOT EXISTS(SELECT 1 FROM transcripts joined
+             JOIN runs held ON held.id=joined.run_id
+             JOIN tasks later ON later.id=held.task_id
+             WHERE joined.message_id=json_extract(t.input_json,'$[0].id')
+                 AND held.seat_id=t.owner AND later.id<>t.id AND later.owner=t.owner
+                 AND later.requester_seat=t.requester_seat AND later.delivery_requested=1
+                 AND later.state='completed' AND later.outcome_declared_at>t.outcome_declared_at
+                 AND EXISTS(SELECT 1 FROM runs WHERE task_id=t.id)
+                 AND NOT EXISTS(SELECT 1 FROM runs own JOIN transcripts step ON step.run_id=own.id
+                     WHERE own.task_id=t.id AND json_extract(step.message_json,'$.role')='tool'))))";
 
 impl Store {
     /// Reads the newest `limit` result previews, newest delivery first, for Project Home.

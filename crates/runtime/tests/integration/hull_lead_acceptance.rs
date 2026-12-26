@@ -1305,6 +1305,12 @@ async fn a_status_message_to_hull_does_not_swallow_the_answer() {
 /// The joined one stays identifiable in Underway, and each gets its own result, once.
 #[tokio::test]
 async fn requests_that_share_a_turn_are_each_answered_once() {
+    for worked in [false, true] {
+        requests_that_share_a_turn(worked).await;
+    }
+}
+
+async fn requests_that_share_a_turn(worked: bool) {
     let root = tempfile::tempdir().unwrap();
     let (started, release) = (
         Arc::new(tokio::sync::Notify::new()),
@@ -1342,7 +1348,10 @@ async fn requests_that_share_a_turn_are_each_answered_once() {
                     let before = &read[..read.find("(\"Count the beds").unwrap()];
                     delegate(Some(&before[before.rfind("work ").unwrap() + 5..][..36]))
                 }
-                2 => text_turn("Weeds pulled. The Counter is counting."),
+                2 if worked => tool_turn("read", "todo", serde_json::json!({"action":"read"})),
+                call if call == 2 + usize::from(worked) => {
+                    text_turn("Weeds pulled. The Counter is counting.")
+                }
                 _ => text_turn("Verified: 2 beds"),
             })
             .with_gate_at_call(0, started.clone(), release.clone())
@@ -1415,6 +1424,26 @@ async fn requests_that_share_a_turn_are_each_answered_once() {
     })
     .await;
     assert!(underway.is_ok(), "nothing stays Underway");
+    // Delivered keeps the joined request's own result only if its turn did work; a bare reply
+    // while the count was out was progress, which the report replaces.
+    let delivered = garden
+        .runtime
+        .project_completed_work_page(garden.project, 10)
+        .await
+        .unwrap();
+    let previews: Vec<_> = delivered
+        .items
+        .iter()
+        .filter_map(|item| item.result_preview.as_deref())
+        .collect();
+    let mut expected = vec!["Verified: 2 beds", "2 beds"];
+    if worked {
+        expected.push("Weeds pulled. The Counter is counting.");
+    }
+    assert_eq!(previews.len(), expected.len(), "{previews:?}");
+    for result in expected {
+        assert!(previews.contains(&result), "{previews:?}");
+    }
     garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     lead_provider.requests(|requests| {
         let first_user_message = |text: &str| {
