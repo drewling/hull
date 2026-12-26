@@ -701,6 +701,18 @@ impl FilePreview {
             });
             futures_util::future::join_all(reads).await;
             this.update(cx, |this, cx| {
+                // A commit can clear a diff without touching the watched file.
+                if let Some(tree) = &mut this.file_tree
+                    && tree.changes_error.is_none()
+                    && let Some(viewer) = &mut this.file_viewer
+                    && matches!(viewer.content, FileContent::GitChanges(..))
+                    && tree.status(&viewer.path).is_none()
+                {
+                    tree.visible = true;
+                    viewer.path.clone_from(&tree.root);
+                    viewer.content = FileContent::Browse;
+                    this.clear_open_file_state();
+                }
                 if let Some(tree) = &mut this.file_tree {
                     // Removing the task drops it, so it comes last.
                     tree.changes_task = None;
@@ -1372,6 +1384,30 @@ mod tests {
                         && tree.status(&made) == Some(GitFileStatus::Untracked)
                 },
             )
+            .await;
+        window.update(|window, cx| {
+            preview.update(cx, |preview, cx| {
+                preview.request_git_diff(made.clone(), window, cx)
+            })
+        });
+        window
+            .real_condition_for(&preview, wait, "untracked diff", |preview, _| {
+                matches!(
+                    preview.file_viewer.as_ref().unwrap().content,
+                    FileContent::GitChanges(..)
+                )
+            })
+            .await;
+        // Change Git status without triggering a write to the watched file.
+        std::fs::write(folder.join(".git/info/exclude"), "notes/made-by-agent.md\n").unwrap();
+        preview.update(window, |preview, cx| preview.refresh_changes(cx));
+        window
+            .real_condition_for(&preview, wait, "clean diff cleared", |preview, _| {
+                matches!(
+                    preview.file_viewer.as_ref().unwrap().content,
+                    FileContent::Browse
+                )
+            })
             .await;
         executor
             .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
