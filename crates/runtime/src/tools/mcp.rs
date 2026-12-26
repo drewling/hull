@@ -91,7 +91,7 @@ impl McpServerRegistration {
     }
 }
 
-pub(crate) fn matches_name(pattern: &str, name: &str) -> bool {
+fn matches_name(pattern: &str, name: &str) -> bool {
     pattern
         .strip_suffix('*')
         .map_or(pattern == name, |prefix| name.starts_with(prefix))

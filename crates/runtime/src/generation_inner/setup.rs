@@ -11,7 +11,7 @@ pub(super) async fn prepare(
                 paths,
                 &activation.context,
                 activation.attempt,
-                "startup",
+                &activation.prior_chat_history,
                 activation.cancellation.clone(),
             )
             .await?;

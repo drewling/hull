@@ -47,10 +47,10 @@ impl AutomaticCompactionHooks {
         for handler in config
             .handlers
             .into_iter()
-            .filter(|handler| handler.matches(hooks::HookEvent::PreCompact, Some("auto")))
+            .filter(|handler| handler.matches(hooks::HookEvent::PreCompact, &["auto"]))
         {
             invoked = true;
-            let (_, outcome) = runtime
+            let (_, _, prepared) = runtime
                 .execute_hook_handler(
                     HookExecutionSpec {
                         paths: &paths,
@@ -63,9 +63,10 @@ impl AutomaticCompactionHooks {
                         }),
                     },
                     cancellation.clone(),
+                    hooks::pre_compact_context,
                 )
                 .await?;
-            match hooks::pre_compact_context(&outcome) {
+            match prepared {
                 Ok(Some(text))
                     if guidance.len().saturating_add(text.len()).saturating_add(1) <= 32 * 1024 =>
                 {

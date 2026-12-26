@@ -139,6 +139,7 @@ pub(super) async fn prepare(
         }
     }
     if fresh {
+        runtime.end_hook_session(input.owner);
         input.messages.insert(
             0,
             Message::new(

@@ -516,7 +516,14 @@ fn exported_hooks(data_dir: &Path, summary: &mut SetupExportSummary) -> Vec<Setu
             command: handler.command,
             timeout_seconds: handler.timeout.as_secs(),
         };
-        if command_holds_credential(&hook.command) || !is_simple_command(&hook.command) {
+        // A setup file carries neither arguments, which may hold values, nor the fields that
+        // narrow or background a hook; dropping them would change what it does.
+        if handler.args.is_some()
+            || handler.condition.is_some()
+            || handler.background
+            || command_holds_credential(&hook.command)
+            || !is_simple_command(&hook.command)
+        {
             summary.left_out_hooks.push(match &hook.matcher {
                 Some(matcher) => format!("{} {matcher}", hook.event),
                 None => hook.event,

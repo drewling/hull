@@ -180,6 +180,7 @@ impl Runtime {
             error => error,
         })?;
         self.invalidate_context_usage(seat);
+        self.end_hook_session(seat);
         self.discard_side_replies(|key| key == (project, seat));
         Ok(())
     }

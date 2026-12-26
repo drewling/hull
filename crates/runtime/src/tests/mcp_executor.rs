@@ -204,8 +204,8 @@ async fn host_and_project_mcp_calls_share_hook_validation_and_cancellation() {
         assert!(matches!(case.outcome().await, ToolOutcome::Denied { .. }));
         assert!(logged_texts(&case.log).is_empty());
 
-        // A hook answer Hull cannot apply never reaches the server.
-        let (case, _root) = start(scope, &hook_output("\"updatedInput\":\"bad\""), None).await;
+        // A rewrite Hull cannot apply never reaches the server.
+        let (case, _root) = start(scope, &hook_output("\"updatedInput\":{\"text\":1}"), None).await;
         case.call().await.unwrap();
         let outcome = case.outcome().await;
         assert!(

@@ -3,15 +3,33 @@ title: Hooks
 description: Run your own commands at points in a seat's session.
 ---
 
-Place `hooks.json` in the data directory or the project root, or use `hooks` in your user or project `.claude/settings.json` (user first).
+Hooks use Claude Code's format, so hooks written for it run in Hull. Hull reads, in this order: `hooks.json` in the data directory, `~/.claude/settings.json`, then the project's `hooks.json`, `.claude/settings.json` and `.claude/settings.local.json`. `disableAllHooks` in a Claude settings file turns them all off; the project's local file wins over its shared file, and both over yours.
 
 Events: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PreCompact` and `Stop`.
 
-A matcher is an exact value or a trailing `*` prefix, and `*` or no matcher matches every event. Tool events match the tool name, such as `project.*`. `SessionStart` matches `startup` or `resume`, `PreCompact` matches `auto`, and `UserPromptSubmit` and `Stop` accept only `*`.
+## Matchers
 
-A command's timeout defaults to 60 seconds and can be set from 1 second to 24 hours. Unsupported entries produce a diagnostic. A matcher Hull never sends, such as a regular expression, is listed only in **Settings > Hooks**.
+No matcher, `""` or `*` matches everything. Letters, digits, `_`, `-`, spaces, `,` and `|` make a list of exact names, such as `Write|Edit`. Anything else is a regular expression, such as `^project\.` or `mcp__git__.*` (no lookahead or backreferences).
+
+- Tool events match the tool name. `UserPromptSubmit` and `Stop` ignore matchers.
+- `SessionStart` matches `startup`, `resume`, `clear` or `compact`. It runs once when a chat starts or resumes, and again after it is cleared or compacted.
+- `PreCompact` matches `auto`.
+
+## Tool names
+
+Hooks see Claude Code's names: `Bash`, `Read`, `Write`, `Edit`, `Glob`, `Grep`, `WebFetch`, `WebSearch`, `Skill`, and `Agent` for creating a seat. File tools send an absolute `file_path`. A patch runs a hook once for each file, as `Write` for a new file and `Edit` otherwise. MCP tools are `mcp__<server>__<tool>`, and other tools keep Hull's names, which also match.
+
+## Input and output
+
+Hooks receive JSON on stdin with `session_id`, `cwd`, `permission_mode` and `hook_event_name`, plus the event's fields (`tool_name`, `tool_input`, `tool_response`, `tool_use_id`, `prompt`, `source`). `$CLAUDE_PROJECT_DIR` is the project folder. There is no `transcript_path`.
+
+Exit 0 succeeds; plain output from `SessionStart`, `UserPromptSubmit` and `PreCompact` becomes context. Exit 2 blocks a prompt or tool call, or sends the reason on stderr back after a tool call or before finishing. JSON `decision: "block"` with a `reason` and `hookSpecificOutput` work as in Claude Code, except that `ask` denies and `Stop` continues only once. Any other exit, a timeout or broken JSON is shown in the chat and blocks nothing.
+
+A `PreToolUse` hook can rewrite a call's input with `updatedInput`, except for a patch, where the call is refused instead. Its `additionalContext` is not passed on.
+
+A command hook also takes `args`, `if` (such as `Bash(git *)`), `async` and `timeout` in seconds (600 by default, 30 for `UserPromptSubmit`). An `async` hook is stopped at its timeout and its output is ignored. Other hook types are ignored with a note.
 
 ```json
-{ "hooks": { "PreToolUse": [ { "matcher": "project.write_file",
+{ "hooks": { "PreToolUse": [ { "matcher": "Bash",
   "hooks": [ { "type": "command", "command": "echo ran", "timeout": 30 } ] } ] } }
 ```

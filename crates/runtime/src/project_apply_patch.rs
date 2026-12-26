@@ -37,6 +37,29 @@ pub(crate) fn map_patch_targets(patch: &str, resolve: impl Fn(&str) -> String) -
         .collect()
 }
 
+/// Each file a patch touches, with the new file's text when it adds one. Empty when the patch
+/// does not parse.
+pub(crate) fn patch_files(patch: &str) -> Vec<(String, Option<String>)> {
+    parse::parse_patch(patch)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|operation| match operation {
+            parse::Operation::Add { path, lines } => (
+                path,
+                Some(
+                    lines
+                        .into_iter()
+                        .flat_map(|line| [line, "\n".into()])
+                        .collect(),
+                ),
+            ),
+            parse::Operation::Update { path, .. } | parse::Operation::Delete { path } => {
+                (path, None)
+            }
+        })
+        .collect()
+}
+
 pub(crate) fn patch_targets_are_absolute(patch: &str) -> bool {
     parse::parse_patch(patch).is_ok_and(|operations| {
         !operations.is_empty()

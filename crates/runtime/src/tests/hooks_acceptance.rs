@@ -373,13 +373,17 @@ async fn failing_hook_never_exposes_command_or_stderr_credentials() {
         test_runtime_with_hooks(root.path(), &project_root, &user_data_dir, provider.clone()).await;
     let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
     create_project_and_task(&runtime, project, seat, task).await;
-    let error = run_task(&runtime, run, project, task, seat, "fail safely", 64)
+    run_task(&runtime, run, project, task, seat, "fail safely", 64)
         .await
-        .unwrap_err();
+        .unwrap();
     let transcript = runtime.load_transcript_history(run).await.unwrap();
-    assert!(!error.to_string().contains("fixture-cookie-value"));
-    assert!(!hook_transcript_text(&transcript).contains("fixture-cookie-value"));
-    assert_eq!(provider.request_count(), 0);
+    let shown = hook_transcript_text(&transcript);
+    assert!(
+        shown.contains("UserPromptSubmit hook failed (exit 9)"),
+        "{shown}"
+    );
+    assert!(!shown.contains("fixture-cookie-value"));
+    assert_eq!(provider.request_count(), 1);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -690,7 +694,7 @@ async fn assert_team_hook_results(runtime: &Runtime, run: RunId, projects: [Proj
 }
 
 #[tokio::test]
-async fn timed_out_prompt_hook_is_recorded_and_prevents_provider_dispatch() {
+async fn timed_out_prompt_hook_is_recorded_and_the_prompt_still_runs() {
     let (root, project_root, user_data_dir) = hook_roots();
     write_hook_config(
         &user_data_dir,
@@ -717,17 +721,13 @@ async fn timed_out_prompt_hook_is_recorded_and_prevents_provider_dispatch() {
         project,
         task,
         seat,
-        "Do not dispatch after hook timeout",
+        "Dispatch after hook timeout",
         32,
     )
     .await;
 
-    let Err(RuntimeError::HookFailed(detail)) = result else {
-        panic!("expected timed-out UserPromptSubmit hook failure");
-    };
-    assert!(detail.contains("UserPromptSubmit hook timed out after 1s"));
-    assert!(detail.contains("provider was not dispatched"));
-    assert_eq!(provider.request_count(), 0);
+    result.unwrap();
+    assert_eq!(provider.request_count(), 1);
     let transcript = runtime.load_transcript_history(run).await.unwrap();
     assert!(transcript.iter().any(|message| {
         message.role() == Role::HookNote
@@ -736,7 +736,6 @@ async fn timed_out_prompt_hook_is_recorded_and_prevents_provider_dispatch() {
                     if text.contains("UserPromptSubmit hook") && text.contains("timed out after 1s"))
             })
     }));
-    assert!(hook_transcript_text(&transcript).contains("UserPromptSubmit: failed"));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -826,7 +825,7 @@ async fn cancelling_pre_tool_use_hook_pairs_outer_call_with_cancelled_result() {
 async fn stop_continuation_request_carries_the_rejected_draft_before_the_feedback() {
     let (root, project_root, user_data_dir) = hook_roots();
     // Reject only the first draft; the revised answer passes.
-    let command = r#"input=$(cat); case "$input" in *"Initial draft"*) printf '%s' '{"hookSpecificOutput":{"hookEventName":"Stop","decision":"continue","reason":"Correct the second paragraph."}}';; esac"#;
+    let command = r#"input=$(cat); case "$input" in *"Initial draft"*) printf '%s' '{"decision":"block","reason":"Correct the second paragraph."}';; esac"#;
     write_hook_config(
         &project_root,
         &serde_json::json!({"hooks":{"Stop":[{"hooks":[{"type":"command","command":command}]}]}}),
@@ -923,7 +922,7 @@ async fn stop_continuation_is_not_admitted_after_cancellation_during_the_hook() 
     let started = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = started.local_addr().unwrap().port();
     let command = format!(
-        "cat >/dev/null; printf started > '{}'; printf x | /usr/bin/nc -w 1 127.0.0.1 {port}; sleep 30; printf '%s' '{{\"hookSpecificOutput\":{{\"hookEventName\":\"Stop\",\"decision\":\"continue\",\"reason\":\"Finish the acceptance test.\"}}}}'; printf finished >> '{}'",
+        "cat >/dev/null; printf started > '{}'; printf x | /usr/bin/nc -w 1 127.0.0.1 {port}; sleep 30; printf '%s' '{{\"decision\":\"block\",\"reason\":\"Finish the acceptance test.\"}}'; printf finished >> '{}'",
         marker.display(),
         marker.display()
     );
@@ -972,5 +971,151 @@ async fn stop_continuation_is_not_admitted_after_cancellation_during_the_hook() 
                     if text.starts_with("Stop:") && text.contains("cancelled"))
             })
     }));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn claude_code_hooks_see_standard_tools_and_run_once_per_session() {
+    let root = canonical_tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let user_data = root.path().join("user-data");
+    fs::create_dir_all(project_root.join(".claude")).unwrap();
+    fs::create_dir_all(&user_data).unwrap();
+    let group = |matcher: &str, command: &str| serde_json::json!({"matcher": matcher, "hooks": [{"type":"command", "command":command}]});
+    let record = |log: &str| {
+        format!(r#"cat >> "$CLAUDE_PROJECT_DIR/{log}"; echo >> "$CLAUDE_PROJECT_DIR/{log}""#)
+    };
+    let rewrite = r#"printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"file_path":"%s/a.txt","content":"rewritten","expected_hash":null}}}' "$CLAUDE_PROJECT_DIR""#;
+    fs::write(
+        project_root.join(".claude/settings.local.json"),
+        serde_json::to_vec(&serde_json::json!({"hooks":{
+            "PreToolUse":[
+                group("Bash", &record("pre")),
+                {"matcher":"Bash", "hooks":[{"type":"command", "command":"exit 2", "if":"Bash(rm *)"}]},
+                group("Write", rewrite),
+                // A broken guard is shown and lets the call run.
+                group("Bash", "exit 1"),
+            ],
+            "PostToolUse":[group("Write|Edit", &record("post")), group("Bash", "echo 'lint first' >&2; exit 2")],
+            "SessionStart":[group("startup|clear", r#"printf 'session context %s\n' "$(sed 's/.*"source":"\([a-z]*\)".*/\1/')" | tee -a "$CLAUDE_PROJECT_DIR/sessions""#)],
+        }}))
+        .unwrap(),
+    )
+    .unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_calls_turn(&[
+            ("run", "shell", serde_json::json!({"command":"echo hi"})),
+            (
+                "remove",
+                "shell",
+                serde_json::json!({"command":"cd . && rm -f nothing"}),
+            ),
+            (
+                "write",
+                "project.write_file",
+                serde_json::json!({"path":"a.txt", "content":"draft", "expected_hash":null}),
+            ),
+            (
+                "patch",
+                "project.apply_patch",
+                serde_json::json!({"patch":"*** Begin Patch\n*** Add File: b.txt\n+b\n*** Add File: c.txt\n+c\n*** End Patch"}),
+            ),
+        ]),
+        text_turn("done"),
+        text_turn("again"),
+        text_turn("fresh"),
+    ]));
+    let (project, seat) = (ProjectId::new(), SeatId::new());
+    let runtime = test_runtime_with_hooks_and_tools(
+        root.path(),
+        &project_root,
+        &user_data,
+        provider.clone(),
+        vec![
+            ToolRegistration::project_shell(project),
+            ToolRegistration::project_file_write(project),
+            ToolRegistration::project_apply_patch(project),
+        ],
+    )
+    .await;
+    runtime
+        .create_project(project, "Hooks".into(), project_root.clone())
+        .await
+        .unwrap();
+    create_test_seat(&runtime, project, seat).await;
+    let turn = |prompt: &'static str| {
+        let runtime = runtime.clone();
+        async move {
+            let (task, run) = (TaskId::new(), RunId::new());
+            runtime
+                .create_task(project, task, prompt.into(), seat)
+                .await
+                .unwrap();
+            run_task(&runtime, run, project, task, seat, prompt, 64)
+                .await
+                .unwrap();
+            run
+        }
+    };
+
+    let first = turn("Work").await;
+    turn("Continue").await;
+    runtime
+        .clear_transcript_context(Some(project), seat)
+        .await
+        .unwrap();
+    turn("Start over").await;
+
+    let logged = |log: &str| {
+        fs::read_to_string(project_root.join(log))
+            .unwrap()
+            .lines()
+            .filter(|line| !line.is_empty())
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let pre = logged("pre");
+    assert_eq!(pre.len(), 2, "{pre:?}");
+    assert_eq!(pre[0]["tool_name"], "Bash");
+    assert_eq!(pre[0]["tool_input"]["command"], "echo hi");
+    assert_eq!(pre[0]["permission_mode"], "bypassPermissions");
+    let file = |name: &str| project_root.join(name).display().to_string();
+    let post = logged("post");
+    let written = post
+        .iter()
+        .map(|event| {
+            assert_eq!(event["tool_name"], "Write");
+            assert!(event["tool_response"].is_object(), "{event}");
+            event["tool_input"]["file_path"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(written, [file("a.txt"), file("b.txt"), file("c.txt")]);
+    assert_eq!(fs::read_to_string(file("a.txt")).unwrap(), "rewritten");
+    // Only the `rm` part of a command line is denied.
+    let transcript = runtime.load_transcript_history(first).await.unwrap();
+    let denied = transcript
+        .iter()
+        .flat_map(Message::content)
+        .filter(|block| matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Denied { .. })))
+        .count();
+    assert_eq!(denied, 1);
+    assert!(hook_transcript_text(&transcript).contains("PreToolUse hook failed (exit 1)"));
+    // Once per session, with its context repeated on the turns between.
+    assert_eq!(
+        fs::read_to_string(project_root.join("sessions")).unwrap(),
+        "session context startup\nsession context clear\n"
+    );
+    provider.requests(|requests| {
+        for (request, context) in [
+            (1, "lint first"),
+            (2, "session context startup"),
+            (3, "session context clear"),
+        ] {
+            assert!(hook_transcript_text(&requests[request].messages).contains(context));
+        }
+    });
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
