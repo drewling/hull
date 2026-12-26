@@ -333,6 +333,8 @@ impl FilePreview {
                 .px(px(spacing::SM))
                 .pt(px(spacing::SM))
                 .flex()
+                // A long branch name keeps the line; the button moves below it.
+                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .gap(px(spacing::SM))
@@ -340,6 +342,7 @@ impl FilePreview {
                 .child(
                     div()
                         .min_w_0()
+                        .max_w_full()
                         .child(
                             div()
                                 .overflow_hidden()
