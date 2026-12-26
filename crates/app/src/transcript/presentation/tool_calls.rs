@@ -1007,7 +1007,6 @@ fn is_failure_or_denied(result: Option<&ToolResult>) -> bool {
         || is_denied_result(result)
 }
 
-/// Held back because the turn was already waiting on the user.
 /// A command Hull or a hook refused before any process existed.
 fn never_started(result: &ToolResult) -> bool {
     match result.outcome() {
@@ -1023,6 +1022,7 @@ fn never_started(result: &ToolResult) -> bool {
     }
 }
 
+/// Held back because the turn was already waiting on the user.
 fn is_withheld(result: Option<&ToolResult>) -> bool {
     matches!(
         result.map(ToolResult::outcome),
