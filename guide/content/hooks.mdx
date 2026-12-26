@@ -17,7 +17,7 @@ No matcher, `""` or `*` matches everything. Letters, digits, `_`, `-`, spaces, `
 
 ## Tool names
 
-Hooks see Claude Code's names: `Bash`, `Read`, `Write`, `Edit`, `Glob`, `Grep`, `WebFetch`, `WebSearch`, `Skill`, and `Agent` for creating a seat. File tools send an absolute `file_path`. A patch runs a hook once for each file, as `Write` for a new file and `Edit` otherwise. MCP tools are `mcp__<server>__<tool>`, and other tools keep Hull's names, which also match.
+Hooks see Claude Code's names: `Bash`, `Read`, `Write`, `Edit`, `Glob`, `Grep`, `WebFetch`, `WebSearch`, `Skill`, and `Agent` for creating a seat. File tools send an absolute `file_path`. `PostToolUse` runs after a call that succeeded. A patch runs a hook once for each file, as `Write` for a new file and `Edit` otherwise. MCP tools are `mcp__<server>__<tool>`, and other tools keep Hull's names, which also match.
 
 ## Input and output
 

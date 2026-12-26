@@ -246,16 +246,18 @@ fn command_rule_matches(pattern: &str, command: &str) -> bool {
     }
     let glob = format!("(?s)^{}$", regex::escape(pattern).replace(r"\*", ".*"));
     let glob = Regex::new(&glob).ok();
-    // Leading `VAR=value` assignments, quoted or not, are not the command.
-    let assignments =
-        Regex::new(r#"^(?:[A-Za-z_]\w*\+?=(?:"[^"]*"|'[^']*'|\\.|[^\s"'\\])*\s+)+"#).ok();
+    // Leading shell keywords and `VAR=value` assignments, quoted or not, are not the command.
+    let leading = Regex::new(
+        r#"^(?:(?:then|do|else|elif|if|while|until|time|!|[A-Za-z_]\w*\+?=(?:"[^"]*"|'[^']*'|\\.|[^\s"'\\])*)\s+)+"#,
+    )
+    .ok();
     command
         .split(['\n', ';', '&', '|', '(', ')', '{', '}', '`'])
         .any(|part| {
             let part = part.trim();
-            let start = assignments
+            let start = leading
                 .as_ref()
-                .and_then(|assignments| assignments.find(part))
+                .and_then(|leading| leading.find(part))
                 .map_or(0, |found| found.end());
             let part = &part[start..];
             match prefix {

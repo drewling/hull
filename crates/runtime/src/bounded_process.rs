@@ -339,16 +339,22 @@ pub(super) async fn run_bounded_process(
             );
         };
         if stdout_overflow || stderr_overflow {
+            let message = format!(
+                "process output exceeded the configured limit; captured output is partial (stdout truncated: {stdout_overflow}; stderr truncated: {stderr_overflow})\nstdout:\n{}\nstderr:\n{}",
+                String::from_utf8_lossy(&stdout),
+                String::from_utf8_lossy(&stderr)
+            );
+            // The status and the captured part stay, so a hook's exit 2 still blocks.
             return (
                 ToolOutcome::Error {
                     code: "process_output_limit".into(),
-                    message: format!(
-                        "process output exceeded the configured limit; captured output is partial (stdout truncated: {stdout_overflow}; stderr truncated: {stderr_overflow})\nstdout:\n{}\nstderr:\n{}",
-                        String::from_utf8_lossy(&stdout),
-                        String::from_utf8_lossy(&stderr)
-                    ),
+                    message,
                 },
-                None,
+                status.map(|status| ProcessOutput {
+                    exit_code: status.code(),
+                    stdout: String::from_utf8_lossy_owned(stdout),
+                    stderr: String::from_utf8_lossy_owned(stderr),
+                }),
             );
         }
         let Some(status) = status else {

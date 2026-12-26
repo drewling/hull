@@ -2,7 +2,7 @@
 
 use hull_core::{ProjectFolders, ToolCall};
 use serde_json::{Value, json};
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 /// A call as a tool hook sees it. A patch is one of these per file.
 pub(super) struct HookTool {
@@ -30,20 +30,32 @@ fn standard(call: &ToolCall) -> (&str, Option<(&'static str, &'static str)>) {
 }
 
 /// Claude Code always sends an absolute `file_path`; `folder` is where the call's relative paths
-/// start.
+/// start. It names the file the writer would change, so an `if` rule cannot be stepped around
+/// with `~`, `..` or a link.
 fn absolute(path: &str, folder: &Path, folders: &ProjectFolders) -> String {
     let path = Path::new(path);
-    let joined = if folders.is_multiple() && folders.named(path).is_some() {
+    let home = path.strip_prefix("~").ok().zip(std::env::home_dir());
+    let joined = if let Some((rest, home)) = home {
+        home.join(rest)
+    } else if folders.is_multiple() && folders.named(path).is_some() {
         folders.resolve(folders.root(), path)
     } else {
         folder.join(path)
     };
-    // Collecting the components drops any `./`.
-    joined
-        .components()
-        .collect::<std::path::PathBuf>()
-        .display()
-        .to_string()
+    let mut resolved = PathBuf::new();
+    // Component by component, so `..` leaves the folder a link leads to, as the kernel does.
+    // What does not exist yet keeps its name.
+    for component in joined.components() {
+        if component == Component::ParentDir {
+            resolved.pop();
+        } else {
+            resolved.push(component);
+        }
+        if let Ok(real) = std::fs::canonicalize(&resolved) {
+            resolved = real;
+        }
+    }
+    resolved.display().to_string()
 }
 
 pub(super) fn hook_tools(
@@ -109,4 +121,34 @@ pub(super) fn hull_arguments(call: &ToolCall, shown: &Value, mut input: Value) -
         object.insert(hull.into(), value);
     }
     input
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_path_names_the_file_the_writer_changes() {
+        let root = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(root.path()).unwrap();
+        std::fs::create_dir_all(root.join("a/deep")).unwrap();
+        std::os::unix::fs::symlink(root.join("a/deep"), root.join("link")).unwrap();
+        let folders = ProjectFolders::new(root.clone(), Vec::new());
+        let path = |path: &str| absolute(path, &root, &folders);
+
+        assert_eq!(
+            path("new/./../.env"),
+            root.join(".env").display().to_string()
+        );
+        assert_eq!(path("link/../b"), root.join("a/b").display().to_string());
+        let home = std::env::home_dir().unwrap();
+        assert_eq!(
+            path("~/missing-file"),
+            std::fs::canonicalize(home)
+                .unwrap()
+                .join("missing-file")
+                .display()
+                .to_string()
+        );
+    }
 }

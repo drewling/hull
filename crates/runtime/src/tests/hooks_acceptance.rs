@@ -991,8 +991,9 @@ async fn claude_code_hooks_see_standard_tools_and_run_once_per_session() {
         serde_json::to_vec(&serde_json::json!({"hooks":{
             "PreToolUse":[
                 group("Bash", &record("pre")),
-                {"matcher":"Bash", "hooks":[{"type":"command", "command":"exit 2", "if":"Bash(rm *)"}]},
-                group("Write", rewrite),
+                // Blocks although it prints more than Hull keeps.
+                {"matcher":"Bash", "hooks":[{"type":"command", "command":"head -c 100000 /dev/zero | tr '\\0' x; exit 2", "if":"Bash(rm *)"}]},
+                {"matcher":"Write", "hooks":[{"type":"command", "command":rewrite, "if":"Write(a.txt)"}]},
                 // A broken guard is shown and lets the call run.
                 group("Bash", "exit 1"),
             ],
@@ -1008,10 +1009,16 @@ async fn claude_code_hooks_see_standard_tools_and_run_once_per_session() {
             (
                 "remove",
                 "shell",
-                serde_json::json!({"command":"cd . && rm -f nothing"}),
+                serde_json::json!({"command":"if true; then rm -f nothing; fi"}),
             ),
             (
                 "write",
+                "project.write_file",
+                serde_json::json!({"path":"a.txt", "content":"draft", "expected_hash":null}),
+            ),
+            // Fails: the rewritten write finds the file already there, so nothing runs after it.
+            (
+                "again",
                 "project.write_file",
                 serde_json::json!({"path":"a.txt", "content":"draft", "expected_hash":null}),
             ),

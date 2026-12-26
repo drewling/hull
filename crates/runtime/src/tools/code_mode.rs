@@ -662,7 +662,7 @@ async fn invoke(
         cancellation.cancel();
         return Err("tool was cancelled".into());
     }
-    if !matches!(outcome, ToolOutcome::Error { code, .. } if code == "invalid_project_root") {
+    if matches!(outcome, ToolOutcome::Success { .. }) {
         let feedback = runtime
             .run_post_tool_use_hooks(
                 &context.run,

@@ -41,6 +41,7 @@ fn hook_failure_detail(
 ) -> String {
     let outcome = &result.outcome;
     let status = match (&result.output, outcome) {
+        (_, ToolOutcome::Error { code, .. }) if code == "process_output_limit" => code.clone(),
         (Some(output), _) => output.exit_code.map_or_else(
             || "terminated by signal".to_owned(),
             |code| format!("exit {code}"),
