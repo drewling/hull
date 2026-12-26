@@ -1101,6 +1101,8 @@ impl SeatView {
                         }
                     }
                     this.current_run = state;
+                    // A running seat is not offered a Git step.
+                    this.sync_checkout_row(cx);
                     cx.notify();
                 }
             })
@@ -1176,6 +1178,7 @@ impl SeatView {
                                     if change.state.is_some_and(|state| state != RunState::Running)
                                     {
                                         view.look_up_uncommitted(cx);
+                                        view.look_up_pull_request(cx);
                                     }
                                 }
                                 if change.project != target.project || change.owner != target.seat {
@@ -1184,8 +1187,6 @@ impl SeatView {
                                 view.transcript.update(cx, |transcript, cx| {
                                     transcript.refresh_changed_run(change.run, cx)
                                 });
-                                // A running seat is not offered a Git step.
-                                view.sync_checkout_row(cx);
                                 if matches!(event, Some(RuntimeChange::Transcript(_))) {
                                     return;
                                 }
@@ -1207,7 +1208,6 @@ impl SeatView {
                                 view.transcript.update(cx, |transcript, cx| {
                                     transcript.refresh_context_usage(cx);
                                 });
-                                view.look_up_pull_request(cx);
                             }
                         }
                     })
@@ -1527,6 +1527,7 @@ impl SeatView {
         let run = started.run;
         let target = self.target;
         self.current_run = Ok(Some(run));
+        self.sync_checkout_row(cx);
         self.stream_run = Some(run);
         let (sender, receiver) = tokio::sync::oneshot::channel();
         let completion = std::mem::replace(&mut started.completion, receiver);

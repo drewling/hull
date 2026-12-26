@@ -317,14 +317,8 @@ impl FilePreview {
             .flex_shrink_0()
             .label(step.label())
             .tooltip(format!("Ask the seat: {}", step.request()))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                // One press, one request; the next lookup offers what follows.
-                if let Some(row) = this.checkout.as_mut().filter(|row| row.step.is_some()) {
-                    row.step = None;
-                    cx.emit(FilePreviewEvent::AskSeat(step));
-                    cx.notify();
-                }
-            }))
+            // The seat view withdraws the step once it is actually sending.
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(FilePreviewEvent::AskSeat(step))))
         });
         Some(
             div()

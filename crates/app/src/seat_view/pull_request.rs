@@ -32,13 +32,16 @@ impl SeatView {
     /// switched branches or opened one.
     pub(super) fn look_up_pull_request(&mut self, cx: &mut Context<Self>) {
         self.pull_request_task = None;
+        // Until this answers, a pull request may exist that the last answer did not know.
+        self.pull_request_known = false;
+        self.sync_checkout_row(cx);
         if let (Some(project), true) = (self.target.project, self.active) {
             let (data, seat) = (self.data.clone(), self.target.seat);
             self.pull_request_task = Some(cx.spawn(async move |this, cx| {
                 let lookup = data.seat_pull_request(project, seat).await;
                 this.update(cx, |this, cx| {
-                    this.pull_request = lookup;
-                    this.pull_request_known = true;
+                    this.pull_request_known = lookup.is_ok();
+                    this.pull_request = lookup.ok().flatten();
                     this.sync_checkout_row(cx);
                     cx.notify();
                 })
@@ -85,10 +88,10 @@ impl SeatView {
 
     /// Hands Project files the branch and the one Git step that comes next.
     pub(super) fn sync_checkout_row(&mut self, cx: &mut Context<Self>) {
-        let idle = self.active_run().is_none();
+        let idle = self.active_run().is_none() && !self.composer_sending;
         let row = self.checkout.as_ref().map(|checkout| {
             let no_pull_request = self.pull_request_known && self.pull_request.is_none();
-            let step = next_step(checkout, self.uncommitted, no_pull_request).filter(|_| idle);
+            let step = next_step(checkout, no_pull_request).filter(|_| idle);
             CheckoutRow {
                 branch: crate::format::without_control_and_bidi(&checkout.branch).into(),
                 unpushed: checkout.unpushed,
@@ -240,12 +243,9 @@ impl SeatView {
     }
 }
 
-fn next_step(
-    checkout: &hull_runtime::GitCheckout,
-    uncommitted: usize,
-    no_pull_request: bool,
-) -> Option<GitStep> {
-    if uncommitted > 0 {
+fn next_step(checkout: &hull_runtime::GitCheckout, no_pull_request: bool) -> Option<GitStep> {
+    // Unknown is not clean: offer nothing over work Git could not read.
+    if checkout.uncommitted? {
         Some(GitStep::Commit)
     } else if checkout.unpushed > 0 {
         Some(GitStep::Push)
@@ -291,18 +291,19 @@ mod tests {
     fn offers_one_step_at_a_time_from_commit_to_pull_request() {
         let mut checkout = hull_runtime::GitCheckout {
             branch: "work".into(),
+            uncommitted: Some(true),
             unpushed: 1,
             ahead_of_default: true,
         };
-        assert_eq!(next_step(&checkout, 2, true), Some(GitStep::Commit));
-        assert_eq!(next_step(&checkout, 0, true), Some(GitStep::Push));
+        assert_eq!(next_step(&checkout, true), Some(GitStep::Commit));
+        checkout.uncommitted = None;
+        assert_eq!(next_step(&checkout, true), None);
+        checkout.uncommitted = Some(false);
+        assert_eq!(next_step(&checkout, true), Some(GitStep::Push));
         checkout.unpushed = 0;
-        assert_eq!(
-            next_step(&checkout, 0, true),
-            Some(GitStep::OpenPullRequest)
-        );
-        assert_eq!(next_step(&checkout, 0, false), None);
+        assert_eq!(next_step(&checkout, true), Some(GitStep::OpenPullRequest));
+        assert_eq!(next_step(&checkout, false), None);
         checkout.ahead_of_default = false;
-        assert_eq!(next_step(&checkout, 0, true), None);
+        assert_eq!(next_step(&checkout, true), None);
     }
 }

@@ -48,9 +48,14 @@ pub struct PullRequest {
 
 impl Runtime {
     /// Finds the pull request for the branch the seat's checkout is on. Read-only; it runs the
-    /// user's `gh` once with a timeout and never retries. Anything short of a pull request,
-    /// including a missing or signed-out `gh`, is `None`.
-    pub async fn seat_pull_request(&self, project: ProjectId, seat: SeatId) -> Option<PullRequest> {
+    /// user's `gh` once with a timeout and never retries. `Ok(None)` is `gh` saying the branch
+    /// has none; anything it could not answer, including a missing or signed-out `gh`, is an
+    /// error.
+    pub async fn seat_pull_request(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+    ) -> Result<Option<PullRequest>, &'static str> {
         let found = async {
             let folder = self
                 .seat_working_directory(project, seat)
@@ -58,13 +63,15 @@ impl Runtime {
                 .map_err(|_| "no checkout folder")?;
             let environment = self.inner.shell_environment.current();
             let environment = environment.ok_or("no shell environment")?;
-            parse(&run_gh(&folder, environment.values.clone()).await?)
+            match run_gh(&folder, environment.values.clone()).await? {
+                Some(output) => parse(&output).map(Some),
+                None => Ok(None),
+            }
         };
         // The header stays quiet; the log says why.
         found
             .await
             .inspect_err(|failure| tracing::debug!(failure, "no pull request to show"))
-            .ok()
     }
 }
 
@@ -133,7 +140,7 @@ fn parse(output: &[u8]) -> Result<PullRequest, &'static str> {
 async fn run_gh(
     folder: &Path,
     environment: Vec<(OsString, OsString)>,
-) -> Result<Vec<u8>, &'static str> {
+) -> Result<Option<Vec<u8>>, &'static str> {
     let mut child = Command::new("gh")
         .args([
             "pr",
@@ -148,16 +155,18 @@ async fn run_gh(
         .env("NO_COLOR", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .kill_on_drop(true)
         .process_group(0)
         .spawn()
         .map_err(|_| "gh did not start")?;
     let stdout = child.stdout.take().ok_or("gh output unavailable")?;
+    let stderr = child.stderr.take().ok_or("gh output unavailable")?;
     let result = tokio::time::timeout(TIMEOUT, async {
         tokio::try_join!(
             child.wait(),
-            read_limited(stdout, OUTPUT_LIMIT, None, CancellationToken::new())
+            read_limited(stdout, OUTPUT_LIMIT, None, CancellationToken::new()),
+            read_limited(stderr, 1024, None, CancellationToken::new())
         )
     })
     .await;
@@ -167,12 +176,16 @@ async fn run_gh(
         }
         return Err("gh timed out");
     };
-    let (status, (output, truncated)) = result.map_err(|_| "gh output could not be read")?;
+    let (status, (output, truncated), (error, _)) =
+        result.map_err(|_| "gh output could not be read")?;
     if !status.success() {
-        return Err("gh exited with an error: signed out, offline or no pull request");
+        if String::from_utf8_lossy(&error).contains("no pull requests found") {
+            return Ok(None);
+        }
+        return Err("gh exited with an error: signed out or offline");
     }
     if truncated {
         return Err("gh output too large");
     }
-    Ok(output)
+    Ok(Some(output))
 }

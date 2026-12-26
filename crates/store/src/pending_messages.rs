@@ -759,13 +759,17 @@ impl Store {
                         .filter(|(_, requester, _)| *requester != context.owner),
                 )
             };
-            let mut owed = Vec::new();
+            let mut owed: Vec<(TaskId, SeatId, String)> = Vec::new();
             for task in context
                 .task()
                 .into_iter()
                 .chain(joined_tasks_in(&transaction, run)?)
             {
-                owed.extend(owes(task)?);
+                if let Some(request) = owes(task)?
+                    && !owed.iter().any(|(known, ..)| *known == request.0)
+                {
+                    owed.push(request);
+                }
             }
             let mut claimed = Vec::with_capacity(pending.len());
             for mut row in pending {

@@ -44,6 +44,8 @@ pub struct GitFileChange {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GitCheckout {
     pub branch: String,
+    /// Whether anything is uncommitted; `None` when Git's status cannot be read.
+    pub uncommitted: Option<bool>,
     /// Commits on no remote. Zero when the repository has no remote to push to.
     pub unpushed: usize,
     /// Whether the branch has commits the default branch does not.
@@ -108,8 +110,10 @@ async fn checkout(root: &Path) -> Option<GitCheckout> {
             break;
         }
     }
+    let status = changes(root, Path::new(".")).await;
     Some(GitCheckout {
         branch,
+        uncommitted: status.ok().map(|changes| !changes.is_empty()),
         unpushed,
         ahead_of_default: ahead.is_some_and(|ahead| ahead > 0),
     })
@@ -457,6 +461,7 @@ mod tests {
         let state = |branch: &str, unpushed, ahead_of_default| {
             Some(GitCheckout {
                 branch: branch.into(),
+                uncommitted: Some(false),
                 unpushed,
                 ahead_of_default,
             })

@@ -247,6 +247,7 @@ impl SeatView {
         }
         self.composer_sending = true;
         self.composer_error = None;
+        self.sync_checkout_row(cx);
         let data = self.data.clone();
         let project_seat = self.project_seat.clone();
         let target = self.target;
@@ -269,6 +270,7 @@ impl SeatView {
                     this.update(cx, |this, cx| {
                         if this.target == target {
                             this.apply_send_result(result, run, window, cx);
+                            this.sync_checkout_row(cx);
                         }
                     })
                     .ok();
