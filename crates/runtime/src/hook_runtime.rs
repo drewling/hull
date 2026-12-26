@@ -70,8 +70,10 @@ fn hook_failure_detail(
         None if handler.args.is_some()
             && matches!(outcome, ToolOutcome::Error { code, .. } if code == "process_start_failed") =>
         {
-            detail.push_str("; could not start: ");
-            detail.push_str(&handler.command);
+            if let Some(name) = shown_program(&handler.command) {
+                detail.push_str("; could not start: ");
+                detail.push_str(&name);
+            }
         }
         _ => {}
     }
@@ -91,8 +93,25 @@ fn missing_command(stderr: &str) -> Option<String> {
             .rsplit(": ")
             .next()
     })?;
-    (hooks::redact_sensitive_text(name) == name)
-        .then(|| name.chars().filter(|c| !c.is_control()).take(200).collect())
+    // Cutting the line can drop the word that marks a secret, so all of stderr must be clean.
+    (hooks::redact_sensitive_text(stderr) == stderr)
+        .then(|| shown_program(name))
+        .flatten()
+}
+
+/// A program name that is safe to keep in the transcript, or nothing when it could be more.
+fn shown_program(name: &str) -> Option<String> {
+    let plain = !name.contains(|c: char| c.is_whitespace() || c == '=')
+        && hooks::redact_sensitive_text(name) == name;
+    plain.then(|| {
+        name.chars()
+            .filter(|c| {
+                !c.is_control()
+                    && !matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            })
+            .take(200)
+            .collect()
+    })
 }
 
 impl Runtime {

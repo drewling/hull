@@ -264,7 +264,7 @@ impl InstructionsView {
             .accessibility_label(format!("Prompt: {label}"))
             .disabled(self.prompts.is_empty() || self.busy)
             .dropdown_menu(move |menu, _, _| {
-                let menu = menu.min_w(px(PICKER_WIDTH));
+                let menu = menu.min_w(px(PICKER_WIDTH)).scrollable(true);
                 entries.iter().fold(menu, |menu, (title, prompts)| {
                     prompts
                         .iter()

@@ -2,6 +2,20 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.72 (2026-12-26) — Top Shelf
+
+### Improved
+
+- Controls that were plain text, such as Back, Edit and view source, are now buttons.
+- Dropdown menus now share one look, with clearer groups, and open with your current choice in view.
+- A failed hook now names the program it could not find.
+
+### Fixed
+
+- Pane dividers now run to the top of the window, and scrolled content fades under the title bar instead of being cut off.
+- Hull no longer stalls for several seconds after launch when it has a long history.
+- Agents no longer start an extra `sleep` to wait for a background command.
+
 ## v0.1.1-beta.71 (2026-12-26) — Clean Exit
 
 ### Improved

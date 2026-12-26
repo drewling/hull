@@ -126,6 +126,7 @@ impl TranscriptView {
                     Err(error) => {
                         if this.initial_history == InitialHistory::Pending {
                             this.initial_history = InitialHistory::Failed;
+                            this.history_started = None;
                         }
                         this.error = Some(transcript_error_copy(&error));
                         this.error_owner = std::sync::Arc::new(());

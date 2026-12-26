@@ -155,17 +155,22 @@ impl Render for DecisionsView {
             .border_r_1()
             .border_color(theme.border)
             .relative()
-            .child(crate::components::titlebar_divider(cx).right(px(-1.)))
             .child(Self::render_header())
             .child(self.render_tabs(window, cx))
             .child(self.render_list(window, cx).w_full().flex_1().min_h_0());
         let narrow = window.bounds().size.width < px(INBOX_DETAIL_BREAKPOINT);
+        // A narrow list fills the window, so it has no divider to carry up.
+        let list = list.when(!narrow, |list| {
+            list.child(crate::components::titlebar_divider(cx).right(px(-1.)))
+        });
         let detail = self.render_detail(window, cx);
         // A question's project file opens beside it, or in its place when there is no room.
         let detail = self
             .file_preview
             .update(cx, |preview, cx| {
-                preview.render_split(detail.into_any_element(), window, cx)
+                // The back row spans both panes, so the split starts below it.
+                let top = !(narrow && self.detail_open);
+                preview.render_split(detail.into_any_element(), top, window, cx)
             })
             // Beside the list, the pair shares what the list leaves.
             .min_w_0();

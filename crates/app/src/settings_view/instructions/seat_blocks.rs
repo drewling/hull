@@ -123,7 +123,7 @@ impl InstructionsView {
             .w(px(PICKER_WIDTH))
             .accessibility_label(format!("Seat: {label}"))
             .dropdown_menu(move |menu, _, _| {
-                let menu = menu.min_w(px(PICKER_WIDTH));
+                let menu = menu.min_w(px(PICKER_WIDTH)).scrollable(true);
                 choices.iter().fold(menu, |menu, (seat, label)| {
                     let (view, seat) = (view.clone(), *seat);
                     menu.item(
