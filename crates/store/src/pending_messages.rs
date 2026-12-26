@@ -1663,28 +1663,19 @@ mod tests {
     fn a_completed_request_does_not_absorb_a_late_change() {
         let (_directory, store) = open_store();
         let project = add_project(&store);
-        let sender = add_seat(&store, project, "Sender");
         let recipient = add_seat(&store, project, "Recipient");
         let request = TaskId::new();
-        let requested = pending(recipient, sender, Some((project, request)), "Do the work");
+        let requested = pending(
+            recipient,
+            SeatId::HULL_LEAD,
+            Some((project, request)),
+            "Do the work",
+        );
         let work = framed_work(&store, &requested);
         store
             .insert_pending_message(&requested, Some((&work, None)))
             .unwrap();
-        let source = TaskId::new();
-        let source_message = pending(sender, recipient, Some((project, source)), "Start a turn");
-        let source_work = framed_work(&store, &source_message);
-        store
-            .insert_pending_message(&source_message, Some((&source_work, None)))
-            .unwrap();
-        let run = begin_run(
-            &store,
-            RunTarget::Project {
-                project,
-                task: source,
-            },
-            sender,
-        );
+        let run = begin_run(&store, RunTarget::Host, SeatId::HULL_LEAD);
         sql(
             &store,
             "UPDATE tasks SET state='completed' WHERE id=?1",
@@ -1693,7 +1684,7 @@ mod tests {
 
         let change = pending(
             recipient,
-            sender,
+            SeatId::HULL_LEAD,
             Some((project, request)),
             "Also include this",
         );
