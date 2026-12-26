@@ -231,7 +231,7 @@ pub struct MessagePathContext {
 pub const COMMAND_SENDER: &str = "Background command";
 /// How the message that brings a finished command's result starts.
 pub const COMMAND_FINISHED: &str = "Background command finished.";
-const COMMAND_STOPPED: &str = "Background command stopped.";
+const COMMAND_STOPPED: &str = "Background command tracking stopped.";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(from = "MessageRepr", into = "MessageRepr")]
@@ -345,7 +345,7 @@ impl Message {
             Role::User,
             vec![ContentBlock::Text {
                 text: format!(
-                    "{COMMAND_STOPPED} Hull quit while command {shell_task} was still running. It has no exit status and will send no result, and any output it printed is partial. Do not run it again unless the user asks."
+                    "{COMMAND_STOPPED} Hull quit while command {shell_task} was still running and stopped tracking it. No result will arrive in Hull, its exit status is unknown, and any output Hull recorded is partial. Do not run it again unless the user asks."
                 ),
             }],
         )
