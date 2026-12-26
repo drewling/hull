@@ -298,9 +298,16 @@ extension Desktop {
   func state(_ args: [String: Any]) throws -> [String: Any] {
     let (pid, id) = try windowIDs(args)
     var result: [String: Any] = ["pid": Int(pid), "window_id": Int(id)]
+    let screenshot = args["include_screenshot"] as? Bool == true
+    var window: AXUIElement?
     // Only a recording leaves the tree out.
     if args["include_accessibility_tree"] as? Bool != false {
-      let window = try axWindow(pid, id)
+      // A window Accessibility does not list can still be seen.
+      do { window = try axWindow(pid, id) } catch where screenshot {
+        result["tree_unavailable"] = error.localizedDescription
+      }
+    }
+    if let window {
       let previous = snapshots[id]?.last
       let snapshot = try Snapshot(window: window, args: args)
       snapshots[id] = Array(((snapshots[id] ?? []) + [snapshot]).suffix(16))
@@ -328,7 +335,7 @@ extension Desktop {
       result["covered"] =
         "Other windows hide all of this one, so it may have stopped drawing: this screenshot and tree can be old. Clicks and typing still arrive, so do not repeat them. To see the result, set_window_frame it where it shows, for instance on an agent_display."
     }
-    if args["include_screenshot"] as? Bool == true {
+    if screenshot {
       result.merge(try capture.call("get_window_state", args)) { _, new in new }
     }
     return result
