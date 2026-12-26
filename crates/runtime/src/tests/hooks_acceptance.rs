@@ -366,7 +366,7 @@ async fn failing_hook_never_exposes_command_or_stderr_credentials() {
         &user_data_dir,
         &serde_json::json!({"hooks": {"UserPromptSubmit": [{"hooks": [
             {"type": "command", "command": "printf 'Cookie: fixture-cookie-value' >&2; exit 9"},
-            {"type": "command", "command": "/no/such/hook-tool --key fixture-argument-value"},
+            {"type": "command", "command": "'/no/such/hook-tool' --key fixture-argument-value"},
             {"type": "command", "command": "h='Authorization: Bearer fixture-bearer-value'; \"$h\""},
             {"type": "command", "command": "h=fixture-unmarked-value; \"$h\""}
         ]}]}}),

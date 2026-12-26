@@ -63,18 +63,16 @@ fn hook_failure_detail(
     let mut detail = format!("{} hook failed ({status})", handler.event.as_str());
     match &result.output {
         Some(output) if output.exit_code == Some(127) && !output.stderr.is_empty() => {
-            if configured_program(&handler.command).as_deref() == Some(output.stderr.as_str()) {
-                detail.push_str("; command not found: ");
-                detail.push_str(&output.stderr);
-            }
+            detail.push_str("; command not found: ");
+            detail.push_str(&output.stderr);
         }
         // Without a shell the program is the whole command.
         None if handler.args.is_some()
             && matches!(outcome, ToolOutcome::Error { code, .. } if code == "process_start_failed") =>
         {
-            if let Some(name) = configured_program(&handler.command) {
+            if let Some(name) = shown_program(&handler.command) {
                 detail.push_str("; could not start: ");
-                detail.push_str(&name);
+                detail.push_str(name);
             }
         }
         _ => {}
@@ -88,7 +86,6 @@ fn hook_failure_detail(
 
 /// The program a shell could not find, from the last "not found" line it printed.
 fn missing_command(command: &str, stderr: &str) -> Option<String> {
-    let configured = configured_program(command)?;
     let name = stderr.lines().rev().find_map(|line| {
         [": command not found", ": No such file or directory"]
             .iter()
@@ -96,14 +93,6 @@ fn missing_command(command: &str, stderr: &str) -> Option<String> {
             .rsplit(": ")
             .next()
     })?;
-    // Cutting the line can drop the word that marks a secret, so all of stderr must be clean.
-    (hooks::redact_sensitive_text(stderr) == stderr)
-        .then(|| (name == configured).then_some(configured))
-        .flatten()
-}
-
-/// The static executable at the start of a configured hook command.
-fn configured_program(command: &str) -> Option<String> {
     let program = command.split_ascii_whitespace().next()?;
     let program = program
         .strip_prefix('\'')
@@ -114,11 +103,21 @@ fn configured_program(command: &str) -> Option<String> {
                 .and_then(|program| program.strip_suffix('"'))
         })
         .unwrap_or(program);
-    (program.len() <= 200
+    // Never persist a value expanded by the shell or extracted from arbitrary stderr.
+    if name != program || hooks::redact_sensitive_text(stderr) != stderr {
+        return None;
+    }
+    shown_program(program).map(str::to_owned)
+}
+
+fn shown_program(program: &str) -> Option<&str> {
+    (!program.is_empty()
+        && program.len() <= 200
+        && hooks::redact_sensitive_text(program) == program
         && program
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'.' | b'_' | b'-')))
-    .then_some(program.to_owned())
+    .then_some(program)
 }
 
 impl Runtime {
