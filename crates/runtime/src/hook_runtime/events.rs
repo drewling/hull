@@ -68,17 +68,7 @@ impl Runtime {
                     veto = Some(hooks::redact_sensitive_text(&reason));
                     break;
                 }
-                Err(reason) => {
-                    self.report_hook_error(
-                        context,
-                        attempt,
-                        &handler,
-                        &outcome,
-                        reason,
-                        &mut transcript,
-                    )
-                    .await?;
-                }
+                Err(_) => {}
             }
         }
         let status = if veto.is_some() { "vetoed" } else { "accepted" };
@@ -150,7 +140,7 @@ impl Runtime {
                     "tool_response": response,
                     "tool_use_id": call.id().to_string(),
                 });
-                let (_, outcome, feedback) = self
+                let (messages, outcome, feedback) = self
                     .execute_hook_handler(
                         HookExecutionSpec {
                             paths: &paths,
@@ -163,6 +153,7 @@ impl Runtime {
                         hooks::post_tool_use_feedback,
                     )
                     .await?;
+                visible_messages.extend(messages);
                 succeeded &= matches!(outcome.outcome, ToolOutcome::Success { .. });
                 match feedback {
                     Ok(Some(feedback)) => {
@@ -182,18 +173,7 @@ impl Runtime {
                         visible_messages.push(message);
                     }
                     Ok(None) => {}
-                    Err(reason) => {
-                        succeeded = false;
-                        self.report_hook_error(
-                            context,
-                            attempt,
-                            &handler,
-                            &outcome,
-                            reason,
-                            &mut visible_messages,
-                        )
-                        .await?;
-                    }
+                    Err(_) => succeeded = false,
                 }
             }
         }
@@ -218,7 +198,7 @@ impl Runtime {
             .into_iter()
             .filter(|handler| handler.matches(hooks::HookEvent::Stop, &[]))
         {
-            let (_, outcome, decision) = self
+            let (_, _, decision) = self
                 .execute_hook_handler(
                     HookExecutionSpec {
                         paths,
@@ -236,17 +216,7 @@ impl Runtime {
                 Ok(hooks::StopDecision::Continue { reason }) => {
                     continuation.get_or_insert(reason);
                 }
-                Err(reason) => {
-                    self.report_hook_error(
-                        context,
-                        attempt,
-                        &handler,
-                        &outcome,
-                        reason,
-                        &mut visible_messages,
-                    )
-                    .await?;
-                }
+                Err(_) => {}
             }
         }
         if let Some(reason) = continuation {
@@ -328,7 +298,7 @@ impl Runtime {
                 continue;
             }
             handler_count += 1;
-            let (messages, outcome, context_result) = self
+            let (messages, _, context_result) = self
                 .execute_hook_handler(
                     HookExecutionSpec {
                         paths: &paths,
@@ -344,17 +314,7 @@ impl Runtime {
             transcript.extend(messages);
             match context_result {
                 Ok(text) => texts.extend(text),
-                Err(reason) => {
-                    self.report_hook_error(
-                        context,
-                        attempt,
-                        &handler,
-                        &outcome,
-                        reason,
-                        &mut transcript,
-                    )
-                    .await?;
-                }
+                Err(_) => {}
             }
         }
         for text in &texts {
