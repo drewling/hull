@@ -140,10 +140,7 @@ async fn git_file_diff(root: &Path, path: &Path) -> Result<Option<GitFileDiff>, 
     if let Some(at) = text.find("\n@@ ") {
         text.drain(..=at);
     }
-    Ok(Some(GitFileDiff {
-        text,
-        truncated,
-    }))
+    Ok(Some(GitFileDiff { text, truncated }))
 }
 
 async fn git(

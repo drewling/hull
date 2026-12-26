@@ -362,7 +362,11 @@ impl FilePreview {
     /// Opens Project files on the Changes list.
     pub(crate) fn open_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_project_files(window, cx);
-        if self.file_tree.as_ref().is_some_and(|tree| !tree.changes_only) {
+        if self
+            .file_tree
+            .as_ref()
+            .is_some_and(|tree| !tree.changes_only)
+        {
             self.toggle_changes_only(cx);
         }
     }
