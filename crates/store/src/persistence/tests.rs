@@ -704,6 +704,24 @@ fn saved_routes_become_accounts_and_every_seat_keeps_what_it_ran() {
     });
     std::fs::write(&routes, saved.to_string()).unwrap();
 
+    // A rewrite must not silently discard an entry it cannot map to an account.
+    std::fs::write(&routes, r#"{"routes":[null]}"#).unwrap();
+    assert!(matches!(
+        Store::open(&path),
+        Err(StoreError::Persistence(
+            PersistenceError::ProviderSettingsInvalid
+        ))
+    ));
+    assert_eq!(
+        std::fs::read_to_string(&routes).unwrap(),
+        r#"{"routes":[null]}"#
+    );
+    assert_eq!(
+        version_of(&Connection::open(&path).unwrap()),
+        BASELINE_SCHEMA_VERSION
+    );
+    std::fs::write(&routes, saved.to_string()).unwrap();
+
     drop(Store::open(&path).unwrap());
 
     let connection = Connection::open(&path).unwrap();
@@ -759,4 +777,29 @@ fn saved_routes_become_accounts_and_every_seat_keeps_what_it_ran() {
     )))
     .unwrap();
     assert_eq!(before, saved.to_string().into_bytes());
+
+    // A retry after the database committed but before the routes write finishes the file half.
+    std::fs::write(&routes, saved.to_string()).unwrap();
+    std::fs::write(
+        directory.path().join(format!(
+            "provider-routes.json.v{}.pending",
+            accounts::VERSION
+        )),
+        [],
+    )
+    .unwrap();
+    drop(Store::open(&path).unwrap());
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&std::fs::read(&routes).unwrap()).unwrap(),
+        accounts
+    );
+    assert!(
+        !directory
+            .path()
+            .join(format!(
+                "provider-routes.json.v{}.pending",
+                accounts::VERSION
+            ))
+            .exists()
+    );
 }

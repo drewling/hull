@@ -56,7 +56,10 @@ pub(super) fn load(
             account(route),
             route["model"].as_str(),
         ) else {
-            continue;
+            // A rewrite must never turn a malformed saved route into a missing account.
+            return Err(StoreError::Persistence(
+                PersistenceError::ProviderSettingsInvalid,
+            ));
         };
         connection.execute(
             "INSERT OR IGNORE INTO temp.saved_routes VALUES(?1,?2,?3,?4)",
@@ -74,9 +77,9 @@ pub(super) fn load(
         let Some(mut saved) = routes.iter().find(|route| route["id"] == *id).cloned() else {
             continue;
         };
-        let Some(fields) = saved.as_object_mut() else {
-            continue;
-        };
+        let fields = saved.as_object_mut().ok_or(StoreError::Persistence(
+            PersistenceError::ProviderSettingsInvalid,
+        ))?;
         fields.remove("enabled");
         fields.remove("effort");
         for name in ["model", "effort"] {
@@ -94,12 +97,34 @@ pub(super) fn load(
 }
 
 impl AccountsFile {
-    /// Replaces the file atomically, keeping a copy of the old one. A linked or read-only file is
-    /// the user's to keep: Hull ignores its per-model entries.
+    fn pending_path(&self) -> PathBuf {
+        self.path.with_extension(format!("json.v{VERSION}.pending"))
+    }
+
+    /// Makes a retry survive a crash after the database has committed but before its matching
+    /// routes rewrite.
+    pub(super) fn mark_pending(&self) -> Result<(), StoreError> {
+        let pending = self.pending_path();
+        if pending.exists() {
+            return Ok(());
+        }
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(pending)?;
+        file.sync_all()?;
+        Ok(())
+    }
+
+    /// Replaces the file atomically, keeping a copy of the old one.
     pub(super) fn save(&self) -> Result<(), StoreError> {
         let metadata = std::fs::symlink_metadata(&self.path)?;
         if !metadata.is_file() || metadata.permissions().readonly() {
-            return Ok(());
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "provider routes must be a writable regular file",
+            )
+            .into());
         }
         let mut backup = self.path.clone().into_os_string();
         backup.push(format!(".pre-v{VERSION}.bak"));
@@ -112,6 +137,24 @@ impl AccountsFile {
         file.write_all(&serde_json::to_vec_pretty(&self.document)?)?;
         file.as_file().sync_all()?;
         file.persist(&self.path).map_err(|error| error.error)?;
+        std::fs::remove_file(self.pending_path())?;
         Ok(())
     }
+}
+
+/// Retries the routes half of an interrupted account migration. The temporary route lookup is
+/// only needed by the SQLite migration, so remove it before returning to normal Store use.
+pub(super) fn retry_pending(connection: &Connection, database: &Path) -> Result<(), StoreError> {
+    let pending = database.with_file_name(format!("provider-routes.json.v{VERSION}.pending"));
+    if !pending.exists() {
+        return Ok(());
+    }
+    let accounts = load(connection, database)?;
+    connection.execute_batch("DROP TABLE IF EXISTS temp.saved_routes")?;
+    if let Some(accounts) = accounts {
+        accounts.save()?;
+    } else {
+        std::fs::remove_file(pending)?;
+    }
+    Ok(())
 }

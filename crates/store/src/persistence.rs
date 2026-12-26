@@ -631,6 +631,10 @@ DROP TABLE temp.saved_routes;",
 /// Creates the schema or upgrades it; `true` when an existing database was upgraded.
 fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<bool, StoreError> {
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    // A later schema migration must also finish this older two-file migration first.
+    if version >= accounts::VERSION {
+        accounts::retry_pending(connection, path)?;
+    }
     if version == CURRENT_SCHEMA_VERSION {
         return Ok(false);
     }
@@ -641,6 +645,9 @@ fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<bool, S
         } else {
             None
         };
+        if let Some(accounts) = &accounts {
+            accounts.mark_pending()?;
+        }
         backup_before_migration(connection, path, version)?;
         migrate(connection, MIGRATIONS, version)?;
         if let Some(accounts) = accounts {
