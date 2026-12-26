@@ -129,8 +129,8 @@ sherpa-onnx-sys = { path = "vendor/sherpa-onnx-sys" }
 gpui = { git = "https://github.com/drewling/gpui", rev = "9db996c111e614cdde8003bb055ce206450862a3" }
 gpui_platform_apple = { git = "https://github.com/drewling/gpui", rev = "9db996c111e614cdde8003bb055ce206450862a3" }
 gpui_platform_macos = { git = "https://github.com/drewling/gpui", rev = "9db996c111e614cdde8003bb055ce206450862a3" }
-gpui-component = { git = "https://github.com/drewling/gpui-kit", rev = "4812282fdc619bf193575c90a13128a307c29373" }
-gpui-base = { git = "https://github.com/drewling/gpui-kit", rev = "4812282fdc619bf193575c90a13128a307c29373" }
+gpui-component = { git = "https://github.com/drewling/gpui-kit", rev = "16205e2414086ece82682d8926ae33a30e2de260" }
+gpui-base = { git = "https://github.com/drewling/gpui-kit", rev = "16205e2414086ece82682d8926ae33a30e2de260" }
 
 [workspace.lints.rust]
 # warn, not deny: CI's -D warnings still blocks, and half-finished local edits keep compiling.

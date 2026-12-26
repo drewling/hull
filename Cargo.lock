@@ -2814,7 +2814,7 @@ dependencies = [
 [[package]]
 name = "gpui-base"
 version = "1.1.0"
-source = "git+https://github.com/drewling/gpui-kit?rev=4812282fdc619bf193575c90a13128a307c29373#4812282fdc619bf193575c90a13128a307c29373"
+source = "git+https://github.com/drewling/gpui-kit?rev=16205e2414086ece82682d8926ae33a30e2de260#16205e2414086ece82682d8926ae33a30e2de260"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -2858,7 +2858,7 @@ dependencies = [
 [[package]]
 name = "gpui-component"
 version = "1.1.0"
-source = "git+https://github.com/drewling/gpui-kit?rev=4812282fdc619bf193575c90a13128a307c29373#4812282fdc619bf193575c90a13128a307c29373"
+source = "git+https://github.com/drewling/gpui-kit?rev=16205e2414086ece82682d8926ae33a30e2de260#16205e2414086ece82682d8926ae33a30e2de260"
 dependencies = [
  "anyhow",
  "core-text",
