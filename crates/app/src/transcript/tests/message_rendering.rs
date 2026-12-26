@@ -453,3 +453,23 @@ fn a_selection_copies_the_same_text_whether_or_not_it_scrolled_off_screen(
         assert_eq!(copies[1], copies[0], "{gesture:?}");
     }
 }
+
+/// A turn that ends on empty text drew a bare author heading above the next reply.
+#[gpui::test]
+fn an_empty_reply_draws_no_author_row(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let root = tempfile::tempdir().unwrap();
+    let messages = ["Starting it.", "", "Started it."]
+        .map(|text| Message::from_text(Role::Assistant, text.to_owned()))
+        .to_vec();
+    let (_executor, view, window) =
+        super::tool_cards::mount_tool_history(test_cx, root.path(), messages);
+    draw_frames(window);
+    view.read_with(window, |view, _| {
+        let height = |row| view.list.bounds_for_item(row).unwrap().size.height;
+        assert_eq!(height(1), gpui::px(0.));
+        assert!(height(2) > gpui::px(0.));
+    });
+}

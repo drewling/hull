@@ -358,7 +358,7 @@ impl TranscriptView {
         cx: &mut gpui::App,
     ) -> gpui::Div {
         let rows = self.rows.clone();
-        let provisional_text = (!self.provisional_text.is_empty()).then(|| {
+        let provisional_text = (!self.provisional_text.trim().is_empty()).then(|| {
             streaming_markdown(
                 "transcript-provisional-markdown",
                 &self.provisional_text,
@@ -1049,15 +1049,16 @@ fn render_message_row(
             compaction_divider,
             render_context,
         );
+        // A turn may end on empty text, which gets no author heading of its own.
+        let silent = !message.content().iter().any(tool_calls::is_prose);
         match render_thinking_step(thinking, render_context) {
             Some(thinking) => div()
                 .w_full()
                 .flex()
                 .flex_col()
                 .child(thinking)
-                .when(message.content().iter().any(tool_calls::is_prose), |row| {
-                    row.child(body)
-                }),
+                .when(!silent, |row| row.child(body)),
+            None if silent && message.role() == Role::Assistant => div(),
             None => body,
         }
     }
