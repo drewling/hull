@@ -195,10 +195,12 @@ pub(crate) fn work_needs_completion_in(
 ) -> Result<bool, StoreError> {
     let row: Option<(String, Option<String>, String, bool, bool, bool)> = connection
         .query_row(
+            concat!(
             "SELECT project_id,owner,state,blocked_reason IS NULL,cancellation_revision IS NULL,
                     NOT EXISTS(SELECT 1 FROM wake_intents WHERE task_id=tasks.id AND state='pending' AND stop_reason IS NULL)
-                        AND NOT EXISTS(SELECT 1 FROM pending_messages WHERE task_id=tasks.id AND claimed_run IS NULL)
-             FROM tasks WHERE id=?1",
+                        AND NOT ",
+            crate::pending_messages::unread_change!(),
+            " FROM tasks WHERE id=?1"),
             [task.to_string()],
             |row| {
                 Ok((

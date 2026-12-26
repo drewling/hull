@@ -2,6 +2,13 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.66 (2026-12-26) — One Answer
+
+### Fixed
+
+- Adding to a request while it is still being worked on now gets you one answer covering both, without an early "still waiting" report left under it in Delivered.
+- A reply written in separate parts no longer runs them together into one paragraph.
+
 ## v0.1.1-beta.65 (2026-12-26) — Whole Picture
 
 ### New

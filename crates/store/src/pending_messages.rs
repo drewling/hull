@@ -1504,6 +1504,16 @@ macro_rules! still_owed {
 }
 pub(crate) use still_owed;
 
+/// Whether the requester of the `tasks` row changed it and no turn has read that yet.
+macro_rules! unread_change {
+    () => {
+        "EXISTS(SELECT 1 FROM pending_messages held WHERE held.task_id=tasks.id
+             AND held.claimed_run IS NULL AND held.from_seat=tasks.requester_seat
+             AND held.id IS NOT json_extract(tasks.input_json,'$[0].id'))"
+    };
+}
+pub(crate) use unread_change;
+
 /// Whether `run` still waits to answer the request `task` serves, so a later turn does: work passed
 /// on for it had not come back to `run`, or a command `run` started for it will wake the seat.
 /// Work sent back to the requester never counts. A message the seat sent itself, such as a
@@ -1545,10 +1555,9 @@ pub(crate) fn work_is_out(
             ")
                      AND (wake.task_id=?2 OR wake.task_id IS NULL
                          AND run.source_task_id IS NULL AND run.task_id=?2))
-             -- A change the requester sent that no turn has read yet.
-             OR EXISTS(SELECT 1 FROM tasks task JOIN pending_messages held ON held.task_id=task.id
-                 WHERE task.id=?2 AND held.claimed_run IS NULL
-                     AND held.from_seat=task.requester_seat)"
+             OR EXISTS(SELECT 1 FROM tasks WHERE id=?2 AND ",
+            unread_change!(),
+            ")"
         ),
         params![run.to_string(), task.to_string()],
         |row| row.get(0),
