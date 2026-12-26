@@ -2,6 +2,13 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.67 (2026-12-26) — Full Report
+
+### Fixed
+
+- A teammate's report includes every detail you asked for, including ones you added along the way.
+- While a long command runs in the background, seats wait for its output before reporting figures from it, and say what is still pending only once.
+
 ## v0.1.1-beta.66 (2026-12-26) — One Answer
 
 ### Fixed

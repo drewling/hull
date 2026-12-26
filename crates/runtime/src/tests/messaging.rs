@@ -3490,6 +3490,13 @@ async fn a_request_waits_for_the_command_its_turn_left_running() {
             "update must wait for the detached command"
         );
         assert_eq!(runtime.working_seats(), [(Some(ids.project), ids.bravo)]);
+        provider.requests(|requests| {
+            let started = format!("{:?}", requests[1].messages);
+            assert!(
+                started.contains(crate::PromptId::CommandStarted.shipped()),
+                "{started}"
+            );
+        });
         if stop {
             runtime.stop_seat(ids.project, ids.alpha).await.unwrap();
             assert!(
