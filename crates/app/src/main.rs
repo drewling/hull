@@ -90,7 +90,7 @@ const RELEASE_VERSION: Option<&str> = option_env!("HULL_VERSION");
 const MAIN_WINDOW_MIN_WIDTH: f32 = 760.0;
 const TITLEBAR_LIGHT_POSITION: f32 = 14.0;
 const DEFAULT_LOG_FILTER: &str =
-    "hull_runtime=info,hull_providers=info,hull_mcp=info,hull_startup=info";
+    "hull_app=info,hull_runtime=info,hull_providers=info,hull_mcp=info,hull_startup=info";
 
 // RUST_LOG filters both stderr and the timing-only macOS log.
 fn init_diagnostics() {
@@ -822,5 +822,15 @@ mod tests {
         window.update(|window, cx| window.dispatch_action(Box::new(super::Quit), cx));
         window.run_until_parked();
         window.update(|window, cx| assert!(window.has_toast::<QuitWarningState>(cx)));
+    }
+
+    // A target the filter leaves out is dropped without a word: stall and frame lines were.
+    #[test]
+    fn the_default_log_filter_keeps_the_apps_own_timing_lines() {
+        use tracing_subscriber::prelude::*;
+        let filter = tracing_subscriber::EnvFilter::new(super::DEFAULT_LOG_FILTER);
+        tracing::subscriber::with_default(tracing_subscriber::registry().with(filter), || {
+            assert!(tracing::enabled!(tracing::Level::INFO));
+        });
     }
 }
