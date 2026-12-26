@@ -34,8 +34,6 @@ fn cancellation_context_messages(context: &str, framing: String) -> [Message; 2]
     [framing, data]
 }
 
-/// Sender of a command's result that joins the turn that started it.
-
 /// The results in a saved shell completion, as the model reads them.
 fn command_results_text(context: &serde_json::Value) -> String {
     let results = context["results"].as_array().map_or(&[][..], Vec::as_slice);

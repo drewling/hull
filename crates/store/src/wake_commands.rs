@@ -569,16 +569,28 @@ pub(crate) fn stop_shell_completion_wake(
     Ok(())
 }
 
-/// Records in each source run that quitting stopped its command, so the next turn does not
-/// wait for a result. The note carries the wake's id, like a delivered result.
+/// Tells each seat which of its commands a quit stopped, so it does not wait for a result. The
+/// note goes after the seat's latest turn, where neither later turns nor a summary hide it, and
+/// carries the wake's id, so it is written once. Run this after the unfinished runs are ended.
 pub(crate) fn note_commands_stopped_by_quit(
     transaction: &rusqlite::Transaction<'_>,
 ) -> Result<(), StoreError> {
     let stopped = {
+        // An interrupted turn has already stopped its wakes. A command whose result was saved
+        // with a sibling's did finish.
         let mut statement = transaction.prepare(
-            "SELECT id,source_run_id,shell_task_id FROM wake_intents
-             WHERE shell_task_id IS NOT NULL AND state='pending' AND stop_reason IS NULL
-               AND continuation_context IS NULL ORDER BY rowid",
+            "SELECT wake.id,wake.shell_task_id,
+                    (SELECT id FROM runs WHERE seat_id=source.seat_id
+                        AND project_id IS source.project_id ORDER BY rowid DESC LIMIT 1)
+             FROM wake_intents wake JOIN runs source ON source.id=wake.source_run_id
+             WHERE wake.shell_task_id IS NOT NULL AND wake.state='pending'
+               AND wake.continuation_context IS NULL
+               AND (wake.stop_reason IS NULL OR source.state='interrupted')
+               AND NOT EXISTS(SELECT 1 FROM transcripts WHERE message_id=wake.id)
+               AND NOT EXISTS(SELECT 1 FROM wake_intents saved
+                    WHERE saved.source_run_id=wake.source_run_id
+                      AND instr(saved.continuation_context,wake.shell_task_id))
+             ORDER BY wake.rowid",
         )?;
         let rows = statement.query_map([], |row| {
             Ok((
@@ -589,8 +601,8 @@ pub(crate) fn note_commands_stopped_by_quit(
         })?;
         rows.collect::<Result<Vec<_>, _>>()?
     };
-    for (wake, run, shell_task) in stopped {
-        let record = crate::runs::load_run(transaction, parse_id::<RunId>(&run)?)?;
+    for (wake, shell_task, latest) in stopped {
+        let record = crate::runs::load_run(transaction, parse_id::<RunId>(&latest)?)?;
         crate::transcript::insert_transcript(
             transaction,
             &record.context,
