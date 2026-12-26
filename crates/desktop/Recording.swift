@@ -147,9 +147,6 @@ final class Recording {
             }
             input["element_token"] = token
           }
-          if input["capture_id"] != nil {
-            throw ToolError("Stale recorded capture_id; capture again before acting")
-          }
           results.append(["status": "ok", "result": try action(tool, input, desktop: desktop)])
         } catch {
           results.append(["status": "error", "error": error.localizedDescription])

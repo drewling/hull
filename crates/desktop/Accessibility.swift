@@ -247,9 +247,6 @@ struct Snapshot {
       elements.append(node)
       rows.append(row)
     }
-    if seen.isEmpty || (rows.isEmpty && query.isEmpty) {
-      throw ToolError("No accessible elements. Use capture_mode vision for a screenshot.")
-    }
   }
 
   func row(_ token: String) -> [String: Any]? {
@@ -301,9 +298,8 @@ extension Desktop {
   func state(_ args: [String: Any]) throws -> [String: Any] {
     let (pid, id) = try windowIDs(args)
     var result: [String: Any] = ["pid": Int(pid), "window_id": Int(id)]
-    if args["include_accessibility_tree"] as? Bool != false
-      && args["capture_mode"] as? String != "vision"
-    {
+    // Only a recording leaves the tree out.
+    if args["include_accessibility_tree"] as? Bool != false {
       let window = try axWindow(pid, id)
       let previous = snapshots[id]?.last
       let snapshot = try Snapshot(window: window, args: args)
@@ -332,10 +328,7 @@ extension Desktop {
       result["covered"] =
         "Other windows hide all of this one, so it may have stopped drawing: this screenshot and tree can be old. Clicks and typing still arrive, so do not repeat them. To see the result, set_window_frame it where it shows, for instance on an agent_display."
     }
-    let pixelsOnly =
-      args["capture_mode"] as? String == "vision"
-      || args["include_accessibility_tree"] as? Bool == false
-    if args["include_screenshot"] as? Bool ?? pixelsOnly {
+    if args["include_screenshot"] as? Bool == true {
       result.merge(try capture.call("get_window_state", args)) { _, new in new }
     }
     return result

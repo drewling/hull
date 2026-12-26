@@ -97,7 +97,7 @@ pub(crate) fn schema(code_only: &[ToolSchema]) -> ToolSchema {
 /// covers as many tools as it can.
 fn signatures(tools: &[ToolSchema]) -> Vec<String> {
     // The bundled desktop tools go without: their guide covers the usual calls, their schemas
-    // were rarely fetched next to how often they ran, and 48 of them would fill the budget.
+    // were rarely fetched next to how often they ran, and they would fill the budget.
     let mut signatures: Vec<_> = tools
         .iter()
         .map(|tool| {

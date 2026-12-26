@@ -53,9 +53,6 @@
           ],
           "type": "string"
         },
-        "capture_id": {
-          "type": "string"
-        },
         "count": {
           "type": "integer"
         },

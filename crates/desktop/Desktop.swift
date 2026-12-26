@@ -250,8 +250,6 @@ private func launch(_ args: Fields) throws -> Fields {
   guard let url else { throw ToolError("Application not found. Check list_apps.") }
   let config = NSWorkspace.OpenConfiguration()
   config.activates = false
-  config.arguments = args["additional_arguments"] as? [String] ?? []
-  config.createsNewApplicationInstance = args["creates_new_application_instance"] as? Bool ?? false
   let userApp = urls.isEmpty ? nil : frontmostPid()
   let before = try Dictionary(
     uniqueKeysWithValues: (urls.isEmpty ? [] : windows([:])).compactMap { window in
@@ -474,14 +472,8 @@ final class Desktop {
       return ["bounds": bounds(try axFrame(t.window))]
     case "get_desktop_state", "zoom", "parse_visual_regions", "agent_display":
       return try capture.call(name, args)
-    case "check_permissions":
-      return [
-        "accessibility": AXIsProcessTrusted(), "screen_recording": CGPreflightScreenCaptureAccess(),
-        "displays": NSScreen.screens.count,
-        "system": ProcessInfo.processInfo.operatingSystemVersionString,
-      ]
-    case "get_agent_cursor_state", "set_agent_cursor_enabled", "set_agent_cursor_motion",
-      "set_agent_cursor_badge", "set_agent_cursor_theme":
+    case "get_agent_cursor_state", "set_agent_cursor_motion", "set_agent_cursor_badge",
+      "set_agent_cursor_theme":
       return try cursor.call(name, args)
     default: return try input(name, args)
     }
