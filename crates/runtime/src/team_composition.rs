@@ -1019,6 +1019,12 @@ fn team_failure(error: RuntimeError, fallback: &str) -> ToolOutcome {
             ),
         ),
         RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::Team(
+            hull_store::TeamErrorKind::SeatIconTaken(existing),
+        ))) => tool_error(
+            "seat_icon_taken",
+            format!("seat {existing} already has this icon; choose another that fits the role"),
+        ),
+        RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::Team(
             hull_store::TeamErrorKind::SeatRunning,
         ))) => tool_error(
             "seat_running",

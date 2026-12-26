@@ -70,3 +70,36 @@ fn project_list_entries_reject_a_lead_from_another_project() {
         )))
     ));
 }
+
+/// Two seats with one symbol look the same in the sidebar.
+#[test]
+fn a_project_refuses_a_second_seat_with_the_same_icon() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = ProjectId::new();
+    store
+        .create_project(project, "Project", directory.path())
+        .unwrap();
+    let create = |seat, name: &str| {
+        store.create_seat_configured(hull_core::CreateSeatInput {
+            project,
+            seat,
+            name: name.into(),
+            role: "worker".into(),
+            icon: Some("palette".into()),
+            role_prompt: None,
+            actor: hull_core::Actor::User,
+            initial_model: None,
+            checkout: None,
+            first_brief: None,
+        })
+    };
+    let designer = SeatId::new();
+    create(designer, "Product Designer").unwrap();
+    assert!(matches!(
+        create(SeatId::new(), "Studio Principal"),
+        Err(StoreError::Team(
+            hull_store::TeamErrorKind::SeatIconTaken(taken)
+        )) if taken == designer
+    ));
+}
