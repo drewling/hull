@@ -109,6 +109,8 @@ impl Runtime {
             let mut final_reasoning = String::new();
             let mut yielding_for_reply = false;
             let mut claimed_updates = false;
+            let mut joined = false;
+            let mut triaged = false;
             let mut provider_error = None;
             let mut context_recovery: Option<model_call::ContextRecovery> = None;
             let mut recovery = retry::RouteRecovery::default();
@@ -212,6 +214,7 @@ impl Runtime {
                             request_tools: &[],
                             available_tool_names: &prepared.available_tool_names,
                             cancellation: &cancellation,
+                            sole_request: None,
                         },
                         tool_turn::ToolTurnState {
                             compaction_history: &mut compaction_history,
@@ -222,6 +225,7 @@ impl Runtime {
                             final_text: &mut final_text,
                             final_reasoning: &mut final_reasoning,
                             yielding_for_reply: &mut yielding_for_reply,
+                            triaged: &mut triaged,
                             protected_context: &mut protected_context,
                         },
                     ).await?
@@ -262,6 +266,7 @@ impl Runtime {
                     };
                     let answered_beside = self.take_side_replies(summary_seat, &compaction_history);
                     drop(steering);
+                    joined |= !(incoming.is_empty() && steered.is_empty() && answered_beside.is_empty());
                     // Its last message is the reminder, which is for this turn only.
                     unsaved.extend(answered_beside.last().map(Message::id));
                     for message in answered_beside.into_iter().chain(steered).chain(incoming) {
@@ -652,6 +657,7 @@ impl Runtime {
                             request_tools: &call_tools,
                             available_tool_names: &prepared.available_tool_names,
                             cancellation: &cancellation,
+                            sole_request: (!joined && messages.len() == 1).then(|| messages[0].id()),
                         },
                         tool_turn::ToolTurnState {
                             compaction_history: &mut compaction_history,
@@ -662,6 +668,7 @@ impl Runtime {
                             final_text: &mut final_text,
                             final_reasoning: &mut final_reasoning,
                             yielding_for_reply: &mut yielding_for_reply,
+                            triaged: &mut triaged,
                             protected_context: &mut protected_context,
                         },
                     )
@@ -742,8 +749,9 @@ impl Runtime {
             {
                 let message = Message::from_text(Role::Assistant, final_text.clone())
                     .with_reasoning_summary(&final_reasoning);
-                // A follow-up that found nothing left to do adds no reply to the chat.
-                let silent = final_text.trim().is_empty() && follow_up;
+                // A follow-up that found nothing left to do adds no reply to the chat, and neither
+                // does a triage turn that has answered its question.
+                let silent = final_text.trim().is_empty() && (follow_up || triaged);
                 let saved = if silent {
                     Ok(())
                 } else {

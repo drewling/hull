@@ -61,7 +61,19 @@ pub(super) async fn answer(
     else {
         return tool_error("unavailable", "The decision is no longer available.");
     };
+    let triage = match record.snapshot.away_triage {
+        Some(hull_core::AwayTriage::Claimed { message, .. }) => Some(message),
+        _ => None,
+    };
+    let settled = || {
+        if let Some(message) = triage {
+            let _ = context
+                .effect
+                .set(crate::tools::TurnEffect::Triaged(message));
+        }
+    };
     if record.snapshot.request.state == hull_core::DecisionState::Answered {
+        settled();
         return ToolOutcome::Success {
             content: vec![ContentBlock::Text {
                 text: "This decision is already answered; do not answer it again.".into(),
@@ -86,11 +98,15 @@ pub(super) async fn answer(
         })
         .await;
     match result {
-        Ok(()) => ToolOutcome::Success {
-            content: vec![ContentBlock::Text {
-                text: "The decision was recorded; its continuation is queued when needed.".into(),
-            }],
-        },
+        Ok(()) => {
+            settled();
+            ToolOutcome::Success {
+                content: vec![ContentBlock::Text {
+                    text: "The decision was recorded; its continuation is queued when needed."
+                        .into(),
+                }],
+            }
+        }
         Err(_) => tool_error(
             "answer_not_confirmed",
             "The decision could not be confirmed. Check the Inbox before trying again.",
