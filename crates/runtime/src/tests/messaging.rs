@@ -3419,6 +3419,17 @@ async fn a_command_for_a_request_that_joined(stopped_later: bool) {
             && state().await == hull_core::TaskState::Completed
     })
     .await;
+    if stopped_later {
+        // The turn that got a message while the command ran was told not to read for it.
+        provider.requests(|requests| {
+            let later = requests
+                .iter()
+                .map(|request| format!("{:?}", request.messages))
+                .find(|later| later.contains("stop that"))
+                .unwrap();
+            assert!(later.contains("Reminder from Hull"), "{later}");
+        });
+    }
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     let answer = if stopped_later {
         "the count was stopped"

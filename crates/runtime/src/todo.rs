@@ -86,6 +86,11 @@ impl PlanReminders {
         }
     }
 
+    /// Adds a reminder for this turn that is not about the plan.
+    pub(super) fn add(&mut self, reminder: Message) {
+        self.added.push((reminder, MessageId::new()));
+    }
+
     pub(super) fn added(&self) -> &[(Message, MessageId)] {
         &self.added
     }

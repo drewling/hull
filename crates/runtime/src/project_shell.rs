@@ -4,7 +4,7 @@ use super::{
     shell,
 };
 use crate::tools::messaging::Serves;
-use crate::tools::tool_error;
+use crate::tools::{invalid_tool_arguments, tool_error};
 use std::ffi::OsString;
 use std::sync::{PoisonError, atomic::Ordering};
 
@@ -370,10 +370,7 @@ impl Runtime {
             }
             "read" | "cancel" => {
                 let Some(id) = arguments.get("task_id").and_then(serde_json::Value::as_str) else {
-                    return ToolOutcome::Error {
-                        code: "invalid_shell_action".into(),
-                        message: "read and cancel require a task_id".into(),
-                    };
+                    return invalid_tool_arguments();
                 };
                 let keep_wake = match self.wake_answers_another(id, context.run).await {
                     Ok(keep_wake) => keep_wake,
@@ -781,6 +778,15 @@ impl Runtime {
     }
 }
 
+/// Tells a later turn about a command whose result has yet to arrive.
+pub(crate) fn still_running_reminder(command: &str) -> hull_core::Message {
+    // Not a system message: providers move those above the whole conversation.
+    hull_core::Message::from_text(
+        hull_core::Role::User,
+        format!("Reminder from Hull, not a message from the user. {command:?}: {STARTED_NOTE}"),
+    )
+}
+
 /// Why no command ran when the login shell could not be captured.
 pub(crate) fn shell_not_started(error: &super::RuntimeError) -> ToolOutcome {
     tool_error(
@@ -791,59 +797,67 @@ pub(crate) fn shell_not_started(error: &super::RuntimeError) -> ToolOutcome {
     )
 }
 
-pub(super) fn validate_project_shell_arguments(
-    arguments: &serde_json::Value,
-) -> Result<(), super::RuntimeError> {
+/// What to correct in arguments that pass the schema but not the rules between its fields.
+pub(super) fn project_shell_argument_error(arguments: &serde_json::Value) -> Option<String> {
     let action = arguments
         .get("action")
         .and_then(serde_json::Value::as_str)
         .unwrap_or("run");
-    let timeout_is_valid = !arguments
-        .as_object()
-        .is_some_and(|object| object.contains_key("timeout_seconds"))
-        || project_shell_timeout_seconds(arguments).is_some();
-    let action_valid = match action {
+    let given = |name: &str| arguments.get(name).is_some();
+    let text = |name: &str| {
+        arguments
+            .get(name)
+            .and_then(serde_json::Value::as_str)
+            .is_some()
+    };
+    let refused = |names: &[&str], actions: &str| {
+        names
+            .iter()
+            .find(|name| given(name))
+            .map(|name| format!("`{name}` applies only to action {actions}; remove it"))
+    };
+    match action {
         "run" | "start" => {
-            arguments
-                .get("command")
-                .and_then(serde_json::Value::as_str)
-                .is_some()
-                && timeout_is_valid
-                && arguments.get("task_id").is_none()
+            if !text("command") {
+                Some(format!("`command` is required for action {action}"))
+            } else if given("timeout_seconds") && project_shell_timeout_seconds(arguments).is_none()
+            {
+                Some("`timeout_seconds` must be a positive integer".into())
+            } else if action == "run"
                 && arguments
                     .get("wake_on_exit")
-                    .is_none_or(|value| value.is_boolean() && (action == "start" || value == false))
+                    .is_some_and(|value| value != false)
+            {
+                refused(&["wake_on_exit"], "start")
+            } else {
+                refused(&["task_id"], "read or cancel")
+            }
         }
-        "read" => {
-            arguments
-                .get("task_id")
-                .and_then(serde_json::Value::as_str)
-                .is_some()
-                && arguments.get("timeout_seconds").is_none()
-                && arguments
-                    .get("after_offset")
-                    .is_none_or(|value| value.as_u64().is_some())
-                && arguments.get("max_bytes").is_none_or(|value| {
-                    value
-                        .as_u64()
-                        .is_some_and(|bytes| (1..=shell::MAX_READ_BYTES as u64).contains(&bytes))
-                })
+        "read" | "cancel" if !text("task_id") => {
+            Some(format!("`task_id` is required for action {action}"))
         }
-        "cancel" => {
-            arguments
-                .get("task_id")
-                .and_then(serde_json::Value::as_str)
-                .is_some()
-                && arguments.get("timeout_seconds").is_none()
-                && arguments.get("after_offset").is_none()
-                && arguments.get("max_bytes").is_none()
-        }
-        _ => false,
-    };
-    if action_valid {
-        Ok(())
-    } else {
-        Err(super::RuntimeError::InvalidToolArguments)
+        "read" => refused(&["timeout_seconds"], "run or start").or_else(|| {
+            if arguments
+                .get("after_offset")
+                .is_some_and(|value| value.as_u64().is_none())
+            {
+                Some("`after_offset` must be 0 or more".into())
+            } else if arguments.get("max_bytes").is_some_and(|value| {
+                !value
+                    .as_u64()
+                    .is_some_and(|bytes| (1..=shell::MAX_READ_BYTES as u64).contains(&bytes))
+            }) {
+                Some(format!(
+                    "`max_bytes` must be from 1 to {}",
+                    shell::MAX_READ_BYTES
+                ))
+            } else {
+                None
+            }
+        }),
+        "cancel" => refused(&["timeout_seconds"], "run or start")
+            .or_else(|| refused(&["after_offset", "max_bytes"], "read")),
+        _ => Some("`action` must be run, start, read or cancel".into()),
     }
 }
 
@@ -984,5 +998,27 @@ fn shell_task_outcome(
             code: "shell_task_unavailable".into(),
             message: "shell task state could not be read; do not rerun the command".into(),
         },
+    }
+}
+
+#[cfg(test)]
+mod argument_tests {
+    use serde_json::json;
+
+    #[test]
+    fn a_refused_field_is_named_with_the_action_that_takes_it() {
+        let error = |arguments| super::project_shell_argument_error(&arguments);
+        assert_eq!(
+            error(json!({"action":"read","task_id":"t","timeout_seconds":60})).as_deref(),
+            Some("`timeout_seconds` applies only to action run or start; remove it")
+        );
+        assert_eq!(
+            error(json!({"command":"true","wake_on_exit":true})).as_deref(),
+            Some("`wake_on_exit` applies only to action start; remove it")
+        );
+        assert_eq!(
+            error(json!({"action":"read","task_id":"t","after_offset":0,"max_bytes":65536})),
+            None
+        );
     }
 }

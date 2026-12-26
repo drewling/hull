@@ -646,8 +646,7 @@ impl RuntimeTool for ShellTool {
             .arguments()
             .get("project_id")
             .and_then(|value| serde_json::from_value(value.clone()).ok());
-        (context.project() == self.project || (target.is_some() && target == self.project))
-            && crate::project_shell::validate_project_shell_arguments(call.arguments()).is_ok()
+        context.project() == self.project || (target.is_some() && target == self.project)
     }
 
     fn invoke(
@@ -657,6 +656,11 @@ impl RuntimeTool for ShellTool {
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
         Box::pin(async move {
+            if let Some(reason) =
+                crate::project_shell::project_shell_argument_error(call.arguments())
+            {
+                return Ok(tool_error("invalid_tool_arguments", reason));
+            }
             // Hull chat has no project: its commands start in the user's home folder.
             let root = match self.project {
                 Some(_) => context.project_root.clone(),
