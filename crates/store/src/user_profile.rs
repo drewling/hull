@@ -1,6 +1,6 @@
 use crate::{Store, StoreError, parse_id, parse_timestamp};
 use hull_core::{
-    EventId, ProfileEvidence, ProfileEvidenceSource, Timestamp, USER_PROFILE_MAX_BYTES,
+    DecisionId, EventId, ProfileEvidence, ProfileEvidenceSource, Timestamp, USER_PROFILE_MAX_BYTES,
     USER_PROFILE_MAX_EVIDENCE, USER_PROFILE_MAX_TEXT_BYTES, UserProfileSnapshot,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
@@ -49,13 +49,16 @@ impl Store {
         correction: &str,
     ) -> Result<(), StoreError> {
         // The shape the Learned page reads: what the user said, then what it was about.
-        let text = serde_json::json!({ "question": point, "user_correction": correction });
+        let text = serde_json::json!({
+            "question": bounded_evidence_field(point, 512),
+            "user_correction": bounded_evidence_field(correction, 1024),
+        });
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             record_explicit_correction(
                 &transaction,
-                ProfileEvidenceSource::Correction,
+                ProfileEvidenceSource::Override(DecisionId::new()),
                 &text.to_string(),
             )?;
             transaction.commit()?;

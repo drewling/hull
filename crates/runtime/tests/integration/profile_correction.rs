@@ -2,7 +2,7 @@ use hull_core::user_profile::{UserCorrection, UserCorrectionOutcome};
 use hull_core::{Actor, AnswerOrigin, ProjectId, SeatId};
 use hull_runtime::{
     DecisionReadContext, Runtime, ShutdownMode,
-    testing::{ScriptedProvider, text_turn},
+    testing::{ScriptedProvider, text_turn, tool_turn},
 };
 use hull_store::Store;
 use std::sync::Arc;
@@ -267,4 +267,48 @@ async fn correction_is_bound_to_automatic_answer_and_stale_retry_cannot_restore_
         UserCorrectionOutcome::InsufficientSpace
     );
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn hull_chat_corrects_a_learned_point_that_is_on_the_profile() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().canonicalize().unwrap();
+    let store = Store::open(path.join("hull.sqlite")).unwrap();
+    super::profile_cadence::seed_profile(&store, &path, "- Likes long recaps.");
+    drop(store);
+    let correct = |id: &str, point: &str| {
+        tool_turn(
+            id,
+            "correct_profile",
+            serde_json::json!({"point": point, "correction": "Keep recaps short."}),
+        )
+    };
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        correct("unknown", "Likes dogs."),
+        correct("known", "Likes long recaps."),
+        text_turn("- Likes short recaps."),
+        text_turn("Done"),
+    ]));
+    let (runtime, route) = super::user_profile::profile_runtime(&path, provider.clone()).await;
+    runtime
+        .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
+            configured_routes: vec![route],
+            ..hull_runtime::HostProviderRouteSettings::default()
+        })
+        .unwrap();
+
+    crate::tell_seat(
+        &runtime,
+        runtime.hull_seat_id(),
+        hull_core::RunId::new(),
+        "That point about recaps is wrong",
+    )
+    .await;
+
+    let profile = runtime.user_profile().await.unwrap();
+    assert_eq!(profile.text, "- Likes short recaps.");
+    assert_eq!(profile.evidence.len(), 2);
+    assert!(profile.evidence[1].text.contains("Keep recaps short."));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    provider.requests(|requests| assert_eq!(requests.len(), 4));
 }

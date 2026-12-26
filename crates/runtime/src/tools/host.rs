@@ -52,7 +52,7 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
                 "type": "object",
                 "description": "Correct what Hull learned about the user (Settings > Learned) and rewrite that profile. Only when the user says something learned about them is wrong.",
                 "properties": {
-                    "point": {"type": "string", "minLength": 1, "description": "The learned point that is wrong, as the user quoted it."},
+                    "point": {"type": "string", "minLength": 1, "description": "The one line of the learned profile that is wrong, copied exactly."},
                     "correction": {"type": "string", "minLength": 1, "description": "What is true instead, in the user's words."}
                 },
                 "required": ["point", "correction"],
@@ -404,6 +404,20 @@ async fn correct_profile(
     if point.is_empty() || correction.is_empty() {
         return super::invalid_tool_arguments();
     }
+    let Ok(profile) = runtime.user_profile().await else {
+        return tool_error("correction_not_saved", "The profile could not be read.");
+    };
+    let bare = |line: &str| line.trim().trim_start_matches("- ").trim().to_owned();
+    let point = bare(&point);
+    if !profile.text.lines().any(|line| bare(line) == point) {
+        return tool_error(
+            "point_not_found",
+            format!(
+                "Nothing was saved. `point` must be one line of the learned profile, copied exactly:\n{}",
+                profile.text
+            ),
+        );
+    }
     if let Err(error) = runtime.record_profile_correction(point, correction).await {
         return tool_error(
             "correction_not_saved",
@@ -414,7 +428,7 @@ async fn correct_profile(
     }
     // Saved either way. A rewrite that fails here is retried when the Learned page opens.
     let rewrite = runtime
-        .update_user_profile(None, crate::ProfileUpdate::WhenStale, cancellation)
+        .update_user_profile(crate::ProfileUpdate::WhenStale, cancellation)
         .await;
     match runtime.user_profile().await {
         Ok(profile) if rewrite.is_ok() && !profile.rewrite_required => {

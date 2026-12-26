@@ -86,8 +86,9 @@ impl Runtime {
     }
 
     /// Rewrites the global profile with one bounded, tool-free provider call, if `update` asks
-    /// for one. A revision is attempted once: after a failure the next call waits for the profile
-    /// to change or for Hull to restart. It runs on Hull chat's model.
+    /// for one. A due rewrite is attempted once per revision: after a failure the next one waits
+    /// for the profile to change or for Hull to restart. A stale one the user asks for is tried
+    /// again. It runs on Hull chat's model.
     ///
     /// # Errors
     /// Returns an error for shutdown, Store or provider failure, a timeout or invalid output.
@@ -109,10 +110,11 @@ impl Runtime {
             ProfileUpdate::WhenStale => profile.rewrite_required,
         };
         let nothing_to_read = profile.text.is_empty() && profile.evidence.is_empty();
+        let due = matches!(update, ProfileUpdate::WhenDue);
         if !wanted
             || nothing_to_read
             || !profile.learning_enabled
-            || *attempted == Some(profile.revision)
+            || (due && *attempted == Some(profile.revision))
         {
             return Ok(());
         }
@@ -120,12 +122,22 @@ impl Runtime {
         let saved = self.load_seat_model(None, self.hull_seat_id()).await?;
         let route = crate::seat_model::resolve_target_route(&registry, saved.current.as_ref())?;
         let route = RouteId::from(route.route_id.as_str());
+        // A route that cannot run yet is not an attempt: signing in does not change the profile.
+        let signed_out = registry.host_settings.as_ref().is_some_and(|settings| {
+            settings
+                .route_summaries
+                .iter()
+                .any(|summary| summary.id == route && !summary.can_run())
+        });
+        if due && signed_out {
+            return Ok(());
+        }
         let revision = profile.revision;
-        *attempted = Some(revision);
+        *attempted = (!signed_out).then_some(revision);
         let profile = self
             .store_call(move |store| store.prepare_profile_rewrite(revision))
             .await?;
-        *attempted = Some(profile.revision);
+        *attempted = (!signed_out).then_some(profile.revision);
         // A rejected stream cancels its token, which must not be the caller's.
         let rewrite = self.rewrite_profile_snapshot(route, cancellation.child_token(), profile);
         match tokio::time::timeout(Duration::from_secs(30), rewrite).await {

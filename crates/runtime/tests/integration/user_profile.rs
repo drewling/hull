@@ -87,15 +87,11 @@ async fn rejected_profile_rewrites_never_publish_or_dispatch_tools() {
         update(&runtime).await,
         Err(RuntimeError::ProviderOutputLimitExceeded)
     ));
-    // Opening the profile again does not pay for the same failed revision.
-    update(&runtime).await.unwrap();
-    assert_eq!(provider.request_count(), 1);
-    let profile = runtime.user_profile().await.unwrap();
-    assert_eq!(profile.text, "Original profile");
-    runtime
-        .set_profile_learning(profile.revision, true)
-        .await
-        .unwrap();
+    assert_eq!(
+        runtime.user_profile().await.unwrap().text,
+        "Original profile"
+    );
+    // Opening the profile again retries the same revision.
     assert!(matches!(
         update(&runtime).await,
         Err(RuntimeError::InvalidUserModelRewriteOutput)

@@ -109,7 +109,7 @@ fn each_rewrite_frees_answer_evidence_for_the_largest_text() {
         prepared
             .evidence
             .iter()
-            .any(|item| item.source == ProfileEvidenceSource::Correction)
+            .any(|item| item.text.contains("Keep it short."))
     );
 
     // Escaping counts: quotes double in the stored JSON.

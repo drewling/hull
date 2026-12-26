@@ -27,9 +27,9 @@ pub enum UserCorrectionOutcome {
 #[serde(tag = "kind", content = "decision", rename_all = "snake_case")]
 pub enum ProfileEvidenceSource {
     Answer(DecisionId),
+    /// Something the user said was wrong. One told to Hull in chat has no decision, so its ID
+    /// is new: another kind would stop older builds reading the profile.
     Override(DecisionId),
-    /// The user told Hull a learned point was wrong.
-    Correction,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
