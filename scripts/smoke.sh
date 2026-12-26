@@ -67,9 +67,8 @@ if [ "$mode" = "--real-model" ]; then
   fi
   model=$(jq -er --arg route "$route" '.routes[] | select(.id == $route) | .model' "$route_file" 2>/dev/null)
   if ! jq --arg route "$route" '
-    (.routes[] | select(.id == $route)) as $selected
-    | .default_route = $route
-    | .routes = [.routes[] | select(.id == $route or .id == ($selected.credential_route // "")) | if .id == $route then .effort = "low" | .max_output_tokens = 2048 else . end]
+    .default_route = $route
+    | .routes = [.routes[] | select(.id == $route) | .effort = "low" | .max_output_tokens = 2048]
   ' "$route_file" > "$D/data/provider-routes.json" 2>/dev/null; then
     echo "real-model smoke could not prepare its scratch route" >&2
     exit 2
