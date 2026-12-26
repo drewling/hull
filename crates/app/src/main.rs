@@ -68,6 +68,11 @@ use gpui::{
 use launch::{AppLaunch, usage};
 use quit_warning::QuitWarningState;
 use shell::AppShell;
+use std::{
+    io::Read as _,
+    os::fd::IntoRawFd as _,
+    sync::atomic::{AtomicI32, Ordering},
+};
 
 actions!(
     hull_app,
@@ -109,12 +114,30 @@ fn init_diagnostics() {
         .ok();
 }
 
-extern "C" fn report_sigterm(_: libc::c_int) {
+/// Write end of the pipe that asks a running app to quit; -1 until there is one.
+static SIGTERM_PIPE: AtomicI32 = AtomicI32::new(-1);
+/// How long a SIGTERM quit may take before the process is ended anyway.
+const SIGTERM_QUIT_SECONDS: libc::c_uint = 10;
+
+/// The first SIGTERM quits as ⌘Q does, so background commands stop with Hull. A second one, or
+/// one before the app is running, ends the process.
+extern "C" fn report_sigterm(signal: libc::c_int) {
     const MESSAGE: &[u8] = b"hull: received SIGTERM\n";
-    // SAFETY: write, getpgrp, getpid, kill and _exit are async-signal-safe and the message is
-    // static.
+    let quit = SIGTERM_PIPE.swap(-1, Ordering::Relaxed);
+    // SAFETY: write and alarm are async-signal-safe and both buffers are static.
     unsafe {
         libc::write(libc::STDERR_FILENO, MESSAGE.as_ptr().cast(), MESSAGE.len());
+        if quit >= 0 && libc::write(quit, MESSAGE.as_ptr().cast(), 1) == 1 {
+            libc::alarm(SIGTERM_QUIT_SECONDS);
+            return;
+        }
+    }
+    end_process(signal);
+}
+
+extern "C" fn end_process(_: libc::c_int) {
+    // SAFETY: getpgrp, getpid, kill and _exit are async-signal-safe.
+    unsafe {
         // MCP servers share a launched Hull's process group. A server stuck in a call ignores
         // the closed pipe, so end the whole group, Hull included, rather than orphan it.
         if libc::getpgrp() == libc::getpid() {
@@ -124,13 +147,39 @@ extern "C" fn report_sigterm(_: libc::c_int) {
     }
 }
 
+/// Runs `quit` on the app's thread after a SIGTERM.
+fn quit_on_sigterm(cx: &mut App, quit: fn(&mut App)) {
+    let Ok((mut reader, writer)) = std::io::pipe() else {
+        tracing::warn!("SIGTERM will end Hull without stopping its work");
+        return;
+    };
+    let (send, receive) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        if reader.read_exact(&mut [0]).is_ok() {
+            send.send(()).ok(); // the app is already gone
+        }
+    });
+    SIGTERM_PIPE.store(writer.into_raw_fd(), Ordering::Relaxed);
+    cx.spawn(async move |cx| {
+        if receive.await.is_ok() {
+            cx.update(quit);
+        }
+    })
+    .detach();
+}
+
 fn init_startup_diagnostics() {
     // SAFETY: sigaction is initialized before installation; getpgrp/getppid only read process IDs.
     unsafe {
         let mut action: libc::sigaction = std::mem::zeroed();
         action.sa_sigaction = report_sigterm as *const () as libc::sighandler_t;
+        action.sa_flags = libc::SA_RESTART;
         libc::sigemptyset(&mut action.sa_mask);
-        if libc::sigaction(libc::SIGTERM, &action, std::ptr::null_mut()) != 0 {
+        let mut deadline = action;
+        deadline.sa_sigaction = end_process as *const () as libc::sighandler_t;
+        if libc::sigaction(libc::SIGTERM, &action, std::ptr::null_mut()) != 0
+            || libc::sigaction(libc::SIGALRM, &deadline, std::ptr::null_mut()) != 0
+        {
             eprintln!("hull: could not install SIGTERM handler");
         }
         eprintln!(
@@ -263,6 +312,7 @@ fn main() {
             install_app_commands(cx, launch.data_dir.as_deref());
             quick_entry::install(cx);
             cx.set_global(QuitWarningState::default());
+            quit_on_sigterm(cx, begin_graceful_quit);
             let updater = cx.new(|_| updater::Updater::new(RELEASE_VERSION));
             cx.set_global(updater::UpdaterGlobal(updater));
             cx.set_global(voice_preferences::VoicePreferences::load(
