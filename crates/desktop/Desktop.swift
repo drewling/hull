@@ -148,8 +148,8 @@ private enum FrontProcess {
 
 /// A browser brings itself forward when it is sent a link or clicked on a button such as Aside's
 /// Open as tab, whatever else it was asked. While this is held, and for a moment after, the front
-/// goes back to whichever app the user was last in. Take it before asking the browser, so it is
-/// there however soon the browser asks.
+/// goes back to whichever app the user was last in, until the user switches to the browser
+/// themselves. Take it before asking the browser, so it is there however soon the browser asks.
 final class FrontHold {
   private let timer: DispatchSourceTimer
 
@@ -159,11 +159,21 @@ final class FrontHold {
     let window = focusedWindow(of: user)
     let number = window.flatMap(windowID) ?? 0
     var last = user
+    let began = ProcessInfo.processInfo.systemUptime
     timer = DispatchSource.makeTimerSource(queue: .global(qos: .userInteractive))
     timer.schedule(deadline: .now(), repeating: .milliseconds(1))
-    timer.setEventHandler {
+    timer.setEventHandler { [timer] in
       guard let front = FrontProcess.holder() else { return }
       guard front == browser else { return last = front }
+      // A click, or letting go of Command-Tab, just before is the user's own switch. Hardware state
+      // leaves out the events posted to apps here, and plain typing switches nothing.
+      let recent = min(0.5, ProcessInfo.processInfo.systemUptime - began)
+      let switches: [CGEventType] = [.leftMouseDown, .leftMouseUp, .rightMouseDown, .flagsChanged]
+      if switches.contains(where: {
+        CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) < recent
+      }) {
+        return timer.cancel()
+      }
       FrontProcess.give(to: last, window: last == user ? number : 0)
       if last == user, let window { AXUIElementPerformAction(window, kAXRaiseAction as CFString) }
     }
