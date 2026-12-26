@@ -6,9 +6,9 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### Fixed
 
-- When you ask for figures from a command's output, seats no longer open the file behind it first.
-- A change you send while a long command runs no longer makes a seat run an empty command to fill the wait.
-- When a lead passes on a teammate's report, it keeps the teammate's caveats as worded and adds no assurances of its own.
+- When you name a command's output as the source for figures, seats are told to use it and leave the file behind it unopened.
+- A change you send after a seat has finished its turn, while its command still runs, no longer asks for anything but a short reply.
+- A lead passing on a teammate's report is told to keep the teammate's caveats and not to claim checks nobody made.
 
 ## v0.1.1-beta.68 (2026-12-26) — Quiet Wait
 
