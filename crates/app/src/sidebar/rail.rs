@@ -209,7 +209,8 @@ fn seat_avatar(
     cx: &gpui::App,
 ) -> impl IntoElement + 'static {
     let theme = cx.hull_theme();
-    let (path, tone) = crate::seat_symbol::seat_icon(seat.seat, seat.icon.as_deref());
+    // Quiet on purpose: in this column colour means state.
+    let (path, _) = crate::seat_symbol::seat_icon(seat.seat, seat.icon.as_deref());
     let status = app_seat_status_for_view(seat);
 
     let symbol = div()
@@ -221,7 +222,7 @@ fn seat_avatar(
             gpui::svg()
                 .path(path)
                 .size(px(ICON_SIZE))
-                .text_color(crate::seat_symbol::seat_tone(&theme, tone)),
+                .text_color(theme.text_muted),
         );
     div()
         .size(px(size))
