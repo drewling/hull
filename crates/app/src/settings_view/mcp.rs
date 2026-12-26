@@ -55,6 +55,8 @@ pub(super) struct McpSettingsView {
     /// The servers' own icons by name, for light and dark.
     icons: HashMap<String, [std::sync::Arc<gpui::Image>; 2]>,
     task: Option<Task<()>>,
+    /// Kept separately so clearing the loaded server-list task does not cancel icon loading.
+    icons_task: Option<Task<()>>,
     context: CancellationToken,
     dialog_context: CancellationToken,
     pending_action: Option<actions::PendingAction>,
@@ -90,6 +92,7 @@ impl McpSettingsView {
             servers: None,
             icons: HashMap::new(),
             task: None,
+            icons_task: None,
             context: CancellationToken::new(),
             dialog_context: CancellationToken::new(),
             pending_action: None,
@@ -130,6 +133,7 @@ impl McpSettingsView {
             self.pending_action = None;
             self.notice = None;
             self.task.take();
+            self.icons_task.take();
             self.testing = None;
             self.test_results.clear();
             self.servers = None;
@@ -161,6 +165,7 @@ impl McpSettingsView {
         };
         self.read_error = None;
         self.read_dismissed = false;
+        self.icons_task.take();
         self.testing = None;
         self.test_results.clear();
         self.sync_read_toast(cx);
@@ -173,7 +178,7 @@ impl McpSettingsView {
                 return;
             }
             drop(this.update(cx, |view, cx| {
-                view.task = None;
+                view.icons_task = view.task.take();
                 view.pending_action = None;
                 view.error = None;
                 match result {
@@ -190,17 +195,18 @@ impl McpSettingsView {
             let icons = data
                 .submit_project_command(|runtime| async move { runtime.host_mcp_icons().await })
                 .await;
-            if let Ok(icons) = icons
-                && !context.is_cancelled()
-            {
+            if !context.is_cancelled() {
                 drop(this.update(cx, |view, cx| {
-                    view.icons = icons
-                        .into_iter()
-                        .filter_map(|icon| {
-                            let images = [icon_image(icon.light)?, icon_image(icon.dark)?];
-                            Some((icon.server, images))
-                        })
-                        .collect();
+                    view.icons_task = None;
+                    if let Ok(icons) = icons {
+                        view.icons = icons
+                            .into_iter()
+                            .filter_map(|icon| {
+                                let images = [icon_image(icon.light)?, icon_image(icon.dark)?];
+                                Some((icon.server, images))
+                            })
+                            .collect();
+                    }
                     cx.notify();
                 }));
             }
