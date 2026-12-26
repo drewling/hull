@@ -1589,7 +1589,8 @@ fn inbox_answer(message: &Message) -> Option<(String, bool)> {
         .and_then(serde_json::Value::as_str)
         .filter(|note| !note.trim().is_empty());
     Some((
-        note.map_or(answer.clone(), |note| format!("{answer}\n{note}")),
+        // A blank line, so the reason keeps its own line in Markdown.
+        note.map_or(answer.clone(), |note| format!("{answer}\n\n{note}")),
         away,
     ))
 }

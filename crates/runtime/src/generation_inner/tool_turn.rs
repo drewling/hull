@@ -107,14 +107,25 @@ pub(super) async fn run(
         } else {
             (None, None)
         };
-        let (effective_call, tool_result) = if *awaiting_user_answer {
+        let (effective_call, tool_result) = if *awaiting_user_answer || *triaged {
+            let (code, message) = if *triaged {
+                (
+                    "turn_ended",
+                    "Not run: this turn was only for the Inbox question, which is now answered.",
+                )
+            } else {
+                (
+                    ToolOutcome::AWAITING_USER,
+                    "Not run: this turn is already waiting for the user's answer. Make this call again after the answer if it is still needed.",
+                )
+            };
             (
                 call,
-                ToolResult::new(call_id,
+                ToolResult::new(
+                    call_id,
                     ToolOutcome::Error {
-                        code: ToolOutcome::AWAITING_USER.to_owned(),
-                        message: "Not run: this turn is already waiting for the user's answer. Make this call again after the answer if it is still needed."
-                            .to_owned(),
+                        code: code.to_owned(),
+                        message: message.to_owned(),
                     },
                 ),
             )
@@ -250,7 +261,12 @@ pub(super) async fn run(
         if succeeded && let Some(effect) = effect.get() {
             match effect {
                 crate::tools::TurnEffect::Triaged(message) => {
-                    *triaged |= sole_request == Some(*message);
+                    if sole_request == Some(*message) {
+                        *triaged = true;
+                        // Text from an abandoned attempt is not this turn's reply.
+                        final_text.clear();
+                        final_reasoning.clear();
+                    }
                 }
                 crate::tools::TurnEffect::Assigned { wait } => {
                     wait_for_reply |= *wait && post_hooks_succeeded;

@@ -72,17 +72,14 @@ async fn admitted_away_answer_survives_drain_and_continues_after_restart() {
     let started = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
     let provider = Arc::new(
-        ScriptedProvider::new(vec![
-            tool_turn(
-                "answer",
-                "answer_decision",
-                serde_json::json!({
-                    "project_id": null, "decision_id": decision, "option_id": option,
-                    "answer": "North", "basis": "Matches the user's choice"
-                }),
-            ),
-            text_turn("Answered"),
-        ])
+        ScriptedProvider::new(vec![tool_turn(
+            "answer",
+            "answer_decision",
+            serde_json::json!({
+                "project_id": null, "decision_id": decision, "option_id": option,
+                "answer": "North", "basis": "Matches the user's choice"
+            }),
+        )])
         .with_gate(started.clone(), release.clone()),
     );
     let runtime = configured(root.path(), provider.clone()).await;
@@ -94,12 +91,6 @@ async fn admitted_away_answer_survives_drain_and_continues_after_restart() {
     tokio::pin!(shutdown);
     assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
     let context = DecisionReadContext::for_local_user_including_host(Vec::new());
-    release.notify_one();
-    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
-        .await
-        .unwrap();
-    provider.requests(|requests| assert!(requests[1].messages.iter().flat_map(Message::content).any(|block|
-        matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content } if content.iter().any(|item| matches!(item, ContentBlock::Text { text } if text.contains("The decision was recorded"))))))));
     release.notify_one();
     shutdown.await.unwrap();
     let continuing = Arc::new(ScriptedProvider::new(vec![text_turn("Continuing north")]));
@@ -151,7 +142,6 @@ async fn zero_project_away_answers_host_question_and_continues_once() {
                 "answer": "North", "basis": "Matches the user's choice"
             }),
         ),
-        text_turn("Answered"),
         text_turn("Continuing north"),
     ]));
     let runtime = configured(root.path(), provider.clone()).await;
@@ -206,7 +196,7 @@ async fn zero_project_away_answers_host_question_and_continues_once() {
             .route_id,
         "host-away-alternate"
     );
-    assert_eq!(provider.request_count(), 3);
+    assert_eq!(provider.request_count(), 2);
     assert!(
         runtime
             .pending_host_wakes_due_page(Timestamp::now(), None, 10)
