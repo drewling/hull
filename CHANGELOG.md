@@ -2,6 +2,13 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.70 (2026-12-26) — Loose Ends
+
+### Fixed
+
+- If you quit Hull while a background command is running, the agent now knows on your next message that Hull stopped tracking it, instead of waiting for a result that will never arrive.
+- When a teammate's report already answers your question, Hull and leads pass it on without rereading their history.
+
 ## v0.1.1-beta.69 (2026-12-26) — Source First
 
 ### Fixed

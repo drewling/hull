@@ -814,6 +814,63 @@ async fn source_read_retires_a_durable_shell_wake_before_restart() {
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+/// The next turn after a relaunch hears that the quit stopped its command, whether the turn that
+/// started it had finished or not, and after anything the seat said since.
+#[tokio::test]
+async fn a_command_stopped_by_quit_is_reported_to_the_next_turn() {
+    for mid_turn in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let project = ProjectId::new();
+        let (gate, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        let provider = Arc::new(
+            ScriptedProvider::new(Vec::new())
+                .with_responder(move |call, _| match call {
+                    0 => shell(json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"sleep 60"})),
+                    _ => text_turn("Pending"),
+                })
+                .with_gate_at_call(if mid_turn { 1 } else { 9 }, gate.clone(), release),
+        );
+        let (runtime, seat, task) = seat_runtime(root.path(), project, provider).await;
+        let run = RunId::new();
+        let handle = submit_project_shell_run(&runtime, project, seat, task, run).await;
+        let quit = if mid_turn {
+            gate.notified().await;
+            ShutdownMode::CancelActive
+        } else {
+            handle.wait_for_completion().await.unwrap();
+            run_shell_turn(&runtime, project, seat, task).await;
+            ShutdownMode::Drain
+        };
+        runtime.shutdown(quit).await.unwrap();
+        drop(runtime);
+
+        let provider = Arc::new(ScriptedProvider::new(vec![text_turn("It was stopped")]));
+        let reopened = scripted_runtime(root.path(), project, provider.clone()).await;
+        assert!(no_wake_due(&reopened, project).await);
+        assert_eq!(provider.request_count(), 0, "quitting starts nothing");
+        run_shell_turn(&reopened, project, seat, task).await;
+        provider.requests(|requests| {
+            let messages = &requests[0].messages;
+            let notes: Vec<_> = messages
+                .iter()
+                .enumerate()
+                .filter(|(_, message)| message.is_command_result())
+                .collect();
+            let [(at, note)] = notes.as_slice() else {
+                panic!("one note, mid turn {mid_turn}: {notes:?}");
+            };
+            assert!(message_text(note).contains("Hull quit while command"));
+            assert!(
+                messages[*at..]
+                    .iter()
+                    .all(|message| message.role() != Role::Assistant),
+                "the note follows everything the seat said, mid turn {mid_turn}"
+            );
+        });
+        reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+}
+
 #[tokio::test]
 async fn commands_that_exit_while_their_turn_runs_reach_its_next_step() {
     let root = tempfile::tempdir().unwrap();
@@ -827,7 +884,7 @@ async fn commands_that_exit_while_their_turn_runs_reach_its_next_step() {
                 3 => shell(json!({"project_id":project,"action":"run","command":"sleep 1"})),
                 _ => {
                     *recorded.lock().unwrap() =
-                        messages.iter().filter(|message| hull_runtime::is_command_result(message)).map(message_text).collect::<Vec<_>>().join("\n");
+                        messages.iter().filter(|message| message.is_command_result()).map(message_text).collect::<Vec<_>>().join("\n");
                     text_turn("Saw them")
                 }
             }),

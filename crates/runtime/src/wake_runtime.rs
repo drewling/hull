@@ -7,7 +7,7 @@ use crate::PromptId;
 use crate::runtime_error::RuntimeStoreFailure;
 use crate::tools::messaging::FinalAnswer;
 use hull_core::TaskState;
-use hull_core::{ContentBlock, Message, MessageId, Role};
+use hull_core::{COMMAND_FINISHED, COMMAND_SENDER, ContentBlock, Message, MessageId, Role};
 use tokio_util::task::task_tracker::TaskTrackerToken;
 
 fn answer_context_message(context: &str, away: bool) -> Message {
@@ -33,10 +33,6 @@ fn cancellation_context_messages(context: &str, framing: String) -> [Message; 2]
     );
     [framing, data]
 }
-
-/// Sender of a command's result that joins the turn that started it.
-const COMMAND_SENDER: &str = "Background command";
-const COMMAND_FINISHED: &str = "Background command finished.";
 
 /// The results in a saved shell completion, as the model reads them.
 fn command_results_text(context: &serde_json::Value) -> String {
@@ -70,14 +66,6 @@ pub(crate) fn command_result_message(id: MessageId, context: &str) -> Message {
         }],
     )
     .with_sender_label(COMMAND_SENDER.to_owned())
-}
-
-/// Whether this brought a background command's result into the turn that started it. The chat
-/// shows the result on the command instead.
-#[must_use]
-pub fn is_command_result(message: &Message) -> bool {
-    message.sender_label() == Some(COMMAND_SENDER)
-        && matches!(message.content(), [ContentBlock::Text { text }] if text.starts_with(COMMAND_FINISHED))
 }
 
 fn apply_continuation_context(messages: &mut Vec<Message>, context: &str, cancelled: &str) {

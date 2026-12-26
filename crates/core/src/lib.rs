@@ -43,8 +43,8 @@ pub use ids::{
 };
 pub use mcp::McpCall;
 pub use messages::{
-    ContentBlock, InvalidToolName, Message, MessageDiagnostic, MessagePathContext, Role, ToolCall,
-    ToolOutcome, ToolResult, ToolSchema,
+    COMMAND_FINISHED, COMMAND_SENDER, ContentBlock, InvalidToolName, Message, MessageDiagnostic,
+    MessagePathContext, Role, ToolCall, ToolOutcome, ToolResult, ToolSchema,
 };
 pub use paths::{
     ArtifactRef, ContentHash, InvalidContentHash, InvalidProjectRelativePath, ProjectRelativePath,

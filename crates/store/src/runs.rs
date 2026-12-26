@@ -247,6 +247,9 @@ pub(crate) fn end_run(
             [context.run.to_string()],
         )?;
     }
+    if state == RunState::Interrupted {
+        crate::wake_commands::note_commands_stopped_by_quit(transaction, Some(context.run))?;
+    }
     // A stopped or interrupted turn never resumes, so its shell results are not delivered. A
     // completed one needs no wake for those it read.
     if state == RunState::Failed {

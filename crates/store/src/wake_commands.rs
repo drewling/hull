@@ -569,6 +569,48 @@ pub(crate) fn stop_shell_completion_wake(
     Ok(())
 }
 
+/// Tells each seat which of its commands a quit stopped, so it does not wait for a result. The
+/// note goes after the seat's latest turn, where neither later turns nor a summary hide it, and
+/// carries the wake's id, so it is written once.
+pub(crate) fn note_commands_stopped_by_quit(
+    transaction: &rusqlite::Transaction<'_>,
+    source_run: Option<RunId>,
+) -> Result<(), StoreError> {
+    let stopped = {
+        // A saved result has its continuation, while a stopped reservation has already retired.
+        let mut statement = transaction.prepare(
+            "SELECT wake.id,wake.shell_task_id,
+                    (SELECT id FROM runs WHERE seat_id=source.seat_id
+                        AND project_id IS source.project_id ORDER BY rowid DESC LIMIT 1)
+             FROM wake_intents wake JOIN runs source ON source.id=wake.source_run_id
+             WHERE wake.shell_task_id IS NOT NULL AND wake.state='pending'
+               AND wake.continuation_context IS NULL
+               AND wake.stop_reason IS NULL
+               AND (?1 IS NULL OR wake.source_run_id=?1)
+               AND NOT EXISTS(SELECT 1 FROM transcripts WHERE message_id=wake.id)
+             ORDER BY wake.rowid",
+        )?;
+        let rows = statement.query_map([source_run.map(|id| id.to_string())], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    for (wake, shell_task, latest) in stopped {
+        let record = crate::runs::load_run(transaction, parse_id::<RunId>(&latest)?)?;
+        crate::transcript::insert_transcript(
+            transaction,
+            &record.context,
+            record.attempt,
+            &Message::command_stopped_by_quit(parse_id(&wake)?, &shell_task),
+        )?;
+    }
+    Ok(())
+}
+
 /// The live continuation of `shell_task`'s source run that holds its result, if any.
 fn aggregate_containing(
     transaction: &rusqlite::Transaction<'_>,
@@ -744,6 +786,26 @@ mod tests {
             0,
             "a cancelled source stops its shell continuation"
         );
+    }
+
+    #[test]
+    fn quit_note_keeps_saved_results_and_stopped_reservations_out() {
+        let (_directory, store, run) = host_run_with(&["task", "task-longer", "cancelled"]);
+        complete(&store, run, &["task-longer"], &shell_context("task-longer"));
+        store.stop_shell_completion_wake("cancelled").unwrap();
+        store
+            .finish_run(run, RunState::Interrupted, SeatId::HULL_LEAD, None)
+            .unwrap();
+        let notes: Vec<_> = store
+            .transcripts_for_run(run)
+            .unwrap()
+            .into_iter()
+            .filter(|record| record.message.is_command_result())
+            .collect();
+        assert_eq!(notes.len(), 1);
+        assert!(matches!(notes[0].message.content(),
+            [hull_core::ContentBlock::Text { text }]
+                if text.contains("command task was still running")));
     }
 
     #[test]
