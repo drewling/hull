@@ -1,9 +1,8 @@
 use super::{HostProviderConfigError, RouteEditor, RouteId};
 use std::path::Path;
 
-/// Finds or adds a route for `model` on `base_id`'s credentials. `effort`, when given, must match
-/// exactly; otherwise any effort is reused and a new route copies the base route's effort only
-/// when `supported_efforts` lists it, so a model never starts on a level it does not offer.
+/// Finds or adds a route for `model` on `base_id`'s credentials. Effort belongs to the seat, so
+/// a route is reused whatever its effort and a new one carries none.
 pub(crate) fn ensure_catalog_route(
     data_dir: &Path,
     base_id: &RouteId,
