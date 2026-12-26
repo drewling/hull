@@ -6,7 +6,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### Fixed
 
-- A later turn now knows when an earlier waking command is still running, so it waits for the result instead of checking on it.
+- When you send a follow-up while a background command is running, Hull reminds the agent that the result will arrive automatically.
 - When a shell request combines fields that belong to different actions, Hull now says which field to remove and which action accepts it.
 
 ## v0.1.1-beta.67 (2026-12-26) — Full Report

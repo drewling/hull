@@ -514,10 +514,10 @@ impl ShellTasks {
             |_, owner| owner == seat,
             |state| state.outstanding() && state.status == "running",
         )
-            .into_iter()
-            .filter(|task| task.run != run)
-            .map(|task| task.command.clone())
-            .collect()
+        .into_iter()
+        .filter(|task| task.run != run)
+        .map(|task| task.command.clone())
+        .collect()
     }
 
     /// Whether a command of this seat will still wake it.
