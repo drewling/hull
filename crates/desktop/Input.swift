@@ -206,14 +206,14 @@ extension Desktop {
       let focused = axGet(app, kAXFocusedUIElementAttribute)
       let behind =
         NSWorkspace.shared.frontmostApplication?.processIdentifier != t.pid
-        && (isBrowser(t.pid)
+        && (isChromiumBrowser(t.pid)
           || focused.map { inChromiumPage(unsafeBitCast($0, to: AXUIElement.self)) } == true)
       // It drops these even alone: an emoji is two units, and a new line is not a character to it.
       if behind,
         value.unicodeScalars.contains(where: { $0.value > 0xFFFF || $0 == "\n" || $0 == "\r" })
       {
         throw ToolError(
-          "A browser behind other apps drops emoji and new lines typed as keys, so nothing was typed. Use set_value with the field's element_token, or press_key shift+return between lines."
+          "A Chromium app behind other apps drops emoji and new lines typed as keys, so nothing was typed. Use set_value with the field's element_token, or press_key shift+return between lines."
         )
       }
       let pieces =

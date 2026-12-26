@@ -295,20 +295,33 @@ private var openedPages: [CGWindowID: [Page]] = [:]
 
 func opened(_ window: CGWindowID) -> Bool { openedPages[window] != nil }
 
-/// An app that opens web links and pages holds the user's tabs. The kernel names the program, because
-/// AppKit at times reports no application for a running one, which would leave its tabs unguarded.
-func isBrowser(_ pid: pid_t) -> Bool {
+/// The app bundle of a running program. The kernel names the program, because AppKit at times
+/// reports no application for a running one, which would leave a browser's tabs unguarded.
+private func appBundle(_ pid: pid_t) -> Bundle? {
   var path = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
-  guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { return false }
+  guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { return nil }
   // <name>.app/Contents/MacOS/<program>. Safari's path differs from its registered one.
   let bundle = URL(fileURLWithFileSystemRepresentation: path, isDirectory: false, relativeTo: nil)
     .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-  guard let id = Bundle(url: bundle)?.bundleIdentifier else { return false }
+  return Bundle(url: bundle)
+}
+
+/// An app that opens web links and pages holds the user's tabs.
+func isBrowser(_ pid: pid_t) -> Bool {
+  guard let id = appBundle(pid)?.bundleIdentifier else { return false }
   let workspace = NSWorkspace.shared
   return [
     workspace.urlsForApplications(toOpen: URL(string: "https://a.example")!),
     workspace.urlsForApplications(toOpen: .html),
   ].allSatisfy { apps in apps.contains { Bundle(url: $0)?.bundleIdentifier == id } }
+}
+
+/// Whether the browser draws with Chromium: any but Safari and Firefox's family, which ships XUL.
+func isChromiumBrowser(_ pid: pid_t) -> Bool {
+  guard isBrowser(pid), let app = appBundle(pid) else { return false }
+  return app.bundleIdentifier?.hasPrefix("com.apple.Safari") != true
+    && !FileManager.default.fileExists(
+      atPath: app.bundleURL.appendingPathComponent("Contents/MacOS/XUL").path)
 }
 
 /// The user shares the browser. A window the agent opened a page in takes input only while it
