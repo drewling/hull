@@ -164,11 +164,7 @@ impl RenderOnce for Thumb {
         let ToggleSize(width, height, thumb) = self.size;
         let x = spring(
             (self.id.clone(), "thumb"),
-            px(if self.checked {
-                width - height
-            } else {
-                0.
-            }),
+            px(if self.checked { width - height } else { 0. }),
             cx.theme().motion_tokens().spring_move,
             window,
             cx,

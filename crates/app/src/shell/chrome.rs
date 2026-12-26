@@ -104,8 +104,7 @@ pub(super) fn render_titlebar(
             crate::sidebar::SIDEBAR_RAIL_WIDTH
         } else {
             // Expanded, it fills what the sidebar has left after the toggle.
-            let inside =
-                sidebar_width - leading - crate::theme::CONTROL_HEIGHT - spacing::XS;
+            let inside = sidebar_width - leading - crate::theme::CONTROL_HEIGHT - spacing::XS;
             TITLEBAR_SWITCHER_WIDTH + (inside - TITLEBAR_SWITCHER_WIDTH) * progress
         };
         shell.sidebar.update(cx, |sidebar, cx| {

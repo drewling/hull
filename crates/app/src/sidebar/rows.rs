@@ -316,7 +316,11 @@ pub(super) fn briefing_row(
             .overflow_hidden()
             .h(px(height * grown))
             // The footer's gap grows in with the row.
-            .mt(px(-nav::lerp(spacing::XXS, SIDEBAR_ROW_GAP, morph.progress) * (1. - grown)))
+            .mt(px(-nav::lerp(
+                spacing::XXS,
+                SIDEBAR_ROW_GAP,
+                morph.progress,
+            ) * (1. - grown)))
             .opacity(presence)
             .child(
                 div()

@@ -16,8 +16,10 @@ pub(crate) const SIDEBAR_ROW_INSET: f32 = 8.0;
 /// The two left edges, measured inside the inset highlight: icons and headers, then labels, which
 /// seat icons and pod names share.
 const SIDEBAR_EDGE: f32 = SIDEBAR_ROW_PAD_X - spacing::XXXS / 2.0;
-const SIDEBAR_LABEL_EDGE: f32 =
-    SIDEBAR_ROW_PAD_X - spacing::XXXS + crate::theme::ICON_SIZE + spacing::XXXS + SIDEBAR_STATUS_GAP;
+const SIDEBAR_LABEL_EDGE: f32 = SIDEBAR_ROW_PAD_X - spacing::XXXS
+    + crate::theme::ICON_SIZE
+    + spacing::XXXS
+    + SIDEBAR_STATUS_GAP;
 /// Where every count, dot and switch ends, measured in from its row's right edge.
 const SIDEBAR_TRAILING_INSET: f32 = SIDEBAR_ROW_PAD_X - spacing::XXXS;
 /// The margin that ends an icon button's glyph there too: half the button around the icon box,

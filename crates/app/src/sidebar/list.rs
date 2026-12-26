@@ -567,13 +567,11 @@ fn project_tree(
                     unread: props.unread_seats.contains(&seat.seat),
                 };
                 let content = div().child(seat_row(seat, state, handle, icons, weak, cx));
-                let row = div()
-                    .w_full()
-                    .child(if entering(seat.seat) {
-                        seat_entrance(content, seat.seat, cx)
-                    } else {
-                        content.into_any_element()
-                    });
+                let row = div().w_full().child(if entering(seat.seat) {
+                    seat_entrance(content, seat.seat, cx)
+                } else {
+                    content.into_any_element()
+                });
                 #[cfg(test)]
                 let row = row.debug_selector(move || format!("sidebar-seat-{index}"));
                 tree.push(row.into_any_element());
