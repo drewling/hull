@@ -573,19 +573,14 @@ impl Runtime {
         project: Option<hull_core::ProjectId>,
         seat: hull_core::SeatId,
     ) -> Result<(), crate::RuntimeError> {
-        if let Some(project) = project {
-            self.stop_project_seats(project, Some(seat), Commands::Stop)
+        let stopped = self
+            .inner
+            .shell_tasks
+            .stop_scope(|scope, owner| scope == project && owner == seat)
+            .await;
+        for id in stopped {
+            self.store_call(move |store| store.stop_shell_completion_wake(&id))
                 .await?;
-        } else {
-            let stopped = self
-                .inner
-                .shell_tasks
-                .stop_scope(|scope, owner| scope.is_none() && owner == seat)
-                .await;
-            for id in stopped {
-                self.store_call(move |store| store.stop_shell_completion_wake(&id))
-                    .await?;
-            }
         }
         self.announce_commands_changed(project);
         Ok(())

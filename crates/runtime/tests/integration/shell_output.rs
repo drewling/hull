@@ -867,14 +867,16 @@ async fn commands_that_exit_while_their_turn_runs_reach_its_next_step() {
 async fn a_stopped_seat_is_not_woken_by_commands_that_exit_later() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
+    let (answering, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
     let provider = Arc::new(
         ScriptedProvider::new(Vec::new())
             .with_responder(move |call, _| match call {
                 0 => shell(json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"while [ ! -f go ]; do sleep 0.02; done; touch exited"})),
                 1 => shell(json!({"project_id":project,"action":"start","command":"echo $$ > server; exec /bin/sleep 30"})),
                 2 => shell(json!({"project_id":project,"action":"run","command":"sleep 30"})),
-                _ => text_turn("never reached"),
-            }),
+                _ => text_turn("Done"),
+            })
+            .with_gate_at_call(3, answering.clone(), release.clone()),
     );
     let (runtime, seat, task) = seat_runtime(root.path(), project, provider.clone()).await;
     let run = RunId::new();
@@ -900,14 +902,19 @@ async fn a_stopped_seat_is_not_woken_by_commands_that_exit_later() {
     assert!(alive(&server), "the server must still be up");
     assert_eq!(runtime.background_run(Some(project), seat), Some(run));
     assert!(runtime.has_running_commands() && !runtime.has_outstanding_work());
+    // Stopping the commands leaves the seat's later turn running.
+    let next = submit_project_shell_run(&runtime, project, seat, task, RunId::new()).await;
+    answering.notified().await;
     runtime
         .stop_background_commands(Some(project), seat)
         .await
         .unwrap();
     assert!(!alive(&server), "stopping the commands must end the server");
     assert!(!runtime.has_running_commands());
+    release.notify_one();
+    next.wait_for_completion().await.unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    assert_eq!(provider.request_count(), 3, "no wake follows the stop");
+    assert_eq!(provider.request_count(), 4, "no wake follows the stop");
 }
 
 /// A login shell that failed at startup is captured again by the next thing that needs it, once
