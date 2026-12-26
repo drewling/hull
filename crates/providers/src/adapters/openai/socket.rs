@@ -29,6 +29,7 @@ use tokio_tungstenite::{
 };
 use tokio_util::sync::CancellationToken;
 
+use super::stream::TextPart;
 use crate::adapters::Secret;
 use crate::{ProviderError, adapters::shared};
 
@@ -310,6 +311,7 @@ pub(super) async fn start(
             input: input.iter().map(fingerprint).collect(),
             calls: BTreeSet::new(),
             text: String::new(),
+            text_part: TextPart::default(),
             first: None,
             draining: Duration::ZERO,
             idle_timeout: target.idle_timeout,
@@ -438,6 +440,7 @@ pub(super) struct SocketEvents {
     input: Vec<Fingerprint>,
     calls: BTreeSet<String>,
     text: String,
+    text_part: TextPart,
     first: Option<String>,
     /// How much longer than usual the server may be quiet because the request is still on its
     /// way. A pong or an event shows it has arrived.
@@ -475,6 +478,10 @@ impl SocketEvents {
                 );
             }
             Some("response.output_text.delta") => {
+                // As the reply reads, so the next request's copy of it matches.
+                if self.text_part.starts_paragraph(&event) {
+                    self.text.push_str("\n\n");
+                }
                 self.text
                     .push_str(event["delta"].as_str().unwrap_or_default());
             }

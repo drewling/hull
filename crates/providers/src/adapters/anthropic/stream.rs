@@ -22,6 +22,9 @@ pub(super) struct AnthropicStreamState {
     ignored_blocks: HashSet<u32>,
     /// A thinking block has started, so the next one needs a paragraph break.
     thinking_started: bool,
+    /// The content block the reply's text is in. A new one starts a paragraph; Hull's chat
+    /// requests ask for no citations, which would split one sentence across blocks.
+    text_block: Option<u32>,
     tool_names: WireToolNames,
     stop_error: Option<ProviderError>,
     stop_seen: bool,
@@ -55,6 +58,7 @@ impl AnthropicStreamState {
             tools: BTreeMap::new(),
             ignored_blocks: HashSet::new(),
             thinking_started: false,
+            text_block: None,
             tool_names,
             max_output_tokens,
             stop_error: None,
@@ -353,13 +357,23 @@ impl AnthropicStreamState {
         }
         let delta = event.get("delta").ok_or(ProviderError::MalformedResponse)?;
         match delta.get("type").and_then(Value::as_str) {
-            Some("text_delta") => self.pending.push_back(Ok(ProviderEvent::TextDelta(
-                delta
+            Some("text_delta") => {
+                let text = delta
                     .get("text")
                     .and_then(Value::as_str)
-                    .ok_or(ProviderError::MalformedResponse)?
-                    .to_owned(),
-            ))),
+                    .ok_or(ProviderError::MalformedResponse)?;
+                if !text.is_empty()
+                    && self
+                        .text_block
+                        .replace(index)
+                        .is_some_and(|previous| previous != index)
+                {
+                    self.pending
+                        .push_back(Ok(ProviderEvent::TextDelta("\n\n".to_owned())));
+                }
+                self.pending
+                    .push_back(Ok(ProviderEvent::TextDelta(text.to_owned())));
+            }
             // The signature and any encrypted continuation data stay out of the display.
             Some("thinking_delta") => {
                 if let Some(text) = delta

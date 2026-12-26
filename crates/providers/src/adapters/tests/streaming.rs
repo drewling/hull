@@ -94,6 +94,10 @@ async fn thinking_blocks_stream_their_summary_without_the_signature() {
         json!({"type":"content_block_start","index":2,"content_block":{"type":"text","text":""}}),
         json!({"type":"content_block_delta","index":2,"delta":{"type":"text_delta","text":"Done"}}),
         json!({"type":"content_block_stop","index":2}),
+        json!({"type":"content_block_start","index":3,"content_block":{"type":"text","text":""}}),
+        json!({"type":"content_block_delta","index":3,"delta":{"type":"text_delta","text":" for n"}}),
+        json!({"type":"content_block_delta","index":3,"delta":{"type":"text_delta","text":"ow"}}),
+        json!({"type":"content_block_stop","index":3}),
         json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}),
         json!({"type":"message_stop"}),
         ],
@@ -108,6 +112,14 @@ async fn thinking_blocks_stream_their_summary_without_the_signature() {
         })
         .collect();
     assert_eq!(summary, "Check the parser.\n\nThen the tests.");
+    let reply: String = events
+        .iter()
+        .filter_map(|item| match item {
+            ProviderEvent::TextDelta(delta) => Some(delta.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reply, "Done\n\n for now");
     assert!(events.iter().any(
         |event| matches!(event, ProviderEvent::Usage(usage) if usage.context_total.is_none())
     ));
