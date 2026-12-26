@@ -1,4 +1,5 @@
-//! The header chip for the GitHub pull request of the branch the seat's checkout is on.
+//! The header chips for the seat's checkout: its uncommitted changes and its branch's GitHub pull
+//! request.
 
 use gpui::{Context, IntoElement as _, div, prelude::*, px};
 use hull_runtime::{PullRequest, PullRequestReview, PullRequestState};
@@ -13,10 +14,12 @@ const TITLE_MAX_WIDTH: f32 = 200.0;
 const MERGED_TONE: usize = 2;
 
 impl SeatView {
-    /// Looks the pull request up again for this seat, dropping whatever was shown and any lookup
-    /// still running, so an answer for an earlier seat, branch or visit never replaces it.
-    pub(super) fn refresh_pull_request(&mut self, cx: &mut Context<Self>) {
+    /// Looks the seat's checkout up again, dropping whatever was shown and any lookup still
+    /// running, so an answer for an earlier seat, branch or visit never replaces it.
+    pub(super) fn refresh_checkout(&mut self, cx: &mut Context<Self>) {
         self.pull_request = None;
+        self.uncommitted = 0;
+        self.look_up_uncommitted(cx);
         self.look_up_pull_request(cx);
         cx.notify();
     }
@@ -36,6 +39,94 @@ impl SeatView {
                 .ok();
             }));
         }
+    }
+
+    /// Counts the files Git reports as changed in the seat's folders. It shows nothing rather
+    /// than a partial count when a folder cannot be read.
+    pub(super) fn look_up_uncommitted(&mut self, cx: &mut Context<Self>) {
+        self.uncommitted_task = None;
+        if let (Some(project), true) = (self.target.project, self.active) {
+            let (data, seat) = (self.data.clone(), self.target.seat);
+            self.uncommitted_task = Some(cx.spawn(async move |this, cx| {
+                let paths = async {
+                    let folders = data.seat_folders((project, seat)).await?;
+                    // One file can sit under two of the project's folders.
+                    let mut paths = std::collections::BTreeSet::new();
+                    for folder in folders.folders() {
+                        let changes = data.git_file_changes(folder.root.clone()).await?;
+                        paths.extend(
+                            changes
+                                .into_iter()
+                                .map(|change| folder.root.join(change.path)),
+                        );
+                    }
+                    Ok::<_, String>(paths)
+                };
+                let paths = paths
+                    .await
+                    .inspect_err(|error| tracing::debug!(%error, "no change count to show"));
+                this.update(cx, |this, cx| {
+                    this.uncommitted = paths.map_or(0, |paths| paths.len());
+                    cx.notify();
+                })
+                .ok();
+            }));
+        }
+    }
+
+    pub(super) fn render_uncommitted(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        if self.uncommitted == 0 {
+            return None;
+        }
+        let theme = cx.hull_theme();
+        let label = match self.uncommitted {
+            1 => "1 change".to_owned(),
+            count => format!("{count} changes"),
+        };
+        Some(
+            crate::components::action_button(
+                "seat-changes",
+                crate::components::ActionVariant::Plain,
+                crate::components::ActionSize::Small,
+            )
+            .flex_shrink_0()
+            .accessibility_label(format!("Show uncommitted changes: {label}"))
+            .tooltip("Show uncommitted changes")
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(spacing::XS))
+                    .px(px(spacing::XS))
+                    .child(
+                        gpui::svg()
+                            .path("seat/git-compare.svg")
+                            .size(px(ICON_SIZE))
+                            .flex_none()
+                            .text_color(theme.text_muted),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(META_SIZE))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(theme.text)
+                            .child(label),
+                    ),
+            )
+            .on_click(cx.listener(|this, _, window, cx| {
+                // Closing the panel returns focus to the Project files button. An open panel
+                // hides that button and already holds focus.
+                if !this.file_preview.read(cx).is_open() {
+                    this.files_focus.focus(window, cx);
+                }
+                // Changes made outside Hull are only seen when asked for.
+                this.look_up_uncommitted(cx);
+                this.file_preview
+                    .update(cx, |preview, cx| preview.open_changes(window, cx));
+            }))
+            .into_any_element(),
+        )
     }
 
     pub(super) fn render_pull_request(

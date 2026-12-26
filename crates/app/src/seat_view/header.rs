@@ -179,6 +179,7 @@ impl SeatView {
         let files = (!self.file_preview.read(cx).is_open())
             .then(|| self.render_project_files_button(window, cx));
         let back = self.render_back(cx);
+        let uncommitted = self.render_uncommitted(cx);
         let pull_request = self.render_pull_request(window, cx);
         let overflow = self.render_seat_overflow(window, cx);
         div()
@@ -199,6 +200,7 @@ impl SeatView {
                     .gap(px(spacing::XS))
                     .children(back)
                     .child(title)
+                    .children(uncommitted)
                     .children(pull_request)
                     .children(files)
                     .child(team_toggle)

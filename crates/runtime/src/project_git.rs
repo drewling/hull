@@ -13,6 +13,15 @@ use tokio_util::sync::CancellationToken;
 use crate::{Runtime, RuntimeError};
 
 const OUTPUT_LIMIT: usize = 1024 * 1024;
+const EXCLUDES_QUERY: &[&str] = &[
+    "config",
+    "--includes",
+    "--type=path",
+    "--default",
+    "",
+    "--get",
+    "core.excludesFile",
+];
 
 /// The working-tree state Git reports for a project file.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -80,19 +89,28 @@ async fn changes(root: &Path, target: &Path) -> Result<Vec<GitFileChange>, Runti
             "Cannot preview Git changes with custom filters",
         )));
     }
-    let (bytes, truncated) = git(
-        root,
-        &[
-            "status",
-            "--porcelain=v1",
-            "-z",
-            "--no-renames",
-            "--untracked-files=all",
-            "--",
-        ],
-        Some(target),
-    )
-    .await?;
+    // Read only the ignore path from the user's config. Other settings can run commands.
+    let (bytes, truncated) = git(root, EXCLUDES_QUERY, None).await?;
+    if truncated {
+        return Err(invalid_status());
+    }
+    let path = std::str::from_utf8(&bytes)
+        .map_err(|_| invalid_status())?
+        .trim_suffix('\n');
+    let excludes = format!("core.excludesFile={path}");
+    let mut args = Vec::new();
+    if !path.is_empty() {
+        args.extend(["-c", &excludes]);
+    }
+    args.extend([
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--no-renames",
+        "--untracked-files=all",
+        "--",
+    ]);
+    let (bytes, truncated) = git(root, &args, Some(target)).await?;
     if truncated {
         return Err(RuntimeError::UserFileRead(io::Error::other(
             "Too many Git changes to display",
@@ -134,10 +152,13 @@ async fn git_file_diff(root: &Path, path: &Path) -> Result<Option<GitFileDiff>, 
         args.extend(["HEAD", "--"]);
     }
     let (bytes, truncated) = git(root, &args, Some(relative)).await?;
-    Ok(Some(GitFileDiff {
-        text: String::from_utf8_lossy_owned(bytes),
-        truncated,
-    }))
+    let mut text = String::from_utf8_lossy_owned(bytes);
+    // The viewer already names the file, so start at the first change. A binary or mode-only
+    // change has none and keeps Git's header, which is all it says.
+    if let Some(at) = text.find("\n@@ ") {
+        text.drain(..=at);
+    }
+    Ok(Some(GitFileDiff { text, truncated }))
 }
 
 async fn git(
@@ -151,7 +172,6 @@ async fn git(
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("LC_ALL", "C")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_NO_LAZY_FETCH", "1")
@@ -170,6 +190,15 @@ async fn git(
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .process_group(0);
+    // Even rev-parse expands repository-local paths starting with ~/.
+    for key in ["HOME", "XDG_CONFIG_HOME"] {
+        if let Some(value) = std::env::var_os(key) {
+            command.env(key, value);
+        }
+    }
+    if args != EXCLUDES_QUERY {
+        command.env("GIT_CONFIG_GLOBAL", "/dev/null");
+    }
     let mut child = command.spawn().map_err(RuntimeError::UserFileRead)?;
     let missing_pipe = || RuntimeError::UserFileRead(io::Error::other("Missing Git output pipe"));
     let stdout = child.stdout.take().ok_or_else(missing_pipe)?;
@@ -278,6 +307,10 @@ mod tests {
         fs::write(project.join("added.txt"), "added\n").unwrap();
         run_git(repository.path(), ["add", "project/added.txt"]);
 
+        run_git(
+            repository.path(),
+            ["config", "core.excludesFile", "~/hull-test-missing-ignore"],
+        );
         let entries = changes(&project, Path::new(".")).await.unwrap();
         for (path, status) in [
             ("modified.txt", GitFileStatus::Modified),
@@ -296,6 +329,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+        assert!(modified.text.starts_with("@@ "), "{}", modified.text);
         assert!(modified.text.contains("-before"));
         assert!(modified.text.contains("+after"));
         let untracked = git_file_diff(&project, &project.join("new.txt"))

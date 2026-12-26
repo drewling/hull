@@ -359,6 +359,20 @@ impl FilePreview {
         self.load_project_tree(cx);
     }
 
+    /// Opens Project files on the Changes list.
+    pub(crate) fn open_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_project_files(window, cx);
+        if self
+            .file_tree
+            .as_ref()
+            .is_some_and(|tree| !tree.changes_only)
+        {
+            self.toggle_changes_only(cx);
+        } else {
+            self.refresh_changes(cx);
+        }
+    }
+
     /// Reloads the open tree when a project folder was added or removed.
     pub(crate) fn refresh_project_folders(&mut self, cx: &mut Context<Self>) {
         let (Some(project), Some(_)) = (self.origin, &self.file_tree) else {
@@ -629,6 +643,14 @@ impl FilePreview {
                 }
             });
             futures_util::future::join_all(reads).await;
+            this.update(cx, |this, cx| {
+                if let Some(tree) = &mut this.file_tree {
+                    // Removing the task drops it, so it comes last.
+                    tree.changes_task = None;
+                    cx.notify();
+                }
+            })
+            .ok();
         }));
     }
 
@@ -1132,7 +1154,13 @@ impl FilePreview {
                         )),
                     ),
             );
-        } else if tree.changes_only && tree.statuses.is_empty() {
+        } else if tree.changes_only
+            && tree.statuses.is_empty()
+            // An empty list means a clean checkout only once Git has answered.
+            && self.project_folders.is_some()
+            && tree.changes_task.is_none()
+            && !tree.loading()
+        {
             list = list.child(
                 div()
                     .id("project-file-tree-clean")
