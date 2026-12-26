@@ -1,5 +1,5 @@
-//! The header chips for the seat's checkout: its uncommitted changes and its branch's GitHub pull
-//! request.
+//! The seat's checkout: the header chips for its unfinished changes and its branch's GitHub pull
+//! request, and the branch row Project files shows above the changes.
 
 use gpui::{Context, IntoElement as _, div, prelude::*, px};
 use hull_runtime::{PullRequest, PullRequestReview, PullRequestState};
@@ -8,6 +8,7 @@ use crate::theme::ActiveHullTheme as _;
 use crate::theme::{ICON_SIZE, META_SIZE, spacing};
 
 use super::SeatView;
+use super::file_preview::{CheckoutRow, GitStep};
 
 const TITLE_MAX_WIDTH: f32 = 200.0;
 /// `Theme::seat_tones` is blue, teal, violet, orange, rose; a merged pull request takes violet.
@@ -18,7 +19,10 @@ impl SeatView {
     /// running, so an answer for an earlier seat, branch or visit never replaces it.
     pub(super) fn refresh_checkout(&mut self, cx: &mut Context<Self>) {
         self.pull_request = None;
+        self.pull_request_known = false;
         self.uncommitted = 0;
+        self.checkout = None;
+        self.sync_checkout_row(cx);
         self.look_up_uncommitted(cx);
         self.look_up_pull_request(cx);
         cx.notify();
@@ -28,12 +32,17 @@ impl SeatView {
     /// switched branches or opened one.
     pub(super) fn look_up_pull_request(&mut self, cx: &mut Context<Self>) {
         self.pull_request_task = None;
+        // Until this answers, a pull request may exist that the last answer did not know.
+        self.pull_request_known = false;
+        self.sync_checkout_row(cx);
         if let (Some(project), true) = (self.target.project, self.active) {
             let (data, seat) = (self.data.clone(), self.target.seat);
             self.pull_request_task = Some(cx.spawn(async move |this, cx| {
                 let lookup = data.seat_pull_request(project, seat).await;
                 this.update(cx, |this, cx| {
-                    this.pull_request = lookup;
+                    this.pull_request_known = lookup.is_ok();
+                    this.pull_request = lookup.ok().flatten();
+                    this.sync_checkout_row(cx);
                     cx.notify();
                 })
                 .ok();
@@ -65,8 +74,11 @@ impl SeatView {
                 let paths = paths
                     .await
                     .inspect_err(|error| tracing::debug!(%error, "no change count to show"));
+                let checkout = data.seat_git_checkout(project, seat).await;
                 this.update(cx, |this, cx| {
                     this.uncommitted = paths.map_or(0, |paths| paths.len());
+                    this.checkout = checkout;
+                    this.sync_checkout_row(cx);
                     cx.notify();
                 })
                 .ok();
@@ -74,15 +86,34 @@ impl SeatView {
         }
     }
 
+    /// Hands Project files the branch and the one Git step that comes next.
+    pub(super) fn sync_checkout_row(&mut self, cx: &mut Context<Self>) {
+        let idle = self.active_run().is_none() && !self.composer_sending;
+        let row = self.checkout.as_ref().map(|checkout| {
+            let no_pull_request = self.pull_request_known && self.pull_request.is_none();
+            let step = next_step(checkout, no_pull_request).filter(|_| idle);
+            CheckoutRow {
+                branch: crate::format::without_control_and_bidi(&checkout.branch).into(),
+                unpushed: checkout.unpushed,
+                step,
+            }
+        });
+        self.file_preview
+            .update(cx, |preview, cx| preview.set_checkout(row, cx));
+    }
+
     pub(super) fn render_uncommitted(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        if self.uncommitted == 0 {
-            return None;
-        }
-        let theme = cx.hull_theme();
-        let label = match self.uncommitted {
-            1 => "1 change".to_owned(),
-            count => format!("{count} changes"),
+        let unpushed = self
+            .checkout
+            .as_ref()
+            .map_or(0, |checkout| checkout.unpushed);
+        let (label, tooltip) = match (self.uncommitted, unpushed) {
+            (0, 0) => return None,
+            (0, count) => (format!("{count} to push"), "Show unpushed commits"),
+            (1, _) => ("1 change".to_owned(), "Show uncommitted changes"),
+            (count, _) => (format!("{count} changes"), "Show uncommitted changes"),
         };
+        let theme = cx.hull_theme();
         Some(
             crate::components::action_button(
                 "seat-changes",
@@ -90,8 +121,8 @@ impl SeatView {
                 crate::components::ActionSize::Small,
             )
             .flex_shrink_0()
-            .accessibility_label(format!("Show uncommitted changes: {label}"))
-            .tooltip("Show uncommitted changes")
+            .accessibility_label(format!("{tooltip}: {label}"))
+            .tooltip(tooltip)
             .child(
                 div()
                     .flex()
@@ -212,6 +243,17 @@ impl SeatView {
     }
 }
 
+fn next_step(checkout: &hull_runtime::GitCheckout, no_pull_request: bool) -> Option<GitStep> {
+    // Unknown is not clean: offer nothing over work Git could not read.
+    if checkout.uncommitted? {
+        Some(GitStep::Commit)
+    } else if checkout.unpushed > 0 {
+        Some(GitStep::Push)
+    } else {
+        (checkout.ahead_of_default && no_pull_request).then_some(GitStep::OpenPullRequest)
+    }
+}
+
 /// One line for the tooltip and the accessible name: title, branch, state, review and checks.
 fn describe(pull_request: &PullRequest, title: &str, state: &str) -> String {
     let mut text = format!(
@@ -239,4 +281,29 @@ fn describe(pull_request: &PullRequest, title: &str, state: &str) -> String {
         text.push_str(&format!(" Checks: {}.", counts.join(", ")));
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn offers_one_step_at_a_time_from_commit_to_pull_request() {
+        let mut checkout = hull_runtime::GitCheckout {
+            branch: "work".into(),
+            uncommitted: Some(true),
+            unpushed: 1,
+            ahead_of_default: true,
+        };
+        assert_eq!(next_step(&checkout, true), Some(GitStep::Commit));
+        checkout.uncommitted = None;
+        assert_eq!(next_step(&checkout, true), None);
+        checkout.uncommitted = Some(false);
+        assert_eq!(next_step(&checkout, true), Some(GitStep::Push));
+        checkout.unpushed = 0;
+        assert_eq!(next_step(&checkout, true), Some(GitStep::OpenPullRequest));
+        assert_eq!(next_step(&checkout, false), None);
+        checkout.ahead_of_default = false;
+        assert_eq!(next_step(&checkout, true), None);
+    }
 }

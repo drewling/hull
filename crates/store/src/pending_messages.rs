@@ -402,10 +402,77 @@ fn settle_requests(
     Ok(settled)
 }
 
-/// A message joining a running turn, noted as arriving mid-turn when it carries work.
+/// See [`Store::open_request`].
+fn open_request_in(
+    connection: &Connection,
+    task: TaskId,
+    owner: SeatId,
+) -> Result<Option<(TaskId, SeatId, String)>, StoreError> {
+    let row: Option<(String, String, String)> = connection
+        .query_row(
+            "SELECT request.id,request.requester_seat,request.outcome
+             FROM tasks task LEFT JOIN tasks origin ON origin.id=task.origin_task
+             JOIN tasks request ON request.id=CASE
+                 WHEN origin.owner=?2 THEN origin.id WHEN task.owner=?2 THEN task.id END
+             WHERE task.id=?1 AND request.requester_seat IS NOT NULL
+                 AND request.reply_message_id IS NULL AND request.needs_no_answer=0
+                 AND request.outcome IS NOT NULL",
+            params![task.to_string(), owner.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    row.map(|(task, requester, text)| Ok((parse_id(&task)?, parse_id(&requester)?, text)))
+        .transpose()
+}
+
+fn joined_tasks_in(connection: &Connection, run: RunId) -> Result<Vec<TaskId>, StoreError> {
+    let mut statement = connection.prepare(
+        "SELECT task_id FROM pending_messages WHERE claimed_run=?1 AND task_id IS NOT NULL
+         ORDER BY created_at,rowid",
+    )?;
+    let rows = statement.query_map([run.to_string()], |row| row.get::<_, String>(0))?;
+    rows.map(|row| parse_id(&row?)).collect()
+}
+
+/// The name `on_behalf_of` takes for a request's sender.
+fn request_sender(connection: &Connection, requester: SeatId) -> Result<String, StoreError> {
+    Ok(connection.query_row(
+        "SELECT CASE WHEN project_id IS NULL THEN 'Hull' ELSE name END
+         FROM seats WHERE id=?1",
+        [requester.to_string()],
+        |row| row.get(0),
+    )?)
+}
+
+/// Work IDs for a joining request and its sender's earlier open ones, when that sender now has
+/// several and its name no longer says which is meant.
+fn shared_sender_note(
+    connection: &Connection,
+    owed: &[(TaskId, SeatId, String)],
+) -> Result<Option<String>, StoreError> {
+    let Some(((newest, requester, _), earlier)) = owed.split_last() else {
+        return Ok(None);
+    };
+    let from = request_sender(connection, *requester)?;
+    let mut same = Vec::new();
+    for (task, requester, text) in earlier {
+        if request_sender(connection, *requester)?.eq_ignore_ascii_case(&from) {
+            let excerpt: String = text.trim().chars().take(80).collect();
+            same.push(format!("work {task} ({excerpt:?})"));
+        }
+    }
+    Ok((!same.is_empty()).then(|| {
+        format!(
+            "\n\nThis message is work {newest}. {from} also waits on {}. When you delegate or start a wake_on_exit command, set `on_behalf_of` to the work ID it is for.",
+            same.join(", ")
+        )
+    }))
+}
+
 fn steered_delivery(
     transaction: &Transaction<'_>,
     row: PendingMessage,
+    note: Option<String>,
 ) -> Result<Message, StoreError> {
     let (mut text, sender) = framed_pending_text(transaction, &row)?;
     let mut display = row.display_text;
@@ -429,6 +496,7 @@ fn steered_delivery(
         }
         display.get_or_insert_with(|| text.clone());
         text.push_str(STEERED_NOTE);
+        text.extend(note);
     }
     let mut message = Message::new(row.id, Role::User, vec![ContentBlock::Text { text }])
         .with_sender_label(sender);
@@ -684,11 +752,44 @@ impl Store {
                 return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
             }
             let pending = Self::waiting_messages(&transaction, &context)?;
+            if pending.is_empty() {
+                transaction.commit()?;
+                return Ok(Vec::new());
+            }
+            // What the turn owes so far, so a joining request can say when its sender now has two.
+            let owes = |task| {
+                Ok::<_, StoreError>(
+                    open_request_in(&transaction, task, context.owner)?
+                        .filter(|(_, requester, _)| *requester != context.owner),
+                )
+            };
+            let mut owed: Vec<(TaskId, SeatId, String)> = Vec::new();
+            for task in context
+                .task()
+                .into_iter()
+                .chain(joined_tasks_in(&transaction, run)?)
+            {
+                if let Some(request) = owes(task)?
+                    && !owed.iter().any(|(known, ..)| *known == request.0)
+                {
+                    owed.push(request);
+                }
+            }
             let mut claimed = Vec::with_capacity(pending.len());
             for mut row in pending {
                 let message = match row.user_message.take() {
                     Some(notice) => notice,
-                    None => steered_delivery(&transaction, row)?,
+                    None => {
+                        let mut note = None;
+                        if let Some((_, task)) = row.work
+                            && let Some(request) = owes(task)?
+                            && !owed.iter().any(|(known, ..)| *known == request.0)
+                        {
+                            owed.push(request);
+                            note = shared_sender_note(&transaction, &owed)?;
+                        }
+                        steered_delivery(&transaction, row, note)?
+                    }
                 };
                 transaction.execute(
                     "UPDATE pending_messages SET claimed_run=?1 WHERE id=?2",
@@ -981,23 +1082,7 @@ impl Store {
         task: TaskId,
         owner: SeatId,
     ) -> Result<Option<(TaskId, SeatId, String)>, StoreError> {
-        self.with_connection(|connection| {
-            let row: Option<(String, String, String)> = connection
-                .query_row(
-                    "SELECT request.id,request.requester_seat,request.outcome
-                     FROM tasks task LEFT JOIN tasks origin ON origin.id=task.origin_task
-                     JOIN tasks request ON request.id=CASE
-                         WHEN origin.owner=?2 THEN origin.id WHEN task.owner=?2 THEN task.id END
-                     WHERE task.id=?1 AND request.requester_seat IS NOT NULL
-                         AND request.reply_message_id IS NULL AND request.needs_no_answer=0
-                         AND request.outcome IS NOT NULL",
-                    params![task.to_string(), owner.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                )
-                .optional()?;
-            row.map(|(task, requester, text)| Ok((parse_id(&task)?, parse_id(&requester)?, text)))
-                .transpose()
-        })
+        self.with_connection(|connection| open_request_in(connection, task, owner))
     }
 
     /// The requests a running turn owes an answer to: the one its own task serves, then those that
@@ -1056,14 +1141,7 @@ impl Store {
             if turn.iter().any(|known| known.task == Some(task)) {
                 continue;
             }
-            let from: String = self.with_connection(|connection| {
-                Ok(connection.query_row(
-                    "SELECT CASE WHEN project_id IS NULL THEN 'Hull' ELSE name END
-                     FROM seats WHERE id=?1",
-                    [requester.to_string()],
-                    |row| row.get(0),
-                )?)
-            })?;
+            let from = self.with_connection(|connection| request_sender(connection, requester))?;
             turn.push(TurnRequest {
                 task: Some(task),
                 own: Some(task) == own,
@@ -1079,14 +1157,7 @@ impl Store {
     /// # Errors
     /// Returns an error if the read fails or a stored ID is malformed.
     pub fn joined_tasks(&self, run: RunId) -> Result<Vec<TaskId>, StoreError> {
-        self.with_connection(|connection| {
-            let mut statement = connection.prepare(
-                "SELECT task_id FROM pending_messages WHERE claimed_run=?1 AND task_id IS NOT NULL
-                 ORDER BY created_at,rowid",
-            )?;
-            let rows = statement.query_map([run.to_string()], |row| row.get::<_, String>(0))?;
-            rows.map(|row| parse_id(&row?)).collect()
-        })
+        self.with_connection(|connection| joined_tasks_in(connection, run))
     }
 
     /// Whether `task` only delivered a reply to `owner` and no request is waiting on what `owner`
@@ -1807,7 +1878,14 @@ mod tests {
             ask(SeatId::HULL_LEAD, lead),
         ];
         assert!(store.has_waiting_messages(run).unwrap());
-        assert_eq!(claim(run).len(), 3);
+        let read = claim(run);
+        assert_eq!(read.len(), 3);
+        // The teammate now has two requests here, so only its second one has to name them.
+        let named: Vec<_> = read
+            .iter()
+            .map(|message| format!("{message:?}").contains(&format!("work {own}")))
+            .collect();
+        assert_eq!(named, [true, false, false]);
         assert!(!store.has_waiting_messages(run).unwrap());
         assert!(claim(run).is_empty(), "each arrives once");
         assert_eq!(store.joined_tasks(run).unwrap(), joined);

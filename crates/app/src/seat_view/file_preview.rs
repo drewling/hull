@@ -109,14 +109,52 @@ const FILE_TREE_WIDTH: f32 = 184.0;
 
 pub(crate) enum FilePreviewEvent {
     BrowserVisibilityChanged,
+    /// The branch row's button was pressed.
+    AskSeat(GitStep),
 }
 
 impl gpui::EventEmitter<FilePreviewEvent> for FilePreview {}
+
+/// The Git step a checkout is ready for. The seat does the work when asked.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum GitStep {
+    Commit,
+    Push,
+    OpenPullRequest,
+}
+
+impl GitStep {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Commit => "Commit",
+            Self::Push => "Push",
+            Self::OpenPullRequest => "Open pull request",
+        }
+    }
+
+    /// The message the seat receives, shown in its chat as the user's.
+    pub(crate) fn request(self) -> &'static str {
+        match self {
+            Self::Commit => "Commit the uncommitted changes.",
+            Self::Push => "Push this branch.",
+            Self::OpenPullRequest => "Open a pull request for this branch.",
+        }
+    }
+}
+
+/// The seat's branch as Project files shows it above the changes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct CheckoutRow {
+    pub branch: gpui::SharedString,
+    pub unpushed: usize,
+    pub step: Option<GitStep>,
+}
 
 /// The read-only file panel a seat chat or the Inbox shows beside its own content.
 pub(crate) struct FilePreview {
     data: RuntimeHostData,
     origin: Option<(hull_core::ProjectId, hull_core::SeatId)>,
+    checkout: Option<CheckoutRow>,
     /// The project's name, shown for files at the project root.
     project_name: Option<String>,
     /// Whether the host is the visible destination; hidden hosts ignore stale clicks.
@@ -273,6 +311,7 @@ impl FilePreview {
         Self {
             data,
             origin,
+            checkout: None,
             project_name,
             active: true,
             host_focus,

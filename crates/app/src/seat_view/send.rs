@@ -228,8 +228,13 @@ impl SeatView {
         cx.notify();
     }
 
-    /// Asks the seat to carry on after a failed run, leaving any draft in the composer alone.
+    /// Asks the seat to carry on after a failed run.
     pub(super) fn continue_failed_run(&mut self, cx: &mut Context<Self>) {
+        self.send_request("Continue", cx);
+    }
+
+    /// Sends a button's request to an idle seat, leaving any draft in the composer alone.
+    pub(super) fn send_request(&mut self, request: &'static str, cx: &mut Context<Self>) {
         if self.composer_sending || self.active_run().is_some() {
             return;
         }
@@ -242,6 +247,7 @@ impl SeatView {
         }
         self.composer_sending = true;
         self.composer_error = None;
+        self.sync_checkout_row(cx);
         let data = self.data.clone();
         let project_seat = self.project_seat.clone();
         let target = self.target;
@@ -252,7 +258,7 @@ impl SeatView {
                 .send_seat_message(
                     target,
                     project_seat,
-                    "Continue".to_owned(),
+                    request.to_owned(),
                     run,
                     Vec::new(),
                     false,
@@ -264,6 +270,7 @@ impl SeatView {
                     this.update(cx, |this, cx| {
                         if this.target == target {
                             this.apply_send_result(result, run, window, cx);
+                            this.sync_checkout_row(cx);
                         }
                     })
                     .ok();

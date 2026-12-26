@@ -1806,7 +1806,8 @@ async fn messages_wait_for_a_missing_model_and_start_once_one_is_chosen() {
         assert_eq!(heard.matches(text).count(), 1, "{text}: {heard}");
         heard.find(text).unwrap()
     };
-    assert!(at("first request") < at("second request"));
+    // Each is delivered once; a joining request may also quote the earlier one.
+    assert!(at(":\n\nfirst request") < at(":\n\nsecond request"));
     assert_eq!(
         attention(runtime.seat_view_snapshot(ids.project, 10).await.unwrap()),
         hull_core::SeatAttention::None

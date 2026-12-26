@@ -11,6 +11,7 @@ use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
 use crate::{Runtime, RuntimeError};
+use hull_core::{ProjectId, SeatId};
 
 const OUTPUT_LIMIT: usize = 1024 * 1024;
 const EXCLUDES_QUERY: &[&str] = &[
@@ -39,6 +40,18 @@ pub struct GitFileChange {
     pub status: GitFileStatus,
 }
 
+/// The branch a checkout is on and how far it has got.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GitCheckout {
+    pub branch: String,
+    /// Whether anything is uncommitted; `None` when Git's status cannot be read.
+    pub uncommitted: Option<bool>,
+    /// Commits on no remote. Zero when the repository has no remote to push to.
+    pub unpushed: usize,
+    /// Whether the branch has commits the default branch does not.
+    pub ahead_of_default: bool,
+}
+
 /// A bounded unified diff for one changed text file.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GitFileDiff {
@@ -47,6 +60,13 @@ pub struct GitFileDiff {
 }
 
 impl Runtime {
+    /// The branch of the seat's working folder. `None` for a detached checkout, a folder outside
+    /// Git or a lookup Git refuses.
+    pub async fn seat_git_checkout(&self, project: ProjectId, seat: SeatId) -> Option<GitCheckout> {
+        let folder = self.seat_working_directory(project, seat).await.ok()?;
+        checkout(&folder).await
+    }
+
     /// Returns staged, unstaged, and untracked changes below `root` without Git locks.
     /// A folder outside a worktree has no changes.
     pub async fn git_file_changes(
@@ -65,6 +85,59 @@ impl Runtime {
     ) -> Result<Option<GitFileDiff>, RuntimeError> {
         git_file_diff(&root, &path).await
     }
+}
+
+async fn checkout(root: &Path) -> Option<GitCheckout> {
+    let branch = git_line(root, &["branch", "--show-current"]).await?;
+    if branch.is_empty() {
+        return None;
+    }
+    let remotes = git_line(root, &["remote"]).await?;
+    let unpushed = if remotes.is_empty() {
+        0
+    } else {
+        commits(root, &["HEAD", "--not", "--remotes"])
+            .await
+            .unwrap_or(0)
+    };
+    let remote = remotes
+        .lines()
+        .find(|remote| *remote == "origin")
+        .or_else(|| {
+            (remotes.lines().count() == 1)
+                .then(|| remotes.lines().next())
+                .flatten()
+        });
+    let ahead = if let Some(remote) = remote {
+        let mut ahead = None;
+        for base in ["HEAD", "main", "master"] {
+            let range = format!("{remote}/{base}..HEAD");
+            ahead = commits(root, &[&range]).await;
+            if ahead.is_some() {
+                break;
+            }
+        }
+        ahead
+    } else {
+        None
+    };
+    let status = changes(root, Path::new(".")).await;
+    Some(GitCheckout {
+        branch,
+        uncommitted: status.ok().map(|changes| !changes.is_empty()),
+        unpushed,
+        ahead_of_default: ahead.is_some_and(|ahead| ahead > 0),
+    })
+}
+
+async fn commits(root: &Path, range: &[&str]) -> Option<usize> {
+    let args = [&["rev-list", "--count"], range].concat();
+    git_line(root, &args).await?.parse().ok()
+}
+
+async fn git_line(root: &Path, args: &[&str]) -> Option<String> {
+    let (bytes, _) = git(root, args, None).await.ok()?;
+    Some(String::from_utf8_lossy(&bytes).trim().to_owned())
 }
 
 async fn changes(root: &Path, target: &Path) -> Result<Vec<GitFileChange>, RuntimeError> {
@@ -379,6 +452,55 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(diff.text.contains("+first"));
+    }
+
+    #[tokio::test]
+    async fn reports_the_branch_and_what_is_not_pushed_yet() {
+        let repository = tempdir().unwrap();
+        let commit = [
+            "-c",
+            "user.name=Hull",
+            "-c",
+            "user.email=hull@example.test",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "work",
+        ];
+        run_git(repository.path(), ["init", "-b", "main"]);
+        run_git(repository.path(), commit);
+        let state = |branch: &str, unpushed, ahead_of_default| {
+            Some(GitCheckout {
+                branch: branch.into(),
+                uncommitted: Some(false),
+                unpushed,
+                ahead_of_default,
+            })
+        };
+        // Nowhere to push.
+        assert_eq!(checkout(repository.path()).await, state("main", 0, false));
+
+        run_git(repository.path(), ["remote", "add", "origin", "."]);
+        run_git(
+            repository.path(),
+            ["update-ref", "refs/remotes/origin/main", "HEAD"],
+        );
+        run_git(repository.path(), ["checkout", "-b", "work"]);
+        run_git(repository.path(), commit);
+        assert_eq!(checkout(repository.path()).await, state("work", 1, true));
+        run_git(
+            repository.path(),
+            ["remote", "rename", "origin", "upstream"],
+        );
+        assert_eq!(checkout(repository.path()).await, state("work", 1, true));
+        run_git(
+            repository.path(),
+            ["update-ref", "refs/remotes/upstream/work", "HEAD"],
+        );
+        assert_eq!(checkout(repository.path()).await, state("work", 0, true));
+
+        run_git(repository.path(), ["checkout", "--detach"]);
+        assert_eq!(checkout(repository.path()).await, None);
     }
 
     fn run_git<const N: usize>(root: &Path, arguments: [&str; N]) {

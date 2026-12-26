@@ -188,6 +188,7 @@ fn active_work_with_seats(
                 Err(ViewError::Unsupported) => Err(ViewError::Unsupported),
             },
             pending_obligations: Ok(hull_core::PendingWorkObligations {
+                joined_seat_id: None,
                 count: 1,
                 owner_seat_ids: Vec::new(),
             }),

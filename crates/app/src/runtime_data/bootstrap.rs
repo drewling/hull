@@ -281,12 +281,24 @@ impl RuntimeHostData {
         &self,
         project: ProjectId,
         seat: SeatId,
-    ) -> Option<hull_runtime::PullRequest> {
+    ) -> Result<Option<hull_runtime::PullRequest>, &'static str> {
         let runtime = self.runtime.clone();
         self.executor
             .spawn(async move { runtime.seat_pull_request(project, seat).await })
             .await
-            .inspect_err(|error| tracing::debug!(%error, "pull request lookup task failed"))
+            .map_err(|_| "pull request lookup task failed")?
+    }
+
+    pub(crate) async fn seat_git_checkout(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+    ) -> Option<hull_runtime::GitCheckout> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move { runtime.seat_git_checkout(project, seat).await })
+            .await
+            .inspect_err(|error| tracing::debug!(%error, "checkout lookup task failed"))
             .ok()
             .flatten()
     }

@@ -13,10 +13,10 @@ use gpui_kit::assets::IconName;
 use hull_runtime::{GitFileChange, GitFileStatus};
 
 use super::{
-    FileContent, FilePreview, FilePreviewEvent, FileViewer,
+    CheckoutRow, FileContent, FilePreview, FilePreviewEvent, FileViewer,
     file_menu::{MenuTarget, file_menu},
 };
-use crate::theme::{ActiveHullTheme as _, BODY_SIZE, ICON_SIZE, ICON_SIZE_SM, spacing};
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, ICON_SIZE, ICON_SIZE_SM, META_SIZE, spacing};
 
 const FILE_TREE_HEADER_HEIGHT: f32 = 44.0;
 const FILE_TREE_ROW_HEIGHT: f32 = 28.0;
@@ -297,6 +297,63 @@ fn append_rows(tree: &FileTree, directory: &PathBuf, depth: usize, rows: &mut Ve
 }
 
 impl FilePreview {
+    pub(crate) fn set_checkout(&mut self, row: Option<CheckoutRow>, cx: &mut Context<Self>) {
+        if self.checkout != row {
+            self.checkout = row;
+            cx.notify();
+        }
+    }
+
+    /// The branch, what it has yet to push and the one Git step that comes next.
+    fn render_checkout(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let row = self.checkout.as_ref()?;
+        let theme = cx.hull_theme();
+        let button = row.step.map(|step| {
+            crate::components::action_button(
+                "checkout-step",
+                crate::components::ActionVariant::Default,
+                crate::components::ActionSize::Small,
+            )
+            .flex_shrink_0()
+            .label(step.label())
+            .tooltip(format!("Ask the seat: {}", step.request()))
+            // The seat view withdraws the step once it is actually sending.
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(FilePreviewEvent::AskSeat(step))))
+        });
+        Some(
+            div()
+                .debug_selector(|| "checkout-row".into())
+                .flex_shrink_0()
+                .px(px(spacing::SM))
+                .pt(px(spacing::SM))
+                .flex()
+                // A long branch name keeps the line; the button moves below it.
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap(px(spacing::SM))
+                .text_size(px(META_SIZE))
+                .child(
+                    div()
+                        .min_w_0()
+                        .max_w_full()
+                        .child(
+                            div()
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .whitespace_nowrap()
+                                .child(row.branch.clone()),
+                        )
+                        .children((row.unpushed > 0).then(|| {
+                            div()
+                                .text_color(theme.text_muted)
+                                .child(format!("{} to push", row.unpushed))
+                        })),
+                )
+                .children(button),
+        )
+    }
+
     pub(crate) fn file_browser_visible(&self) -> bool {
         self.file_tree.as_ref().is_some_and(|tree| tree.visible)
     }
@@ -644,6 +701,18 @@ impl FilePreview {
             });
             futures_util::future::join_all(reads).await;
             this.update(cx, |this, cx| {
+                // A commit can clear a diff without touching the watched file.
+                if let Some(tree) = &mut this.file_tree
+                    && tree.changes_error.is_none()
+                    && let Some(viewer) = &mut this.file_viewer
+                    && matches!(viewer.content, FileContent::GitChanges(..))
+                    && tree.status(&viewer.path).is_none()
+                {
+                    tree.visible = true;
+                    viewer.path.clone_from(&tree.root);
+                    viewer.content = FileContent::Browse;
+                    this.clear_open_file_state();
+                }
                 if let Some(tree) = &mut this.file_tree {
                     // Removing the task drops it, so it comes last.
                     tree.changes_task = None;
@@ -1051,6 +1120,7 @@ impl FilePreview {
                         }))
                     }),
             );
+        body = body.children(self.render_checkout(cx).filter(|_| tree.changes_only));
         let mut list = div()
             .id("project-file-tree-list")
             .key_context("ProjectFileTree")
@@ -1314,6 +1384,30 @@ mod tests {
                         && tree.status(&made) == Some(GitFileStatus::Untracked)
                 },
             )
+            .await;
+        window.update(|window, cx| {
+            preview.update(cx, |preview, cx| {
+                preview.request_git_diff(made.clone(), window, cx)
+            })
+        });
+        window
+            .real_condition_for(&preview, wait, "untracked diff", |preview, _| {
+                matches!(
+                    preview.file_viewer.as_ref().unwrap().content,
+                    FileContent::GitChanges(..)
+                )
+            })
+            .await;
+        // Change Git status without triggering a write to the watched file.
+        std::fs::write(folder.join(".git/info/exclude"), "notes/made-by-agent.md\n").unwrap();
+        preview.update(window, |preview, cx| preview.refresh_changes(cx));
+        window
+            .real_condition_for(&preview, wait, "clean diff cleared", |preview, _| {
+                matches!(
+                    preview.file_viewer.as_ref().unwrap().content,
+                    FileContent::Browse
+                )
+            })
             .await;
         executor
             .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
