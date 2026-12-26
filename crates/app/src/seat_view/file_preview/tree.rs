@@ -842,18 +842,6 @@ impl FilePreview {
             .is_some_and(|viewer| matches!(viewer.content, FileContent::GitChanges(..)))
     }
 
-    /// Shows all changes at once when Git has already named some; otherwise the next status
-    /// read does.
-    fn show_known_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let known = self
-            .file_tree
-            .as_ref()
-            .is_some_and(|tree| tree.changed_paths().next().is_some());
-        if known && !self.showing_changes() {
-            self.show_changes(None, window, cx);
-        }
-    }
-
     pub(super) fn toggle_changes_only(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tree) = &mut self.file_tree else {
             return;
@@ -861,8 +849,7 @@ impl FilePreview {
         tree.changes_only = !tree.changes_only;
         tree.reindex();
         if tree.changes_only {
-            self.show_known_changes(window, cx);
-            self.refresh_changes(cx);
+            self.open_changes(window, cx);
         }
         cx.notify();
     }
