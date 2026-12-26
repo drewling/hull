@@ -17,15 +17,16 @@ use hull_runtime::{Prompt, PromptGroup, PromptId};
 
 use crate::components::{
     ActionSize, ActionVariant, action_button, instructions_error, instructions_textarea,
-    select_trigger, settings_page,
+    segmented_control, select_trigger, settings_page,
 };
 use crate::runtime_data::{RuntimeHostData, instructions::InstructionsError};
 use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
 
 const EDITOR_MIN_HEIGHT: f32 = 150.0;
 /// The window height the editor leaves to the titlebar, page header and the rows around it.
-const EDITOR_PAGE_CHROME: f32 = 393.0;
+const EDITOR_PAGE_CHROME: f32 = 397.0;
 const PICKER_WIDTH: f32 = 280.0;
+const VIEW_SWITCH_WIDTH: f32 = 360.0;
 const MENU_MAX_HEIGHT: f32 = 440.0;
 
 fn group_title(group: PromptGroup) -> &'static str {
@@ -399,28 +400,6 @@ impl InstructionsView {
                 ))
             })
     }
-
-    /// One of the two views; the one shown reads as a raised tab.
-    fn view_tab(
-        &self,
-        id: &'static str,
-        label: &'static str,
-        seat: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let variant = if self.seats.shown == seat {
-            ActionVariant::Default
-        } else {
-            ActionVariant::Plain
-        };
-        action_button(id, variant, ActionSize::Default)
-            .label(label)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.seats.shown = seat;
-                this.load_seats(cx);
-                cx.notify();
-            }))
-    }
 }
 
 impl Render for InstructionsView {
@@ -430,11 +409,21 @@ impl Render for InstructionsView {
                 .text_color(cx.hull_theme().text_muted)
                 .child("Connect Hull to edit its instructions.")
         } else {
-            let tabs = div()
-                .flex()
-                .gap(px(spacing::XXS))
-                .child(self.view_tab("instructions-edit", "Edit", false, cx))
-                .child(self.view_tab("instructions-seat", "What a seat receives", true, cx));
+            let tabs = segmented_control(
+                "instructions-view",
+                ["Edit", "What a seat receives"]
+                    .map(|label| (label.into(), label.into_any_element())),
+                usize::from(self.seats.shown),
+                false,
+                |this: &mut Self, index, _, cx| {
+                    this.seats.shown = index == 1;
+                    this.load_seats(cx);
+                    cx.notify();
+                },
+                window,
+                cx,
+            )
+            .w(px(VIEW_SWITCH_WIDTH));
             let view = if self.seats.shown {
                 self.render_seat(cx)
             } else {
