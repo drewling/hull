@@ -59,12 +59,40 @@ fn hook_failure_detail(
         );
     }
     // Commands and stderr can contain credentials in arbitrary formats, so neither is persisted.
+    // Only the name of a program that could not be found is.
     let mut detail = format!("{} hook failed ({status})", handler.event.as_str());
+    match &result.output {
+        Some(output) if output.exit_code == Some(127) && !output.stderr.is_empty() => {
+            detail.push_str("; command not found: ");
+            detail.push_str(&output.stderr);
+        }
+        // Without a shell the program is the whole command.
+        None if handler.args.is_some()
+            && matches!(outcome, ToolOutcome::Error { code, .. } if code == "process_start_failed") =>
+        {
+            detail.push_str("; could not start: ");
+            detail.push_str(&handler.command);
+        }
+        _ => {}
+    }
     if parse_error != "hook process did not exit successfully" {
         detail.push_str("; ");
         detail.push_str(parse_error);
     }
     detail
+}
+
+/// The program a shell could not find, from the last "not found" line it printed.
+fn missing_command(stderr: &str) -> Option<String> {
+    let name = stderr.lines().rev().find_map(|line| {
+        [": command not found", ": No such file or directory"]
+            .iter()
+            .find_map(|suffix| line.strip_suffix(suffix))?
+            .rsplit(": ")
+            .next()
+    })?;
+    (hooks::redact_sensitive_text(name) == name)
+        .then(|| name.chars().filter(|c| !c.is_control()).take(200).collect())
 }
 
 impl Runtime {
@@ -508,7 +536,11 @@ impl Runtime {
             if hooks::redact_sensitive_text(&text) != text {
                 output.stdout = "[redacted sensitive hook output]".into();
             }
-            output.stderr.clear();
+            // Keep only what names the failure; see `hook_failure_detail`.
+            output.stderr = match output.exit_code {
+                Some(127) => missing_command(&output.stderr).unwrap_or_default(),
+                _ => String::new(),
+            };
         }
         tracing::info!(
             outcome = tool_outcome_class(&outcome.outcome),
