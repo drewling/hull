@@ -648,12 +648,7 @@ fn begin_graceful_quit(cx: &mut App) {
         .map(|host| host.0.clone());
     cx.spawn(async move |cx| {
         // Draft saves use Runtime's Store. It must happen before shutdown takes that Store away.
-        if let Some(host) = &host
-            && host.data().save_queued_composer_drafts().await.is_err()
-        {
-            save_drafts_and_quit(cx).await;
-            return;
-        }
+        save_drafts_before_quit(cx).await;
         if let Some(host) = host
             && let Err(error) = host
                 .shutdown(hull_runtime::ShutdownMode::CancelActive)
@@ -699,7 +694,8 @@ fn begin_graceful_quit(cx: &mut App) {
     .detach();
 }
 
-pub(crate) async fn save_drafts_and_quit(cx: &mut AsyncApp) {
+/// Lets the user retry a draft save before its caller completes quitting.
+async fn save_drafts_before_quit(cx: &mut AsyncApp) {
     let host = cx.update(|cx| {
         cx.try_global::<shell::RuntimeHostGlobal>()
             .map(|host| host.0.data())
@@ -742,6 +738,10 @@ pub(crate) async fn save_drafts_and_quit(cx: &mut AsyncApp) {
             }
         }
     }
+}
+
+pub(crate) async fn save_drafts_and_quit(cx: &mut AsyncApp) {
+    save_drafts_before_quit(cx).await;
     cx.update(|cx| cx.quit());
 }
 
