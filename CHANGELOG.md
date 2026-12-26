@@ -10,7 +10,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### Improved
 
-- A change view starts at the first changed line instead of repeating Git's file header.
+- Changes are easier to read: removed lines are red, and Git's file header and the meaningless line numbers are gone.
 
 ### Fixed
 

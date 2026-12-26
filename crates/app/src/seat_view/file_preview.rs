@@ -9,7 +9,7 @@ use gpui_component::{
     button::Button,
     input::{
         Copy, Editor, EditorState, GutterDecoration, LineDecoration, LineDecorationProvider,
-        SelectAll,
+        SelectAll, TextDecoration,
     },
     menu::{ContextMenuExt as _, PopupMenu},
     tooltip::Tooltip,
@@ -874,6 +874,7 @@ impl FilePreview {
                 match result {
                     Ok(Some(diff)) => {
                         replace_text(editor, &diff.text, window, cx);
+                        paint_removed_lines(editor, cx);
                         *truncated = diff.truncated;
                         this.stale = None;
                     }
@@ -2304,9 +2305,36 @@ fn git_diff_content(
         window,
         cx,
     ) {
-        FileContent::Source(editor) => FileContent::GitChanges(editor, truncated),
+        FileContent::Source(editor) => {
+            // The diff's own line numbers say nothing about the file.
+            editor.update(cx, |state, cx| state.set_line_number(false, window, cx));
+            paint_removed_lines(&editor, cx);
+            FileContent::GitChanges(editor, truncated)
+        }
         _ => FileContent::Error("The changes could not be shown as text.".into()),
     }
+}
+
+/// The kit's diff grammar colors removed lines as keywords; they should read as removals.
+fn paint_removed_lines(editor: &Entity<EditorState>, cx: &mut Context<FilePreview>) {
+    let style = gpui::HighlightStyle {
+        color: Some(cx.hull_theme().status_error.into()),
+        ..Default::default()
+    };
+    editor.update(cx, |state, cx| {
+        let mut end = 0;
+        let removed = state
+            .value()
+            .split_inclusive('\n')
+            .filter_map(|line| {
+                let start = end;
+                end += line.len();
+                line.starts_with('-')
+                    .then(|| TextDecoration::new(start..end, style))
+            })
+            .collect();
+        state.create_decorations_collection(removed, cx);
+    });
 }
 
 /// The byte range of the cited lines, or `None` when the file ends before them.
