@@ -280,6 +280,22 @@ fn upsert_seats(
 ) -> Result<(), StoreError> {
     let project = definition.project.to_string();
     for seat in &definition.seats {
+        // Existing seat identities belong to Hull, so imported identity fields remain ignored.
+        let existing: Option<()> = transaction
+            .query_row(
+                "SELECT 1 FROM seats WHERE project_id=?1 AND id=?2",
+                params![project, seat.id.to_string()],
+                |_| Ok(()),
+            )
+            .optional()?;
+        if existing.is_none() {
+            super::project_work::roster::ensure_unique_seat_icon(
+                transaction,
+                definition.project,
+                &seat.icon,
+                seat.id,
+            )?;
+        }
         let current_json = seat.model.as_ref().map(serde_json::to_string).transpose()?;
         let changed = transaction.execute(
             "INSERT INTO seats(id,project_id,name,role,created_at,pod_id,model_route_current_json,icon,role_prompt)

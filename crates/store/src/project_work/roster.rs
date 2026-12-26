@@ -46,6 +46,30 @@ pub(crate) fn validate_seat_identity(
     Ok(())
 }
 
+pub(crate) fn ensure_unique_seat_icon(
+    transaction: &rusqlite::Transaction<'_>,
+    project: ProjectId,
+    icon: &Option<String>,
+    seat: SeatId,
+) -> Result<(), StoreError> {
+    let Some(icon) = icon else {
+        return Ok(());
+    };
+    let taken: Option<String> = transaction
+        .query_row(
+            "SELECT id FROM seats WHERE project_id=?1 AND icon=?2 AND id<>?3",
+            params![project.to_string(), icon, seat.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(taken) = taken {
+        return Err(StoreError::Team(crate::TeamErrorKind::SeatIconTaken(
+            parse_id(&taken)?,
+        )));
+    }
+    Ok(())
+}
+
 fn insert_seat(
     transaction: &rusqlite::Transaction<'_>,
     input: CreateSeatInput,
@@ -101,20 +125,7 @@ fn insert_seat(
         )));
     }
     // The sidebar tells seats apart by their symbol.
-    if let Some(icon) = &icon {
-        let taken: Option<String> = transaction
-            .query_row(
-                "SELECT id FROM seats WHERE project_id=?1 AND icon=?2",
-                params![project.to_string(), icon],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if let Some(taken) = taken {
-            return Err(StoreError::Team(crate::TeamErrorKind::SeatIconTaken(
-                parse_id(&taken)?,
-            )));
-        }
-    }
+    ensure_unique_seat_icon(transaction, project, &icon, seat)?;
     transaction.execute(
         "INSERT INTO seats(id,project_id,name,role,created_at,model_route_current_json,icon,role_prompt,pod_id,checkout_path,first_brief) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
         params![seat.to_string(), project.to_string(), name, role, Timestamp::now().to_string(), initial_model, icon, role_prompt, pod.map(|id| id.to_string()), checkout.as_deref().map(|path| std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str())), first_brief],

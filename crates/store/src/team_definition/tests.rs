@@ -101,6 +101,22 @@ fn team_file_import_preserves_existing_seat_identity() {
 }
 
 #[test]
+fn team_file_import_rejects_duplicate_icons_for_new_seats() {
+    let data = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(data.path().join("store.sqlite")).unwrap();
+    let mut definition = team_definition();
+    definition.seats[0].icon = Some("telescope".into());
+
+    assert!(matches!(
+        store
+            .sync_project_team_definition(root.path(), &definition)
+            .unwrap_err(),
+        StoreError::Team(crate::TeamErrorKind::SeatIconTaken(id)) if id == definition.seats[0].id
+    ));
+}
+
+#[test]
 fn team_model_import_keeps_the_saved_route_when_omitted_and_replaces_it_when_set() {
     let (_data, root, store, mut definition) = synced();
     let seat = definition.seats[1].id;
