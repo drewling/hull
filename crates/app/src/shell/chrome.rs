@@ -1,5 +1,5 @@
 use super::*;
-use crate::theme::ActiveHullTheme as _;
+use crate::theme::{ActiveHullTheme as _, spacing};
 
 #[derive(Clone)]
 pub(super) struct SidebarResize;
@@ -73,38 +73,77 @@ pub(super) fn sidebar_toggle_tooltip(label: &str, keymap: Option<&KeymapState>) 
         .map_or_else(|| label.to_owned(), |chord| format!("{label} ({chord})"))
 }
 
+/// The top strip. Beside an expanded sidebar its left part is that sidebar's surface, so the
+/// sidebar runs the full height with the window controls and project switcher inside it.
 pub(super) fn render_titlebar(
     shell: &AppShell,
     layout: ShellLayout,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<AppShell>,
 ) -> gpui::AnyElement {
+    let progress = if layout.narrow {
+        0.
+    } else {
+        crate::interaction_motion::panel_progress(
+            "titlebar-sidebar",
+            !layout.sidebar_collapsed,
+            window,
+            cx,
+        )
+    };
     let theme = cx.hull_theme();
     let toggle = sidebar_toggle(shell, layout, window, cx);
+    let leading = if layout.fullscreen {
+        TITLEBAR_FULLSCREEN_LEADING_INSET
+    } else {
+        TITLEBAR_WINDOWED_LEADING_INSET
+    };
+    let sidebar_width = shell.sidebar.read(cx).width();
     let switcher = (layout.narrow || layout.sidebar_visible).then(|| {
         let width = if layout.narrow {
             crate::sidebar::SIDEBAR_RAIL_WIDTH
         } else {
-            TITLEBAR_SWITCHER_WIDTH
+            // Expanded, it fills what the sidebar has left after the toggle.
+            let inside =
+                sidebar_width - leading - crate::theme::CONTROL_HEIGHT - spacing::XS;
+            TITLEBAR_SWITCHER_WIDTH + (inside - TITLEBAR_SWITCHER_WIDTH) * progress
         };
         shell.sidebar.update(cx, |sidebar, cx| {
             sidebar.titlebar_switcher(width, &shell.sidebar_switcher_focus, window, cx)
         })
     });
+    let surface_width = sidebar_width * progress;
     div()
+        .relative()
         .h(px(TITLEBAR_HEIGHT))
         .w_full()
         .flex()
         .items_center()
         .flex_shrink_0()
-        .pl(px(if layout.fullscreen {
-            TITLEBAR_FULLSCREEN_LEADING_INSET
-        } else {
-            TITLEBAR_WINDOWED_LEADING_INSET
-        }))
-        .bg(theme.surface)
-        .border_b_1()
-        .border_color(theme.border)
+        .pl(px(leading))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(px(surface_width))
+                .right_0()
+                .bg(theme.bg),
+        )
+        .when(progress > 0., |row| {
+            row.child(
+                div()
+                    .debug_selector(|| "titlebar-sidebar".to_owned())
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left_0()
+                    .w(px(surface_width))
+                    .bg(crate::sidebar::sidebar_surface(false, cx))
+                    .border_r_1()
+                    .border_color(theme.border),
+            )
+        })
         .child(toggle)
         .when_some(switcher, |row, switcher| {
             row.child(
