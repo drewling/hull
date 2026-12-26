@@ -13,6 +13,7 @@ const SECOND_PRESS_WINDOW: Duration = Duration::from_secs(8);
 
 #[derive(Clone, Default)]
 pub(crate) struct QuitWarningState {
+    pub(crate) saving_prompt_open: bool,
     first_press: Arc<Mutex<Option<Instant>>>,
     prompt_open: Arc<AtomicBool>,
     shutdown_started: Arc<AtomicBool>,
