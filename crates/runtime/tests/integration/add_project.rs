@@ -49,6 +49,7 @@ async fn hull_chat_adds_a_folder_once_before_any_project_exists() {
         call("again", path.to_str().unwrap()),
         call("relative", "garden"),
         text_turn("Done"),
+        text_turn("On it"),
     ]));
     let runtime = open_runtime(root.path(), &provider).await;
     assert!(
@@ -69,18 +70,45 @@ async fn hull_chat_adds_a_folder_once_before_any_project_exists() {
 
     let projects = runtime.list_projects(0, 10).await.unwrap().projects;
     assert_eq!(projects.len(), 2);
-    assert_eq!(projects[0].name, "garden");
-    let project = projects[0].id;
+    // Newest first.
+    assert_eq!(projects[1].name, "garden");
+    let project = projects[1].id;
     let lead = runtime
         .project_lead_designation(project)
         .await
         .unwrap()
         .seat
         .unwrap();
+    // The user's own message moves a project to the top, and the order survives a restart.
+    let task = TaskId::new();
+    runtime
+        .create_task(project, task, "Water the beds".into(), lead)
+        .await
+        .unwrap();
+    runtime
+        .send_to_seat(DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: lead,
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                max_output_tokens: None,
+            },
+            message: Message::from_text(Role::User, "Water the beds"),
+        })
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    let reopened = open_runtime(root.path(), &provider).await;
+    let listed = reopened.list_projects(0, 10).await.unwrap().projects;
+    assert_eq!(listed[0].id, project);
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 
     provider.requests(|requests| {
-        assert_eq!(requests.len(), 4);
+        assert_eq!(requests.len(), 5);
         assert!(
             requests[0]
                 .tools

@@ -110,7 +110,25 @@ impl Store {
         self.with_connection(|connection| project_is_archived_in(connection, project))
     }
 
-    /// Reads a bounded project list in active-first, persisted order.
+    /// Puts the project the user just messaged at the top of the list; `true` when it moved.
+    /// `sort_order` descends, so a new project, which takes the next value, starts there too.
+    ///
+    /// # Errors
+    /// Returns a storage error.
+    pub fn move_project_to_top(&self, project: ProjectId) -> Result<bool, StoreError> {
+        self.with_connection(|connection| {
+            let moved = connection.execute(
+                "UPDATE projects
+                    SET sort_order=(SELECT MAX(sort_order)+1 FROM projects)
+                  WHERE id=?1 AND sort_order<=(SELECT MAX(sort_order) FROM projects
+                      WHERE archived_at IS NULL AND id<>?1)",
+                [project.to_string()],
+            )?;
+            Ok(moved > 0)
+        })
+    }
+
+    /// Reads a bounded project list, active first, the one the user messaged most recently on top.
     ///
     /// # Errors
     ///
@@ -234,7 +252,7 @@ impl Store {
                     EXISTS(SELECT 1 FROM runs WHERE project_id=p.id AND state='running')
                FROM projects p
                LEFT JOIN seats s ON s.id=p.lead_seat_id
-              ORDER BY (p.archived_at IS NOT NULL),p.sort_order,p.id
+              ORDER BY (p.archived_at IS NOT NULL),p.sort_order DESC,p.id
               LIMIT ?1 OFFSET ?2",
         )?;
         let mut rows = statement.query(params![query_limit, query_offset])?;
@@ -305,7 +323,7 @@ impl Store {
             "SELECT id,name,root,created_at,sort_order,archived_at,
                   EXISTS(SELECT 1 FROM runs WHERE project_id=projects.id AND state='running')
            FROM projects
-          ORDER BY (archived_at IS NOT NULL),sort_order,id
+          ORDER BY (archived_at IS NOT NULL),sort_order DESC,id
           LIMIT ?1 OFFSET ?2",
         )?;
         let mut rows = statement.query(params![query_limit, query_offset])?;
