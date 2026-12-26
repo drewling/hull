@@ -79,6 +79,22 @@ impl Events {
     }
 }
 
+/// Which message item and content part the reply's text is in. A new one starts a paragraph.
+#[derive(Default)]
+pub(super) struct TextPart(Option<[Option<u64>; 2]>);
+
+impl TextPart {
+    pub(super) fn starts_paragraph(&mut self, delta: &Value) -> bool {
+        if delta["delta"].as_str().is_none_or(str::is_empty) {
+            return false;
+        }
+        let part = [&delta["output_index"], &delta["content_index"]].map(Value::as_u64);
+        self.0
+            .replace(part)
+            .is_some_and(|previous| previous != part)
+    }
+}
+
 struct ActiveTool {
     call_id: ProviderCallId,
     name: String,
@@ -102,6 +118,7 @@ pub(super) struct OpenAiStreamState {
     activity_seen: bool,
     /// A reasoning summary part has started, so the next one needs a paragraph break.
     summary_started: bool,
+    text_part: TextPart,
 }
 
 impl OpenAiStreamState {
@@ -126,6 +143,7 @@ impl OpenAiStreamState {
             completed: false,
             activity_seen: false,
             summary_started: false,
+            text_part: TextPart::default(),
         }
     }
 
@@ -202,6 +220,10 @@ impl OpenAiStreamState {
                         .get("delta")
                         .and_then(Value::as_str)
                         .ok_or(ProviderError::MalformedResponse)?;
+                    if self.text_part.starts_paragraph(&event) {
+                        self.pending
+                            .push_back(Ok(ProviderEvent::TextDelta("\n\n".to_owned())));
+                    }
                     self.pending
                         .push_back(Ok(ProviderEvent::TextDelta(delta.to_owned())));
                 }

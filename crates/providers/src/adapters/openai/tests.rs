@@ -413,6 +413,11 @@ async fn asks_for_a_reasoning_summary_and_streams_its_parts_apart() {
             json!({"type":"response.reasoning_summary_text.delta","delta":"Check the parser."}),
             json!({"type":"response.reasoning_summary_part.added","summary_index":1}),
             json!({"type":"response.reasoning_summary_text.delta","delta":"Then the tests."}),
+            // Two message items; only the item boundary may add anything.
+            json!({"type":"response.output_text.delta","output_index":1,"content_index":0,"delta":"Head so"}),
+            json!({"type":"response.output_text.delta","output_index":1,"content_index":0,"delta":"uth.\n"}),
+            json!({"type":"response.output_text.delta","output_index":2,"content_index":0,"delta":"The del"}),
+            json!({"type":"response.output_text.delta","output_index":2,"content_index":0,"delta":"ayed read."}),
             json!({"type":"response.completed","response":{}}),
         ],
         |endpoint| {
@@ -431,6 +436,14 @@ async fn asks_for_a_reasoning_summary_and_streams_its_parts_apart() {
         })
         .collect();
     assert_eq!(summary, "Check the parser.\n\nThen the tests.");
+    let reply: String = events
+        .iter()
+        .filter_map(|event| match event {
+            Ok(ProviderEvent::TextDelta(delta)) => Some(delta.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reply, "Head south.\n\n\nThe delayed read.");
     let body = sent_body(&sent);
     assert_eq!(body["reasoning"], json!({"effort":"high","summary":"auto"}));
     assert_eq!(body["service_tier"], "priority");
@@ -481,7 +494,8 @@ async fn a_conversation_sends_only_new_items_over_its_socket() {
                     completed("r1"),
                 ],
                 vec![
-                    json!({"type":"response.output_text.delta","delta":"found"}),
+                    json!({"type":"response.output_text.delta","output_index":0,"delta":"fo"}),
+                    json!({"type":"response.output_text.delta","output_index":1,"delta":"und"}),
                     completed("r2"),
                 ],
                 vec![json!({"type":"error","error":{"code":"previous_response_not_found"}})],
@@ -547,7 +561,10 @@ async fn a_conversation_sends_only_new_items_over_its_socket() {
                 vec![ContentBlock::ToolResult(ToolResult::new(call_id, found))],
             ),
         ],
-        vec![text(Role::Assistant, "found"), text(Role::User, "again")],
+        vec![
+            text(Role::Assistant, "fo\n\nund"),
+            text(Role::User, "again"),
+        ],
         vec![text(Role::User, "and again")],
     ];
     for (number, turn) in turns.into_iter().enumerate() {

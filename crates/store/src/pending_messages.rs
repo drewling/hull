@@ -79,6 +79,8 @@ pub struct RunOutcome {
     /// Why the seat withdrew, after the run ended, a question it asked.
     pub withdrawn: Option<String>,
     pub handed_off: bool,
+    /// The requester changed the request and no turn has read that yet.
+    pub unread_change: bool,
     pub reply: Option<String>,
 }
 
@@ -525,17 +527,21 @@ impl Store {
                 .into_iter()
                 .find(|pending| pending.id == message)
                 .ok_or(StoreError::Run(crate::RunErrorKind::InvalidTransition))?;
-            let continuation: bool = transaction.query_row(
+            let continues: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM pending_messages pending
                  JOIN tasks request ON request.reply_message_id=pending.id
                  JOIN runs source ON source.id=request.requester_run
                  WHERE pending.id=?1 AND pending.seat_id=request.requester_seat
                    AND source.seat_id=pending.seat_id AND source.project_id=?2
-                   AND pending.task_id IN (source.task_id,request.origin_task))",
+                   AND pending.task_id IN (source.task_id,request.origin_task))
+                 -- A change the requester sent to its own open request.
+                 OR EXISTS(SELECT 1 FROM pending_messages pending
+                     JOIN tasks task ON task.id=pending.task_id
+                     WHERE pending.id=?1 AND pending.from_seat=task.requester_seat)",
                 params![message.to_string(), project.to_string()],
                 |row| row.get(0),
             )?;
-            if !continuation {
+            if !continues {
                 return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
             }
             let (text, label) = framed_pending_text(&transaction, &pending)?;
@@ -889,6 +895,57 @@ impl Store {
             .map(|_| ())
     }
 
+    /// Adds `message` to the sender's own unanswered request named by `message.work`, so one
+    /// answer covers both. Returns false, saving nothing, when that request cannot take it: it is
+    /// answered, stopped, waiting on a question, or serves different work than `serves` does.
+    ///
+    /// # Errors
+    /// Returns an error if the run or sender is invalid, or persistence fails.
+    pub fn amend_request(
+        &self,
+        message: &PendingMessage,
+        (run, expected_name): (RunId, Option<&str>),
+        serves: Option<TaskId>,
+    ) -> Result<bool, StoreError> {
+        let Some((project, task)) = message.work else {
+            return Ok(false);
+        };
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            crate::runs::validate_live_message_sender(&transaction, run, message.from_seat)?;
+            crate::work_validation::validate_active_project(&transaction, project)?;
+            if let Some(name) = expected_name {
+                unique_project_seat(&transaction, project, name, Some(message.seat))?;
+            }
+            let origin = match serves {
+                Some(serves) => open_request_in(&transaction, serves, message.from_seat)?
+                    .filter(|(_, requester, _)| *requester != message.from_seat)
+                    .map(|(task, ..)| task),
+                None => None,
+            };
+            // The answer now wakes the turn that sent the change, not an earlier, ended one.
+            let amended = transaction.execute(
+                "UPDATE tasks SET requester_run=?5 WHERE id=?1 AND project_id=?2 AND owner=?3
+                     AND requester_seat=?4 AND origin_task IS ?6 AND state='pending'
+                     AND cancellation_revision IS NULL AND blocked_reason IS NULL AND reply_message_id IS NULL AND needs_no_answer=0",
+                params![
+                    task.to_string(),
+                    project.to_string(),
+                    message.seat.to_string(),
+                    message.from_seat.to_string(),
+                    run.to_string(),
+                    origin.map(|task| task.to_string())
+                ],
+            )? > 0;
+            if amended {
+                insert_pending_in_transaction(&transaction, message, Some(task))?;
+                transaction.commit()?;
+            }
+            Ok(amended)
+        })
+    }
+
     /// Records the one automatic reply which settles `requests`, together with its delivery.
     /// Returns false when other completed branches already settled all of them.
     pub fn insert_final_reply_message(
@@ -1229,6 +1286,11 @@ impl Store {
     pub fn run_outcome(&self, run: RunId, task: TaskId) -> Result<RunOutcome, StoreError> {
         self.with_connection(|connection| {
             let handed_off = work_is_out(connection, run, task)?;
+            let unread_change = connection.query_row(
+                concat!("SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND ", unread_change!(), ")"),
+                [task.to_string()],
+                |row| row.get(0),
+            )?;
             let (asked, withdrawn, reply) = connection.query_row(
                 "SELECT EXISTS(SELECT 1 FROM decisions WHERE source_run_id=?1 AND state<>'cancelled'),
                     (SELECT json_extract(summary_json,'$.reason') FROM activity
@@ -1244,6 +1306,7 @@ impl Store {
                 asked,
                 withdrawn,
                 handed_off,
+                unread_change,
                 reply,
             })
         })
@@ -1500,6 +1563,16 @@ macro_rules! still_owed {
 }
 pub(crate) use still_owed;
 
+/// Whether the requester of the `tasks` row changed it and no turn has read that yet.
+macro_rules! unread_change {
+    () => {
+        "EXISTS(SELECT 1 FROM pending_messages held WHERE held.task_id=tasks.id
+             AND held.claimed_run IS NULL AND held.from_seat=tasks.requester_seat
+             AND held.id IS NOT json_extract(tasks.input_json,'$[0].id'))"
+    };
+}
+pub(crate) use unread_change;
+
 /// Whether `run` still waits to answer the request `task` serves, so a later turn does: work passed
 /// on for it had not come back to `run`, or a command `run` started for it will wake the seat.
 /// Work sent back to the requester never counts. A message the seat sent itself, such as a
@@ -1540,7 +1613,16 @@ pub(crate) fn work_is_out(
             crate::wake_commands::command_read!("wake"),
             ")
                      AND (wake.task_id=?2 OR wake.task_id IS NULL
-                         AND run.source_task_id IS NULL AND run.task_id=?2))"
+                         AND run.source_task_id IS NULL AND run.task_id=?2))
+             -- A command an earlier turn left running, or a later turn already on this task.
+             OR EXISTS(SELECT 1 FROM wake_intents WHERE task_id=?2 AND source_run_id<>?1
+                 AND shell_task_id IS NOT NULL AND state='pending' AND stop_reason IS NULL)
+             OR EXISTS(SELECT 1 FROM runs run JOIN runs later ON later.task_id=?2
+                 AND later.seat_id=run.seat_id AND later.rowid>run.rowid
+                 WHERE run.id=?1 AND later.state='running')
+             OR EXISTS(SELECT 1 FROM tasks WHERE id=?2 AND ",
+            unread_change!(),
+            ")"
         ),
         params![run.to_string(), task.to_string()],
         |row| row.get(0),
@@ -1575,6 +1657,46 @@ mod tests {
         assert!(store.open_request(task, recipient).unwrap().is_none());
         let settled = "SELECT needs_no_answer AND reply_message_id IS NULL FROM tasks WHERE id=?1";
         assert!(scalar::<bool>(&store, settled, [task.to_string()]));
+    }
+
+    #[test]
+    fn a_completed_request_does_not_absorb_a_late_change() {
+        let (_directory, store) = open_store();
+        let project = add_project(&store);
+        let recipient = add_seat(&store, project, "Recipient");
+        let request = TaskId::new();
+        let requested = pending(
+            recipient,
+            SeatId::HULL_LEAD,
+            Some((project, request)),
+            "Do the work",
+        );
+        let work = framed_work(&store, &requested);
+        store
+            .insert_pending_message(&requested, Some((&work, None)))
+            .unwrap();
+        let run = begin_run(&store, RunTarget::Host, SeatId::HULL_LEAD);
+        sql(
+            &store,
+            "UPDATE tasks SET state='completed' WHERE id=?1",
+            [request.to_string()],
+        );
+
+        let change = pending(
+            recipient,
+            SeatId::HULL_LEAD,
+            Some((project, request)),
+            "Also include this",
+        );
+        assert!(!store.amend_request(&change, (run, None), None).unwrap());
+        assert_eq!(
+            scalar::<i64>(
+                &store,
+                "SELECT count(*) FROM pending_messages WHERE id=?1",
+                [change.id.to_string()]
+            ),
+            0
+        );
     }
 
     #[test]
