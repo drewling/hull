@@ -169,6 +169,7 @@ impl SpeechRecognizer for Parakeet {
             .spawn(Arc::clone(&self.model).preload(self.root.clone()));
         Ok(Box::new(Session {
             preload: Some(preload),
+            opening: Some(Instant::now()),
             draft: Draft::default(),
             samples: Vec::new(),
             pieces: Vec::new(),
@@ -198,6 +199,8 @@ struct Session {
     draft: Draft,
     /// The model load started with this recording, until the recording is finished.
     preload: Option<JoinHandle<Option<Instant>>>,
+    /// When the microphone was asked for, until its first audio arrives.
+    opening: Option<Instant>,
     /// Audio not yet sent for recognition.
     samples: Vec<i16>,
     /// Earlier pieces of the recording, in order, each being or already transcribed. A cancelled
@@ -265,7 +268,11 @@ impl Drop for Session {
 impl RecognitionSession for Session {
     fn push_audio(&mut self, samples: &[i16], cx: &mut App) {
         // Audio is arriving, so the microphone is open.
-        if self.samples.is_empty() && self.pieces.is_empty() {
+        if let Some(asked) = self.opening.take() {
+            tracing::info!(name: "hull.timing.microphone_opened",
+                elapsed_ms = asked.elapsed().as_millis(),
+                "the microphone opened"
+            );
             self.sink.ready(cx);
         }
         self.samples.extend_from_slice(samples);
