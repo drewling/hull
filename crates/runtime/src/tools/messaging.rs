@@ -422,6 +422,8 @@ fn reply_text(requests: &[(TaskId, String)], answer: &str, guidance: &str) -> St
         .map(|(task, request)| format!("work {task}, {:?}", excerpt(request)))
         .collect::<Vec<_>>();
     let plural = if names.len() == 1 { "" } else { "s" };
+    // The shipped sentence follows the count; an edit is sent as written.
+    let guidance = guidance.replacen("your request.", &format!("your request{plural}."), 1);
     format!(
         "Reply to your message{plural} ({}):\n\n{answer}\n\n{guidance}",
         names.join("; ")
@@ -1335,5 +1337,20 @@ impl Runtime {
             "\n\n(Sent from my own Git worktree: working on {branch} in {})",
             worktree.display()
         ))
+    }
+}
+
+#[cfg(test)]
+mod reply_tests {
+    use super::*;
+
+    #[test]
+    fn the_shipped_reply_note_counts_the_requests_it_answers() {
+        let request = || (TaskId::new(), "count".to_owned());
+        let shipped = PromptId::Reply.shipped();
+        let one = reply_text(&[request()], "nine", shipped);
+        assert!(one.contains("result of your request. Do not"), "{one}");
+        let two = reply_text(&[request(), request()], "nine", shipped);
+        assert!(two.contains("result of your requests. Do not"), "{two}");
     }
 }
