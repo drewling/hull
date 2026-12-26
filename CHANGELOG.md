@@ -2,6 +2,29 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.62 (2026-12-26) — Tidy House
+
+### New
+
+- See every prompt and instruction Hull sends, including exactly what a seat receives, edit the ones that are yours to change, and reset them at any time.
+- A chat that spans days now shows date breaks, old failures read as history, and agents know how long it has been since their last turn.
+
+### Improved
+
+- The sidebar runs the full height of the window with one row rhythm, clear project groups, quieter seat icons and a Hull chat row that stands apart.
+- Projects are ordered by when you last messaged them.
+- New seats get an icon that does not look like a teammate's.
+- Commands an agent starts, such as a local server, keep running after its turn and after you stop a later one. When a chat is idle, Stop ends them.
+- Computer use has fewer tools to get lost in, and a window with nothing to read still returns its picture.
+- Opening a web page keeps your app in front from before the link opens.
+
+### Fixed
+
+- Hull gets your shell back after a login shell that failed to load, without opening Terminal, and says when a command did not run.
+- The Inbox list reaches the edges of its pane.
+- Images in chat have clean rounded corners.
+- A turn that ends without a reply no longer leaves an empty message.
+
 ## v0.1.1-beta.61 (2026-12-26) — Common Ground
 
 ### New
