@@ -180,6 +180,12 @@ async fn test(runtime: &Runtime, name: String) -> ToolOutcome {
     let Some(server) = servers.iter().find(|server| server.name == name) else {
         return failure(&RuntimeError::McpRegistryChanged);
     };
+    // A live test can only say it could not connect; the last attempt recorded why.
+    if result["status"] == "failed"
+        && let Some(recorded) = &server.failure
+    {
+        result["reason"] = recorded.clone().into();
+    }
     result["last_call"] = call_status(server.last_call).into();
     tool_success(result.to_string())
 }
