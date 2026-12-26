@@ -17,6 +17,8 @@ const EXCLUDES_QUERY: &[&str] = &[
     "config",
     "--includes",
     "--type=path",
+    "--default",
+    "",
     "--get",
     "core.excludesFile",
 ];
@@ -87,55 +89,34 @@ async fn changes(root: &Path, target: &Path) -> Result<Vec<GitFileChange>, Runti
             "Cannot preview Git changes with custom filters",
         )));
     }
-    let excludes = excludes_file(root).await;
-    let (bytes, truncated) = git(
-        root,
-        &[
-            "-c",
-            &excludes,
-            "status",
-            "--porcelain=v1",
-            "-z",
-            "--no-renames",
-            "--untracked-files=all",
-            "--",
-        ],
-        Some(target),
-    )
-    .await?;
+    // Read only the ignore path from the user's config. Other settings can run commands.
+    let (bytes, truncated) = git(root, EXCLUDES_QUERY, None).await?;
+    if truncated {
+        return Err(invalid_status());
+    }
+    let path = std::str::from_utf8(&bytes)
+        .map_err(|_| invalid_status())?
+        .trim_suffix('\n');
+    let excludes = format!("core.excludesFile={path}");
+    let mut args = Vec::new();
+    if !path.is_empty() {
+        args.extend(["-c", &excludes]);
+    }
+    args.extend([
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--no-renames",
+        "--untracked-files=all",
+        "--",
+    ]);
+    let (bytes, truncated) = git(root, &args, Some(target)).await?;
     if truncated {
         return Err(RuntimeError::UserFileRead(io::Error::other(
             "Too many Git changes to display",
         )));
     }
     parse_status(&bytes, Path::new(prefix.trim_suffix('\n')))
-}
-
-/// The `core.excludesFile` that Git would use, without enabling global configuration for status.
-async fn excludes_file(root: &Path) -> String {
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default();
-    let xdg_config_home = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
-    let configured = git(root, EXCLUDES_QUERY, None)
-        .await
-        .ok()
-        .and_then(|(bytes, _)| configured_path(&bytes));
-    let path = configured.unwrap_or_else(|| {
-        xdg_config_home
-            .unwrap_or_else(|| home.join(".config"))
-            .join("git/ignore")
-            .display()
-            .to_string()
-    });
-    format!("core.excludesFile={path}")
-}
-
-fn configured_path(bytes: &[u8]) -> Option<String> {
-    std::str::from_utf8(bytes)
-        .ok()
-        .map(|path| path.trim_end_matches(['\r', '\n']).to_owned())
-        .filter(|path| !path.is_empty())
 }
 
 async fn git_file_diff(root: &Path, path: &Path) -> Result<Option<GitFileDiff>, RuntimeError> {
@@ -209,15 +190,13 @@ async fn git(
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .process_group(0);
-    if args == EXCLUDES_QUERY {
-        let home = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_default();
-        command.env("HOME", home);
-        if let Some(xdg_config_home) = std::env::var_os("XDG_CONFIG_HOME") {
-            command.env("XDG_CONFIG_HOME", xdg_config_home);
+    // Even rev-parse expands repository-local paths starting with ~/.
+    for key in ["HOME", "XDG_CONFIG_HOME"] {
+        if let Some(value) = std::env::var_os(key) {
+            command.env(key, value);
         }
-    } else {
+    }
+    if args != EXCLUDES_QUERY {
         command.env("GIT_CONFIG_GLOBAL", "/dev/null");
     }
     let mut child = command.spawn().map_err(RuntimeError::UserFileRead)?;
@@ -328,6 +307,10 @@ mod tests {
         fs::write(project.join("added.txt"), "added\n").unwrap();
         run_git(repository.path(), ["add", "project/added.txt"]);
 
+        run_git(
+            repository.path(),
+            ["config", "core.excludesFile", "~/hull-test-missing-ignore"],
+        );
         let entries = changes(&project, Path::new(".")).await.unwrap();
         for (path, status) in [
             ("modified.txt", GitFileStatus::Modified),
