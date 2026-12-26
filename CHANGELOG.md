@@ -2,6 +2,21 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.64 (2026-12-26) — Next Step
+
+### New
+
+- Project files > Changes shows the seat's branch and how many commits are still to push, with one button for what comes next: Commit, Push or Open pull request. The seat does the work and reports in its chat.
+
+### Improved
+
+- A clean checkout with unpushed commits says so in the seat header.
+
+### Fixed
+
+- A lead that gets a second request from the same sender can tell the two apart, so its first handoff no longer fails.
+- A follow-up that joins work already under way shows who has it in Underway instead of "Status unknown".
+
 ## v0.1.1-beta.63 (2026-12-26) — Loose Ends
 
 ### New
