@@ -2,6 +2,20 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.63 (2026-12-26) — Loose Ends
+
+### New
+
+- A seat's header now shows how many files it has changed and not committed. Click it to see them.
+
+### Improved
+
+- A change view starts at the first changed line instead of repeating Git's file header.
+
+### Fixed
+
+- A lead answering a follow-up no longer keeps checking on a teammate whose result is already on its way.
+
 ## v0.1.1-beta.62 (2026-12-26) — Tidy House
 
 ### New
