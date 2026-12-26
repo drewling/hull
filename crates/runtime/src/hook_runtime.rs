@@ -413,7 +413,6 @@ impl Runtime {
         paths.cwd().to_path_buf()
     }
 
-    /// A failed hook is shown in the chat and decides nothing.
     #[tracing::instrument(
         name = "runtime.hook",
         skip_all,

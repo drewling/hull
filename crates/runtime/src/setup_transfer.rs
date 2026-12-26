@@ -475,7 +475,6 @@ fn merge_imported_route(destination: &mut Value, imported: &Value) {
     }
 }
 
-/// Imported routes cannot inherit this Mac's fallback credentials before they are configured here.
 /// The saved connections of a routes file, without the per-model routes an older Hull saved.
 fn accounts(document: &Value) -> impl Iterator<Item = &Value> {
     let routes = document["routes"].as_array().into_iter().flatten();
@@ -504,6 +503,7 @@ fn applies(existing: Option<&Value>, imported: &Value) -> bool {
         })
 }
 
+/// Imported routes cannot inherit this Mac's fallback credentials before they are configured here.
 fn new_account(route: &Value) -> Value {
     let mut route = exported_route_fields(route);
     if let Some(fields) = route.as_object_mut() {

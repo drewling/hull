@@ -56,7 +56,7 @@ fn effort_label(level: &str) -> String {
 fn choose(
     composer: &mut Composer,
     setting: Setting,
-    route: RouteId,
+    (route, model): (RouteId, &str),
     choice: Option<String>,
     cx: &mut Context<Composer>,
 ) {
@@ -66,6 +66,7 @@ fn choose(
     };
     if !saving
         && !composer.status.sending
+        && composer.status.model == model
         && shown.as_ref().is_some_and(|(current, _)| *current == route)
     {
         cx.emit(match setting {
@@ -78,7 +79,7 @@ fn choose(
 fn setting_menu(
     mut menu: PopupMenu,
     setting: Setting,
-    route: &RouteId,
+    (route, model): (&RouteId, &str),
     saved: &Option<String>,
     choices: &[Choice],
     composer: &WeakEntity<Composer>,
@@ -113,14 +114,20 @@ fn setting_menu(
                 .accessibility_label(spoken)
             }
         };
-        let (composer, route) = (composer.clone(), route.clone());
+        let (composer, route, model) = (composer.clone(), route.clone(), model.to_owned());
         let value = choice.value.clone();
         menu.item(
             item.checked(*saved == choice.value)
                 .on_click(move |_, _, cx| {
                     composer
                         .update(cx, |composer, cx| {
-                            choose(composer, setting, route.clone(), value.clone(), cx);
+                            choose(
+                                composer,
+                                setting,
+                                (route.clone(), &model),
+                                value.clone(),
+                                cx,
+                            );
                         })
                         .ok();
                 }),
@@ -200,7 +207,7 @@ impl Composer {
                 &self.focus.speed,
             ),
         };
-        let route = route.clone();
+        let (route, model) = (route.clone(), self.status.model.clone());
         let composer = cx.weak_entity();
         let disabled = disabled || self.status.sending;
         let id = format!("{}.{suffix}", self.config.id_prefix);
@@ -236,7 +243,14 @@ impl Composer {
                 window
                     .use_keyed_state(format!("{id}.menu"), cx, |window, cx| {
                         let menu = PopupMenu::build(window, cx, |menu, _, _| {
-                            setting_menu(menu, setting, &route, &saved, &choices, &composer)
+                            setting_menu(
+                                menu,
+                                setting,
+                                (&route, &model),
+                                &saved,
+                                &choices,
+                                &composer,
+                            )
                         });
                         let focus_menu = menu.downgrade();
                         let focus_popover = popover.clone();

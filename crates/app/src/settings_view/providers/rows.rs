@@ -378,7 +378,7 @@ fn render_disconnect(
     .accessibility_label(format!("Disconnect {provider}"))
     .tooltip("Removes saved credentials for this provider from this Mac")
     .on_click(cx.listener(move |this, _, window, cx| {
-        this.provider_profiles.model_page = None;
+        this.provider_profiles.account_page = None;
         window.focus(&restore_focus, cx);
         let parent_focus = this.focus.clone();
         let context = provider_action_context(this, restore_focus.clone(), parent_focus);
@@ -581,7 +581,7 @@ pub(super) fn render_account_page(
     profiles: &ProviderProfiles,
     cx: &mut Context<SettingsView>,
 ) -> Option<gpui::AnyElement> {
-    let account = profiles.model_page.as_ref()?;
+    let account = profiles.account_page.as_ref()?;
     let (index, row) = profiles
         .rows
         .iter()
@@ -661,7 +661,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         let profiles = &mut self.provider_profiles;
-        profiles.model_page = Some(route);
+        profiles.account_page = Some(route);
         let back = profiles
             .back_focus
             .get_or_insert_with(|| cx.focus_handle().tab_stop(true));
@@ -673,7 +673,7 @@ impl SettingsView {
     /// Back to the list, with focus on the row that was opened.
     fn close_provider_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let profiles = &mut self.provider_profiles;
-        if let Some(account) = profiles.model_page.take()
+        if let Some(account) = profiles.account_page.take()
             && let Some(row) = profiles
                 .rows
                 .iter()

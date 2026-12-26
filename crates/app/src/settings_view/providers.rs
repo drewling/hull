@@ -49,7 +49,7 @@ pub(super) struct ProviderProfiles {
     load_error_dismissed: bool,
     route_management: RouteManagement,
     /// The account whose own page is showing, instead of the list.
-    model_page: Option<hull_runtime::RouteId>,
+    account_page: Option<hull_runtime::RouteId>,
     /// That page's Back button.
     back_focus: Option<FocusHandle>,
     feedback_toasts: HashSet<String>,
@@ -142,7 +142,7 @@ impl ProviderProfiles {
             return;
         }
         if !same_host {
-            self.model_page = None;
+            self.account_page = None;
             self.active_actions.clear();
             self.rows.clear();
         }
@@ -455,7 +455,7 @@ impl ProviderProfiles {
 
     /// Leaving the Providers page returns it to the list.
     pub(super) fn close_account_page(&mut self) {
-        self.model_page = None;
+        self.account_page = None;
     }
 
     fn observe_row(&mut self, index: usize, cx: &mut Context<SettingsView>) {

@@ -59,16 +59,17 @@ if [ "$mode" = "--real-model" ]; then
   if ! jq -e --arg route "$route" '
     [.routes[] | select(.id == $route)] as $selected
     | ($selected | length) == 1 and
-      ((($selected[0].provider == "openai") and ($selected[0].model == "gpt-6-luna") and ($selected[0].auth == "openai_siwc")) or
-       (($selected[0].provider == "anthropic") and ($selected[0].model == "claude-haiku-5-5") and ($selected[0].auth == "anthropic_subscription_oauth")))
+      ((($selected[0].provider == "openai") and ($selected[0].auth == "openai_siwc")) or
+       (($selected[0].provider == "anthropic") and ($selected[0].auth == "anthropic_subscription_oauth")))
   ' "$route_file" >/dev/null 2>&1; then
-    echo "real-model smoke route must be a configured cheapest OAuth model" >&2
+    echo "real-model smoke route must be a configured OAuth account" >&2
     exit 2
   fi
-  model=$(jq -er --arg route "$route" '.routes[] | select(.id == $route) | .model' "$route_file" 2>/dev/null)
-  if ! jq --arg route "$route" '
+  # The smoke run uses the account's cheapest model, whatever a new seat would start on.
+  model=$(jq -er --arg route "$route" '.routes[] | select(.id == $route) | if .provider == "openai" then "gpt-6-luna" else "claude-haiku-5-5" end' "$route_file" 2>/dev/null)
+  if ! jq --arg route "$route" --arg model "$model" '
     .default_route = $route
-    | .routes = [.routes[] | select(.id == $route) | .effort = "low" | .max_output_tokens = 2048]
+    | .routes = [.routes[] | select(.id == $route) | .model = $model | .effort = "low" | .max_output_tokens = 2048]
   ' "$route_file" > "$D/data/provider-routes.json" 2>/dev/null; then
     echo "real-model smoke could not prepare its scratch route" >&2
     exit 2

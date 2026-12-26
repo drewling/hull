@@ -24,7 +24,8 @@ use std::{
 use thiserror::Error;
 
 pub(crate) const TEAM_DEFINITION_FILE_PATH: &str = ".hull/team.toml";
-const TEAM_DEFINITION_VERSION: u32 = 1;
+/// 2 names a seat's `account` and `model`; version 1 files still load.
+const TEAM_DEFINITION_VERSION: u32 = 2;
 const MAX_TEAM_DEFINITION_BYTES: usize = crate::MAX_PROJECT_FILE_BYTES;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -219,7 +220,7 @@ impl TeamDefinitionFile {
     }
 
     fn into_definition(self) -> Result<ProjectTeamDefinition, String> {
-        if self.version != TEAM_DEFINITION_VERSION {
+        if !(1..=TEAM_DEFINITION_VERSION).contains(&self.version) {
             return Err(format!("unsupported file version {}", self.version));
         }
         let seats = self
