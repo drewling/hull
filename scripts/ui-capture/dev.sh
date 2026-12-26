@@ -95,10 +95,15 @@ build)
   cd "$ROOT"
   source_sha=$(git rev-parse --short HEAD)
   scripts/prune-targets || true
-  CARGO_TARGET_DIR="$TARGET" CARGO_BUILD_JOBS=4 \
-    cargo build -j4 --release -p hull-cli -p hull-app \
-      --features hull-app/offscreen-capture
-  CARGO_TARGET_DIR="$TARGET" cargo build --release -p hull-runtime --example capture_seed
+  # Build the seed with the app so their runtime dependencies share one feature set.
+  # Keep shipping's single-unit size optimization and fat LTO out of Dev rebuilds.
+  CARGO_TARGET_DIR="$TARGET" CARGO_PROFILE_RELEASE_LTO=off \
+    cargo build -j4 --release -p hull-cli -p hull-app -p hull-runtime \
+      --bin hull --bin hull-app --example capture_seed --features hull-app/offscreen-capture \
+      --config profile.release.package.hull-app.opt-level=1 \
+      --config profile.release.package.hull-app.codegen-units=16 \
+      --config profile.release.package.hull-runtime.opt-level=1 \
+      --config profile.release.package.hull-runtime.codegen-units=16
   if [[ $(git rev-parse --short HEAD) != "$source_sha" ]]; then
     echo "Checkout changed during the Dev build. Run dev.sh build again." >&2
     exit 1
