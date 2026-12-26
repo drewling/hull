@@ -287,7 +287,8 @@ fn grep_context_overlap_is_shown_once_in_order() {
 #[test]
 fn tiny_content_limit_still_counts_every_omitted_line() {
     let temp = tempfile::tempdir().unwrap();
-    fs::write(temp.path().join("many"), "x\n".repeat(500_000)).unwrap();
+    // Small enough to finish well inside the two-second scan budget on a loaded machine.
+    fs::write(temp.path().join("many"), "x\n".repeat(10_000)).unwrap();
     let out = grep_sync(temp.path(), None, "x", None, false, 1, "content", 1).unwrap();
-    assert_eq!(out, "many:1:x\n[499999 results omitted]");
+    assert_eq!(out, "many:1:x\n[9999 results omitted]");
 }

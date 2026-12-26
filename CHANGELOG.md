@@ -2,6 +2,16 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.71 (2026-12-26) — Clean Exit
+
+### Improved
+
+- The switch between Edit and What a seat receives in Settings > Instructions now looks and works like the one in Inbox, including arrow keys.
+
+### Fixed
+
+- Ending Hull from outside the app, for example with `kill`, now quits it properly, so background commands stop with it instead of running on unseen.
+
 ## v0.1.1-beta.70 (2026-12-26) — Loose Ends
 
 ### Fixed

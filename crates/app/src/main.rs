@@ -68,6 +68,11 @@ use gpui::{
 use launch::{AppLaunch, usage};
 use quit_warning::QuitWarningState;
 use shell::AppShell;
+use std::{
+    io::Read as _,
+    os::fd::IntoRawFd as _,
+    sync::atomic::{AtomicI32, Ordering},
+};
 
 actions!(
     hull_app,
@@ -109,12 +114,36 @@ fn init_diagnostics() {
         .ok();
 }
 
-extern "C" fn report_sigterm(_: libc::c_int) {
+/// Write end of the pipe that asks a running app to quit; -1 until there is one.
+static SIGTERM_PIPE: AtomicI32 = AtomicI32::new(-1);
+/// How long a SIGTERM quit may take before the process is ended anyway.
+const SIGTERM_QUIT_SECONDS: libc::c_uint = 10;
+
+/// The first SIGTERM quits as ⌘Q does, so background commands stop with Hull. A second one, or
+/// one before the app is running, ends the process.
+extern "C" fn report_sigterm(signal: libc::c_int) {
     const MESSAGE: &[u8] = b"hull: received SIGTERM\n";
-    // SAFETY: write, getpgrp, getpid, kill and _exit are async-signal-safe and the message is
-    // static.
+    let quit = SIGTERM_PIPE.swap(-1, Ordering::Relaxed);
+    // SAFETY: write and alarm are async-signal-safe and both buffers are static. errno is put
+    // back because the interrupted code may not have read it yet.
     unsafe {
+        let errno = *libc::__error();
+        // Arm before waking the app so a save prompt can reliably cancel the deadline.
+        if quit >= 0 {
+            libc::alarm(SIGTERM_QUIT_SECONDS);
+        }
         libc::write(libc::STDERR_FILENO, MESSAGE.as_ptr().cast(), MESSAGE.len());
+        if quit >= 0 && libc::write(quit, MESSAGE.as_ptr().cast(), 1) == 1 {
+            *libc::__error() = errno;
+            return;
+        }
+    }
+    end_process(signal);
+}
+
+extern "C" fn end_process(_: libc::c_int) {
+    // SAFETY: getpgrp, getpid, kill and _exit are async-signal-safe.
+    unsafe {
         // MCP servers share a launched Hull's process group. A server stuck in a call ignores
         // the closed pipe, so end the whole group, Hull included, rather than orphan it.
         if libc::getpgrp() == libc::getpid() {
@@ -124,13 +153,51 @@ extern "C" fn report_sigterm(_: libc::c_int) {
     }
 }
 
+/// A quit that stops to ask the user waits for the answer. A second SIGTERM still ends Hull.
+fn cancel_sigterm_deadline() {
+    // SAFETY: alarm(0) only clears this process's pending alarm.
+    unsafe { libc::alarm(0) };
+}
+
+/// Start graceful shutdown on the app thread after a SIGTERM.
+fn quit_on_sigterm(cx: &mut App) {
+    let Ok((mut reader, writer)) = std::io::pipe() else {
+        tracing::warn!("SIGTERM will end Hull without stopping its work");
+        return;
+    };
+    let (send, receive) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        if reader.read_exact(&mut [0]).is_ok() {
+            send.send(()).ok(); // the app is already gone
+        }
+    });
+    SIGTERM_PIPE.store(writer.into_raw_fd(), Ordering::Relaxed);
+    cx.spawn(async move |cx| {
+        if receive.await.is_ok() {
+            cx.update(|cx| {
+                if cx.global::<QuitWarningState>().saving_prompt_open {
+                    cancel_sigterm_deadline();
+                } else {
+                    begin_graceful_quit(cx);
+                }
+            });
+        }
+    })
+    .detach();
+}
+
 fn init_startup_diagnostics() {
     // SAFETY: sigaction is initialized before installation; getpgrp/getppid only read process IDs.
     unsafe {
         let mut action: libc::sigaction = std::mem::zeroed();
         action.sa_sigaction = report_sigterm as *const () as libc::sighandler_t;
+        action.sa_flags = libc::SA_RESTART;
         libc::sigemptyset(&mut action.sa_mask);
-        if libc::sigaction(libc::SIGTERM, &action, std::ptr::null_mut()) != 0 {
+        let mut deadline = action;
+        deadline.sa_sigaction = end_process as *const () as libc::sighandler_t;
+        if libc::sigaction(libc::SIGTERM, &action, std::ptr::null_mut()) != 0
+            || libc::sigaction(libc::SIGALRM, &deadline, std::ptr::null_mut()) != 0
+        {
             eprintln!("hull: could not install SIGTERM handler");
         }
         eprintln!(
@@ -263,6 +330,7 @@ fn main() {
             install_app_commands(cx, launch.data_dir.as_deref());
             quick_entry::install(cx);
             cx.set_global(QuitWarningState::default());
+            quit_on_sigterm(cx);
             let updater = cx.new(|_| updater::Updater::new(RELEASE_VERSION));
             cx.set_global(updater::UpdaterGlobal(updater));
             cx.set_global(voice_preferences::VoicePreferences::load(
@@ -589,48 +657,28 @@ fn begin_graceful_quit(cx: &mut App) {
         .map(|host| host.0.clone());
     cx.spawn(async move |cx| {
         // Draft saves use Runtime's Store. It must happen before shutdown takes that Store away.
-        if let Some(host) = &host
-            && host.data().save_queued_composer_drafts().await.is_err()
-        {
-            save_drafts_and_quit(cx).await;
-            return;
-        }
+        save_drafts_before_quit(cx).await;
         if let Some(host) = host
             && let Err(error) = host
                 .shutdown(hull_runtime::ShutdownMode::CancelActive)
                 .await
         {
-            cx.update(|cx| {
-                cx.global::<QuitWarningState>().cancel_shutdown();
-            });
-            let response = cx.update(|cx| {
-                let window = cx
-                    .active_window()
-                    .or_else(|| cx.windows().first().copied())?;
-                window
-                    .update(cx, |_, window, cx| {
-                        window.prompt(
-                            PromptLevel::Warning,
-                            "Finished background command results couldn’t be saved.",
-                            Some(&error.to_string()),
-                            &[
-                                PromptButton::cancel("Cancel quit"),
-                                PromptButton::new("Retry saving results"),
-                                PromptButton::new("Quit and lose results"),
-                            ],
-                            cx,
-                        )
-                    })
-                    .ok()
-            });
-            if let Some(response) = response {
-                match response.await {
-                    Ok(1) => {
-                        cx.update(begin_graceful_quit);
-                    }
-                    Ok(2) => save_drafts_and_quit(cx).await,
-                    _ => {}
-                }
+            let answer = prompt_save_failure(
+                cx,
+                "Finished background command results couldn’t be saved.",
+                &error.to_string(),
+                &[
+                    PromptButton::cancel("Cancel quit"),
+                    PromptButton::new("Retry saving results"),
+                    PromptButton::new("Quit and lose results"),
+                ],
+            )
+            .await;
+            state.cancel_shutdown();
+            match answer {
+                Some(1) => cx.update(begin_graceful_quit),
+                Some(2) => save_drafts_and_quit(cx).await,
+                _ => {}
             }
             return;
         }
@@ -639,7 +687,8 @@ fn begin_graceful_quit(cx: &mut App) {
     .detach();
 }
 
-pub(crate) async fn save_drafts_and_quit(cx: &mut AsyncApp) {
+/// Lets the user retry a draft save before its caller completes quitting.
+async fn save_drafts_before_quit(cx: &mut AsyncApp) {
     let host = cx.update(|cx| {
         cx.try_global::<shell::RuntimeHostGlobal>()
             .map(|host| host.0.data())
@@ -649,38 +698,54 @@ pub(crate) async fn save_drafts_and_quit(cx: &mut AsyncApp) {
             break;
         };
         tracing::warn!(%error, "failed to save seat composer drafts before exit");
-        let response = cx.update(|cx| {
-            let window = cx
-                .active_window()
-                .or_else(|| cx.windows().first().copied())?;
-            window
-                .update(cx, |_, window, cx| {
-                    window.prompt(
-                        PromptLevel::Warning,
-                        "Hull couldn’t save your draft.",
-                        Some(&error),
-                        &[
-                            PromptButton::new("Retry save"),
-                            PromptButton::new("Quit anyway"),
-                        ],
-                        cx,
-                    )
-                })
-                .ok()
-        });
-        let Some(response) = response else {
-            tracing::warn!("could not show draft-save prompt before exit; quitting");
+        let answer = prompt_save_failure(
+            cx,
+            "Hull couldn’t save your draft.",
+            &error,
+            &[
+                PromptButton::new("Retry save"),
+                PromptButton::new("Quit anyway"),
+            ],
+        )
+        .await;
+        if answer != Some(0) {
             break;
-        };
-        match response.await {
-            Ok(0) => continue,
-            Ok(_) => break,
-            Err(error) => {
-                tracing::warn!(%error, "draft-save prompt failed before exit; quitting");
-                break;
-            }
         }
     }
+}
+
+async fn prompt_save_failure(
+    cx: &mut AsyncApp,
+    message: &str,
+    detail: &str,
+    buttons: &[PromptButton],
+) -> Option<usize> {
+    let response = cx.update(|cx| {
+        let window = cx
+            .active_window()
+            .or_else(|| cx.windows().first().copied())?;
+        let response = window
+            .update(cx, |_, window, cx| {
+                window.prompt(PromptLevel::Warning, message, Some(detail), buttons, cx)
+            })
+            .ok()?;
+        cx.global_mut::<QuitWarningState>().saving_prompt_open = true;
+        cancel_sigterm_deadline();
+        Some(response)
+    });
+    let Some(response) = response else {
+        tracing::warn!("could not show save failure prompt before exit");
+        return None;
+    };
+    let answer = response.await;
+    cx.update(|cx| cx.global_mut::<QuitWarningState>().saving_prompt_open = false);
+    answer
+        .inspect_err(|error| tracing::warn!(%error, "save failure prompt closed"))
+        .ok()
+}
+
+pub(crate) async fn save_drafts_and_quit(cx: &mut AsyncApp) {
+    save_drafts_before_quit(cx).await;
     cx.update(|cx| cx.quit());
 }
 

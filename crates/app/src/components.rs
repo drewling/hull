@@ -425,6 +425,7 @@ mod list_state;
 mod menu_style;
 mod resize_divider;
 mod row_list;
+mod segmented;
 mod settings;
 mod toggle;
 pub(crate) use disclosure::{DisclosureChevron, DisclosureReveal, DisclosureState, enter_progress};
@@ -443,6 +444,7 @@ pub(crate) use resize_divider::{
     ResizeLeft, ResizeRight, horizontal_divider_bindings, resize_divider,
 };
 pub(crate) use row_list::{ListRow, flat_row, question_row, row_list};
+pub(crate) use segmented::{segmented_control, segmented_track};
 pub(crate) use settings::{
     settings_group, settings_page, settings_row, settings_row_box, settings_row_shell,
     settings_row_text, settings_section, settings_tile,

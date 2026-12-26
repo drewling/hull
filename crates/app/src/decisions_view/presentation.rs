@@ -1,9 +1,7 @@
 use super::*;
 use crate::components::{ActionSize, ActionVariant, action_button, link_action};
-use crate::components::{PAGE_TITLE_TOP, page_title};
-use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT};
-use gpui_component::{ActiveTheme as _, FocusableExt as _};
-use gpui_kit::base::spring;
+use crate::components::{PAGE_TITLE_TOP, page_title, segmented_control, segmented_track};
+use crate::theme::ActiveHullTheme as _;
 
 const INBOX_COUNT_SIZE: f32 = 20.0;
 
@@ -51,175 +49,80 @@ impl DecisionsView {
 
     fn render_tabs(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
-        let (tabs, track) = inbox_tab_shell(cx);
-        // The selected segment's pill slides between the two equal halves of the track.
-        let slide = spring(
-            "inbox-tab-pill",
-            if self.state.filter == InboxTab::Answered {
-                1.0_f32
-            } else {
-                0.0
+        let count = self.inbox_count(cx);
+        let row = |label: &'static str| {
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(spacing::XS))
+                .child(label)
+        };
+        let waiting = row("Needs you").when_some(
+            match count {
+                crate::decisions::InboxCountState::Ready(count) if count > 0 => Some(count),
+                _ => None,
             },
-            cx.theme().motion_tokens().spring_control,
+            |row, count| {
+                row.child(
+                    div()
+                        .min_w(px(INBOX_COUNT_SIZE))
+                        .h(px(INBOX_COUNT_SIZE))
+                        .px(px(spacing::XXS))
+                        .rounded_full()
+                        .bg(theme.selected)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(crate::theme::LABEL_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(count.to_string()),
+                )
+            },
+        );
+        let segments = segmented_control(
+            "inbox-tab",
+            [
+                (waiting_tab_label(count).into(), waiting.into_any_element()),
+                (
+                    INBOX_FILTER_ORDER[1].into(),
+                    row("Answered").into_any_element(),
+                ),
+            ],
+            usize::from(self.state.filter == InboxTab::Answered),
+            self.state.answer_in_flight,
+            |this: &mut Self, index, window, cx| {
+                let filter = [InboxTab::NeedsYou, InboxTab::Answered][index];
+                this.select_filter(filter, window, cx);
+            },
             window,
             cx,
         );
-        let pill = div()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .left(gpui::relative(slide * 0.5))
-            .w(gpui::relative(0.5))
-            .child(
-                div()
-                    .size_full()
-                    .rounded_full()
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(if theme.dark {
-                        theme.selected
-                    } else {
-                        theme.raised
-                    }),
-            );
-        let mut segments = track
-            .relative()
-            .gap_0()
-            .track_focus(&self.segment_group_focus)
-            .child(pill);
-        let count = self.inbox_count(cx);
-        let waiting_label = waiting_tab_label(count);
-        for (index, label, filter) in [
-            (0usize, waiting_label.as_str(), InboxTab::NeedsYou),
-            (1, INBOX_FILTER_ORDER[1], InboxTab::Answered),
-        ] {
-            let selected = self.state.filter == filter;
-            let button = action_button(
-                ("inbox-tab", index),
-                ActionVariant::Plain,
-                ActionSize::Default,
-            )
-            .accessibility_label(label.to_owned())
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(spacing::XS))
-                    .child(if filter == InboxTab::NeedsYou {
-                        "Needs you"
-                    } else {
-                        "Answered"
-                    })
-                    .when_some(
-                        (filter == InboxTab::NeedsYou).then_some(count).and_then(
-                            |count| match count {
-                                crate::decisions::InboxCountState::Ready(count) if count > 0 => {
-                                    Some(count)
-                                }
-                                _ => None,
-                            },
-                        ),
-                        |row, count| {
-                            row.child(
-                                div()
-                                    .min_w(px(INBOX_COUNT_SIZE))
-                                    .h(px(INBOX_COUNT_SIZE))
-                                    .px(px(spacing::XXS))
-                                    .rounded_full()
-                                    .bg(theme.selected)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_size(px(crate::theme::LABEL_SIZE))
-                                    .text_color(theme.text_muted)
-                                    .child(count.to_string()),
-                            )
-                        },
-                    ),
-            )
-            .flex_1()
-            .h(px(CONTROL_HEIGHT))
-            .rounded(px(CONTROL_HEIGHT / 2.))
-            .focus_ring(false)
-            .focus_visible({
-                let ring = crate::theme::inset_focus_shadow(cx, px(spacing::XXXS));
-                move |style| style.shadow(vec![ring])
-            })
-            .text_color(if selected {
-                theme.text
-            } else {
-                theme.text_muted
-            })
-            .disabled(self.state.answer_in_flight)
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.select_filter(filter, window, cx);
-            }))
-            .on_key_down(cx.listener(
-                move |this, event: &gpui::KeyDownEvent, window, cx| {
-                    if this.state.answer_in_flight
-                        || event.keystroke.modifiers != gpui::Modifiers::default()
-                    {
-                        return;
-                    }
-                    // The two segment buttons are adjacent tab stops.
-                    match (filter, event.keystroke.key.as_str()) {
-                        (InboxTab::NeedsYou, "right") => {
-                            this.select_filter(InboxTab::Answered, window, cx);
-                            window.focus_next(cx);
-                        }
-                        (InboxTab::Answered, "left") => {
-                            this.select_filter(InboxTab::NeedsYou, window, cx);
-                            window.focus_prev(cx);
-                        }
-                        _ => return,
-                    }
-                    window.prevent_default();
-                    cx.stop_propagation();
-                },
-            ));
-            segments = segments.child(button.tooltip("Switch tabs · ←/→"));
-        }
-        tabs.child(segments)
+        inbox_tab_row(cx).child(segments.track_focus(&self.segment_group_focus))
     }
 }
 
-fn inbox_tab_shell(cx: &gpui::App) -> (gpui::Div, gpui::Div) {
-    let theme = cx.hull_theme();
-    let height = CONTROL_HEIGHT_SM + spacing::XXS * 2.;
-    (
-        div()
-            .h(px(LIST_ROW_HEIGHT + spacing::MD + spacing::XXXS))
-            .px(px(spacing::MD))
-            .flex()
-            .items_center()
-            .border_b_1()
-            .border_color(theme.border),
-        div()
-            .w_full()
-            .h(px(height))
-            .flex()
-            .items_center()
-            .gap(px(spacing::XXS))
-            .rounded(px(height / 2.))
-            .border_2()
-            .border_color(theme.border)
-            .bg(theme.surface),
-    )
+fn inbox_tab_row(cx: &gpui::App) -> gpui::Div {
+    div()
+        .h(px(LIST_ROW_HEIGHT + spacing::MD + spacing::XXXS))
+        .px(px(spacing::MD))
+        .flex()
+        .items_center()
+        .border_b_1()
+        .border_color(cx.hull_theme().border)
 }
 
 pub(crate) fn unavailable_inbox_header(cx: &gpui::App) -> gpui::Div {
-    let (tabs, track) = inbox_tab_shell(cx);
     div()
         .child(DecisionsView::render_header())
-        .child(
-            tabs.child(track.children(["Needs you", "Answered"].map(|label| {
+        .child(inbox_tab_row(cx).child(segmented_track(cx).children(
+            ["Needs you", "Answered"].map(|label| {
                 action_button(label, ActionVariant::Plain, ActionSize::Default)
                     .label(label)
                     .flex_1()
                     .disabled(true)
-            }))),
-        )
+            }),
+        )))
 }
 
 fn waiting_tab_label(count: crate::decisions::InboxCountState) -> String {
