@@ -390,8 +390,10 @@ async fn append_project_instruction_layers(
             files.push(agents.clone());
         }
         files.push(directory.join("CLAUDE.local.md"));
-        let rules_directory = directory.clone();
-        let rules = tokio::task::spawn_blocking(move || sources::rule_files(&rules_directory))
+        let (rules_directory, rules_root) = (directory.clone(), root.to_path_buf());
+        let rules = tokio::task::spawn_blocking(move || {
+            sources::rule_files(&rules_directory, &rules_root)
+        })
             .await
             .map_err(|_| RuntimeError::StoreWorkerFailed)?;
         let first_rule = files.len();

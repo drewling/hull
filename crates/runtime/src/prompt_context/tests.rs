@@ -364,6 +364,9 @@ async fn claude_code_imports_local_file_and_rules_load_within_the_project() {
         tokio::fs::write(path, text).await.unwrap();
     }
 
+    // A rules folder linked out of the project is named and not walked.
+    std::os::unix::fs::symlink(outside.path(), root.join(".claude/rules/zz")).unwrap();
+
     let loaded =
         load_prompt_instructions(Some(&root), Some((&root, &root)), Some(data.path()), None)
             .await
@@ -383,6 +386,7 @@ async fn claude_code_imports_local_file_and_rules_load_within_the_project() {
         loaded.layers.last().unwrap().content,
         "These rules apply only to files matching: src/**\n\nRULE"
     );
-    assert_eq!(loaded.warnings.len(), 1, "{:?}", loaded.warnings);
+    assert_eq!(loaded.warnings.len(), 2, "{:?}", loaded.warnings);
     assert!(loaded.warnings[0].contains("secret.md"));
+    assert!(loaded.warnings[1].contains("rules/zz links outside"));
 }

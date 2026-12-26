@@ -3,7 +3,10 @@
 
 use crate::{commands::is_file_mention_start, skills::split_frontmatter};
 use markdown::mdast::Node;
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 
 /// Claude Code's limit on an import importing another.
 pub(super) const MAX_IMPORT_DEPTH: usize = 4;
@@ -52,19 +55,36 @@ pub(super) fn imports(text: &str, base: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The Markdown files under `directory/.claude/rules`, in name order.
-pub(super) fn rule_files(directory: &Path) -> Vec<PathBuf> {
-    ignore::WalkBuilder::new(directory.join(".claude/rules"))
-        .standard_filters(false)
-        .follow_links(true)
-        .sort_by_file_name(std::ffi::OsStr::cmp)
-        .build()
-        .filter_map(Result::ok)
-        .map(ignore::DirEntry::into_path)
-        .filter(|path| {
-            path.extension().is_some_and(|extension| extension == "md") && path.is_file()
-        })
-        .collect()
+/// The Markdown files under `directory/.claude/rules`, in name order. A linked folder that leads
+/// outside `root` is listed, not walked, so the caller says it was left out.
+pub(super) fn rule_files(directory: &Path, root: &Path) -> Vec<PathBuf> {
+    fn walk(path: PathBuf, root: &Path, seen: &mut HashSet<PathBuf>, files: &mut Vec<PathBuf>) {
+        let Ok(canonical) = std::fs::canonicalize(&path) else {
+            return;
+        };
+        if !canonical.is_dir() {
+            if path.extension().is_some_and(|extension| extension == "md") && canonical.is_file() {
+                files.push(path);
+            }
+        } else if !canonical.starts_with(root) {
+            files.push(path);
+        } else if seen.insert(canonical) {
+            let mut entries: Vec<_> = std::fs::read_dir(&path)
+                .into_iter()
+                .flatten()
+                .filter_map(Result::ok)
+                .map(|entry| entry.path())
+                .collect();
+            entries.sort();
+            for entry in entries {
+                walk(entry, root, seen, files);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    let rules = directory.join(".claude/rules");
+    walk(rules, root, &mut HashSet::new(), &mut files);
+    files
 }
 
 /// A rule without its frontmatter. Hull loads a path-scoped rule up front, saying which files it
