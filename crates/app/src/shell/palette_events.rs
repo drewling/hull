@@ -84,12 +84,14 @@ impl AppShell {
                 continue;
             };
             let reason = match command {
-                PaletteCommandId::FindInChat
-                | PaletteCommandId::Dictate
-                | PaletteCommandId::BrowseProjectFiles
-                    if !has_chat =>
-                {
+                PaletteCommandId::FindInChat | PaletteCommandId::Dictate if !has_chat => {
                     "Open a chat first"
+                }
+                // Without a chat it opens the project lead's.
+                PaletteCommandId::BrowseProjectFiles
+                    if !has_chat && self.runtime_data.is_none() =>
+                {
+                    "Open a project first"
                 }
                 PaletteCommandId::OpenTerminal if !has_seat => "Open a seat first",
                 PaletteCommandId::StopTeam => match stop_team {
@@ -339,6 +341,14 @@ impl AppShell {
                 | PaletteCommandId::Dictate),
             ) => {
                 let Some(view) = self.active_conversation_view(cx).cloned() else {
+                    if command == PaletteCommandId::BrowseProjectFiles
+                        && self.runtime_data.is_some()
+                    {
+                        self.close_palette(window, cx);
+                        self.pending_lead_files = true;
+                        self.open_lead_chat(window, cx);
+                        return;
+                    }
                     if let Some(palette) = &self.palette {
                         palette.update(cx, |palette, cx| {
                             palette.set_notice("Open a chat first".to_owned(), cx);

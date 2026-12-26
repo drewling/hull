@@ -127,6 +127,8 @@ pub struct AppShell {
     pending_data_reset_notice: Option<String>,
     seat_navigation_task: Option<gpui::Task<()>>,
     pending_lead_command: Option<String>,
+    /// Show the project's files once the lead chat opens.
+    pending_lead_files: bool,
     pending_palette_draft: Option<Rc<crate::palette::PaletteDraft>>,
     lead_read_failure: Option<Rc<project_events::LeadReadFailure>>,
     lead_read_retry_task: Option<(Rc<()>, Task<()>)>,
@@ -582,6 +584,7 @@ impl AppShell {
             pending_data_reset_notice: None,
             seat_navigation_task: None,
             pending_lead_command: None,
+            pending_lead_files: false,
             pending_palette_draft: None,
             lead_read_failure: None,
             lead_read_retry_task: None,

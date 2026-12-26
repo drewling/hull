@@ -269,6 +269,7 @@ impl AppShell {
         self.seat_navigation_task = None;
         self.retain_pending_palette_draft(cx);
         self.pending_lead_command = None;
+        self.pending_lead_files = false;
     }
 
     fn open_designated_lead(
@@ -284,9 +285,14 @@ impl AppShell {
         };
         let command = self.pending_lead_command.take();
         let draft = self.pending_palette_draft.take();
+        // Read before changing destination, which drops whatever was still waiting.
+        let files = std::mem::take(&mut self.pending_lead_files);
         self.selected_index = Some(index);
         self.set_destination(AppDestination::Seats, cx);
         self.sync_seat_view(window, cx);
+        if files && let Some(view) = &self.seat_view {
+            view.update(cx, |view, cx| view.browse_project_files(window, cx));
+        }
         if let Some(command) = command {
             let inserted = self.seat_view.as_ref().is_some_and(|view| {
                 view.update(cx, |view, cx| {

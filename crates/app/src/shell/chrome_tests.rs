@@ -1,4 +1,5 @@
 use super::*;
+use crate::palette::{PaletteCommandId, PaletteResultId};
 use crate::test_wait::RealCondition as _;
 use gpui::{Modifiers, MouseButton, point};
 
@@ -657,6 +658,29 @@ async fn lead_navigation_uses_current_designation_without_project_home(
     });
     window.run_until_parked();
     window.update(|_, cx| assert_eq!(shell.read(cx).destination, AppDestination::Settings));
+
+    // Project files open from a screen with no chat: the lead's chat, with this project's tree.
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.execute_palette_result(
+                PaletteResultId::Command(PaletteCommandId::BrowseProjectFiles),
+                "",
+                false,
+                window,
+                cx,
+            );
+        })
+    });
+    window
+        .real_condition(&shell, "project files open", |shell, cx| {
+            shell.active_seat_view(cx).is_some_and(|view| {
+                let view = view.read(cx);
+                view.target().project == Some(project)
+                    && view.target().seat == next
+                    && view.file_preview.read(cx).is_open()
+            })
+        })
+        .await;
 }
 
 /// Keys go to the focused element, so every screen depends on the shell taking focus back when
