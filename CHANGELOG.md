@@ -2,6 +2,38 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.61 (2026-12-26) — Common Ground
+
+### New
+
+- Tell Hull when something it learned about you is wrong, straight from the Learned page.
+- Browse project files now works from Project Home and other screens in a project.
+- MCP servers show their own icons in Settings.
+
+### Improved
+
+- Hooks written for Claude Code now run, with the same matchers, tool names, session events and blocking rules. A hook that crashes or times out no longer blocks the action.
+- MCP servers written for Claude Code or Codex now work, including `${VAR}` values, and a server that cannot load says why.
+- Linked skill folders now appear, and skills no longer need a name or description.
+- Commands and skills take arguments the way Claude Code does (`$0` is the first), and commands in subfolders are found.
+- Instruction files now include `@` imports, `CLAUDE.local.md`, `.claude/CLAUDE.md` and `.claude/rules/`.
+- There is no default model setting any more. Each chat and seat keeps its own model.
+- Dialog headings stand apart from their content, and close buttons line up with them.
+
+### Fixed
+
+- Changing effort for one seat no longer changes it for others.
+- Switching model keeps your effort and speed, and Hull shows what it actually sends.
+- Messages, scheduled wakes and command-line work run on the receiving seat's own model, effort and speed.
+- Clicking a web button by element now presses it, or says it could not.
+- Typing into a browser behind other apps now arrives, and Hull says when emoji or new lines cannot.
+- Agents are told when a covered window may be showing an old picture.
+- A browser that jumps forward is put back behind your app faster.
+- Installing an update no longer interrupts the reply to a finished background command, and `hull run` no longer exits before it.
+- A second Inbox question waiting behind the first no longer shows as a failure.
+- Selects and buttons show a single outline.
+- The shortcut recorder shows "Type shortcut" in full.
+
 ## v0.1.1-beta.60 (2026-12-25) — Tidy Shelves
 
 ### Improved
