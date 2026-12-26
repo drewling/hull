@@ -28,6 +28,8 @@ pub enum UserCorrectionOutcome {
 pub enum ProfileEvidenceSource {
     Answer(DecisionId),
     Override(DecisionId),
+    /// The user told Hull a learned point was wrong.
+    Correction,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

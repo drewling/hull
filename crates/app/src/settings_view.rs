@@ -77,6 +77,8 @@ pub(crate) enum SettingsEvent {
     ProviderCredentialsChanged,
     ReturnToContext,
     PageSelected,
+    /// Open Hull chat about a learned point the user says is wrong.
+    TellHull(String),
 }
 
 impl gpui::EventEmitter<SettingsEvent> for SettingsView {}
@@ -287,6 +289,15 @@ impl SettingsView {
                     view.scroll = scroll;
                     view
                 }));
+                if let Some(view) = &self.learned {
+                    cx.subscribe(
+                        view,
+                        |_, _, event: &crate::user_model_view::TellHull, cx| {
+                            cx.emit(SettingsEvent::TellHull(event.0.clone()));
+                        },
+                    )
+                    .detach();
+                }
                 self.sync_learned_active(cx);
             }
             (None, _) => self.learned = None,

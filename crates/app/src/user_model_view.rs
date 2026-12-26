@@ -43,6 +43,11 @@ enum FocusAfterChange {
     Reset,
 }
 
+/// The user wants to correct this learned point by telling Hull.
+pub(crate) struct TellHull(pub(crate) String);
+
+impl gpui::EventEmitter<TellHull> for UserModelView {}
+
 pub(crate) struct UserModelView {
     data: RuntimeHostData,
     window_handle: gpui::AnyWindowHandle,

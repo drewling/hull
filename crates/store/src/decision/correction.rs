@@ -55,7 +55,7 @@ impl Store {
             }
             match crate::user_profile::record_explicit_correction(
                 &transaction,
-                correction.decision,
+                hull_core::ProfileEvidenceSource::Override(correction.decision),
                 &evidence,
             ) {
                 Ok(()) => {}

@@ -196,10 +196,10 @@ fn builtin_tools() -> &'static (
                 .map(|registration| (registration.schema().name.clone(), registration))
                 .collect()
         };
-        // Only Hull chat changes which projects the user has.
+        // Only Hull chat changes which projects the user has, or what was learned about them.
         let (chat_host, host): (Vec<_>, Vec<_>) = crate::tools::host::tool_schemas()
             .into_iter()
-            .partition(|schema| schema.name == "add_project");
+            .partition(|schema| matches!(schema.name.as_str(), "add_project" | "correct_profile"));
         let everywhere = host
             .into_iter()
             .chain([crate::tools::skill_install::schema()])

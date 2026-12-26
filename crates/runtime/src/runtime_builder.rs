@@ -442,6 +442,7 @@ impl Runtime {
                         | "add_project"
                         | "search_chat_history"
                         | "answer_decision"
+                        | "correct_profile"
                         | "github_skill_install"
                         | "mcp_servers"
                 )

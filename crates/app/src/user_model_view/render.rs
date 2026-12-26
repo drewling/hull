@@ -2,7 +2,7 @@ use gpui::{Context, IntoElement, Render, Window, div, prelude::*, px};
 use gpui_component::{Disableable, ElementExt as _};
 use hull_core::UserProfileSnapshot;
 
-use super::{ProfileChange, UserModelView};
+use super::{ProfileChange, TellHull, UserModelView};
 use crate::components::{
     settings_group, settings_row, settings_row_box, settings_row_shell, settings_row_text,
     settings_section,
@@ -122,7 +122,7 @@ impl UserModelView {
             ));
         } else {
             body = body
-                .child(self.render_summary(profile, cx))
+                .child(self.render_summary(profile, window, cx))
                 .child(self.render_evidence(profile, window, cx));
         }
         body.child(self.render_reset(profile, window, cx))
@@ -167,40 +167,94 @@ impl UserModelView {
     fn render_summary(
         &self,
         profile: &UserProfileSnapshot,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let points = if profile.text.is_empty() {
-            vec![div().child("No profile yet.")]
+        let text = if profile.text.is_empty() {
+            "No profile yet."
         } else {
-            profile
-                .text
-                .lines()
-                .filter(|line| !line.trim().is_empty())
-                .map(|line| match line.strip_prefix("- ") {
-                    Some(point) => div()
-                        .flex()
-                        .gap(px(spacing::XS))
-                        .child("•")
-                        .child(div().flex_1().min_w_0().child(point.to_owned())),
-                    None => div().child(line.to_owned()),
-                })
-                .collect()
+            &profile.text
         };
+        let points = text
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .enumerate()
+            .map(|(index, line)| match line.strip_prefix("- ") {
+                Some(point) => self.render_point(index, point, window, cx),
+                None => div().p(px(spacing::XXS)).child(line.to_owned()),
+            })
+            .collect::<Vec<_>>();
         settings_section(
             "Profile",
-            (!profile.text.is_empty()).then_some("To fix a point, forget what it’s based on."),
+            (!profile.text.is_empty())
+                .then_some("To fix a point, tell Hull, or forget what it’s based on."),
             settings_group(cx).child(
                 div()
                     .w_full()
-                    .p(px(spacing::XS))
+                    .p(px(spacing::XXS))
                     .flex()
                     .flex_col()
-                    .gap(px(spacing::XXS))
                     .text_size(px(BODY_SIZE))
                     .children(points),
             ),
             cx,
         )
+    }
+
+    /// One profile point; Tell Hull shows while the row is hovered or has the keyboard.
+    fn render_point(
+        &self,
+        index: usize,
+        point: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let group = gpui::SharedString::from(format!("profile-point-{index}"));
+        let (focus, was_focused) = window
+            .use_keyed_state(gpui::ElementId::from(group.clone()), cx, |_, cx| {
+                (
+                    cx.focus_handle(),
+                    std::rc::Rc::<std::cell::Cell<bool>>::default(),
+                )
+            })
+            .read(cx)
+            .clone();
+        let shown = focus.contains_focused(window, cx) && window.last_input_was_keyboard();
+        let said = point.to_owned();
+        let button = crate::components::action_button(
+            format!("profile-tell-hull-{index}"),
+            crate::components::ActionVariant::Default,
+            crate::components::ActionSize::Default,
+        )
+        .label("Tell Hull")
+        .accessibility_label(format!("Tell Hull this is wrong: {point}"))
+        .on_click(cx.listener(move |_, _, _, cx| cx.emit(TellHull(said.clone()))));
+        let row = settings_row_box(HullRow::new(group.clone()).group(group.clone()))
+            .min_h(px(crate::theme::CONTROL_HEIGHT + 2. * spacing::XXS))
+            .py(px(spacing::XXS))
+            .gap(px(spacing::XS))
+            .child("•")
+            .child(div().flex_1().min_w_0().child(point.to_owned()))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    // Transparent rather than hidden, so it keeps its place and its focus.
+                    .when(!shown, |button| {
+                        button
+                            .opacity(0.)
+                            .group_hover(group, |button| button.opacity(1.))
+                    })
+                    .child(button),
+            );
+        div()
+            .w_full()
+            .track_focus(&focus)
+            .on_prepaint(crate::components::reveal_focused(
+                self.scroll.clone(),
+                focus.clone(),
+                was_focused,
+            ))
+            .child(row)
     }
 
     /// Reset sits last; it stays disabled until there is something to reset.

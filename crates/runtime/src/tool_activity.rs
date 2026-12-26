@@ -141,6 +141,7 @@ impl ActivitySession {
 pub(crate) fn description(name: &str) -> Option<&'static str> {
     match name {
         "list_projects" => Some("Listing projects"),
+        "correct_profile" => Some("Correcting what Hull learned"),
         "add_project" => Some("Adding a project"),
         "project.rename" => Some("Renaming the project"),
         "search_chat_history" => Some("Searching chat history"),

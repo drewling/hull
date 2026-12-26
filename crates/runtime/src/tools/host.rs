@@ -46,6 +46,19 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
                 "additionalProperties": false
             }),
         ),
+        schema(
+            "correct_profile",
+            serde_json::json!({
+                "type": "object",
+                "description": "Correct what Hull learned about the user (Settings > Learned) and rewrite that profile. Only when the user says something learned about them is wrong.",
+                "properties": {
+                    "point": {"type": "string", "minLength": 1, "description": "The learned point that is wrong, as the user quoted it."},
+                    "correction": {"type": "string", "minLength": 1, "description": "What is true instead, in the user's words."}
+                },
+                "required": ["point", "correction"],
+                "additionalProperties": false
+            }),
+        ),
         super::chat_history::schema(),
         super::away_decision::schema(),
         super::project::host_seat_listing_schema(),
@@ -198,6 +211,7 @@ async fn execute(
         "code_mode" => super::code_mode::execute(context, call, cancellation, native_search).await,
         "list_projects" => list_projects(runtime, (context.run.run, context.run.owner)).await,
         "add_project" => add_project(runtime, call).await,
+        "correct_profile" => correct_profile(runtime, call, cancellation).await,
         "search_chat_history" => super::chat_history::search(runtime, &context.run, call).await,
         "answer_decision" => super::away_decision::answer(runtime, &context, call).await,
         "project.create_pod"
@@ -372,6 +386,44 @@ fn without_project_id(call: &ToolCall) -> Option<ToolCall> {
         stripped = stripped.with_provider_call_id(provider_call_id.clone());
     }
     Some(stripped)
+}
+
+async fn correct_profile(
+    runtime: &Runtime,
+    call: &ToolCall,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    let text = |key| {
+        let value = call
+            .arguments()
+            .get(key)
+            .and_then(serde_json::Value::as_str);
+        value.unwrap_or_default().trim().to_owned()
+    };
+    let (point, correction) = (text("point"), text("correction"));
+    if point.is_empty() || correction.is_empty() {
+        return super::invalid_tool_arguments();
+    }
+    if let Err(error) = runtime.record_profile_correction(point, correction).await {
+        return tool_error(
+            "correction_not_saved",
+            format!(
+                "The correction was not saved: {error}. The user can forget older items in Settings > Learned."
+            ),
+        );
+    }
+    // Saved either way. A rewrite that fails here is retried when the Learned page opens.
+    let rewrite = runtime
+        .update_user_profile(None, crate::ProfileUpdate::WhenStale, cancellation)
+        .await;
+    match runtime.user_profile().await {
+        Ok(profile) if rewrite.is_ok() && !profile.rewrite_required => {
+            crate::tools::tool_success(format!("Saved. The profile now reads:\n{}", profile.text))
+        }
+        _ => crate::tools::tool_success(
+            "Saved. The profile is not rewritten yet; Settings > Learned can update it.".to_owned(),
+        ),
+    }
 }
 
 async fn list_projects(runtime: &Runtime, caller: (RunId, SeatId)) -> ToolOutcome {

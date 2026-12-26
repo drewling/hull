@@ -152,9 +152,8 @@ impl SeatView {
             editor.set_selected_range(end..end, cx);
         });
         if !existing.is_empty() {
-            self.composer_notice = Some(
-                "Command inserted before your existing draft. Review before sending.".to_owned(),
-            );
+            self.composer_notice =
+                Some("Added before your existing draft. Review before sending.".to_owned());
         }
         self.focus_composer(window, cx);
         cx.notify();

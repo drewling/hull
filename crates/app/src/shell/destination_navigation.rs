@@ -427,6 +427,15 @@ impl AppShell {
                     view.update(cx, |view, cx| view.provider_credentials_changed(cx));
                 }
             }
+            crate::settings_view::SettingsEvent::TellHull(point) => {
+                self.open_hull_conversation(window, cx);
+                if let Some(view) = &self.hull_conversation {
+                    let draft = format!("About what you learned: “{point}” isn’t right.");
+                    view.update(cx, |view, cx| {
+                        view.insert_palette_command(&draft, window, cx)
+                    });
+                }
+            }
             crate::settings_view::SettingsEvent::ReturnToContext => {
                 self.return_from_settings(window, cx);
             }
