@@ -148,8 +148,12 @@ fn glass_clip(
     )
 }
 
-/// Native glass under its parent's bounds. `over_fill` is for a control that keeps a fill of its own:
-/// nothing is drawn, so that fill shows, while the control is disabled or fading (the cutout ignores
+/// How far the material of an `over_fill` control reaches past its cutout, which hides the glass rim.
+const HIDDEN_RIM: f32 = 3.;
+
+/// Native glass under its parent's bounds. `over_fill` is for a control that keeps a fill and border
+/// of its own: that border is its one outline, so the glass rim stays hidden behind the page, and
+/// nothing is drawn, so the fill shows, while the control is disabled or fading (the cutout ignores
 /// element opacity) and under Reduce transparency or Increase contrast.
 pub(crate) fn underlay(
     id: String,
@@ -178,10 +182,11 @@ pub(crate) fn underlay(
             let Some(view) = native_view(window) else {
                 return (false, radius, None);
             };
+            let rim = if over_fill { HIDDEN_RIM } else { 0. };
             let glass = window.use_keyed_state(id, cx, |_, _| {
                 // SAFETY: The NSView handle is live; the shim returns an owned reference.
                 Glass(NonNull::new(unsafe {
-                    hull_control_glass_create(view.as_ptr(), radius * zoom)
+                    hull_control_glass_create(view.as_ptr(), (radius + rim) * zoom)
                 }))
             });
             if let Some(glass) = glass.read(cx).0 {
@@ -189,7 +194,7 @@ pub(crate) fn underlay(
                 // overlay mask is outset or it cuts the circle's left and right edges.
                 let dark = theme.dark;
                 let mask = native(window.content_mask().bounds, window);
-                let bounds = native(bounds, window);
+                let bounds = native(bounds.dilate(gpui::px(rim)), window);
                 let clip = bounds.intersect(&mask);
                 let visible = clip.size.width > gpui::px(0.) && clip.size.height > gpui::px(0.);
                 let clip = glass_clip(bounds, clip, mask);
@@ -216,7 +221,7 @@ pub(crate) fn underlay(
                         clip.size.height.into(),
                         visible,
                         1.,
-                        radius * zoom,
+                        (radius + rim) * zoom,
                     );
                 }
                 (visible, radius, None)

@@ -35,7 +35,7 @@ pub(crate) fn native_glass(button: Button, id: impl Into<String>, tint: Hsla) ->
 }
 
 /// The resting material of a standalone action: glass tinted with the raised surface, inside the
-/// button's own border. The button keeps its own fill, which shows instead while it is disabled or
+/// button's own border, which is the only outline. The button keeps its own fill, which shows instead while it is disabled or
 /// fading, under Reduce transparency or Increase contrast, and when the caller sets a fill.
 pub(crate) fn glass(button: Button) -> Button {
     button.underlay(GlassFill)
