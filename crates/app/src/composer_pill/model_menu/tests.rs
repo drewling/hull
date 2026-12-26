@@ -20,7 +20,6 @@ struct ModelMenuHarness {
     _subscription: gpui::Subscription,
     selected: Option<ModelChoiceTarget>,
     provider_settings_opened: bool,
-    provider_model_settings: Option<(String, String)>,
     retry_requested: bool,
     effort_changes: usize,
     sends: usize,
@@ -38,13 +37,6 @@ impl Render for ModelMenuHarness {
                     cx.notify();
                 }),
             )
-            .on_action(cx.listener(
-                |this, action: &crate::seat_view::OpenProviderModelSettings, _, cx| {
-                    this.provider_model_settings =
-                        Some((action.route.clone(), action.model.clone()));
-                    cx.notify();
-                },
-            ))
             .child(self.composer.clone())
     }
 }
@@ -90,7 +82,6 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
     ModelMenuHarness {
         selected: None,
         provider_settings_opened: false,
-        provider_model_settings: None,
         retry_requested: false,
         effort_changes: 0,
         sends: 0,

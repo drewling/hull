@@ -35,9 +35,11 @@ impl Runtime {
             .map_err(|_| RuntimeError::UnknownRoute)
     }
 
+    /// The account's route, on `model` when one is named.
     pub(crate) fn route_provider_snapshot(
         &self,
         route_id: &RouteId,
+        model: Option<&str>,
     ) -> Result<(Route, ProviderRegistration), RuntimeError> {
         let registry = self
             .inner
@@ -54,6 +56,10 @@ impl Runtime {
             .providers
             .get(&route.provider)
             .ok_or(RuntimeError::UnknownRoute)?;
-        Ok((route.clone(), provider.clone()))
+        let mut route = route.clone();
+        if let Some(model) = model {
+            model.clone_into(&mut route.model);
+        }
+        Ok((route, provider.clone()))
     }
 }

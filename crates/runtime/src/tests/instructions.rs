@@ -14,7 +14,7 @@ async fn run_once(runtime: &Runtime, project: ProjectId, seat: SeatId) {
 }
 
 async fn own_instructions(runtime: &Runtime) -> crate::Prompt {
-    let prompts = runtime.prompts().await.unwrap();
+    let prompts = runtime.prompts().await.unwrap().listed;
     prompts
         .into_iter()
         .find(|prompt| prompt.id == crate::PromptId::Instructions)
@@ -162,7 +162,7 @@ async fn invalid_instruction_edits_are_rejected() {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     for (bytes, edited) in [(&b"bad \xff"[..], Some("bad \u{fffd}")), (b" \n", None)] {
         std::fs::write(&path, bytes).unwrap();
-        let listed = runtime.prompts().await.unwrap();
+        let listed = runtime.prompts().await.unwrap().listed;
         let seat = listed.iter().find(|item| item.path == path).unwrap();
         assert_eq!(seat.edited.as_deref(), edited);
         assert_eq!(
@@ -231,7 +231,7 @@ async fn every_block_a_fresh_seat_receives_is_listed_editable_and_resettable() {
     run_once(&runtime, project, lead).await;
     let sent = last_system_blocks(&provider);
     let preview = runtime.prompt_context(Some(project), lead).await.unwrap();
-    let listed = runtime.prompts().await.unwrap();
+    let listed = runtime.prompts().await.unwrap().listed;
     let previewed: Vec<_> = preview
         .layers
         .iter()
@@ -240,20 +240,23 @@ async fn every_block_a_fresh_seat_receives_is_listed_editable_and_resettable() {
     assert_eq!(sent, previewed);
     for layer in &preview.layers {
         let Some(id) = layer.prompt else {
-            assert_eq!(layer.kind, crate::PromptLayerKind::SeatRole, "{layer:?}");
+            // Hull writes these from the seat, its skills and its folder.
+            assert!(
+                matches!(
+                    layer.kind,
+                    crate::PromptLayerKind::SeatRole
+                        | crate::PromptLayerKind::Skills
+                        | crate::PromptLayerKind::Environment
+                ),
+                "{layer:?}"
+            );
             continue;
         };
         let prompt = listed.iter().find(|prompt| prompt.id == id).unwrap();
         assert!(layer.content.contains(prompt.text().trim_end()), "{id:?}");
     }
-    assert!(preview.tools.iter().any(|tool| tool.name == "skill"));
 
-    let edited = [
-        PromptId::Seat,
-        PromptId::ProjectLead,
-        PromptId::SkillIndex,
-        PromptId::Files,
-    ];
+    let edited = [PromptId::Seat, PromptId::ProjectLead];
     for (number, id) in edited.into_iter().enumerate() {
         let prompt = listed.iter().find(|prompt| prompt.id == id).unwrap();
         let saved = runtime
@@ -270,7 +273,7 @@ async fn every_block_a_fresh_seat_receives_is_listed_editable_and_resettable() {
 
     // Saving the shipped text back, or nothing, removes the edit so updates apply again.
     for id in edited {
-        let current = runtime.prompts().await.unwrap();
+        let current = runtime.prompts().await.unwrap().listed;
         let prompt = current.iter().find(|prompt| prompt.id == id).unwrap();
         let text = if id == PromptId::Seat {
             prompt.default.to_owned()
@@ -302,15 +305,12 @@ async fn every_block_a_fresh_seat_receives_is_listed_editable_and_resettable() {
             .unwrap(),
         "EDITED-GUIDE"
     );
-    let locked = listed
-        .iter()
-        .find(|prompt| prompt.locked.is_some())
-        .unwrap();
-    assert!(matches!(
-        runtime
-            .save_prompt(locked.id, "x".into(), locked.revision.clone())
-            .await,
-        Err(RuntimeError::PromptLocked)
-    ));
+    // An edit of a removed prompt is reported and its file left for the user.
+    let retired = data.path().join("prompts/files.md");
+    std::fs::write(&retired, "My file rules.").unwrap();
+    let found = runtime.prompts().await.unwrap().retired;
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].path.file_name(), retired.file_name());
+    assert_eq!(std::fs::read_to_string(&retired).unwrap(), "My file rules.");
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }

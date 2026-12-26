@@ -24,15 +24,13 @@ const FORMAT_VERSION: u32 = 1;
 const KEYMAP_FILE: &str = "keymap.json";
 const HOOKS_FILE: &str = "hooks.json";
 /// The route fields Hull reads. Anything else in `provider-routes.json` stays on this Mac.
-const ROUTE_FIELDS: [&str; 15] = [
+const ROUTE_FIELDS: [&str; 13] = [
     "id",
     "provider_id",
     "credential_ref",
-    "credential_route",
     "provider",
     "endpoint",
     "model",
-    "enabled",
     "preset",
     "api_key_env",
     "auth",
@@ -45,7 +43,7 @@ const MCP_FIELDS: [&str; 9] = [
     "type", "command", "args", "env", "url", "headers", "cwd", "tools", "enabled",
 ];
 const ROUTE_IDENTITY_FIELDS: [&str; 4] = ["provider_id", "provider", "endpoint", "auth"];
-const ROUTE_CREDENTIAL_FIELDS: [&str; 3] = ["credential_ref", "credential_route", "api_key_env"];
+const ROUTE_CREDENTIAL_FIELDS: [&str; 2] = ["credential_ref", "api_key_env"];
 
 /// The exported file. Each part keeps the shape of the file it came from.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -358,9 +356,9 @@ impl Runtime {
         Ok(())
     }
 
-    /// Adds or replaces the exported routes by ID.
-    /// A newly added or identity-changing route stays disabled until its credentials are configured
-    /// on this Mac. Routes only on this Mac stay, since seats may still name them.
+    /// Adds or replaces the exported accounts by ID. One that needs a key is not added or pointed
+    /// elsewhere: it has to be added on this Mac. Accounts only on this Mac stay, since seats may
+    /// still name them.
     fn import_provider_routes(&self, data_dir: &Path, routes: &Value) -> Result<(), RuntimeError> {
         let _writes = self
             .inner
@@ -371,10 +369,11 @@ impl Runtime {
         initialize_host_provider_routes(data_dir).map_err(unavailable)?;
         let mut editor = RouteEditor::open(data_dir).map_err(unavailable)?;
         let current = editor.routes_mut().map_err(unavailable)?;
-        for route in routes["routes"].as_array().into_iter().flatten() {
+        for route in accounts(routes) {
             match current.iter_mut().find(|entry| entry["id"] == route["id"]) {
-                Some(entry) => merge_imported_route(entry, route),
-                None => current.push(imported_route_for_activation(route)),
+                Some(entry) if applies(Some(entry), route) => merge_imported_route(entry, route),
+                None if applies(None, route) => current.push(new_account(route)),
+                _ => {}
             }
         }
         editor.save().map_err(|_| RuntimeError::SetupFileInvalid)?;
@@ -439,12 +438,7 @@ fn exported_routes(data_dir: &Path) -> Result<Option<Value>, RuntimeError> {
     let Some(document) = read_json(&crate::host_provider_routes_path(data_dir))? else {
         return Ok(None);
     };
-    let routes = document["routes"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(exported_route_fields)
-        .collect();
+    let routes = accounts(&document).map(exported_route_fields).collect();
     Ok(Some(serde_json::json!({
         "routes": Value::Array(routes),
     })))
@@ -462,7 +456,7 @@ fn merge_imported_route(destination: &mut Value, imported: &Value) {
         .iter()
         .any(|field| destination.get(*field) != imported.get(*field));
     for field in ROUTE_FIELDS {
-        if ROUTE_CREDENTIAL_FIELDS.contains(&field) || field == "enabled" {
+        if ROUTE_CREDENTIAL_FIELDS.contains(&field) {
             continue;
         }
         match imported.get(field) {
@@ -478,18 +472,44 @@ fn merge_imported_route(destination: &mut Value, imported: &Value) {
         for field in ROUTE_CREDENTIAL_FIELDS {
             destination.remove(field);
         }
-        destination.insert("enabled".into(), Value::Bool(false));
     }
 }
 
+/// The saved connections of a routes file, without the per-model routes an older Hull saved.
+fn accounts(document: &Value) -> impl Iterator<Item = &Value> {
+    let routes = document["routes"].as_array().into_iter().flatten();
+    routes.filter(|route| route["credential_route"].is_null())
+}
+
+/// Whether this Mac takes the imported account: it needs no key, or it is the one already here.
+fn applies(existing: Option<&Value>, imported: &Value) -> bool {
+    let signs_in = matches!(
+        imported["auth"].as_str(),
+        Some("openai_siwc" | "anthropic_subscription_oauth")
+    );
+    let preset_needs_key = hull_providers::adapters::PRESETS
+        .iter()
+        .any(|preset| imported["preset"] == preset.name && preset.key_env.is_some());
+    let keyless = imported["provider"] == "chat_completions"
+        && imported["credential_ref"].is_null()
+        && imported["api_key_env"].is_null()
+        && !preset_needs_key;
+    signs_in
+        || keyless
+        || existing.is_some_and(|existing| {
+            ROUTE_IDENTITY_FIELDS
+                .iter()
+                .all(|field| existing[*field] == imported[*field])
+        })
+}
+
 /// Imported routes cannot inherit this Mac's fallback credentials before they are configured here.
-fn imported_route_for_activation(route: &Value) -> Value {
+fn new_account(route: &Value) -> Value {
     let mut route = exported_route_fields(route);
     if let Some(fields) = route.as_object_mut() {
         for field in ROUTE_CREDENTIAL_FIELDS {
             fields.remove(field);
         }
-        fields.insert("enabled".to_owned(), Value::Bool(false));
     }
     route
 }
@@ -792,7 +812,7 @@ fn provider_items(
     let current = read_json(&crate::host_provider_routes_path(data_dir))?.unwrap_or_default();
     let current_routes = current["routes"].as_array().cloned().unwrap_or_default();
     let mut items = Vec::new();
-    for route in routes["routes"].as_array().into_iter().flatten() {
+    for route in accounts(routes) {
         let text = |key: &str| route.get(key).and_then(Value::as_str).map(str::to_owned);
         match text("auth").as_deref() {
             Some("openai_siwc") => sign_ins.push(SetupSignIn::Account(AuthProvider::OpenAi)),
@@ -818,6 +838,9 @@ fn provider_items(
                 .iter()
                 .all(|key| entry.get(key) == route.get(key))
         });
+        if !applies(existing, route) {
+            continue;
+        }
         items.push(SetupItem {
             name: text("model").unwrap_or_default(),
             detail: text("provider"),
@@ -956,7 +979,6 @@ mod tests {
             "endpoint": "https://api.openai.com/v1",
             "credential_ref": "local-credential",
             "api_key_env": "OPENAI_API_KEY",
-            "enabled": true,
             "local_setting": "keep",
             "effort": "high",
         });
@@ -965,16 +987,15 @@ mod tests {
             "provider": "openai",
             "endpoint": "https://other.example/v1",
             "model": "gpt-5",
-            "enabled": true,
         });
 
+        assert!(!applies(Some(&destination), &imported));
         merge_imported_route(&mut destination, &imported);
 
         assert_eq!(destination["local_setting"], "keep");
         assert!(destination.get("effort").is_none());
         assert!(destination.get("credential_ref").is_none());
         assert!(destination.get("api_key_env").is_none());
-        assert_eq!(destination["enabled"], false);
     }
 
     #[test]
@@ -983,38 +1004,16 @@ mod tests {
             "id": "default",
             "provider": "openai",
             "api_key_env": "OPENAI_API_KEY",
-            "enabled": true,
         });
         let imported = json!({
             "id": "default",
             "provider": "openai",
             "api_key_env": "IMPORTED_OPENAI_API_KEY",
-            "enabled": true,
         });
 
         merge_imported_route(&mut destination, &imported);
 
         assert_eq!(destination["api_key_env"], "OPENAI_API_KEY");
-        assert_eq!(destination["enabled"], true);
-    }
-
-    #[test]
-    fn repeated_import_does_not_enable_a_disabled_route() {
-        let imported = json!({
-            "id": "new-route",
-            "provider": "openai",
-            "endpoint": "https://example.com/v1",
-            "credential_ref": "source-key",
-            "api_key_env": "OPENAI_API_KEY",
-            "enabled": true,
-        });
-        let mut destination = imported_route_for_activation(&imported);
-        assert!(destination.get("credential_ref").is_none());
-        assert!(destination.get("api_key_env").is_none());
-
-        merge_imported_route(&mut destination, &imported);
-
-        assert_eq!(destination["enabled"], false);
     }
 
     #[test]

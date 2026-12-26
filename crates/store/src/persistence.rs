@@ -17,6 +17,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod accounts;
+
 #[derive(Debug)]
 pub enum PersistenceError {
     Sqlite(rusqlite::Error),
@@ -25,6 +27,7 @@ pub enum PersistenceError {
     Poisoned,
     MalformedRecord,
     MigrationForeignKeyViolation,
+    ProviderSettingsInvalid,
 }
 
 impl std::fmt::Display for PersistenceError {
@@ -40,6 +43,9 @@ impl std::fmt::Display for PersistenceError {
             Self::MalformedRecord => {
                 "Hull could not read some saved project data. Check that the data folder is available, then try again."
             }
+            Self::ProviderSettingsInvalid => {
+                "provider-routes.json is not valid JSON. Fix or remove it, then open Hull again."
+            }
             Self::MigrationForeignKeyViolation => {
                 "Hull could not upgrade its local data because it contains invalid references."
             }
@@ -53,7 +59,10 @@ impl std::error::Error for PersistenceError {
             Self::Sqlite(source) => Some(source),
             Self::Io(source) => Some(source),
             Self::Serialization(source) => Some(source),
-            Self::Poisoned | Self::MalformedRecord | Self::MigrationForeignKeyViolation => None,
+            Self::Poisoned
+            | Self::MalformedRecord
+            | Self::MigrationForeignKeyViolation
+            | Self::ProviderSettingsInvalid => None,
         }
     }
 }
@@ -603,17 +612,47 @@ CREATE INDEX transcripts_by_created_at ON transcripts(created_at);",
 ALTER TABLE seats ADD COLUMN unread_reply TEXT CHECK(unread_reply IN ('reply','failed'));",
     // The seat a question only matters for, so removing that seat takes the question with it.
     "ALTER TABLE decisions ADD COLUMN about_seat_id TEXT",
+    // A seat saves its account and model instead of naming a per-model route. A seat with no
+    // chosen effort ran at its route's, so that is written down. A route the file no longer has
+    // keeps its name as the account, which shows as a removed connection.
+    "CREATE TEMP TABLE IF NOT EXISTS saved_routes(id TEXT PRIMARY KEY, account TEXT NOT NULL, model TEXT NOT NULL, effort TEXT);
+UPDATE seats SET model_route_current_json=(
+    SELECT json_object('account',COALESCE(saved.account,old.id),'model',COALESCE(saved.model,''),
+        'effort',COALESCE(json_extract(seats.model_route_current_json,'$.effort'),saved.effort),
+        'speed',json_extract(seats.model_route_current_json,'$.speed'))
+    FROM (SELECT json_extract(seats.model_route_current_json,'$.route_id') AS id) AS old
+    LEFT JOIN temp.saved_routes AS saved ON saved.id=old.id)
+ WHERE json_extract(model_route_current_json,'$.route_id') IS NOT NULL;
+UPDATE runs SET route_id=(SELECT account FROM temp.saved_routes AS saved WHERE saved.id=runs.route_id)
+ WHERE route_id IN (SELECT id FROM temp.saved_routes);
+DROP TABLE temp.saved_routes;",
 ];
 
 /// Creates the schema or upgrades it; `true` when an existing database was upgraded.
 fn initialize_schema(connection: &mut Connection, path: &Path) -> Result<bool, StoreError> {
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    // A later schema migration must also finish this older two-file migration first.
+    if version >= accounts::VERSION {
+        accounts::retry_pending(connection, path)?;
+    }
     if version == CURRENT_SCHEMA_VERSION {
         return Ok(false);
     }
     if version >= BASELINE_SCHEMA_VERSION {
+        // Read first: an unreadable routes file must not leave a database copy per launch.
+        let accounts = if version < accounts::VERSION {
+            accounts::load(connection, path)?
+        } else {
+            None
+        };
+        if let Some(accounts) = &accounts {
+            accounts.mark_pending()?;
+        }
         backup_before_migration(connection, path, version)?;
         migrate(connection, MIGRATIONS, version)?;
+        if let Some(accounts) = accounts {
+            accounts.save()?;
+        }
         return Ok(true);
     }
 

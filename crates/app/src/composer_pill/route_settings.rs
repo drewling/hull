@@ -1,15 +1,13 @@
 //! The chips beside the model: a checked list each for reasoning effort and speed.
-use gpui::{
-    Anchor, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, IntoElement, WeakEntity,
-    Window, prelude::*, px,
+use gpui::{Anchor, Context, DismissEvent, Focusable, IntoElement, WeakEntity, prelude::*, px};
+use gpui_component::{
+    Disableable as _, Selectable as _,
+    menu::{PopupMenu, PopupMenuItem},
 };
-use gpui_component::{Disableable as _, Icon, IconName, Selectable as _};
-use gpui_kit::TestSupportExt as _;
 use hull_runtime::{ProviderEffort, RouteId};
 
 use super::{Composer, ComposerEvent};
 
-use crate::components::MenuStyle as _;
 use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT_SM, spacing};
 
 const EFFORT_MENU_WIDTH: f32 = 160.0;
@@ -53,158 +51,88 @@ fn effort_label(level: &str) -> String {
     }
 }
 
-struct SettingMenu {
+/// Asks for the change, unless the menu outlived the model it was opened for or a save or send is
+/// under way.
+fn choose(
+    composer: &mut Composer,
     setting: Setting,
-    focus: FocusHandle,
-    scroll: gpui::ScrollHandle,
-    highlighted: Option<usize>,
-    saved: Option<String>,
-    /// The default, then each value the selected model advertises.
-    choices: Vec<Choice>,
-    route: RouteId,
-    composer: WeakEntity<Composer>,
-}
-
-impl EventEmitter<DismissEvent> for SettingMenu {}
-
-impl SettingMenu {
-    fn choose(&self, choice: Option<String>, cx: &mut Context<Self>) {
-        let route = self.route.clone();
-        let setting = self.setting;
-        drop(self.composer.update(cx, |composer, cx| {
-            let (shown, saving) = match setting {
-                Setting::Effort => (&composer.status.effort, composer.status.effort_saving),
-                Setting::Speed => (&composer.status.speed, composer.status.speed_saving),
-            };
-            if !saving
-                && !composer.status.sending
-                && shown.as_ref().is_some_and(|(current, _)| *current == route)
-            {
-                cx.emit(match setting {
-                    Setting::Effort => ComposerEvent::EffortChanged(route, choice),
-                    Setting::Speed => ComposerEvent::SpeedChanged(route, choice),
-                });
-            }
-        }));
-        cx.emit(DismissEvent);
-    }
-
-    fn key_down(
-        &mut self,
-        event: &gpui::KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if event.keystroke.modifiers != gpui::Modifiers::default() {
-            return;
-        }
-        match event.keystroke.key.as_str() {
-            key @ ("up" | "down") => {
-                self.highlighted = crate::list_nav::step_wrapping(
-                    self.highlighted,
-                    self.choices.len(),
-                    key == "down",
-                );
-                cx.notify();
-            }
-            "enter" | "space" => {
-                if let Some(choice) = self
-                    .highlighted
-                    .and_then(|index| self.choices.get(index))
-                    .map(|choice| choice.value.clone())
-                {
-                    self.choose(choice, cx);
-                }
-            }
-            "escape" => cx.emit(DismissEvent),
-            _ => return,
-        }
-        if matches!(event.keystroke.key.as_str(), "up" | "down")
-            && let Some(index) = self.highlighted
-        {
-            self.scroll.scroll_to_item(index);
-        }
-        window.prevent_default();
-        cx.stop_propagation();
+    (route, model): (RouteId, &str),
+    choice: Option<String>,
+    cx: &mut Context<Composer>,
+) {
+    let (shown, saving) = match setting {
+        Setting::Effort => (&composer.status.effort, composer.status.effort_saving),
+        Setting::Speed => (&composer.status.speed, composer.status.speed_saving),
+    };
+    if !saving
+        && !composer.status.sending
+        && composer.status.model == model
+        && shown.as_ref().is_some_and(|(current, _)| *current == route)
+    {
+        cx.emit(match setting {
+            Setting::Effort => ComposerEvent::EffortChanged(route, choice),
+            Setting::Speed => ComposerEvent::SpeedChanged(route, choice),
+        });
     }
 }
 
-impl Render for SettingMenu {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.hull_theme();
-        let (id, row_id, hover_id, name, width) = match self.setting {
-            Setting::Effort => (
-                "effort-menu",
-                "effort-choice",
-                "effort-choice-hover",
-                "Reasoning effort",
-                EFFORT_MENU_WIDTH,
-            ),
-            Setting::Speed => (
-                "speed-menu",
-                "speed-choice",
-                "speed-choice-hover",
-                "Speed",
-                SPEED_MENU_WIDTH,
-            ),
-        };
-        crate::components::composer_menu_shell(id, window, cx)
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .w(px(width))
-            .max_w_full()
-            .role(gpui::Role::Menu)
-            .aria_label(name)
-            .test_support()
-            .track_focus(&self.focus)
-            .focusable()
-            .capture_key_down(cx.listener(Self::key_down))
-            .children(self.choices.iter().enumerate().map(|(index, row)| {
-                let checked = self.saved == row.value;
-                let choice = row.value.clone();
-                let label = row.label.clone();
-                let cost = row.cost;
-                let highlighted = self.highlighted == Some(index);
-                let keyboard = window.last_input_was_keyboard();
-                crate::components::menu_row_button(
-                    (row_id, index),
-                    Some(checked),
-                    cost.map_or_else(|| label.clone(), |cost| format!("{label}, {cost}")),
-                )
-                .menu_row_style()
-                .px_0()
-                .active(|row| row.bg(theme.selected))
-                .child(
-                    crate::components::composer_menu_row(highlighted && keyboard, cx)
-                        .id((hover_id, index))
+fn setting_menu(
+    mut menu: PopupMenu,
+    setting: Setting,
+    (route, model): (&RouteId, &str),
+    saved: &Option<String>,
+    choices: &[Choice],
+    composer: &WeakEntity<Composer>,
+) -> PopupMenu {
+    let (name, width) = match setting {
+        Setting::Effort => ("Reasoning effort", EFFORT_MENU_WIDTH),
+        Setting::Speed => ("Speed", SPEED_MENU_WIDTH),
+    };
+    menu = menu
+        .accessibility_label(name)
+        .min_w(px(width))
+        .max_w(px(width))
+        .scrollable(true);
+    choices.iter().fold(menu, |menu, choice| {
+        let (label, cost) = (choice.label.clone(), choice.cost);
+        let item = match cost {
+            None => PopupMenuItem::new(label),
+            Some(cost) => {
+                let spoken = format!("{label}, {cost}");
+                PopupMenuItem::element(move |_, cx| {
+                    gpui::div()
+                        .flex_1()
+                        .flex()
                         .justify_between()
-                        .when(highlighted && !keyboard, |row| row.bg(theme.hover))
-                        // The pointer moves the highlight, so Return chooses the row shown.
-                        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                            if *hovered && this.highlighted != Some(index) {
-                                this.highlighted = Some(index);
-                                cx.notify();
-                            }
-                        }))
                         .child(label.clone())
                         .child(
                             gpui::div()
-                                .flex()
-                                .items_center()
-                                .gap(px(spacing::ICON_GAP))
-                                .when_some(cost, |end, cost| {
-                                    end.child(gpui::div().text_color(theme.text_muted).child(cost))
-                                })
-                                .when(checked, |end| {
-                                    end.child(Icon::new(IconName::Check).text_color(theme.text))
-                                }),
-                        ),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.choose(choice.clone(), cx);
-                }))
-            }))
-    }
+                                .text_color(cx.hull_theme().text_muted)
+                                .child(cost),
+                        )
+                })
+                .accessibility_label(spoken)
+            }
+        };
+        let (composer, route, model) = (composer.clone(), route.clone(), model.to_owned());
+        let value = choice.value.clone();
+        menu.item(
+            item.checked(*saved == choice.value)
+                .on_click(move |_, _, cx| {
+                    composer
+                        .update(cx, |composer, cx| {
+                            choose(
+                                composer,
+                                setting,
+                                (route.clone(), &model),
+                                value.clone(),
+                                cx,
+                            );
+                        })
+                        .ok();
+                }),
+        )
+    })
 }
 
 impl Composer {
@@ -279,7 +207,7 @@ impl Composer {
                 &self.focus.speed,
             ),
         };
-        let route = route.clone();
+        let (route, model) = (route.clone(), self.status.model.clone());
         let composer = cx.weak_entity();
         let disabled = disabled || self.status.sending;
         let id = format!("{}.{suffix}", self.config.id_prefix);
@@ -314,34 +242,36 @@ impl Composer {
                 let popover = cx.entity().downgrade();
                 window
                     .use_keyed_state(format!("{id}.menu"), cx, |window, cx| {
-                        let menu = cx.new(|cx| SettingMenu {
-                            setting,
-                            focus: cx.focus_handle(),
-                            scroll: gpui::ScrollHandle::new(),
-                            highlighted: None,
-                            saved,
-                            choices: choices.clone(),
-                            route,
-                            composer,
+                        let menu = PopupMenu::build(window, cx, |menu, _, _| {
+                            setting_menu(
+                                menu,
+                                setting,
+                                (&route, &model),
+                                &saved,
+                                &choices,
+                                &composer,
+                            )
                         });
                         let focus_menu = menu.downgrade();
                         let focus_popover = popover.clone();
                         let starting_focus = window.focused(cx);
+                        let owner = composer.clone();
                         window.on_next_frame(move |window, cx| {
                             let (Some(menu), Some(popover)) =
                                 (focus_menu.upgrade(), focus_popover.upgrade())
                             else {
                                 return;
                             };
-                            let focus = menu.read(cx).focus.clone();
+                            let focus = menu.focus_handle(cx);
                             if popover.read(cx).is_open()
                                 && popover.focus_handle(cx).contains(&focus, window)
-                                && menu.read(cx).composer.upgrade().is_some()
+                                && owner.upgrade().is_some()
                                 && window.focused(cx) == starting_focus
                             {
                                 focus.focus(window, cx);
                             }
                         });
+                        let return_focus = return_focus.clone();
                         window
                             .subscribe(&menu, cx, move |_, _: &DismissEvent, window, cx| {
                                 if let Some(popover) = popover.upgrade()

@@ -54,7 +54,7 @@ async fn answer(data_dir: &Path, line: &str) -> Option<Value> {
                 "protocolVersion": version,
                 "capabilities": { "tools": {} },
                 "serverInfo": { "name": "hull", "version": env!("CARGO_PKG_VERSION") },
-                "instructions": hull_runtime::PromptId::OtherApps.shipped(),
+                "instructions": "Submit work to a Hull project, then poll work_status with the returned work_id until status is completed (result is the final answer) or blocked (blocked_reason says why). Hull must be open.",
             })
         }
         "ping" => json!({}),

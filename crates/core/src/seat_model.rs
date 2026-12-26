@@ -1,13 +1,15 @@
 use crate::{ProjectId, SeatId};
 use serde::{Deserialize, Serialize};
 
-/// The model, effort and speed of one seat. Saved per seat, so changing one seat never changes
-/// another. In a change request `None` keeps what the seat has.
+/// The account, model, effort and speed of one seat. Saved per seat, so changing one seat never
+/// changes another. In a change request an empty model and `None` keep what the seat has.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SeatModelRoute {
-    pub route_id: String,
-    /// The reasoning effort; an empty string is the model's own default. `None` in a saved
-    /// selection runs at the level its route is configured with.
+    /// The saved provider connection.
+    pub account: String,
+    /// The provider's model ID; empty is the account's own starting model.
+    pub model: String,
+    /// The reasoning effort; an empty string or `None` is the model's own default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
     /// The faster service tier the user chose; an empty string in a change request returns to
@@ -17,28 +19,38 @@ pub struct SeatModelRoute {
 }
 
 impl SeatModelRoute {
-    /// Creates a route reference with a bounded, non-empty route identifier.
+    /// Creates a reference to an account, naming no model, effort or speed.
     ///
     /// # Errors
-    /// Returns [`InvalidSeatModelRoute`] when the identifier is blank, exceeds
-    /// [`MAX_SEAT_MODEL_ROUTE_ID_BYTES`], or contains a control character.
-    pub fn new(route_id: impl Into<String>) -> Result<Self, InvalidSeatModelRoute> {
-        let route_id = route_id.into();
-        if route_id.trim().is_empty()
-            || route_id.len() > MAX_SEAT_MODEL_ROUTE_ID_BYTES
-            || route_id.chars().any(char::is_control)
-        {
-            return Err(InvalidSeatModelRoute);
-        }
-        Ok(Self {
-            route_id,
+    /// Returns [`InvalidSeatModelRoute`] when the account is blank, too long or contains a
+    /// control character.
+    pub fn new(account: impl Into<String>) -> Result<Self, InvalidSeatModelRoute> {
+        let route = Self {
+            account: account.into(),
+            model: String::new(),
             effort: None,
             speed: None,
-        })
+        };
+        route.validate()?;
+        Ok(route)
+    }
+
+    /// Checks the bounds of the account and model identifiers.
+    ///
+    /// # Errors
+    /// Returns [`InvalidSeatModelRoute`] when either is out of bounds.
+    pub fn validate(&self) -> Result<(), InvalidSeatModelRoute> {
+        let valid = |value: &str| {
+            value.len() <= MAX_SEAT_MODEL_ROUTE_ID_BYTES && !value.chars().any(char::is_control)
+        };
+        if self.account.trim().is_empty() || !valid(&self.account) || !valid(&self.model) {
+            return Err(InvalidSeatModelRoute);
+        }
+        Ok(())
     }
 }
 
-/// Maximum UTF-8 byte length of a persisted configured route identifier.
+/// Maximum UTF-8 byte length of a persisted account or model identifier.
 pub const MAX_SEAT_MODEL_ROUTE_ID_BYTES: usize = 128;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -46,7 +58,7 @@ pub struct InvalidSeatModelRoute;
 
 impl std::fmt::Display for InvalidSeatModelRoute {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("seat model route identifier is invalid")
+        formatter.write_str("seat model account or model identifier is invalid")
     }
 }
 
@@ -54,7 +66,7 @@ impl std::error::Error for InvalidSeatModelRoute {}
 
 /// Persisted per-seat model selection. `current` is saved intent, not proof that the provider is
 /// presently configured or reachable. An absent value means the first
-/// signed-in route is used, and is saved when the seat first runs.
+/// signed-in account is used, and is saved when the seat first runs.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SeatModelSelection {
     pub project: Option<ProjectId>,

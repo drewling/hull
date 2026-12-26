@@ -50,7 +50,7 @@ impl AutomaticCompactionHooks {
             .filter(|handler| handler.matches(hooks::HookEvent::PreCompact, &["auto"]))
         {
             invoked = true;
-            let (_, _, prepared) = runtime
+            let (messages, _, prepared) = runtime
                 .execute_hook_handler(
                     HookExecutionSpec {
                         paths: &paths,
@@ -66,30 +66,27 @@ impl AutomaticCompactionHooks {
                     hooks::pre_compact_context,
                 )
                 .await?;
-            match prepared {
-                Ok(Some(text))
-                    if guidance.len().saturating_add(text.len()).saturating_add(1) <= 32 * 1024 =>
-                {
-                    if !guidance.is_empty() {
-                        guidance.push('\n');
-                    }
-                    guidance.push_str(&text);
-                }
-                Ok(None) => {}
-                other => {
-                    let reason = match other {
-                        Err(reason) => reason,
-                        _ => "combined PreCompact context exceeded the size limit",
-                    };
+            visible.extend(messages);
+            // The executor's row already reports a failed hook; only the size cap is new here.
+            if let Ok(Some(text)) = prepared {
+                if guidance.len().saturating_add(text.len()).saturating_add(1) > 32 * 1024 {
                     runtime
                         .persist_hook_text(
                             context,
                             attempt,
-                            format!("Hook diagnostic from {}: {reason}", handler.source),
+                            format!(
+                                "Hook diagnostic from {}: combined PreCompact context exceeded the size limit",
+                                handler.source
+                            ),
                             &mut visible,
                         )
                         .await?;
+                    continue;
                 }
+                if !guidance.is_empty() {
+                    guidance.push('\n');
+                }
+                guidance.push_str(&text);
             }
         }
         if cancellation.is_cancelled() {

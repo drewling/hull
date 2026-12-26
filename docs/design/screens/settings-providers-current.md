@@ -7,14 +7,14 @@ The Providers row states, copy and failure messages are owned by [settings-short
 
 ## Approved now
 - Disconnected: frame 64424512529, OpenAI / ChatGPT and Anthropic subscription rows.
-- Connected: the row opens the account's page, which has Disconnect above its models.
+- Connected: a subscription row opens the account's page, which has its sign-in status and Disconnect. The model list in that page's frames is no longer part of the product.
 - There is no default model. Ignore the Default model row in the New seats previews.
 - Subscription rows never show keys, endpoints or raw IDs.
 
 ## Provider routes
 The page follows [Settings](settings.md): Add provider on the title line, accounts first under "Connected", then "New seats" ([layout](settings.md#providers)). A saved provider reads "API key saved" or "Endpoint saved". The interface never says "route".
-- Saved routes appear beside subscription rows with their credential mode; expand a route to manage its models.
-- Choosing a newly discovered model from More models opens its provider and focuses its checkbox. Only checking the box enables it. Keep the seat selection.
+- Saved keys and endpoints appear beside subscription rows with their credential mode. They do not open a page.
+- Models are not managed here: the model menu lists every model each signed-in account lists.
 - Add provider opens a chooser for OpenAI, Anthropic, OpenRouter and OpenAI-compatible. Each opens its own setup.
 - OpenAI-compatible setup takes a Server URL (HTTPS, or HTTP on localhost or 127.0.0.1 with a port; no credentials, query or fragment) and an optional API key. Find models sends the key to that server but saves nothing. Choose a returned model, then Add provider to commit. Cancel discards the entered key.
 - Model list completeness comes from Runtime, never an assumption. Provider setup saves plainly and offers one explicit Retry on failure.

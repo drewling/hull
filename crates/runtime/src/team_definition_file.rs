@@ -13,7 +13,6 @@ use hull_store::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
     fs::{self, File},
     io::{Cursor, Read},
     os::{
@@ -25,7 +24,8 @@ use std::{
 use thiserror::Error;
 
 pub(crate) const TEAM_DEFINITION_FILE_PATH: &str = ".hull/team.toml";
-const TEAM_DEFINITION_VERSION: u32 = 1;
+/// 2 names a seat's `account` and `model`; version 1 files still load.
+const TEAM_DEFINITION_VERSION: u32 = 2;
 const MAX_TEAM_DEFINITION_BYTES: usize = crate::MAX_PROJECT_FILE_BYTES;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -125,6 +125,12 @@ struct TeamSeatFile {
     #[serde(skip_serializing_if = "Option::is_none")]
     role_prompt: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    account: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
+    /// Written by an older Hull and not read: the seat keeps the model it has.
+    #[serde(default, skip_serializing)]
+    #[expect(dead_code, reason = "Accepted so an older file still loads.")]
     model_route: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pod_id: Option<PodId>,
@@ -174,7 +180,13 @@ impl TeamDefinitionFile {
                     role: seat.role.clone(),
                     icon: seat.icon.clone(),
                     role_prompt: seat.role_prompt.clone(),
-                    model_route: seat.model.as_ref().map(|route| route.route_id.clone()),
+                    account: seat.model.as_ref().map(|route| route.account.clone()),
+                    model: seat
+                        .model
+                        .as_ref()
+                        .map(|route| route.model.clone())
+                        .filter(|model| !model.is_empty()),
+                    model_route: None,
                     pod_id: seat.pod,
                 })
                 .collect(),
@@ -208,18 +220,25 @@ impl TeamDefinitionFile {
     }
 
     fn into_definition(self) -> Result<ProjectTeamDefinition, String> {
-        if self.version != TEAM_DEFINITION_VERSION {
+        if !(1..=TEAM_DEFINITION_VERSION).contains(&self.version) {
             return Err(format!("unsupported file version {}", self.version));
         }
         let seats = self
             .seats
             .into_iter()
             .map(|seat| {
-                let model = seat
-                    .model_route
-                    .map(SeatModelRoute::new)
-                    .transpose()
-                    .map_err(|_| "seat model route is invalid")?;
+                let model = match (seat.account, seat.model) {
+                    (None, None) => None,
+                    (None, Some(_)) => return Err("a seat model needs its account"),
+                    (Some(account), model) => {
+                        let route = SeatModelRoute {
+                            model: model.unwrap_or_default(),
+                            ..SeatModelRoute::new(account).map_err(|_| "seat account is invalid")?
+                        };
+                        route.validate().map_err(|_| "seat model is invalid")?;
+                        Some(route)
+                    }
+                };
                 Ok(ProjectTeamSeat {
                     id: seat.id,
                     name: seat.name,
@@ -344,12 +363,10 @@ fn parse_team_definition_file(bytes: &[u8], hash: ContentHash) -> ProjectTeamFil
 pub(crate) fn write_project_team_file(
     bound: &BoundProjectRoot,
     definition: &ProjectTeamDefinition,
-    model_notes: &BTreeMap<String, String>,
     expected_hash: Option<&ContentHash>,
 ) -> Result<ContentHash, ProjectTeamFileWriteError> {
     let file = TeamDefinitionFile::from_definition(definition);
     let text = toml::to_string_pretty(&file).map_err(|_| ProjectTeamFileWriteError::Serialize)?;
-    let text = annotate_model_routes(&text, model_notes);
     if text.len() > MAX_TEAM_DEFINITION_BYTES {
         return Err(ProjectTeamFileWriteError::TooLarge);
     }
@@ -394,25 +411,6 @@ pub(crate) fn write_project_team_file(
         .verify_current()
         .map_err(|_| ProjectTeamFileWriteError::Conflict)?;
     Ok(content_hash)
-}
-
-/// Puts a comment above each `model_route` line saying which model the route resolved to at
-/// export. The route stays the only authoritative value; the comment is never read back.
-fn annotate_model_routes(text: &str, notes: &BTreeMap<String, String>) -> String {
-    let mut annotated = String::with_capacity(text.len());
-    for line in text.lines() {
-        let route = line
-            .strip_prefix("model_route = ")
-            .map(|value| value.trim_matches(['"', '\'']));
-        if let Some(note) = route.and_then(|route| notes.get(route)) {
-            annotated.push_str("# ");
-            annotated.extend(note.chars().filter(|c| !c.is_control()));
-            annotated.push('\n');
-        }
-        annotated.push_str(line);
-        annotated.push('\n');
-    }
-    annotated
 }
 
 fn missing_read() -> ProjectTeamFileRead {

@@ -154,7 +154,7 @@ fn validate_definition(
         }
         super::project_work::roster::validate_seat_identity(&seat.icon, &seat.role_prompt)?;
         if let Some(route) = &seat.model {
-            hull_core::SeatModelRoute::new(route.route_id.clone()).map_err(|_| {
+            route.validate().map_err(|_| {
                 StoreError::Team(crate::TeamErrorKind::InvalidSeatInput(
                     crate::SeatInputKind::ModelRoute,
                 ))
@@ -317,9 +317,11 @@ fn sync_seat_model(
     let current = current
         .map(|json| serde_json::from_str::<SeatModelRoute>(&json))
         .transpose()?;
-    // The definition names only the route, so the seat's effort and speed stay while the route
-    // does.
-    if current.is_some_and(|current| current.route_id == target.route_id) {
+    // The definition names only the account and model, so the seat's effort and speed stay while
+    // those do.
+    if current
+        .is_some_and(|current| current.account == target.account && current.model == target.model)
+    {
         return Ok(());
     }
     super::seat_model::persist_route(transaction, Some(project), seat.id, target)
