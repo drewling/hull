@@ -2,6 +2,14 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.69 (2026-12-26) — Source First
+
+### Fixed
+
+- When you ask for figures from a command's output, seats no longer open the file behind it first.
+- A change you send while a long command runs no longer makes a seat run an empty command to fill the wait.
+- When a lead passes on a teammate's report, it keeps the teammate's caveats as worded and adds no assurances of its own.
+
 ## v0.1.1-beta.68 (2026-12-26) — Quiet Wait
 
 ### Fixed
