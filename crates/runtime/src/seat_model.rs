@@ -343,7 +343,7 @@ impl Runtime {
     /// What `route` sends: the model's default stands for an effort, and the standard speed for a
     /// tier, that the model's recorded list does not offer. A model in no recorded list is
     /// unknown, so the saved choice is sent.
-    async fn sent(
+    pub(crate) async fn sent(
         &self,
         registry: &RouteRegistry,
         mut route: SeatModelRoute,

@@ -1,4 +1,6 @@
-use hull_core::{EventId, Message, Role, USER_PROFILE_MAX_TEXT_BYTES, UserProfileSnapshot};
+use hull_core::{
+    EventId, Message, Role, SeatModelRoute, USER_PROFILE_MAX_TEXT_BYTES, UserProfileSnapshot,
+};
 use hull_providers::{ProviderError, ProviderRequest, RouteId};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
@@ -120,8 +122,9 @@ impl Runtime {
         }
         let registry = self.route_registry_snapshot()?;
         let saved = self.load_seat_model(None, self.hull_seat_id()).await?;
-        let route = crate::seat_model::resolve_target_route(&registry, saved.current.as_ref())?;
-        let route = RouteId::from(route.route_id.as_str());
+        let chosen = crate::seat_model::resolve_target_route(&registry, saved.current.as_ref())?;
+        let chosen = self.sent(&registry, chosen).await?;
+        let route = RouteId::from(chosen.route_id.as_str());
         // A route that cannot run yet is not an attempt: signing in does not change the profile.
         let signed_out = registry.host_settings.as_ref().is_some_and(|settings| {
             settings
@@ -139,7 +142,7 @@ impl Runtime {
             .await?;
         *attempted = (!signed_out).then_some(profile.revision);
         // A rejected stream cancels its token, which must not be the caller's.
-        let rewrite = self.rewrite_profile_snapshot(route, cancellation.child_token(), profile);
+        let rewrite = self.rewrite_profile_snapshot(chosen, cancellation.child_token(), profile);
         match tokio::time::timeout(Duration::from_secs(30), rewrite).await {
             // The user changed the profile meanwhile, so there is nothing to report.
             Ok(Err(error)) if error.is_revision_conflict() => Ok(()),
@@ -150,11 +153,13 @@ impl Runtime {
 
     async fn rewrite_profile_snapshot(
         &self,
-        route_id: RouteId,
+        chosen: SeatModelRoute,
         cancellation: CancellationToken,
         snapshot: UserProfileSnapshot,
     ) -> Result<(), RuntimeError> {
-        let (route, provider) = self.route_provider_snapshot(&route_id)?;
+        let route_id = RouteId::from(chosen.route_id.as_str());
+        let (mut route, provider) = self.route_provider_snapshot(&route_id)?;
+        route.service_tier = chosen.speed;
         let data = serde_json::json!({ "profile": &snapshot.text, "evidence": &snapshot.evidence })
             .to_string();
         let messages = vec![
@@ -166,7 +171,10 @@ impl Runtime {
             ),
             Message::from_text(Role::User, data),
         ];
-        let request = ProviderRequest::new(route, messages, Vec::new(), Some(2048));
+        // Reasoning at a chosen effort counts against a token cap, so only the text stays bounded.
+        let cap = chosen.effort.is_none().then_some(2048);
+        let request =
+            ProviderRequest::new(route, messages, Vec::new(), cap).with_effort(chosen.effort);
         let turn = self
             .collect_provider_stream(
                 provider.adapter,
