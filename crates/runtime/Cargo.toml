@@ -13,6 +13,7 @@ hull-core = { path = "../core" }
 hull-store = { path = "../store" }
 hull-providers = { path = "../providers" }
 hull-mcp = { path = "../mcp" }
+base64.workspace = true
 futures-util.workspace = true
 globset.workspace = true
 grep-regex.workspace = true

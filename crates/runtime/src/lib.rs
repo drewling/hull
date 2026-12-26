@@ -48,6 +48,7 @@ mod provider_dispatch;
 mod pull_request;
 pub use project_file_read::open_project_file;
 mod host_mcp_api;
+mod host_mcp_icons;
 mod host_mcp_lifecycle;
 mod host_mcp_management;
 mod host_mcp_registry;
@@ -58,6 +59,7 @@ pub use host_mcp_api::{
     HostMcpCallOutcome, HostMcpEdit, HostMcpFieldPresence, HostMcpRecordedStatus, HostMcpSummary,
     HostMcpTestFailure, HostMcpTestResult, HostMcpTransport, McpFieldChange,
 };
+pub use host_mcp_icons::HostMcpIcon;
 mod project_mutation;
 mod project_root;
 mod project_search;
