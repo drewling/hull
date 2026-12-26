@@ -6,12 +6,15 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### New
 
-- Project files > Changes shows every changed file in one view. Choose a file in the list to jump to it.
+- Review uncommitted changes together in Project files > Changes. Choose a file to jump to its diff or load it if it falls outside the current view.
+
+### Improved
+
+- Hull asks seats to check which data they counted and to verify totals that arrive without supporting details.
 
 ### Fixed
 
-- Project home no longer shows an outdated "still waiting" card under the finished report.
-- Seats now check what they actually counted before reporting a total as verified.
+- When a follow-up joins an assignment, Delivered hides its text-only reply once the original report arrives. Both replies stay in chat.
 
 ## v0.1.1-beta.64 (2026-12-26) — Next Step
 
