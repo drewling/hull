@@ -242,6 +242,16 @@ fn linked_skill_folders_load_once_and_without_frontmatter() {
     assert!(tool.metadata.linked && tool.metadata.shadowed_sources.is_empty());
     assert!(tool.body.ends_with("Steps."));
     assert!(registry.load("escape").is_err());
+    // The agent is told why, not only that the skill is unavailable.
+    let refused = crate::skill_tool::invoke_registry(
+        &registry,
+        false,
+        Some(&project),
+        (Some("escape"), ""),
+        None,
+        0,
+    );
+    assert!(format!("{refused:?}").contains("leads outside the project"));
     let reasons = registry
         .diagnostics()
         .iter()

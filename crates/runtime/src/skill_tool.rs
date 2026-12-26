@@ -170,6 +170,19 @@ fn unavailable_with_message(message: &str) -> ToolOutcome {
 }
 
 fn unavailable_with_suggestions(registry: &SkillRegistry, name: &str) -> ToolOutcome {
+    // A folder that was found but refused says why, rather than looking like a typo.
+    if let Some(refused) = registry.diagnostics().iter().find(|diagnostic| {
+        diagnostic
+            .source
+            .parent()
+            .and_then(std::path::Path::file_name)
+            == Some(name.as_ref())
+    }) {
+        return unavailable_with_message(&format!(
+            "This skill is unavailable: {}.",
+            refused.message
+        ));
+    }
     let query = name.to_lowercase();
     let matches = registry
         .entries()
