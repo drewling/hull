@@ -311,9 +311,11 @@ impl SettingsView {
         match self.page {
             SettingsPage::WebSearch => self.refresh_web_search_status(cx),
             SettingsPage::Instructions => {
-                let data = self.runtime_data.clone();
-                self.instructions
-                    .update(cx, |view, cx| view.set_data(data, cx));
+                let (data, projects) = (self.runtime_data.clone(), self.projects.clone());
+                self.instructions.update(cx, |view, cx| {
+                    view.set_projects(projects);
+                    view.set_data(data, cx);
+                });
             }
             SettingsPage::Providers => self
                 .provider_profiles
@@ -369,6 +371,9 @@ impl SettingsView {
             }
         }
         self.projects = projects;
+        let projects = self.projects.clone();
+        self.instructions
+            .update(cx, |view, _| view.set_projects(projects));
         if self.hooks_project().map(|(project, _)| *project) != read {
             self.hooks = None;
             // Reload the page on screen rather than waiting for an unrelated Runtime update.

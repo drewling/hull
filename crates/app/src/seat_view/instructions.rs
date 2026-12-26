@@ -16,7 +16,7 @@ use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
 
 const EDITOR_HEIGHT: f32 = 96.0;
 
-pub(super) struct SeatInstructions {
+pub(crate) struct SeatInstructions {
     data: RuntimeHostData,
     project: ProjectId,
     seat: SeatId,
@@ -135,12 +135,13 @@ impl Render for SeatInstructions {
     }
 }
 
-pub(super) fn open(
+/// Opens the dialog and returns its view, which is released when the dialog closes.
+pub(crate) fn open(
     data: RuntimeHostData,
     (project, seat, name): (ProjectId, SeatId, &str),
     window: &mut Window,
     cx: &mut App,
-) {
+) -> Entity<SeatInstructions> {
     let editor = cx.new(|cx| TextareaState::new(window, cx));
     let view = cx.new(|_| SeatInstructions {
         data,
@@ -154,6 +155,7 @@ pub(super) fn open(
     });
     view.update(cx, |view, cx| view.load(window, cx));
     let title = format!("{name} instructions");
+    let opened = view.clone();
     window.open_owned_dialog(cx, move |dialog, _, app| {
         let state = view.read(app);
         let (ready, busy) = (state.loaded && !state.busy, state.busy);
@@ -193,6 +195,7 @@ pub(super) fn open(
             .footer(footer)
             .on_ok(save.confirm())
     });
+    opened
 }
 
 #[cfg(test)]

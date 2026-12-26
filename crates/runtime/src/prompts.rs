@@ -25,7 +25,7 @@ struct Spec {
 
 macro_rules! prompts {
     ($($id:ident: $key:literal, $title:literal, $sent:literal, $locked:expr, $default:expr;)*) => {
-        #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
         pub enum PromptId {
             $($id,)*
         }
@@ -137,6 +137,43 @@ prompts! {
         PROVIDER, hull_providers::adapters::CHATGPT_FALLBACK_INSTRUCTIONS;
     ClaudeSubscription: "claude-subscription", "Claude subscription marker", "First block of every Claude subscription request.",
         PROVIDER, hull_providers::adapters::SUBSCRIPTION_BILLING_HEADER;
+}
+
+/// The headings the prompt list is grouped under, in order.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PromptGroup {
+    Yours,
+    EveryTurn,
+    WhenNeeded,
+    Guides,
+    Fixed,
+}
+
+impl PromptGroup {
+    pub const ALL: [Self; 5] = [
+        Self::Yours,
+        Self::EveryTurn,
+        Self::WhenNeeded,
+        Self::Guides,
+        Self::Fixed,
+    ];
+}
+
+impl PromptId {
+    #[must_use]
+    pub const fn group(self) -> PromptGroup {
+        match self {
+            Self::Instructions => PromptGroup::Yours,
+            Self::HullChat | Self::Seat | Self::ProjectLead | Self::SkillIndex | Self::Files => {
+                PromptGroup::EveryTurn
+            }
+            Self::AppGuide | Self::InternalsGuide | Self::TeamGuide | Self::QuestionsGuide => {
+                PromptGroup::Guides
+            }
+            _ if self.spec().locked.is_some() => PromptGroup::Fixed,
+            _ => PromptGroup::WhenNeeded,
+        }
+    }
 }
 
 /// One entry of the prompt list.
