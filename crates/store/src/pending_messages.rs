@@ -525,17 +525,21 @@ impl Store {
                 .into_iter()
                 .find(|pending| pending.id == message)
                 .ok_or(StoreError::Run(crate::RunErrorKind::InvalidTransition))?;
-            let continuation: bool = transaction.query_row(
+            let continues: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM pending_messages pending
                  JOIN tasks request ON request.reply_message_id=pending.id
                  JOIN runs source ON source.id=request.requester_run
                  WHERE pending.id=?1 AND pending.seat_id=request.requester_seat
                    AND source.seat_id=pending.seat_id AND source.project_id=?2
-                   AND pending.task_id IN (source.task_id,request.origin_task))",
+                   AND pending.task_id IN (source.task_id,request.origin_task))
+                 -- A change the requester sent to its own open request.
+                 OR EXISTS(SELECT 1 FROM pending_messages pending
+                     JOIN tasks task ON task.id=pending.task_id
+                     WHERE pending.id=?1 AND pending.from_seat=task.requester_seat)",
                 params![message.to_string(), project.to_string()],
                 |row| row.get(0),
             )?;
-            if !continuation {
+            if !continues {
                 return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
             }
             let (text, label) = framed_pending_text(&transaction, &pending)?;
@@ -1540,7 +1544,11 @@ pub(crate) fn work_is_out(
             crate::wake_commands::command_read!("wake"),
             ")
                      AND (wake.task_id=?2 OR wake.task_id IS NULL
-                         AND run.source_task_id IS NULL AND run.task_id=?2))"
+                         AND run.source_task_id IS NULL AND run.task_id=?2))
+             -- A change the requester sent that no turn has read yet.
+             OR EXISTS(SELECT 1 FROM tasks task JOIN pending_messages held ON held.task_id=task.id
+                 WHERE task.id=?2 AND held.claimed_run IS NULL
+                     AND held.from_seat=task.requester_seat)"
         ),
         params![run.to_string(), task.to_string()],
         |row| row.get(0),

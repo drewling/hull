@@ -2868,6 +2868,122 @@ async fn work_passed_on_holds_only_the_request_it_is_for() {
     }
 }
 
+/// A change sent with `updates` is the same request: its sender gets one answer for both, and
+/// nothing reported while the work for it is still out.
+#[tokio::test]
+async fn a_change_to_open_work_is_answered_once_with_it() {
+    let root = tempfile::tempdir().unwrap();
+    let ids = BusySeat::new();
+    let gates: Vec<_> = (0..8)
+        .map(|_| Arc::new(tokio::sync::Notify::new()))
+        .collect();
+    let mut provider = ScriptedProvider::new(Vec::new()).with_responder(|_, messages| {
+        let said = side_reply::said(messages);
+        let turn = messages
+            .iter()
+            .filter(|message| message.role() == Role::Assistant)
+            .count();
+        if said.contains("Message from Bravo") {
+            text_turn("forty beds")
+        } else if !said.contains("Message from Alpha") {
+            text_turn("noted")
+        } else {
+            match turn {
+                0 => tool_turn(
+                    "send",
+                    "send_message",
+                    serde_json::json!({"to":"Charlie", "text":"count the beds"}),
+                ),
+                1 => text_turn("asked Charlie"),
+                2 => text_turn("still waiting"),
+                _ => text_turn("forty beds and six trees"),
+            }
+        }
+    });
+    for (call, release) in gates.iter().enumerate() {
+        provider =
+            provider.with_gate_at_call(call, Arc::new(tokio::sync::Notify::new()), release.clone());
+    }
+    let provider = Arc::new(provider);
+    let runtime = busy_seat_runtime_with_tools(
+        root.path(),
+        provider.clone(),
+        ids,
+        vec![ToolRegistration::project_send_message(ids.project)],
+    )
+    .await;
+    let charlie = SeatId::new();
+    runtime
+        .create_seat(ids.project, charlie, "Charlie".into(), "worker".into())
+        .await
+        .unwrap();
+    let step = async |seat: SeatId, turn: usize| {
+        eventually("the seat's next call", || async {
+            calls_of(&provider, seat).len() > turn
+        })
+        .await;
+        gates[calls_of(&provider, seat)[turn].0].notify_one();
+    };
+    let idle = async || {
+        eventually("Bravo is idle", || async {
+            !runtime
+                .working_seats()
+                .contains(&(Some(ids.project), ids.bravo))
+        })
+        .await;
+    };
+    let request = ask_and_finish(
+        &runtime,
+        ids,
+        ids.alpha,
+        "count beds",
+        hull_core::RunState::Completed,
+    )
+    .await;
+    step(ids.bravo, 0).await;
+    step(ids.bravo, 1).await;
+    idle().await;
+    let (_, run) = begin_requester(&runtime, ids.project, ids.alpha).await;
+    let update = runtime
+        .queue_seat_message(
+            (Some(ids.project), ids.bravo),
+            ids.alpha,
+            ("add trees".into(), None),
+            Some((run, None, None)),
+            None,
+            Settle::Update(request),
+        )
+        .await
+        .unwrap();
+    assert_eq!(update, Some((ids.project, request)));
+    finish(&runtime, run, ids.alpha).await;
+    step(ids.bravo, 2).await;
+    idle().await;
+    assert!(calls_of(&provider, ids.alpha).is_empty());
+    step(charlie, 0).await;
+    step(ids.bravo, 3).await;
+    step(ids.alpha, 0).await;
+    eventually("Alpha is answered", || async {
+        runtime
+            .store_call(|store| store.unanswered_requests())
+            .await
+            .unwrap()
+            .is_empty()
+    })
+    .await;
+    let state = runtime
+        .store_call(move |store| store.work_snapshot(ids.project, request, 1))
+        .await
+        .unwrap()
+        .state;
+    assert_eq!(state, hull_core::TaskState::Completed);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    let heard = heard(&provider, ids.alpha);
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert!(heard[0].contains("forty beds and six trees"), "{heard:?}");
+    assert!(!heard[0].contains("still waiting"), "{heard:?}");
+}
+
 /// Two busy seats that ask each other for something both get an answer.
 #[tokio::test]
 async fn two_busy_seats_that_ask_each_other_are_both_answered() {

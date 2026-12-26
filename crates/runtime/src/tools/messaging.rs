@@ -52,6 +52,7 @@ struct SendMessageArguments {
     no_reply: bool,
     requires_work: Option<bool>,
     on_behalf_of: Option<String>,
+    updates: Option<TaskId>,
 }
 
 /// The request a turn's message or command is for, when it is not the turn's own.
@@ -86,6 +87,9 @@ pub(crate) enum Settle {
     Inform,
     /// Work the recipient performs without returning an answer to its sender.
     OneWay,
+    /// A change to this unanswered request of the sender's, which the one answer covers. An
+    /// ordinary message once the request is answered or gone.
+    Update(TaskId),
     /// Save an urgent instruction before stopping the recipient's current turn.
     Interrupt(Answer),
     /// The automatic answer to these requests, continuing the sender's existing work.
@@ -115,6 +119,7 @@ pub(crate) fn tool_schema() -> ToolSchema {
                 "no_reply": {"type": "boolean", "description": "Set true to send an FYI, or a one-way assignment with requires_work. Omit when the recipient should answer."},
                 "requires_work": {"type": "boolean", "description": "With no_reply, set true when the recipient must perform work. Omit otherwise; ordinary messages are assignments expecting an answer."},
                 "on_behalf_of": {"type": "string", "description": "Whose request this work is for: the sender's name, `user`, or the work ID when one sender has several. Needed only when several requests share your turn; that one then waits for the result."},
+                "updates": {"type": "string", "description": "The `task` an earlier send_message to this recipient returned, when this adds to or corrects that work: one answer then covers both. Omit for separate work."},
                 "wait_for_reply": {"type": "boolean", "description": "Set true when only the assignment's reply remains before your report. Messages to Hull never wait."},
             },
             "required": ["text"],
@@ -189,6 +194,12 @@ pub(crate) async fn send_message(
         return tool_error(
             "invalid_message",
             "no_reply cannot be combined with wait_for_reply.",
+        );
+    }
+    if arguments.updates.is_some() && (arguments.no_reply || arguments.interrupt) {
+        return tool_error(
+            "invalid_message",
+            "`updates` cannot be combined with no_reply or interrupt.",
         );
     }
     let project = context.run.project();
@@ -288,7 +299,7 @@ pub(crate) async fn send_message(
                     Settle::Inform
                 }
             } else {
-                Settle::No
+                arguments.updates.map_or(Settle::No, Settle::Update)
             },
         })
         .await
@@ -544,7 +555,7 @@ impl Runtime {
             self.prepare_seat_project(project).await?;
         }
         let text = text + &self.worktree_note(from_seat).await?;
-        let continuation = match &settles {
+        let mut continuation = match &settles {
             Settle::Request(tasks) if project.is_some() => {
                 let request = tasks.first().copied();
                 match request {
@@ -557,11 +568,24 @@ impl Runtime {
             }
             _ => None,
         };
+        let mut text = text;
+        if let (Settle::Update(request), Some(project)) = (&settles, project) {
+            let request = *request;
+            let open = self
+                .store_call(move |store| store.open_request(request, seat))
+                .await?;
+            if open.is_some_and(|(task, requester, _)| task == request && requester == from_seat) {
+                continuation = Some((project, request));
+                text.push_str(&format!(
+                    "\n\n(This changes work {request}. Your next final answer is the one answer for it, so give the whole result.)"
+                ));
+            }
+        }
         let creates_work = project.is_some()
-            && matches!(
+            && (matches!(
                 settles,
                 Settle::No | Settle::OneWay | Settle::Interrupt(Answer::Owed | Answer::OneWay)
-            );
+            ) || matches!(settles, Settle::Update(_)) && continuation.is_none());
         let is_notice = matches!(settles, Settle::Inform)
             || matches!(settles, Settle::Interrupt(Answer::NotOwed))
             || (project.is_some()
@@ -733,9 +757,11 @@ impl Runtime {
         let message = self
             .store_change(project, None, move |store| {
                 let settles_requests = match &settles {
-                    Settle::No | Settle::OneWay | Settle::Inform | Settle::Interrupt(_) => {
-                        Vec::new()
-                    }
+                    Settle::No
+                    | Settle::OneWay
+                    | Settle::Inform
+                    | Settle::Update(_)
+                    | Settle::Interrupt(_) => Vec::new(),
                     Settle::Request(tasks) => tasks.clone(),
                 };
                 // No request waits for a message that gets no reply.
