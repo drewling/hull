@@ -362,12 +362,10 @@ pub(super) fn result_details_button(
     let id = format!("transcript-{id_prefix}-toggle-{}", key.suffix());
     crate::components::action_button(
         id.clone(),
-        crate::components::ActionVariant::Plain,
+        crate::components::ActionVariant::Default,
         crate::components::ActionSize::Small,
     )
     .debug_selector(move || id.clone())
-    // The name sits on the message text's edge, as a row's label does; its fill reaches past it.
-    .mx(px(-crate::theme::spacing::SM))
     .label(summary.to_owned())
     .accessibility_label(format!(
         "{} {details_label} for {summary}",

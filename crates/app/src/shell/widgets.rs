@@ -348,15 +348,20 @@ pub(super) fn no_project_empty_state(
     })
     .child({
         let settings = cx.entity().downgrade();
-        crate::components::link_action("no-project-provider-settings", "Connect a provider")
-            .on_click(move |_, window, cx| {
-                // The view or window may already be closed.
-                settings
-                    .update(cx, |shell, cx| {
-                        shell.open_settings(window, cx);
-                    })
-                    .ok();
-            })
+        crate::components::action_button(
+            "no-project-provider-settings",
+            crate::components::ActionVariant::Default,
+            crate::components::ActionSize::Default,
+        )
+        .label("Connect a provider")
+        .on_click(move |_, window, cx| {
+            // The view or window may already be closed.
+            settings
+                .update(cx, |shell, cx| {
+                    shell.open_settings(window, cx);
+                })
+                .ok();
+        })
     })
 }
 

@@ -444,21 +444,28 @@ fn render_setup(
 
 fn render_back_button(weak: gpui::WeakEntity<SettingsView>, display: &AddDialogDisplay) -> Button {
     let form = display.server_url.as_ref().map(|input| input.entity_id());
-    crate::components::link_action("provider-add-back", "Back")
-        .accessibility_label("Back to providers")
-        .icon(gpui_component::IconName::ChevronLeft)
-        .disabled(display.previewing)
-        .on_click(move |_, window, app| {
-            weak.update(app, |view, cx| {
-                let management = &mut view.provider_profiles.route_management;
-                if management.flow.as_ref().is_some_and(|flow| {
-                    Some(flow.server_url.entity_id()) == form && !flow.previewing
-                }) {
-                    management.reset_add_form(window, cx);
-                }
-            })
-            .ok();
+    crate::components::action_button(
+        "provider-add-back",
+        crate::components::ActionVariant::Default,
+        crate::components::ActionSize::Default,
+    )
+    .label("Back")
+    .accessibility_label("Back to providers")
+    .icon(gpui_component::IconName::ChevronLeft)
+    .disabled(display.previewing)
+    .on_click(move |_, window, app| {
+        weak.update(app, |view, cx| {
+            let management = &mut view.provider_profiles.route_management;
+            if management
+                .flow
+                .as_ref()
+                .is_some_and(|flow| Some(flow.server_url.entity_id()) == form && !flow.previewing)
+            {
+                management.reset_add_form(window, cx);
+            }
         })
+        .ok();
+    })
 }
 
 fn render_server_fields(

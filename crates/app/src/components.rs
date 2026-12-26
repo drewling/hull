@@ -509,7 +509,8 @@ pub(crate) enum ActionVariant {
     Quiet,
     /// The composer's few compact chips: Default in glass.
     Selector,
-    /// Not a button treatment: a borderless tab, chip or breadcrumb.
+    /// Only a segment of [`segmented_control`], whose track is its surface. Anything else that
+    /// acts as a button uses another treatment.
     Plain,
 }
 

@@ -1,5 +1,5 @@
 use super::*;
-use crate::components::{ActionSize, ActionVariant, action_button, link_action};
+use crate::components::{ActionSize, ActionVariant, action_button, back_button};
 use crate::components::{PAGE_TITLE_TOP, page_title, segmented_control, segmented_track};
 use crate::theme::ActiveHullTheme as _;
 
@@ -177,7 +177,7 @@ impl Render for DecisionsView {
                 .flex_col()
                 .items_start()
                 .child(div().w_full().flex().justify_start().px_6().child(
-                    link_action("inbox-back", "‹ Questions").on_click(cx.listener(
+                    back_button("inbox-back", "questions").on_click(cx.listener(
                         |this, _, window, cx| {
                             this.close_detail(window, cx);
                             this.focus_visible_row(window, cx);

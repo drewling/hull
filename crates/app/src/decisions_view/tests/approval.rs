@@ -144,7 +144,7 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
         assert!(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
-                .any(|snapshot| snapshot.label() == Some("‹ Questions"))
+                .any(|snapshot| snapshot.label() == Some("Back to questions"))
         );
     });
     window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(900.)));
