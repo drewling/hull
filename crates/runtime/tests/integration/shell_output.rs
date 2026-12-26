@@ -1536,7 +1536,6 @@ async fn a_finished_command_is_outstanding_until_its_seat_has_answered() {
     let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
     runtime
         .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
-            default_route: Some(RouteId::from("scripted")),
             configured_routes: vec![RouteId::from("scripted")],
             ..hull_runtime::HostProviderRouteSettings::default()
         })

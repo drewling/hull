@@ -562,7 +562,6 @@ async fn a_second_question_in_one_batch_is_held_and_can_be_asked_after_the_answe
         .unwrap();
     runtime
         .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
-            default_route: Some("scripted".into()),
             configured_routes: vec!["scripted".into()],
             ..hull_runtime::HostProviderRouteSettings::default()
         })
@@ -576,7 +575,6 @@ async fn a_second_question_in_one_batch_is_held_and_can_be_asked_after_the_answe
             execution: hull_runtime::SeatMessageExecution {
                 run,
                 work: None,
-                route: "scripted".into(),
                 max_output_tokens: None,
             },
         })
