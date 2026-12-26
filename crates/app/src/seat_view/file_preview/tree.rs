@@ -359,6 +359,14 @@ impl FilePreview {
         self.load_project_tree(cx);
     }
 
+    /// Opens Project files on the Changes list.
+    pub(crate) fn open_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_project_files(window, cx);
+        if self.file_tree.as_ref().is_some_and(|tree| !tree.changes_only) {
+            self.toggle_changes_only(cx);
+        }
+    }
+
     /// Reloads the open tree when a project folder was added or removed.
     pub(crate) fn refresh_project_folders(&mut self, cx: &mut Context<Self>) {
         let (Some(project), Some(_)) = (self.origin, &self.file_tree) else {

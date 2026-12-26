@@ -1,4 +1,5 @@
-//! The header chip for the GitHub pull request of the branch the seat's checkout is on.
+//! The header chips for the seat's checkout: its uncommitted changes and its branch's GitHub pull
+//! request.
 
 use gpui::{Context, IntoElement as _, div, prelude::*, px};
 use hull_runtime::{PullRequest, PullRequestReview, PullRequestState};
@@ -17,6 +18,7 @@ impl SeatView {
     /// still running, so an answer for an earlier seat, branch or visit never replaces it.
     pub(super) fn refresh_pull_request(&mut self, cx: &mut Context<Self>) {
         self.pull_request = None;
+        self.uncommitted = 0;
         self.look_up_pull_request(cx);
         cx.notify();
     }
@@ -28,6 +30,19 @@ impl SeatView {
         if let (Some(project), true) = (self.target.project, self.active) {
             let (data, seat) = (self.data.clone(), self.target.seat);
             self.pull_request_task = Some(cx.spawn(async move |this, cx| {
+                // Git answers at once, so the changes don't wait for GitHub.
+                let mut uncommitted = 0;
+                if let Ok(folders) = data.seat_folders((project, seat)).await {
+                    for folder in folders.folders() {
+                        let changes = data.git_file_changes(folder.root.clone()).await;
+                        uncommitted += changes.map_or(0, |changes| changes.len());
+                    }
+                }
+                this.update(cx, |this, cx| {
+                    this.uncommitted = uncommitted;
+                    cx.notify();
+                })
+                .ok();
                 let lookup = data.seat_pull_request(project, seat).await;
                 this.update(cx, |this, cx| {
                     this.pull_request = lookup;
@@ -36,6 +51,56 @@ impl SeatView {
                 .ok();
             }));
         }
+    }
+
+    pub(super) fn render_uncommitted(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        if self.uncommitted == 0 {
+            return None;
+        }
+        let theme = cx.hull_theme();
+        let label = match self.uncommitted {
+            1 => "1 change".to_owned(),
+            count => format!("{count} changes"),
+        };
+        Some(
+            crate::components::action_button(
+                "seat-changes",
+                crate::components::ActionVariant::Plain,
+                crate::components::ActionSize::Small,
+            )
+            .flex_shrink_0()
+            .accessibility_label(format!("Show uncommitted changes: {label}"))
+            .tooltip("Show uncommitted changes")
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(spacing::XS))
+                    .px(px(spacing::XS))
+                    .child(
+                        gpui::svg()
+                            .path("seat/git-compare.svg")
+                            .size(px(ICON_SIZE))
+                            .flex_none()
+                            .text_color(theme.text_muted),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(META_SIZE))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(theme.text)
+                            .child(label),
+                    ),
+            )
+            .on_click(cx.listener(|this, _, window, cx| {
+                // Closing the panel returns focus to the Project files button.
+                this.files_focus.focus(window, cx);
+                this.file_preview
+                    .update(cx, |preview, cx| preview.open_changes(window, cx));
+            }))
+            .into_any_element(),
+        )
     }
 
     pub(super) fn render_pull_request(

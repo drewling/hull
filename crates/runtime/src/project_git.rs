@@ -134,8 +134,14 @@ async fn git_file_diff(root: &Path, path: &Path) -> Result<Option<GitFileDiff>, 
         args.extend(["HEAD", "--"]);
     }
     let (bytes, truncated) = git(root, &args, Some(relative)).await?;
+    let mut text = String::from_utf8_lossy_owned(bytes);
+    // The viewer already names the file, so start at the first change. A binary or mode-only
+    // change has none and keeps Git's header, which is all it says.
+    if let Some(at) = text.find("\n@@ ") {
+        text.drain(..=at);
+    }
     Ok(Some(GitFileDiff {
-        text: String::from_utf8_lossy_owned(bytes),
+        text,
         truncated,
     }))
 }
@@ -296,6 +302,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+        assert!(modified.text.starts_with("@@ "), "{}", modified.text);
         assert!(modified.text.contains("-before"));
         assert!(modified.text.contains("+after"));
         let untracked = git_file_diff(&project, &project.join("new.txt"))

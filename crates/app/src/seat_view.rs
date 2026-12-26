@@ -245,6 +245,8 @@ pub(crate) struct SeatView {
     composer_notice: Option<String>,
     /// The pull request for the branch this seat's checkout is on; `None` until looked up.
     pull_request: Option<hull_runtime::PullRequest>,
+    /// Uncommitted files in the seat's checkout, looked up with the pull request.
+    uncommitted: usize,
     pull_request_task: Option<Task<()>>,
     active: bool,
 }
@@ -827,6 +829,7 @@ impl SeatView {
             provider_recovery_task: None,
             composer_notice: None,
             pull_request: None,
+            uncommitted: 0,
             pull_request_task: None,
             active: true,
         };
