@@ -46,8 +46,10 @@ pub(crate) fn record_first_usable_frame(
     span.record("first_usable_frame_ms", elapsed_ms);
     span.record("runtime_result", runtime_result);
     tracing::info!(
+        name: "hull.timing.first_usable_frame",
         target: "hull_startup",
         parent: span,
+        elapsed_ms = started_at.elapsed().as_millis(),
         first_usable_frame_ms = elapsed_ms,
         runtime_result,
         window_bounds = ?window_bounds,

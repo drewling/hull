@@ -389,7 +389,7 @@ impl Render for SeatView {
         let panes = self
             .file_preview
             .update(cx, |preview, cx| {
-                preview.render_split(chat.into_any_element(), window, cx)
+                preview.render_split(chat.into_any_element(), true, window, cx)
             })
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
                 // Before the focused composer sees Control-Return.

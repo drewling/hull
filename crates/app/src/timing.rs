@@ -30,6 +30,15 @@ unsafe extern "C" {
 
 pub(super) struct Timings;
 
+/// Logs how long a view took to show what it loads, so a report of slowness has evidence.
+pub(crate) fn view_loaded(view: &'static str, started: std::time::Instant) {
+    tracing::info!(name: "hull.timing.view_loaded",
+        reason = view,
+        elapsed_ms = started.elapsed().as_millis(),
+        "view loaded"
+    );
+}
+
 struct Milliseconds {
     ms: u64,
     /// A fixed reason name, such as why a provider connection failed.

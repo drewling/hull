@@ -320,7 +320,9 @@ impl AppShell {
                 tracing::warn!("Could not open project context before loading its home");
             }
             let mut changes = data.subscribe_changes();
+            let started = std::time::Instant::now();
             let outcome = data.load_project_home(selection).await;
+            crate::timing::view_loaded("project_home", started);
             // A dropped task or released window no longer owns this projection.
             cx.update_window(window_handle, |_, window, app| {
                 this.update(app, |shell, cx| {

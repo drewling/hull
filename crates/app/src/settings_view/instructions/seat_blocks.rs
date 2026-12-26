@@ -5,10 +5,9 @@ use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use hull_core::{ProjectId, SeatId};
 use hull_runtime::{PromptContextLayer, PromptContextSnapshot, PromptLayerKind};
 
-use super::{InstructionsView, MENU_MAX_HEIGHT, PICKER_WIDTH};
+use super::{InstructionsView, PICKER_WIDTH};
 use crate::components::{
-    ActionSize, ActionVariant, DisclosureChevron, action_button, instructions_error, link_action,
-    select_trigger,
+    ActionSize, ActionVariant, DisclosureChevron, action_button, instructions_error, select_trigger,
 };
 use crate::runtime_data::instructions::SeatChoice;
 use crate::theme::{ActiveHullTheme as _, META_SIZE, SURFACE_RADIUS, spacing};
@@ -124,10 +123,7 @@ impl InstructionsView {
             .w(px(PICKER_WIDTH))
             .accessibility_label(format!("Seat: {label}"))
             .dropdown_menu(move |menu, _, _| {
-                let menu = menu
-                    .min_w(px(PICKER_WIDTH))
-                    .max_h(px(MENU_MAX_HEIGHT))
-                    .scrollable(true);
+                let menu = menu.min_w(px(PICKER_WIDTH)).scrollable(true);
                 choices.iter().fold(menu, |menu, (seat, label)| {
                     let (view, seat) = (view.clone(), *seat);
                     menu.item(
@@ -159,15 +155,20 @@ impl InstructionsView {
             .gap(px(spacing::XS))
             .child(div().flex_1().min_w_0().truncate().child(title.clone()))
             .children(edit.then(|| {
-                link_action(("edit-block", index), "Edit")
-                    .accessibility_label(format!("Edit {title}"))
-                    .on_click(cx.listener(move |this, _, window, cx| match prompt {
-                        Some(id) => {
-                            this.seats.shown = false;
-                            this.select(id, window, cx);
-                        }
-                        None => this.edit_role(window, cx),
-                    }))
+                action_button(
+                    ("edit-block", index),
+                    ActionVariant::Default,
+                    ActionSize::Small,
+                )
+                .label("Edit")
+                .accessibility_label(format!("Edit {title}"))
+                .on_click(cx.listener(move |this, _, window, cx| match prompt {
+                    Some(id) => {
+                        this.seats.shown = false;
+                        this.select(id, window, cx);
+                    }
+                    None => this.edit_role(window, cx),
+                }))
             }));
         div()
             .w_full()
@@ -201,7 +202,7 @@ impl InstructionsView {
             .items_start()
             .gap(px(spacing::XS))
             .child(
-                action_button("seat-tools", ActionVariant::Plain, ActionSize::Small)
+                action_button("seat-tools", ActionVariant::Default, ActionSize::Default)
                     .accessibility_label(title.clone())
                     .child(DisclosureChevron::new(
                         "seat-tools-chevron",

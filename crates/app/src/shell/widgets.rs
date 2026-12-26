@@ -46,9 +46,9 @@ pub(super) fn sidebar_overlay(
     let theme = cx.hull_theme();
     let mut overlay = div()
         .absolute()
-        .top(px(0.))
+        .top(px(TITLEBAR_HEIGHT))
+        .bottom_0()
         .left(px(0.))
-        .h_full()
         .border_r_1()
         .border_color(theme.border)
         .shadow(vec![crate::theme::sidebar_overlay_shadow()]);
@@ -348,15 +348,20 @@ pub(super) fn no_project_empty_state(
     })
     .child({
         let settings = cx.entity().downgrade();
-        crate::components::link_action("no-project-provider-settings", "Connect a provider")
-            .on_click(move |_, window, cx| {
-                // The view or window may already be closed.
-                settings
-                    .update(cx, |shell, cx| {
-                        shell.open_settings(window, cx);
-                    })
-                    .ok();
-            })
+        crate::components::action_button(
+            "no-project-provider-settings",
+            crate::components::ActionVariant::Default,
+            crate::components::ActionSize::Default,
+        )
+        .label("Connect a provider")
+        .on_click(move |_, window, cx| {
+            // The view or window may already be closed.
+            settings
+                .update(cx, |shell, cx| {
+                    shell.open_settings(window, cx);
+                })
+                .ok();
+        })
     })
 }
 

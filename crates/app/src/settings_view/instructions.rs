@@ -27,7 +27,6 @@ const EDITOR_MIN_HEIGHT: f32 = 150.0;
 const EDITOR_PAGE_CHROME: f32 = 397.0;
 const PICKER_WIDTH: f32 = 280.0;
 const VIEW_SWITCH_WIDTH: f32 = 360.0;
-const MENU_MAX_HEIGHT: f32 = 440.0;
 
 fn group_title(group: PromptGroup) -> &'static str {
     match group {
@@ -265,10 +264,7 @@ impl InstructionsView {
             .accessibility_label(format!("Prompt: {label}"))
             .disabled(self.prompts.is_empty() || self.busy)
             .dropdown_menu(move |menu, _, _| {
-                let menu = menu
-                    .min_w(px(PICKER_WIDTH))
-                    .max_h(px(MENU_MAX_HEIGHT))
-                    .scrollable(true);
+                let menu = menu.min_w(px(PICKER_WIDTH)).scrollable(true);
                 entries.iter().fold(menu, |menu, (title, prompts)| {
                     prompts
                         .iter()

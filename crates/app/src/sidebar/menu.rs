@@ -489,18 +489,37 @@ fn switcher_button(
                 None => format!("Project switcher, {project_name}."),
             }
         })
-        .child(switcher_contents(props, compact, cx))
+        .child(switcher_contents(props, width, cx))
 }
 
-fn switcher_contents(props: &SidebarProps, compact: bool, cx: &gpui::App) -> impl IntoElement {
+/// Whether the folder tile fits beside the whole project name. A narrow sidebar gives its place
+/// to the name.
+fn switcher_tile_fits(name: &str, width: f32, cx: &gpui::App) -> bool {
+    let text = cx.text_system();
+    let font = text.resolve_font(&gpui::Font {
+        weight: FontWeight::SEMIBOLD,
+        ..gpui::font(".SystemUIFont")
+    });
+    let size = px(SIDEBAR_WORDMARK_SIZE);
+    let name: f32 = name
+        .chars()
+        .map(|c| f32::from(text.layout_width(font, size, c)))
+        .sum();
+    let around = spacing::XXS + SIDEBAR_MARK_BOX_SIZE + SIDEBAR_HEADER_GAP * 2. + ICON_SIZE_SM;
+    name + around + spacing::XS <= width
+}
+
+fn switcher_contents(props: &SidebarProps, width: f32, cx: &gpui::App) -> impl IntoElement {
     let theme = cx.hull_theme();
+    let compact = width <= SIDEBAR_RAIL_WIDTH;
+    let tile = compact || switcher_tile_fits(&props.project_name, width, cx);
     h_flex()
         .w_full()
         .min_w_0()
         .items_center()
         .when(compact, gpui::Styled::justify_center)
         .gap(px(SIDEBAR_HEADER_GAP))
-        .child(
+        .children(tile.then(|| {
             div()
                 .size(px(SIDEBAR_MARK_BOX_SIZE))
                 .rounded(px(CONTROL_RADIUS))
@@ -508,8 +527,8 @@ fn switcher_contents(props: &SidebarProps, compact: bool, cx: &gpui::App) -> imp
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(Icon::new(IconName::Folder).text_color(theme.text_muted)),
-        )
+                .child(Icon::new(IconName::Folder).text_color(theme.text_muted))
+        }))
         .when(compact, |this| {
             this.child(
                 Icon::new(IconName::ChevronsUpDown)

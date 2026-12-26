@@ -23,7 +23,7 @@ impl TranscriptView {
                 .first()
                 .is_some_and(|item| item.run == requested_run)
         {
-            self.initial_history = InitialHistory::Loaded;
+            self.finish_initial_history();
         }
         Ok(())
     }

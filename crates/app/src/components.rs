@@ -509,7 +509,8 @@ pub(crate) enum ActionVariant {
     Quiet,
     /// The composer's few compact chips: Default in glass.
     Selector,
-    /// Not a button treatment: a borderless tab, chip or breadcrumb.
+    /// Only a segment of [`segmented_control`], whose track is its surface. Anything else that
+    /// acts as a button uses another treatment.
     Plain,
 }
 
@@ -826,6 +827,43 @@ pub(crate) fn composer_menu_shell(
         .relative()
         .bg(gpui::transparent_black())
         .child(glass)
+}
+
+/// Height of the fade over a transcript's bottom edge, and the rest its last row leaves under it.
+pub(crate) const BOTTOM_FADE_HEIGHT: f32 = crate::theme::spacing::LG;
+
+/// Softens the cut where scrolling content leaves through a viewport edge; it passes pointer
+/// events through. The top one is short, so it stays clear of the controls below it.
+pub(crate) fn scroll_fade(top: bool, cx: &gpui::App) -> gpui::Div {
+    let background: gpui::Hsla = cx.hull_theme().bg.into();
+    let (angle, height) = if top {
+        (0., crate::theme::spacing::XS)
+    } else {
+        (180., BOTTOM_FADE_HEIGHT)
+    };
+    div()
+        .absolute()
+        .when(top, |fade| fade.top_0())
+        .when(!top, |fade| fade.bottom_0())
+        .left_0()
+        .right_0()
+        .h(px(height))
+        .bg(gpui::linear_gradient(
+            angle,
+            gpui::linear_color_stop(background.opacity(0.), 0.),
+            gpui::linear_color_stop(background, 1.),
+        ))
+}
+
+/// Carries a pane's vertical divider up through the title strip to the window's top edge. The
+/// caller places it on the line the pane draws.
+pub(crate) fn titlebar_divider(cx: &gpui::App) -> gpui::Div {
+    div()
+        .absolute()
+        .top(px(-crate::shell::TITLEBAR_HEIGHT))
+        .h(px(crate::shell::TITLEBAR_HEIGHT))
+        .w(px(1.))
+        .bg(cx.hull_theme().border)
 }
 
 pub(crate) fn page_title(text: impl IntoElement) -> gpui::Div {

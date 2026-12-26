@@ -423,12 +423,17 @@ pub(super) fn render_candidate_metadata(
         .when(preview, |row| {
             row.when_some(candidate_source_url(candidate), |row, url| {
                 row.child(
-                    crate::components::link_action("github-skill-source", "View source")
-                        .flex_shrink_0()
-                        .icon(Icon::new(IconName::ExternalLink))
-                        .accessibility_label("View source on GitHub")
-                        .tooltip("Open the skill source on GitHub")
-                        .on_click(move |_, _, cx| cx.open_url(url.as_str())),
+                    crate::components::action_button(
+                        "github-skill-source",
+                        crate::components::ActionVariant::Default,
+                        crate::components::ActionSize::Default,
+                    )
+                    .label("View source")
+                    .flex_shrink_0()
+                    .icon(Icon::new(IconName::ExternalLink))
+                    .accessibility_label("View source on GitHub")
+                    .tooltip("Open the skill source on GitHub")
+                    .on_click(move |_, _, cx| cx.open_url(url.as_str())),
                 )
             })
         })
@@ -492,10 +497,10 @@ fn render_destination_picker(
         .w_full()
         .disabled(disabled)
         .dropdown_menu(move |menu, _, _| {
-            sources.iter().cloned().fold(
-                menu.check_side(gpui_component::Side::Right)
-                    .scrollable(true),
-                |menu, source| {
+            sources
+                .iter()
+                .cloned()
+                .fold(menu.scrollable(true), |menu, source| {
                     let candidate = candidate.clone();
                     let weak = weak.clone();
                     let host = host.clone();
@@ -521,8 +526,7 @@ fn render_destination_picker(
                                 .ok();
                             }),
                     )
-                },
-            )
+                })
         })
         .into_any_element()
 }

@@ -364,9 +364,12 @@ async fn failing_hook_never_exposes_command_or_stderr_credentials() {
     let (root, project_root, user_data_dir) = hook_roots();
     write_hook_config(
         &user_data_dir,
-        &serde_json::json!({"hooks":{
-            "UserPromptSubmit":[{"hooks":[{"type":"command","command":"printf 'Cookie: fixture-cookie-value' >&2; exit 9"}]}]
-        }}),
+        &serde_json::json!({"hooks": {"UserPromptSubmit": [{"hooks": [
+            {"type": "command", "command": "printf 'Cookie: fixture-cookie-value' >&2; exit 9"},
+            {"type": "command", "command": "'/no/such/hook-tool' --key fixture-argument-value"},
+            {"type": "command", "command": "h='Authorization: Bearer fixture-bearer-value'; \"$h\""},
+            {"type": "command", "command": "h=fixture-unmarked-value; \"$h\""}
+        ]}]}}),
     );
     let provider = Arc::new(ScriptedProvider::new(vec![text_turn("must not run")]));
     let runtime =
@@ -383,6 +386,13 @@ async fn failing_hook_never_exposes_command_or_stderr_credentials() {
         "{shown}"
     );
     assert!(!shown.contains("fixture-cookie-value"));
+    assert!(
+        shown.contains("hook failed (exit 127); command not found: /no/such/hook-tool"),
+        "{shown}"
+    );
+    assert!(!shown.contains("fixture-argument-value"));
+    assert!(!shown.contains("fixture-bearer-value"));
+    assert!(!shown.contains("fixture-unmarked-value"));
     assert_eq!(provider.request_count(), 1);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

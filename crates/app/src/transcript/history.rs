@@ -31,6 +31,13 @@ impl TranscriptView {
         .detach();
     }
 
+    pub(super) fn finish_initial_history(&mut self) {
+        self.initial_history = InitialHistory::Loaded;
+        if let Some(started) = self.history_started.take() {
+            crate::timing::view_loaded("chat", started);
+        }
+    }
+
     pub(super) fn load_history(&mut self, cx: &mut Context<Self>) {
         if !self.history_lookup_allowed
             || self.history_load_state == TranscriptHistoryLoadState::Loading
@@ -40,6 +47,7 @@ impl TranscriptView {
         let target = self.target;
         let data = self.data.clone();
         if self.initial_history == InitialHistory::Pending {
+            self.history_started = Some(std::time::Instant::now());
             self.restore_context_usage(cx);
         }
         self.history_load_state = TranscriptHistoryLoadState::Loading;
@@ -100,7 +108,7 @@ impl TranscriptView {
                             }
                             this.load_run_page(page_run, None, cx);
                         } else {
-                            this.initial_history = InitialHistory::Loaded;
+                            this.finish_initial_history();
                         }
                         this.history_load_state = TranscriptHistoryLoadState::Loaded;
                         let loading = |this: &Self| {
@@ -118,6 +126,7 @@ impl TranscriptView {
                     Err(error) => {
                         if this.initial_history == InitialHistory::Pending {
                             this.initial_history = InitialHistory::Failed;
+                            this.history_started = None;
                         }
                         this.error = Some(transcript_error_copy(&error));
                         this.error_owner = std::sync::Arc::new(());

@@ -903,42 +903,27 @@ impl SeatView {
             .min_w_0()
             .flex()
             .items_center()
+            .gap(px(spacing::XS))
             .overflow_x_scroll()
             .track_scroll(&terminal.tab_scroll)
             .children(numbers.into_iter().enumerate().map(|(index, number)| {
                 let selected = index == active;
-                // The underline spans label and close, and sits on the header rule.
                 div()
                     .id(("terminal-tab", index))
-                    .relative()
                     .h_full()
                     .flex_none()
                     .flex()
                     .items_center()
-                    .when(selected, |tab| {
-                        tab.child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .right_0()
-                                .bottom_0()
-                                .h(px(2.))
-                                .bg(theme.text),
-                        )
-                    })
+                    .gap(px(spacing::XXS))
                     .child(
                         action_button(
                             ("terminal-tab-select", index),
-                            ActionVariant::Plain,
+                            ActionVariant::Default,
                             ActionSize::Small,
                         )
                         .label(format!("Terminal {number}"))
                         .text_size(px(META_SIZE))
-                        .text_color(if selected {
-                            theme.text
-                        } else {
-                            theme.text_muted
-                        })
+                        .when(selected, |button| button.bg(theme.selected))
                         .on_click(cx.listener(
                             move |this, _, window, cx| {
                                 this.select_terminal_tab(index, window, cx);

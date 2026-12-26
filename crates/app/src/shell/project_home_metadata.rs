@@ -138,7 +138,7 @@ fn failed_read(
         .into_any_element()
 }
 
-/// One text link for the seats in `status`, opening the first; nothing when there are none.
+/// One button for the seats in `status`, opening the first; nothing when there are none.
 fn attention_button(
     model: &ProjectHomeModel,
     seats: &[ProjectHomeSeat],
@@ -159,12 +159,9 @@ fn attention_button(
     Some(
         action_button(
             format!("project-home-attention-{label}"),
-            ActionVariant::Plain,
-            ActionSize::Small,
+            ActionVariant::Default,
+            ActionSize::Default,
         )
-        // The hover fill reaches past the text, which stays in line with the title.
-        .px(px(spacing::XS))
-        .mx(px(-spacing::XS))
         .debug_selector(move || format!("project-home-attention-{label}"))
         .accessibility_label(format!("{text}. Open {}", first.display_name))
         .child(div().text_color(color).child(text))

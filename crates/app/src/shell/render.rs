@@ -311,7 +311,10 @@ impl AppShell {
             .w_full()
             .flex()
             .flex_row()
-            .when(!theme.sidebar_material(), |body| body.bg(theme.bg))
+            // The body runs to the window's top edge under the title strip, so a pane's divider
+            // can reach it. Its content still starts below the strip.
+            .mt(px(-TITLEBAR_HEIGHT))
+            .pt(px(TITLEBAR_HEIGHT))
             .text_color(theme.text)
             .text_size(px(BODY_SIZE))
             .font_family(if self.destination == AppDestination::Settings {
@@ -368,7 +371,11 @@ impl AppShell {
                     .flex_shrink_0()
                     .track_focus(&self.sidebar_region_focus)
                     .tab_stop(false)
-                    .child(panel),
+                    .child(panel)
+                    // The title strip paints only the wide sidebar's edge.
+                    .when(layout.narrow, |sidebar| {
+                        sidebar.child(crate::components::titlebar_divider(cx).right_0())
+                    }),
             );
         } else if layout.sidebar_visible {
             if layout.narrow || layout.sidebar_collapsed {
@@ -539,7 +546,21 @@ impl AppShell {
                     .child(crate::away::status_badge(!away_on, cx)),
             ));
         }
-        main_panel = main_panel.child(content_panel).children(toasts);
+        main_panel = main_panel
+            .child(content_panel)
+            // Pages scroll up under the title bar. The seat view has its header's edge, and the
+            // Inbox and transcripts fade their own scroll regions.
+            .when(
+                matches!(
+                    self.destination,
+                    AppDestination::ProjectHome
+                        | AppDestination::AwayBriefing
+                        | AppDestination::Routines
+                        | AppDestination::Settings
+                ),
+                |panel| panel.child(crate::components::scroll_fade(true, cx)),
+            )
+            .children(toasts);
         body = body.child(main_panel);
         if layout.narrow && self.ui.roster.sidebar_overlay {
             let sidebar = if self.destination == AppDestination::Settings {

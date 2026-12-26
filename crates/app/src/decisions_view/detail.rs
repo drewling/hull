@@ -1,11 +1,10 @@
 use super::*;
 use crate::components::CHAT_COLUMN_MAX_WIDTH;
-use crate::components::{ActionSize, ActionVariant, action_button, link_action};
+use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::components::{empty_state, loading_state};
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{
-    CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE, LABEL_SIZE, SURFACE_RADIUS,
-    spacing,
+    CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, LABEL_SIZE, SURFACE_RADIUS, spacing,
 };
 use gpui::{InteractiveElement, StatefulInteractiveElement};
 use gpui_component::{ElementExt as _, IconName};
@@ -225,7 +224,10 @@ impl DecisionsView {
             .flex()
             .flex_col()
             .overflow_hidden()
+            .relative()
             .child(body)
+            // The question scrolls up under the title bar.
+            .child(crate::components::scroll_fade(true, cx))
     }
 
     fn answer_entry_visible(&self) -> bool {
@@ -310,13 +312,11 @@ impl DecisionsView {
                     .child(
                         action_button(
                             "open-requesting-seat",
-                            ActionVariant::Plain,
+                            ActionVariant::Default,
                             ActionSize::Small,
                         )
                         .accessibility_label(format!("Open {requester}"))
                         .tooltip(format!("Open {requester}"))
-                        .h(px(ICON_SIZE))
-                        .px_0()
                         .min_w_0()
                         .child(source)
                         .on_click(cx.listener(move |_, _, _, cx| {
@@ -457,13 +457,18 @@ impl DecisionsView {
                 .mt(px(spacing::MD))
                 .flex()
                 .child(
-                    link_action("open-requesting-seat", format!("Open {requester}’s chat"))
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.emit(OpenRequestingSeat {
-                                project: project_id,
-                                seat: requester_id,
-                            })
-                        })),
+                    action_button(
+                        "open-requesting-seat",
+                        ActionVariant::Default,
+                        ActionSize::Default,
+                    )
+                    .label(format!("Open {requester}’s chat"))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(OpenRequestingSeat {
+                            project: project_id,
+                            seat: requester_id,
+                        })
+                    })),
                 ),
             );
         }

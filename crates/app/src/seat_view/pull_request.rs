@@ -117,8 +117,8 @@ impl SeatView {
         Some(
             crate::components::action_button(
                 "seat-changes",
-                crate::components::ActionVariant::Plain,
-                crate::components::ActionSize::Small,
+                crate::components::ActionVariant::Default,
+                crate::components::ActionSize::Default,
             )
             .flex_shrink_0()
             .accessibility_label(format!("{tooltip}: {label}"))
@@ -128,7 +128,6 @@ impl SeatView {
                     .flex()
                     .items_center()
                     .gap(px(spacing::XS))
-                    .px(px(spacing::XS))
                     .child(
                         gpui::svg()
                             .path("seat/git-compare.svg")
@@ -197,8 +196,8 @@ impl SeatView {
         Some(
             crate::components::action_button(
                 "seat-pull-request",
-                crate::components::ActionVariant::Plain,
-                crate::components::ActionSize::Small,
+                crate::components::ActionVariant::Default,
+                crate::components::ActionSize::Default,
             )
             .flex_shrink_0()
             .accessibility_label(format!("Open pull request on GitHub: {description}"))
@@ -208,7 +207,6 @@ impl SeatView {
                     .flex()
                     .items_center()
                     .gap(px(spacing::XS))
-                    .px(px(spacing::XS))
                     .child(
                         gpui::svg()
                             .path("seat/git-pull-request.svg")

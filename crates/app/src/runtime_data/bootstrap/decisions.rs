@@ -115,6 +115,8 @@ impl RuntimeHostData {
             };
         };
         let runtime = self.runtime.clone();
+        let first_page = after_id.is_none();
+        let started = std::time::Instant::now();
         let result = self
             .run_tracked_read(async move {
                 runtime
@@ -122,6 +124,9 @@ impl RuntimeHostData {
                     .await
             })
             .await;
+        if first_page {
+            crate::timing::view_loaded("inbox", started);
+        }
         InboxLoadOutcome { request, result }
     }
 

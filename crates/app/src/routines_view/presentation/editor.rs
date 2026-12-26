@@ -13,9 +13,7 @@ const ACTION_WIDTH: f32 = 68.0;
 const DELETE_WIDTH: f32 = 136.0;
 
 fn routine_choice_menu(menu: gpui_component::menu::PopupMenu) -> gpui_component::menu::PopupMenu {
-    menu.min_w(px(200.))
-        .max_w(px(200.))
-        .check_side(gpui_component::Side::Right)
+    menu.min_w(px(200.)).max_w(px(200.))
 }
 
 impl RoutinesView {

@@ -53,11 +53,9 @@ impl SeatView {
 
     fn render_back(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let name = self.header_details.back_to.as_ref()?;
-        let label = format!("Back to {name}");
         Some(
-            crate::components::link_action("seat-handoff-back", label)
+            crate::components::back_button("seat-handoff-back", name)
                 .flex_shrink_0()
-                .icon(IconName::ArrowLeft)
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(super::SeatViewEvent::Back)))
                 .into_any_element(),
         )
