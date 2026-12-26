@@ -53,13 +53,13 @@ impl Runtime {
     }
 }
 
+/// The root file seats load, so saving never adds an `AGENTS.md` that hides an existing one.
 fn source_path(root: &Path) -> PathBuf {
-    let agents = root.join("AGENTS.md");
-    if path_exists_or_is_link(&agents) || !path_exists_or_is_link(&root.join("CLAUDE.md")) {
-        agents
-    } else {
-        root.join("CLAUDE.md")
-    }
+    ["AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md"]
+        .map(|name| root.join(name))
+        .into_iter()
+        .find(|path| path_exists_or_is_link(path))
+        .unwrap_or_else(|| root.join("AGENTS.md"))
 }
 
 fn path_exists_or_is_link(path: &Path) -> bool {

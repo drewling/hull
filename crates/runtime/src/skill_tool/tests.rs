@@ -161,7 +161,14 @@ fn skill_listing_continues_until_every_skill_has_been_shown() {
     let mut shown = Vec::new();
     let mut offset = 0;
     loop {
-        let (names, text) = listed_names(&invoke_registry(&registry, false, None, None, offset));
+        let (names, text) = listed_names(&invoke_registry(
+            &registry,
+            false,
+            None,
+            (None, ""),
+            None,
+            offset,
+        ));
         assert!(!names.is_empty());
         offset += names.len();
         shown.extend(names);
@@ -198,6 +205,7 @@ fn skill_search_finds_a_fuzzy_match_without_listing_the_catalog() {
         &registry,
         false,
         None,
+        (None, ""),
         Some("pull request"),
         0,
     ));
@@ -212,12 +220,19 @@ fn skill_search_continues_with_the_same_query() {
     write_skills(project.path(), 120);
     let registry = SkillRegistry::discover(Some(project.path()), None);
 
-    let (first, first_text) =
-        listed_names(&invoke_registry(&registry, false, None, Some("skill"), 0));
+    let (first, first_text) = listed_names(&invoke_registry(
+        &registry,
+        false,
+        None,
+        (None, ""),
+        Some("skill"),
+        0,
+    ));
     let (second, second_text) = listed_names(&invoke_registry(
         &registry,
         false,
         None,
+        (None, ""),
         Some("skill"),
         first.len(),
     ));

@@ -9,7 +9,7 @@ use crate::{
     HostMcpCallOutcome, HostMcpEdit, HostMcpFieldPresence, HostMcpRecordedStatus, HostMcpSummary,
     HostMcpTestFailure, HostMcpTestResult, HostMcpTransport, McpFieldChange, Runtime, RuntimeError,
     host_mcp_registry::{HostMcpChanges, apply_host_mcp_changes, read_host_mcp_registry},
-    project_mcp_config::validate_host_mcp_import,
+    project_mcp_config::{parse_host_mcp_server, transport, validate_host_mcp_import},
 };
 
 type Registry = BTreeMap<String, Value>;
@@ -116,10 +116,19 @@ impl Runtime {
         if name == "computer-use" {
             crate::project_mcp_config::request_screen_access(&server);
         }
-        let (mut registrations, failures) =
-            crate::project_mcp_config::load_host_mcp_servers(BTreeMap::from([(name, server)]));
-        let (Some(registration), true) = (registrations.pop(), failures.is_empty()) else {
-            return Ok(HostMcpTestResult::Failed(HostMcpTestFailure::InvalidConfig));
+        let environment = self.inner.shell_environment.current();
+        let registration = match parse_host_mcp_server(
+            &name,
+            &server,
+            environment.as_ref().map_or(&[], |shell| shell.values()),
+        ) {
+            Ok(Some(registration)) => registration,
+            Ok(None) => return Err(RuntimeError::McpRegistryChanged),
+            Err(error) => {
+                return Ok(HostMcpTestResult::Failed(
+                    HostMcpTestFailure::InvalidConfig(error.reason()),
+                ));
+            }
         };
         if saved_enabled {
             if let Some(tools) = self.live_host_mcp_tools(&registration.key)? {
@@ -132,7 +141,6 @@ impl Runtime {
             ));
         }
         // Disabled servers are deliberately tested in an isolated session.
-        let environment = self.inner.shell_environment.current();
         let connected = crate::tools::connect_with_timeout(
             registration,
             environment.as_ref(),
@@ -259,12 +267,20 @@ impl Runtime {
         tokio::spawn(async move {
             let _operation = operation;
             let registry_dir = directory.clone();
-            let endpoint = runtime
+            let server = runtime
                 .blocking_call(move || read_registry(&registry_dir))
                 .await?
-                .get(&name)
-                .and_then(|server| server.get("url")?.as_str().map(str::to_owned))
+                .remove(&name)
                 .ok_or(RuntimeError::McpRegistryChanged)?;
+            let environment = runtime.inner.shell_environment.current();
+            let variables = environment.as_ref().map_or(&[][..], |shell| shell.values());
+            let Ok(Some(crate::McpServerRegistration {
+                transport: crate::McpTransportConfig::StreamableHttp { endpoint, .. },
+                ..
+            })) = parse_host_mcp_server(&name, &server, variables)
+            else {
+                return Err(RuntimeError::McpRegistryChanged);
+            };
             hull_mcp::sign_in(
                 &endpoint,
                 &crate::host_mcp_lifecycle::auth_directory(&directory),
@@ -446,15 +462,9 @@ fn summarize(
     built_in: bool,
 ) -> Result<HostMcpSummary, RuntimeError> {
     let present = |field| server.get(field).is_some_and(|value| !value.is_null());
-    let transport = match server.get("type") {
-        None if server.is_object() => HostMcpTransport::Stdio,
-        Some(value) if value.as_str() == Some("stdio") => HostMcpTransport::Stdio,
-        Some(value) if value.as_str() == Some("http") => HostMcpTransport::Http,
-        _ => HostMcpTransport::Unknown,
-    };
     Ok(HostMcpSummary {
         name,
-        transport,
+        transport: transport(server),
         enabled: server_enabled(server),
         built_in,
         status,

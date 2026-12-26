@@ -326,3 +326,63 @@ async fn pinned_instruction_is_verified_and_not_loaded_twice() {
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn claude_code_imports_local_file_and_rules_load_within_the_project() {
+    let root = tempfile::tempdir().unwrap();
+    let root = tokio::fs::canonicalize(root.path()).await.unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let secret = outside.path().join("secret.md");
+    let shared = outside.path().join("shared.md");
+    let data = tempfile::tempdir().unwrap();
+    for (path, text) in [
+        (secret.clone(), "OUTSIDE".to_owned()),
+        (shared.clone(), "SHARED".to_owned()),
+        (
+            root.join(".claude/CLAUDE.md"),
+            format!(
+                "Top @../docs/one.md and `@../docs/code.md`, ask @someone. @{}",
+                secret.display()
+            ),
+        ),
+        (root.join("docs/one.md"), "ONE @two\\ words.md".to_owned()),
+        (root.join("docs/two words.md"), "TWO".to_owned()),
+        (root.join("docs/code.md"), "CODE".to_owned()),
+        (root.join("CLAUDE.local.md"), "LOCAL".to_owned()),
+        (
+            root.join(".claude/rules/web/api.md"),
+            "---\npaths:\n  - \"src/**\"\n---\nRULE".to_owned(),
+        ),
+        (
+            data.path().join("AGENTS.md"),
+            format!("@{}", shared.display()),
+        ),
+    ] {
+        tokio::fs::create_dir_all(path.parent().unwrap())
+            .await
+            .unwrap();
+        tokio::fs::write(path, text).await.unwrap();
+    }
+
+    let loaded =
+        load_prompt_instructions(Some(&root), Some((&root, &root)), Some(data.path()), None)
+            .await
+            .unwrap();
+
+    let contents = loaded
+        .layers
+        .iter()
+        .map(|layer| layer.content.split_whitespace().next().unwrap())
+        .collect::<Vec<_>>();
+    // Hull instructions, then `SHARED` they import; then the project's files and imports.
+    assert_eq!(
+        contents[1..],
+        ["SHARED", "Top", "ONE", "TWO", "LOCAL", "These"]
+    );
+    assert_eq!(
+        loaded.layers.last().unwrap().content,
+        "These rules apply only to files matching: src/**\n\nRULE"
+    );
+    assert_eq!(loaded.warnings.len(), 1, "{:?}", loaded.warnings);
+    assert!(loaded.warnings[0].contains("secret.md"));
+}

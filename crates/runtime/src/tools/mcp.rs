@@ -117,7 +117,7 @@ impl HostMcpTestFailure {
         match self {
             Self::NeedsSignIn => SIGN_IN_NEEDED,
             Self::CommandNotFound(_) => "Its command was not found.",
-            Self::InvalidConfig => "Its settings in mcp.json are invalid.",
+            Self::InvalidConfig(_) => "Its settings in mcp.json are invalid.",
             Self::TimedOut => "It didn’t answer in time.",
             Self::CouldNotConnect => "Check its command or URL.",
             Self::NoValidTools => "It listed no usable tools.",

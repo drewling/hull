@@ -20,6 +20,7 @@ grep-matcher.workspace = true
 semver.workspace = true
 grep-searcher.workspace = true
 ignore.workspace = true
+markdown.workspace = true
 # Shrinks outbound images and fits them to a provider's limits; gpui already links it.
 image = { workspace = true, features = ["jpeg", "png", "webp"] }
 # `image` writes only lossless WebP; screenshots need the lossy encoder to shrink.

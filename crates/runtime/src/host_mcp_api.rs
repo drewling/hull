@@ -58,7 +58,8 @@ pub enum HostMcpTestFailure {
     NeedsSignIn,
     /// The configured program does not exist.
     CommandNotFound(String),
-    InvalidConfig,
+    /// Why the entry cannot be used.
+    InvalidConfig(String),
     TimedOut,
     CouldNotConnect,
     NoValidTools,

@@ -317,7 +317,7 @@ async fn a_silent_server_delays_no_turn_and_reads_as_connecting() {
         vec![route],
         vec![registration],
         Vec::new(),
-        crate::project_mcp_config::host_mcp_servers(&data)
+        crate::project_mcp_config::host_mcp_servers(&data, None)
             .unwrap()
             .0,
         Some(crate::hooks::HookConfigPaths {

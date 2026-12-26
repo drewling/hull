@@ -12,7 +12,7 @@ pub(super) async fn configured(
         Option<std::path::PathBuf>,
         Option<std::path::PathBuf>,
     ),
-    (name, query, offset): (Option<String>, Option<String>, usize),
+    (name, arguments, query, offset): (Option<String>, Option<String>, Option<String>, usize),
     cancellation: CancellationToken,
 ) -> ToolOutcome {
     let (project, project_root, user_root) = roots;
@@ -33,7 +33,8 @@ pub(super) async fn configured(
             Ok(invoke_registry(
                 &registry,
                 user_root.is_none(),
-                name.as_deref(),
+                project_root.as_deref(),
+                (name.as_deref(), arguments.as_deref().unwrap_or_default()),
                 query.as_deref(),
                 offset,
             ))
@@ -62,19 +63,21 @@ pub(super) fn load(
     name: &str,
 ) -> ToolOutcome {
     let registry = SkillRegistry::discover(project_root, user_root);
-    load_from_registry(&registry, user_root.is_none(), name)
+    load_from_registry(&registry, user_root.is_none(), project_root, name, "")
 }
 
 fn load_from_registry(
     registry: &SkillRegistry,
     user_root_missing: bool,
+    project_root: Option<&std::path::Path>,
     name: &str,
+    arguments: &str,
 ) -> ToolOutcome {
     let name = name.trim().trim_start_matches('/');
     match registry.load_for_model(name) {
         Ok(skill) => ToolOutcome::Success {
             content: vec![ContentBlock::Text {
-                text: format!("# {}\nSource: {}\n\n{}", skill.metadata.name, skill.metadata.source.display(), skill.body),
+                text: format!("# {}\nSource: {}\n\n{}", skill.metadata.name, skill.metadata.source.display(), skill.expanded(arguments, project_root)),
             }],
         },
         Err(SkillLoadError::Disabled) => unavailable_with_message("This skill is disabled for model invocation."),
@@ -95,12 +98,13 @@ fn load_from_registry(
 pub(super) fn invoke_registry(
     registry: &SkillRegistry,
     user_root_missing: bool,
-    name: Option<&str>,
+    project_root: Option<&std::path::Path>,
+    (name, arguments): (Option<&str>, &str),
     query: Option<&str>,
     offset: usize,
 ) -> ToolOutcome {
     if let Some(name) = name {
-        return load_from_registry(registry, user_root_missing, name);
+        return load_from_registry(registry, user_root_missing, project_root, name, arguments);
     }
     if let Some(query) = query {
         return render_page(

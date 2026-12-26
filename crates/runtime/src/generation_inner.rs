@@ -167,7 +167,7 @@ impl Runtime {
                                 .invoked_skills(project, text)
                                 .await
                                 .into_iter()
-                                .filter_map(skill_load_call)
+                                .filter_map(|name| skill_load_call(name, text))
                                 .collect(),
                             None => Vec::new(),
                         }
@@ -863,12 +863,23 @@ impl Runtime {
 }
 
 /// The `skill` call that loads a skill the user named before the model's first call.
-fn skill_load_call(name: String) -> Option<hull_core::ToolCall> {
+/// A message that opens with `/name` passes the rest of it as the skill's arguments.
+fn skill_load_call(name: String, text: &str) -> Option<hull_core::ToolCall> {
+    let arguments = text
+        .trim_start()
+        .strip_prefix('/')
+        .and_then(|text| text.strip_prefix(&name))
+        .filter(|rest| rest.starts_with(char::is_whitespace))
+        .map_or("", str::trim);
+    let mut input = serde_json::json!({ "name": name });
+    if !arguments.is_empty() {
+        input["arguments"] = arguments.into();
+    }
     let id = hull_core::ToolCallId::new();
     let provider_id =
         hull_core::ProviderCallId::new(format!("call_{}", id.as_uuid().simple())).ok()?;
     Some(
-        hull_core::ToolCall::new(id, "skill", serde_json::json!({ "name": name }))
+        hull_core::ToolCall::new(id, "skill", input)
             .ok()?
             .with_provider_call_id(provider_id),
     )

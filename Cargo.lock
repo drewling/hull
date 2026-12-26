@@ -4169,6 +4169,7 @@ dependencies = [
  "image",
  "jiff 1.1.1",
  "libc",
+ "markdown",
  "objc2-core-graphics",
  "regex",
  "reqwest 0.13.5",

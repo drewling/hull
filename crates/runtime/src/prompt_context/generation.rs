@@ -28,16 +28,16 @@ pub(crate) async fn prepare_generation_instructions(
     runtime: &Runtime,
     activation: &mut GenerationActivation,
 ) -> Result<Vec<PromptContextLayer>, RuntimeError> {
-    let layers = if let Some(scope) = activation.scope {
-        runtime
+    let (layers, warnings) = if let Some(scope) = activation.scope {
+        let instructions = runtime
             .project_instruction_layers(
                 scope.project(),
                 activation.context.owner,
                 String::new(),
                 None,
             )
-            .await?
-            .layers
+            .await?;
+        (instructions.layers, instructions.warnings)
     } else {
         let data_dir = runtime.global_instructions_dir();
         let instructions =
@@ -46,18 +46,22 @@ pub(crate) async fn prepare_generation_instructions(
             .skill_model_index(None)
             .await
             .filter(|value| !value.is_empty());
-        super::ordered_layers(
+        let layers = super::ordered_layers(
             super::layer(PromptLayerKind::Base, None, String::new(), false),
             instructions.layers,
             skill_index,
             None,
-        )
+        );
+        (layers, instructions.warnings)
     };
-    for text in layers
+    let truncated = layers
         .iter()
         .filter(|layer| layer.truncated)
-        .map(truncation_warning)
-    {
+        .map(truncation_warning);
+    let left_out = warnings
+        .into_iter()
+        .map(|warning| format!("{WARNING_PREFIX}{warning}"));
+    for text in truncated.chain(left_out).collect::<Vec<_>>() {
         if activation.transcript_history.iter().any(|message| {
             message.diagnostic() == Some(MessageDiagnostic::InstructionWarning)
                 && matches!(message.content(), [ContentBlock::Text { text: prior }] if prior == &text)

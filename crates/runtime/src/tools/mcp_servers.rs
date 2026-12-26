@@ -48,7 +48,7 @@ pub(crate) fn schema() -> ToolSchema {
         TOOL_NAME,
         serde_json::json!({
             "type": "object",
-            "description": "List and manage the MCP servers Hull shares with every agent (the same list as Settings > MCP servers). `list` returns each server's name, transport, enabled flag, discovery status, last call outcome and revision; configured values are never shown. The discovery status is what Hull saw when it last connected, so `not_observed` means no connection was recorded, not that the server is down. `connecting` means it has not answered yet: its tools join code_mode once it does. `last_call` is independent: `unknown` means no completed call was observed, while `succeeded`, `failed`, and `needs_sign_in` report the latest call this session. `test` connects once, as Settings > MCP servers Test does, and returns the live result with the tool names without changing `last_call`. `add` saves a new stdio server (command, args, env, optional cwd) or HTTP server (url, headers) and connects it; its tools then become available to every agent through code_mode. `set_enabled` and `remove` need the revision from the latest `list`. Tool arguments are kept in the transcript: stdio servers already inherit the user's login-shell environment, so do not copy secrets into env; ${VAR} references are not expanded and are rejected. An HTTP server whose discovery status or last call is needs_sign_in must be signed in from Settings > MCP servers.",
+            "description": "List and manage the MCP servers Hull shares with every agent (the same list as Settings > MCP servers). `list` returns each server's name, transport, enabled flag, discovery status, last call outcome and revision; configured values are never shown. The discovery status is what Hull saw when it last connected, so `not_observed` means no connection was recorded, not that the server is down. `connecting` means it has not answered yet: its tools join code_mode once it does. `last_call` is independent: `unknown` means no completed call was observed, while `succeeded`, `failed`, and `needs_sign_in` report the latest call this session. `test` connects once, as Settings > MCP servers Test does, and returns the live result with the tool names without changing `last_call`. `add` saves a new stdio server (command, args, env, optional cwd) or HTTP server (url, headers) and connects it; its tools then become available to every agent through code_mode. Hull reads only its own list: it does not load a project's .mcp.json or Claude Code's or Codex's settings, so when the user asks for a server from one, add it here. `set_enabled` and `remove` need the revision from the latest `list`. Tool arguments are kept in the transcript: stdio servers already inherit the user's login-shell environment, so do not copy secrets into env or headers; write ${VAR} or ${VAR:-default}, which Hull reads from that environment. An HTTP server whose discovery status or last call is needs_sign_in must be signed in from Settings > MCP servers.",
             "properties": {
                 "action": {"type": "string", "enum": ["list", "add", "set_enabled", "remove", "test"]},
                 "name": text("Server name. Required except for list."),
@@ -56,7 +56,7 @@ pub(crate) fn schema() -> ToolSchema {
                 "command": text("stdio: program to run."),
                 "args": {"type": "array", "items": {"type": "string"}, "description": "stdio: program arguments."},
                 "env": map("stdio: environment variables, string values."),
-                "cwd": text("stdio: absolute working directory. Defaults to Hull's data folder."),
+                "cwd": text("stdio: absolute working directory. Defaults to the home folder."),
                 "url": text("http: server URL."),
                 "headers": map("http: request headers, string values."),
                 "enabled": {"type": "boolean", "description": "add: defaults to true. Required for set_enabled."},
@@ -107,19 +107,9 @@ async fn add(runtime: &Runtime, arguments: Arguments) -> Result<Option<String>, 
     let (Some(name), Some(transport)) = (arguments.name, arguments.transport) else {
         return Err(RuntimeError::InvalidToolRegistration);
     };
-    let (transport, cwd) = match (transport.as_str(), arguments.cwd) {
-        ("stdio", Some(cwd)) => (HostMcpTransport::Stdio, Some(cwd)),
-        ("stdio", None) => (
-            HostMcpTransport::Stdio,
-            Some(
-                runtime
-                    .host_mcp_directory()?
-                    .to_str()
-                    .ok_or(RuntimeError::InvalidToolRegistration)?
-                    .to_owned(),
-            ),
-        ),
-        ("http", cwd) => (HostMcpTransport::Http, cwd),
+    let transport = match transport.as_str() {
+        "stdio" => HostMcpTransport::Stdio,
+        "http" => HostMcpTransport::Http,
         _ => return Err(RuntimeError::InvalidToolRegistration),
     };
     let set =
@@ -128,7 +118,7 @@ async fn add(runtime: &Runtime, arguments: Arguments) -> Result<Option<String>, 
         transport,
         command: set(arguments.command),
         args: non_empty(arguments.args),
-        cwd: set(cwd),
+        cwd: set(arguments.cwd),
         endpoint: set(arguments.url),
         env: non_empty(arguments.env),
         headers: non_empty(arguments.headers),
@@ -218,6 +208,7 @@ fn summary_json(server: &HostMcpSummary) -> serde_json::Value {
     .collect::<Vec<_>>();
     serde_json::json!({
         "name": server.name,
+        "reason": server.failure,
         "transport": match server.transport {
             HostMcpTransport::Stdio => "stdio",
             HostMcpTransport::Http => "http",
@@ -244,7 +235,7 @@ fn failure(error: &RuntimeError) -> ToolOutcome {
         ),
         RuntimeError::InvalidToolRegistration => tool_error(
             "invalid_mcp_server",
-            "The request or server settings are invalid. add needs a name and transport; stdio needs a command and an existing absolute cwd; http needs an http(s) url; the two cannot be mixed; ${VAR} references are not supported. Nothing was changed.",
+            "The request or server settings are invalid. add needs a name and transport; stdio needs a command, and any cwd must be an existing absolute folder; http needs an http(s) url; the two cannot be mixed. Nothing was changed.",
         ),
         RuntimeError::McpSavedRefreshFailed => tool_error("mcp_refresh_failed", error.to_string()),
         _ => tool_error(

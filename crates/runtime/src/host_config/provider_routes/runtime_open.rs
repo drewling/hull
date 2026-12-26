@@ -37,6 +37,7 @@ pub async fn open_project_free_host_runtime(
     }
     let store_path = data_dir.join("hull.sqlite");
     let config_data_dir = data_dir.to_path_buf();
+    let mcp_environment = initial_environment.clone();
     // Started blocking work cannot be aborted. Cancellation can leave startup finishing in the
     // background until the blocking task returns, under the Store's existing coordinator lock.
     let (store, host_routes, provider_config_unavailable, mcp) =
@@ -46,12 +47,15 @@ pub async fn open_project_free_host_runtime(
             eprintln!("hull: opening host store");
             let store = Store::open(store_path).map_err(OpenHostRuntimeError::from_store_open)?;
             eprintln!("hull: reading host MCP registry");
-            let mcp =
-                crate::project_mcp_config::host_mcp_servers(&config_data_dir).map_err(|error| {
-                    OpenHostRuntimeError::McpConfig(
-                        crate::project_mcp_config::HostMcpConfigError::Read(error),
-                    )
-                })?;
+            let mcp = crate::project_mcp_config::host_mcp_servers(
+                &config_data_dir,
+                mcp_environment.as_ref(),
+            )
+            .map_err(|error| {
+                OpenHostRuntimeError::McpConfig(
+                    crate::project_mcp_config::HostMcpConfigError::Read(error),
+                )
+            })?;
             Ok::<_, OpenHostRuntimeError>((store, routes, config_unavailable, mcp))
         })
         .await
@@ -187,12 +191,14 @@ pub async fn open_host_runtime(
             [None, None],
         );
         let mcp_data_dir = runtime_data_dir.clone();
+        let mcp_environment = shell_environment.clone();
         let loaded = tokio::task::spawn_blocking(move || {
-            crate::project_mcp_config::host_mcp_servers(&mcp_data_dir).map_err(|error| {
-                OpenHostRuntimeError::McpConfig(
-                    crate::project_mcp_config::HostMcpConfigError::Read(error),
-                )
-            })
+            crate::project_mcp_config::host_mcp_servers(&mcp_data_dir, Some(&mcp_environment))
+                .map_err(|error| {
+                    OpenHostRuntimeError::McpConfig(
+                        crate::project_mcp_config::HostMcpConfigError::Read(error),
+                    )
+                })
         })
         .await
         .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))??;

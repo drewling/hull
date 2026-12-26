@@ -79,9 +79,7 @@ fn test_line(
             "Command not found: {}. Install it or fix the command.",
             super::safe_server_name(Some(command))
         ),
-        Ok(HostMcpTestResult::Failed(InvalidConfig)) => {
-            "Configuration is invalid. Fix it in mcp.json.".to_owned()
-        }
+        Ok(HostMcpTestResult::Failed(InvalidConfig(reason))) => reason.clone(),
         Ok(HostMcpTestResult::Failed(TimedOut)) => {
             "The server didn’t answer in 20 seconds.".to_owned()
         }

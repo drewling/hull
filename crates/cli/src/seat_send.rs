@@ -497,9 +497,7 @@ pub(super) async fn message_for_send(
     let entry = registry.matching_entry(text);
     if !matches!(
         result,
-        Ok(None)
-            | Err(hull_runtime::commands::CommandError::InvalidArguments
-                | hull_runtime::commands::CommandError::BuiltIn)
+        Ok(None) | Err(hull_runtime::commands::CommandError::BuiltIn)
     ) && let Some(name) = &name
         && entry.is_none_or(|entry| entry.source.is_some())
         && let Some(diagnostic) = matching_command_diagnostic(
@@ -513,10 +511,6 @@ pub(super) async fn message_for_send(
     let expanded = result.map_err(|error| match error {
         hull_runtime::commands::CommandError::BuiltIn => CliError(format!(
             "built-in command /{} is not supported by seat send; use /help for available CLI operations",
-            name.as_deref().unwrap_or_default()
-        )),
-        hull_runtime::commands::CommandError::MissingArgument(index) => CliError(format!(
-            "command /{} is missing required positional argument ${index}; supply values through ${index} after the command",
             name.as_deref().unwrap_or_default()
         )),
         error => CliError(error.to_string()),

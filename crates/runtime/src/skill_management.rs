@@ -367,7 +367,7 @@ impl Runtime {
             );
             let metadata =
                 validate_definition_revision(&registry, &identity, expected_revision.as_ref())?;
-            if metadata.scope == SkillScope::BuiltIn {
+            if metadata.scope == SkillScope::BuiltIn || metadata.linked {
                 return Err(RuntimeError::SkillDefinitionUnavailable);
             }
             let SkillDefinitionIdentity::File { canonical_path, .. } = identity else {
