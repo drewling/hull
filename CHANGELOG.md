@@ -8,13 +8,13 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 - Controls that were plain text, such as Back, Edit and view source, are now buttons.
 - Dropdown menus now share one look, with clearer groups, and open with your current choice in view.
-- A failed hook now names the program it could not find.
+- When a hook cannot find a program, Hull shows its name when it can identify it safely.
 
 ### Fixed
 
 - Pane dividers now run to the top of the window, and scrolled content fades under the title bar instead of being cut off.
 - Hull no longer stalls for several seconds after launch when it has a long history.
-- Agents no longer start an extra `sleep` to wait for a background command.
+- Agents now get a reminder to end their turn while a background command runs. Hull wakes them when it finishes.
 
 ## v0.1.1-beta.71 (2026-12-26) — Clean Exit
 
