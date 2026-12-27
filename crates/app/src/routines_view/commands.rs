@@ -128,7 +128,6 @@ impl RoutinesView {
             timing: OccurrenceTiming::RunNow { requested_at },
             disposition: OccurrenceDisposition::Pending,
             task: Some(TaskId::new()),
-            wake: Some(WakeId::new()),
             run: None,
             created_at: requested_at,
             started_at: None,

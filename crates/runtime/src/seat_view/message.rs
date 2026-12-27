@@ -231,8 +231,13 @@ impl Runtime {
             .get(&(project, seat))
             .into_iter()
             .flat_map(|queue| &queue.messages)
-            // The chat shows a command's result on the command.
-            .filter(|queued| !queued.input.message.is_command_result())
+            // Results, answers and routine runs wait without being messages anyone sent.
+            .filter(|queued| {
+                queued
+                    .pending_message
+                    .as_ref()
+                    .is_none_or(|pending| pending.context.is_none())
+            })
             .map(|queued| QueuedSeatMessageInfo {
                 run: queued.input.execution.run,
                 message: queued.input.message.clone(),

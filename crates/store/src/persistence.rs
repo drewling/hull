@@ -869,6 +869,16 @@ UPDATE commands SET message_id=(SELECT queued.id FROM pending_messages queued,
     WHERE queued.decision_id IS NULL AND queued.context IS NOT NULL
         AND json_extract(entry.value,'$.result.task_id')=commands.id LIMIT 1);
 DELETE FROM wake_intents WHERE shell_task_id IS NOT NULL OR decision_id IS NOT NULL;",
+    // A routine run waiting to start is a queued assignment.
+    "INSERT INTO pending_messages(id,seat_id,task_id,from_seat,from_name,text,created_at,message_json,context)
+    SELECT json_extract(tasks.input_json,'$[0].id'),seats.id,tasks.id,seats.id,seats.name,'',
+        strftime('%Y-%m-%dT%H:%M:%fZ','now'),json_extract(tasks.input_json,'$[0]'),'{\"kind\":\"routine\"}'
+    FROM wake_intents wake JOIN tasks ON tasks.id=wake.task_id JOIN seats ON seats.id=wake.target_seat
+    WHERE wake.state='pending' AND wake.stop_reason IS NULL AND tasks.state='pending'
+        AND json_extract(tasks.input_json,'$[0].id') IS NOT NULL
+        AND NOT EXISTS(SELECT 1 FROM pending_messages WHERE task_id=tasks.id)
+    ORDER BY wake.rowid;
+DELETE FROM wake_intents WHERE state='pending' AND stop_reason IS NULL;",
 ];
 
 /// Creates the schema or upgrades it; `true` when an existing database was upgraded.

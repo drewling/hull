@@ -683,7 +683,8 @@ impl Store {
             let saved: Option<String> = transaction
                 .query_row(
                     "DELETE FROM pending_messages WHERE id=?1 AND seat_id=?2
-                     AND claimed_run IS NULL AND message_json IS NOT NULL AND is_notice=0 RETURNING message_json",
+                     AND claimed_run IS NULL AND message_json IS NOT NULL AND is_notice=0 AND context IS NULL
+                     RETURNING message_json",
                     params![message.id().to_string(), record.context.owner.to_string()],
                     |row| row.get(0),
                 )
@@ -1316,9 +1317,12 @@ impl Store {
             let (id, seat, task, from_seat, text, display_text, created_at, message, context) =
                 row?;
             let id = parse_id(&id)?;
-            let user_message = match &context {
-                Some(context) => Some(Message::continuation(id, context)),
-                None => message.as_deref().map(serde_json::from_str).transpose()?,
+            // A result or answer is saved as data; anything already framed as a message.
+            let user_message = match message {
+                Some(message) => Some(serde_json::from_str(&message)?),
+                None => context
+                    .as_deref()
+                    .map(|context| Message::continuation(id, context)),
             };
             messages.push(PendingMessage {
                 id,

@@ -3,7 +3,7 @@ use crate::test_support::{add_project, add_seat, begin_run, scalar, sql};
 use hull_core::{
     CommandId, MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey, Occurrence, OccurrenceId,
     OccurrenceKey, OccurrenceTiming, ProjectId, Recurrence, RoutineDefinition, RoutineRevision,
-    Scope, SeatId, TaskId, WakeId,
+    Scope, SeatId, TaskId,
 };
 use std::path::PathBuf;
 
@@ -63,7 +63,6 @@ fn fixture_with_report_requested(report_requested: bool) -> Fixture {
     let command_id = CommandId::new();
     let requested_at = Timestamp::now();
     let task = TaskId::new();
-    let wake = WakeId::new();
     let occurrence = Occurrence {
         id: OccurrenceId::new(),
         key: OccurrenceKey::RunNow {
@@ -74,7 +73,6 @@ fn fixture_with_report_requested(report_requested: bool) -> Fixture {
         timing: OccurrenceTiming::RunNow { requested_at },
         disposition: OccurrenceDisposition::Pending,
         task: Some(task),
-        wake: Some(wake),
         run: None,
         created_at: requested_at,
         started_at: None,
@@ -157,7 +155,6 @@ fn routine_list_keeps_an_active_run_now_visible_after_reopen() {
     let mut duplicate = fixture.input.clone();
     duplicate.id = OccurrenceId::new();
     duplicate.task = Some(TaskId::new());
-    duplicate.wake = Some(WakeId::new());
     duplicate.key = OccurrenceKey::RunNow {
         command: CommandId::new(),
     };
@@ -361,7 +358,6 @@ fn scheduled_input(
             },
             disposition: OccurrenceDisposition::Pending,
             task: Some(TaskId::new()),
-            wake: Some(WakeId::new()),
             run: None,
             created_at: scheduled_at,
             started_at: None,
@@ -510,14 +506,12 @@ fn run_now_rejects_reused_identifiers_even_for_changed_payload() {
         };
         input.id = OccurrenceId::new();
         input.task = Some(TaskId::new());
-        input.wake = Some(WakeId::new());
         change(&mut input);
         input
     };
     for input in [
         changed,
         reusing(&|input| input.task = created.task),
-        reusing(&|input| input.wake = created.wake),
         reusing(&|input| input.id = created.id),
     ] {
         assert!(matches!(
@@ -563,9 +557,9 @@ fn run_now_rolls_back_every_write_when_occurrence_insert_fails() {
     for (table, column, id) in [
         ("tasks", "id", fixture.input.task.unwrap().to_string()),
         (
-            "wake_intents",
-            "id",
-            fixture.input.wake.unwrap().to_string(),
+            "pending_messages",
+            "task_id",
+            fixture.input.task.unwrap().to_string(),
         ),
         (
             "routine_occurrences",

@@ -462,6 +462,12 @@ fn request_status_migration_keeps_open_work_and_owed_answers() {
     let runs: [hull_core::RunId; 5] = std::array::from_fn(|_| hull_core::RunId::new());
     let [asked_run, finished_run, delivered_run, broke_run, stale_run] = runs;
     let reply = hull_core::MessageId::new();
+    // A routine run still waiting to start.
+    let routine_input = serde_json::to_string(&[hull_core::Message::from_text(
+        hull_core::Role::User,
+        "Count the beds",
+    )])
+    .unwrap();
     connection
         .execute_batch(&format!(
             "INSERT INTO projects(id,name,created_at,root) VALUES('{project}','Project','now','/project');
@@ -532,7 +538,8 @@ fn request_status_migration_keeps_open_work_and_owed_answers() {
              INSERT INTO wake_intents(id,project_id,task_id,target_seat,state,delivered_run_id,continuation_context)
                  VALUES('w1','{project}','{finished}','{worker}','delivered','{finished_run}','context');
              INSERT INTO wake_intents(id,project_id,task_id,target_seat,state)
-                 VALUES('w2','{project}','{one_way}','{worker}','pending');"
+                 VALUES('w2','{project}','{one_way}','{worker}','pending');
+             UPDATE tasks SET input_json='{routine_input}' WHERE id='{one_way}';"
         ))
         .unwrap();
     connection
@@ -601,7 +608,15 @@ fn request_status_migration_keeps_open_work_and_owed_answers() {
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .unwrap();
-    assert_eq!(kept, (2, 2));
+    assert_eq!(kept, (3, 1));
+    let queued_run = connection
+        .query_row(
+            "SELECT message_json FROM pending_messages WHERE task_id=?1 AND context IS NOT NULL",
+            [one_way.to_string()],
+            |row| row.get::<_, String>(0),
+        )
+        .unwrap();
+    assert!(queued_run.contains("Count the beds"), "{queued_run}");
 }
 
 #[test]
