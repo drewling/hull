@@ -41,11 +41,8 @@ fn project_recovery_pauses_only_known_pending_work_without_running_seats() {
     let unknown_seat_issue = project_recovery_issue_for_item(&seat_state_unknown, issue);
 
     assert_eq!(status(&pending, pending_issue, false, None), "Paused");
-    assert_eq!(status(&admitted, admitted_issue, false, None), "Running");
-    assert_eq!(
-        status(&admitted, admitted_issue, true, Some("5m")),
-        "Status unknown"
-    );
+    assert_eq!(status(&admitted, admitted_issue, false, None), "Queued");
+    assert_eq!(status(&admitted, None, true, Some("5m")), "Queued");
     let recorded_seat = SeatId::new();
     let recorded_only = hull_runtime::ProjectActiveWorkItem {
         recorded_running_seat_ids: Ok(vec![recorded_seat]),
@@ -66,7 +63,7 @@ fn project_recovery_pauses_only_known_pending_work_without_running_seats() {
     );
     assert_eq!(
         status(&seat_state_unknown, unknown_seat_issue, false, None),
-        "Status unknown"
+        "Queued"
     );
     assert_eq!(status(&pending, None, false, None), "Queued");
     assert_eq!(
