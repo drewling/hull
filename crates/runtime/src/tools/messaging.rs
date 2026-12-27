@@ -1,5 +1,6 @@
 use super::{ToolRegistration, schema, tool_error};
 use crate::PromptId;
+use crate::project_shell::Commands;
 use crate::runtime_error::{RuntimeStoreErrorKind, RuntimeStoreFailure};
 use crate::{
     ContentBlock, DeliverSeatMessageInput, Runtime, RuntimeError, SeatMessageExecution,
@@ -113,7 +114,7 @@ pub(crate) fn tool_schema() -> ToolSchema {
         "send_message",
         serde_json::json!({
             "type": "object",
-            "description": "Send a task, decision, blocker or new evidence. Start work without announcing readiness, acknowledging instructions or relaying status. Your final answer goes back automatically. Do not send the result as a progress update first. When delegated work returns, use the result and give your final answer to the original sender. A delivered result needs no acknowledgement unless it adds a decision, question, evidence or assignment. Your own chat is not visible to the requester: send a requested progress update to Hull with `to: \"Hull\"` and `no_reply: true`. Use to for a teammate or Hull. To contact a project's designated lead, provide project_id alone; it is created if not yet initialized. To contact a specific project seat, add either to (the seat name) or seat_id, but not both. Successful calls create new messages; wait for a reply rather than resending. Do not automatically resend a failed call.",
+            "description": "Send a task, decision, blocker or new evidence. Start work without announcing readiness, acknowledging instructions or relaying status. Your final answer goes back automatically. Do not send the result as a progress update first. When delegated work returns, use the result and give your final answer to the original sender. A delivered result needs no acknowledgement unless it adds a decision, question, evidence or assignment. Your own chat is not visible to the requester: send a requested progress update to Hull with `to: \"Hull\"`. Hull only reads it; your final answer is what it answers. Use to for a teammate or Hull. To contact a project's designated lead, provide project_id alone; it is created if not yet initialized. To contact a specific project seat, add either to (the seat name) or seat_id, but not both. Successful calls create new messages; wait for a reply rather than resending. Do not automatically resend a failed call.",
             "properties": {
                 "to": {"type": "string", "description": "With project_id, the exact seat name. Without project_id, a teammate, Hull, or `<project name> lead`."},
                 "project_id": {"type": "string", "description": "Target project ID. Alone, addresses its designated lead; optionally add to or seat_id for a specific seat."},
@@ -262,6 +263,22 @@ pub(crate) async fn send_message(
     }
     let to_hull =
         target.is_none() && name_project.is_none() && to.trim().eq_ignore_ascii_case("hull");
+    // Hull gets the automatic answer, so what a seat sends it before then is only read. Waking
+    // Hull for both had it confirm the same work twice.
+    let early = to_hull && {
+        let (seat, hull) = (context.run.owner, runtime.hull_seat_id());
+        match runtime
+            .store_call(move |store| store.serving(seat, hull))
+            .await
+        {
+            Ok(serving) => serving,
+            Err(error) => {
+                tracing::warn!(%error, "the seat's open request could not be read");
+                return tool_error("send_failed", "The message was not saved.");
+            }
+        }
+    };
+    let no_reply = arguments.no_reply || early;
     let mut serves = None;
     // Only a project seat's turn is joined by other senders' requests.
     if project.is_some()
@@ -287,7 +304,7 @@ pub(crate) async fn send_message(
             content: (arguments.text, None),
             run: Some((context.run.run, serves)),
             mission: arguments.mission_id,
-            settles: match (arguments.interrupt, arguments.no_reply, arguments.adds_to) {
+            settles: match (arguments.interrupt, no_reply, arguments.adds_to) {
                 (true, true, _) => Settle::Interrupt(Answer::NotOwed),
                 (true, false, _) => Settle::Interrupt(Answer::Owed),
                 (false, true, _) => Settle::Inform,
@@ -300,7 +317,7 @@ pub(crate) async fn send_message(
         Ok(Some((recipient_project, seat, work))) => {
             // The turn still owes its own request an answer when the work is for one that joined.
             let wait_for_reply = arguments.wait_for_reply && work.is_some() && serves.is_none();
-            if work.filter(|_| !arguments.no_reply).is_some() {
+            if work.filter(|_| !no_reply).is_some() {
                 context.effect.get_or_init(|| super::TurnEffect::Assigned {
                     wait: wait_for_reply,
                 });
@@ -320,6 +337,7 @@ pub(crate) async fn send_message(
                 to.to_owned()
             };
             let reply = match work {
+                _ if early => "Hull reads it without answering. Your final answer still reaches Hull by itself, so put your complete result there.".to_owned(),
                 _ if arguments.no_reply => "No answer will come back.".to_owned(),
                 // Said at the point of use: models otherwise sleep for the answer, or send a
                 // change as a second assignment.
@@ -666,31 +684,13 @@ impl Runtime {
             return Ok(None);
         }
         if is_notice {
-            let changes = self.inner.changes.clone();
-            self.store_change(project, None, move |store| {
-                let settles = match &settles {
-                    Settle::Request { requests, .. } => requests.as_slice(),
-                    _ => &[],
-                };
-                let shown = store.insert_notice(
-                    &message,
-                    project,
-                    sender_run
-                        .as_ref()
-                        .map(|(run, name, _)| (*run, name.as_deref())),
-                    settles,
-                )?;
-                if let Some(run) = shown {
-                    drop(changes.send(crate::RuntimeChange::Run(crate::RunChange {
-                        project,
-                        owner: message.seat,
-                        run,
-                        state: None,
-                    })));
-                }
-                Ok(())
-            })
-            .await?;
+            let authority = sender_run.map(|(run, name, _)| (run, name));
+            let settles = match settles {
+                Settle::Request { requests, .. } => requests,
+                _ => Vec::new(),
+            };
+            self.save_notice(project, message, authority, settles)
+                .await?;
             return Ok(None);
         }
         let stored = message;
@@ -990,6 +990,37 @@ impl Runtime {
         }
     }
 
+    /// Saves a notice and signals the recipient view to reread it.
+    async fn save_notice(
+        &self,
+        project: Option<ProjectId>,
+        message: PendingMessage,
+        authority: Option<(RunId, Option<String>)>,
+        settles: Vec<TaskId>,
+    ) -> Result<(), RuntimeError> {
+        let changes = self.inner.changes.clone();
+        self.store_change(project, None, move |store| {
+            let shown = store.insert_notice(
+                &message,
+                project,
+                authority
+                    .as_ref()
+                    .map(|(run, name)| (*run, name.as_deref())),
+                &settles,
+            )?;
+            if let Some(run) = shown {
+                drop(changes.send(crate::RuntimeChange::Run(crate::RunChange {
+                    project,
+                    owner: message.seat,
+                    run,
+                    state: None,
+                })));
+            }
+            Ok(())
+        })
+        .await
+    }
+
     /// Sends each answer the store still owes, or those of `project`'s seats, so a sender hears
     /// back even when the seat did not call `send_message`. A reply to work the seat passed on
     /// answers the request the seat was asked, once.
@@ -1026,6 +1057,76 @@ impl Runtime {
         }
         for reply in replies {
             self.send_final_reply(reply).await;
+        }
+    }
+
+    /// Tells each seat a Stop took work or a command from, and whoever asked for a request it
+    /// ended, that nothing more is coming. Call once the stop has settled. The notices start no
+    /// turn.
+    pub(crate) async fn tell_stopped(
+        &self,
+        project: Option<ProjectId>,
+        open: Vec<TaskId>,
+        command_owners: std::collections::BTreeSet<SeatId>,
+        interrupted: std::collections::BTreeSet<SeatId>,
+        commands: Commands,
+    ) {
+        let stopped = match self
+            .store_call(move |store| store.stopped_requests(&open))
+            .await
+        {
+            Ok(stopped) => stopped,
+            Err(error) => {
+                tracing::warn!(%error, "stopped requests could not be read");
+                return;
+            }
+        };
+        let hull = self.hull_seat_id();
+        let mut owners = command_owners.clone();
+        owners.extend(interrupted.iter());
+        owners.extend(stopped.iter().map(|request| request.owner));
+        let mut notices = Vec::new();
+        for owner in &owners {
+            let work = if interrupted.contains(owner)
+                || stopped.iter().any(|request| request.owner == *owner)
+            {
+                " It ended the work you had not finished."
+            } else {
+                ""
+            };
+            let commands = match commands {
+                _ if !command_owners.contains(owner) => "",
+                Commands::Stop => " The commands you left running were stopped.",
+                Commands::Keep => " Commands you left running keep going but will not report back.",
+            };
+            notices.push((project, *owner, hull, format!(
+                "The user pressed Stop.{work}{commands} Nothing resumes it by itself, so do not say it is still pending or that a report will follow."
+            )));
+        }
+        for request in stopped {
+            if !owners.contains(&request.requester) {
+                let asked = hull_core::work::work_title(&request.asked);
+                notices.push((request.requester_project, request.requester, request.owner, format!(
+                    "The user stopped me before I finished what you asked (\"{asked}\"). No result is coming. Do not ask again unless the user wants it."
+                )));
+            }
+        }
+        for (project, seat, from_seat, text) in notices {
+            let message = PendingMessage {
+                id: MessageId::new(),
+                seat,
+                work: None,
+                from_seat,
+                text,
+                display_text: Some("Stopped before it finished.".into()),
+                created_at: Timestamp::now(),
+                user_message: None,
+                context: None,
+            };
+            let saved = self.save_notice(project, message, None, Vec::new()).await;
+            if let Err(error) = saved {
+                tracing::warn!(%seat, %error, "a stopped-work notice was not saved");
+            }
         }
     }
 

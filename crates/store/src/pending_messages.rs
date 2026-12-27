@@ -350,7 +350,8 @@ fn framed_notice(
     project: Option<ProjectId>,
     pending: &PendingMessage,
 ) -> Result<Message, StoreError> {
-    let (text, label) = framed_for(transaction, project, pending)?;
+    let (mut text, label) = framed_for(transaction, project, pending)?;
+    text.push_str("\n\n--- End of teammate message ---");
     let notice = Message::new(pending.id, Role::User, vec![ContentBlock::Text { text }])
         .with_sender_label(label);
     Ok(match &pending.display_text {
@@ -1134,6 +1135,13 @@ impl Store {
                 seat.map(|seat| seat.to_string()),
                 serde_json::to_string(stopped_tasks)?,
             ];
+            // An open question survives Stop.
+            let waiting = format!(
+                "SELECT id FROM tasks waiting WHERE owner IN ({seats})
+                 AND status='waiting' AND NOT EXISTS (SELECT 1 FROM decisions
+                     JOIN runs ON runs.id=source_run_id
+                     WHERE runs.task_id=waiting.id AND decisions.state='open')"
+            );
             // A composer follow-up or a prior stop pass can share the active task. The run must end first.
             let cancelled = transaction
                 .prepare(&format!(
@@ -1141,18 +1149,19 @@ impl Store {
                     WHERE project_id=?1 AND state='pending' AND id IN (
                         SELECT task_id FROM pending_messages WHERE seat_id IN ({seats})
                         UNION SELECT value FROM json_each(?3)
-                        -- A request waiting on others stops too; one waiting on the user keeps
-                        -- its question.
-                        UNION SELECT id FROM tasks waiting WHERE owner IN ({seats})
-                            AND status='waiting' AND NOT EXISTS (SELECT 1 FROM decisions
-                                JOIN runs ON runs.id=source_run_id
-                                WHERE runs.task_id=waiting.id AND decisions.state='open')
+                        UNION {waiting}
                     )
                     AND NOT EXISTS (SELECT 1 FROM runs WHERE task_id=tasks.id AND state='running')
                     RETURNING id"
                 ))?
                 .query_map(arguments, |row| row.get::<_, String>(0))?
                 .collect::<Result<Vec<_>, _>>()?;
+            // A delegator can have completed its turn while still waiting. Stop its request
+            // before closing a child can deliver the delegator's interim text as the answer.
+            transaction.execute(
+                &format!("UPDATE tasks SET status='stopped' WHERE id IN ({waiting})"),
+                &arguments[..2],
+            )?;
             transaction.execute(
                 &format!(
                     "UPDATE decisions SET continuation_stop='cancelled' WHERE decision_id IN (
@@ -1530,6 +1539,7 @@ mod tests {
         let mut update = notice.clone();
         update.id = MessageId::new();
         update.from_seat = sender;
+        update.display_text = Some("Progress from Sender".into());
         // A running turn reads it at its next model call, not mid tool call.
         assert_eq!(
             store
@@ -1543,6 +1553,8 @@ mod tests {
         assert_eq!(claimed.len(), 1);
         assert_eq!(claimed[0].id(), update.id);
         assert_eq!(claimed[0].sender_label(), Some("Project / Sender"));
+        assert_eq!(claimed[0].display_text(), Some("Progress from Sender"));
+        assert!(format!("{:?}", claimed[0]).contains("--- End of teammate message ---"));
         assert!(
             store
                 .claim_waiting_messages(admitted.id, crate::AttemptId::FIRST)
@@ -1801,18 +1813,37 @@ mod tests {
         assert!(!underway(asked.0));
 
         // Stopping queued work settles the request waiting on it.
-        let asked = ask(teammate, lead, None);
-        let run = admit(&asked);
-        ask(lead, other, Some(asked.0));
-        let said = Message::from_text(Role::Assistant, "Passed it on.");
-        store
-            .append_transcript(run, crate::AttemptId::FIRST, &said)
-            .unwrap();
-        finish(run, lead, asked.0);
-        store
-            .stop_pending_seat_work(project, Some(other), &[])
-            .unwrap();
-        assert_eq!(status(asked.0), "answered");
+        for stop_seat in [Some(other), None] {
+            let asked = ask(teammate, lead, None);
+            let run = admit(&asked);
+            ask(lead, other, Some(asked.0));
+            let said = Message::from_text(Role::Assistant, "Passed it on.");
+            store
+                .append_transcript(run, crate::AttemptId::FIRST, &said)
+                .unwrap();
+            finish(run, lead, asked.0);
+            store
+                .stop_pending_seat_work(project, stop_seat, &[])
+                .unwrap();
+            assert_eq!(
+                status(asked.0),
+                if stop_seat.is_some() {
+                    "answered"
+                } else {
+                    "stopped"
+                }
+            );
+            if stop_seat.is_none() {
+                assert!(
+                    store
+                        .owed_replies()
+                        .unwrap()
+                        .iter()
+                        .all(|owed| owed.request != asked.0),
+                    "a team Stop must not promote the delegator's interim reply"
+                );
+            }
+        }
 
         // The user's queued message does not hold a failed request.
         let asked = ask(teammate, lead, None);

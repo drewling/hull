@@ -78,6 +78,15 @@ pub struct OwedReply {
     pub reply: String,
 }
 
+/// A request a Stop ended without an answer.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StoppedRequest {
+    pub owner: SeatId,
+    pub requester: SeatId,
+    pub requester_project: Option<ProjectId>,
+    pub asked: String,
+}
+
 pub(crate) fn is_held(connection: &Connection, task: TaskId) -> Result<bool, StoreError> {
     Ok(
         connection.query_row(concat!("SELECT ", held!("?1")), [task.to_string()], |row| {
@@ -212,6 +221,74 @@ impl Store {
                 });
             }
             Ok(owed)
+        })
+    }
+
+    /// Whether `seat` has a turn working for `requester`.
+    ///
+    /// # Errors
+    /// Returns an error if the read fails.
+    pub fn serving(&self, seat: SeatId, requester: SeatId) -> Result<bool, StoreError> {
+        self.with_connection(|connection| {
+            Ok(connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM tasks WHERE owner=?1 AND requester_seat=?2
+                     AND status='working')",
+                params![seat.to_string(), requester.to_string()],
+                |row| row.get(0),
+            )?)
+        })
+    }
+
+    /// The unanswered requests a project's seats, or one seat, hold. Read before stopping them.
+    ///
+    /// # Errors
+    /// Returns an error if the read fails or a stored ID is malformed.
+    pub fn open_requests(
+        &self,
+        project: Option<ProjectId>,
+        seat: Option<SeatId>,
+    ) -> Result<Vec<TaskId>, StoreError> {
+        self.with_connection(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT id FROM tasks WHERE project_id IS ?1 AND (?2 IS NULL OR owner=?2)
+                     AND status IN ('waiting','working')",
+            )?;
+            let rows = statement.query_map(
+                params![
+                    project.map(|id| id.to_string()),
+                    seat.map(|id| id.to_string())
+                ],
+                |row| row.get::<_, String>(0),
+            )?;
+            rows.map(|row| parse_id(&row?)).collect()
+        })
+    }
+
+    /// Which of `requests` ended stopped, once a Stop has settled.
+    ///
+    /// # Errors
+    /// Returns an error if the read fails or a stored ID is malformed.
+    pub fn stopped_requests(&self, requests: &[TaskId]) -> Result<Vec<StoppedRequest>, StoreError> {
+        self.with_connection(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT t.owner,t.requester_seat,asker.project_id,t.outcome
+                 FROM tasks t JOIN seats asker ON asker.id=t.requester_seat
+                 WHERE t.status='stopped' AND t.id IN (SELECT value FROM json_each(?1))",
+            )?;
+            let mut rows = statement.query([serde_json::to_string(requests)?])?;
+            let mut stopped = Vec::new();
+            while let Some(row) = rows.next()? {
+                stopped.push(StoppedRequest {
+                    owner: parse_id(&row.get::<_, String>(0)?)?,
+                    requester: parse_id(&row.get::<_, String>(1)?)?,
+                    requester_project: row
+                        .get::<_, Option<String>>(2)?
+                        .map(|id| parse_id(&id))
+                        .transpose()?,
+                    asked: row.get(3)?,
+                });
+            }
+            Ok(stopped)
         })
     }
 

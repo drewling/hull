@@ -10,7 +10,7 @@ Use this when the user asks how something works in Hull, or when a feature would
 - A text message the user sends a working seat (not queued for later) gets a quick reply from the seat's model, with no tools, from its plan and recent messages. The seat then reads both at its next step and does anything asked; if its turn ends first, a short turn from Hull follows to do it.
 - Away: the switch in the sidebar footer. While on, seats decide ordinary questions on the user's behalf; a briefing summarizes decisions and waiting work on return.
 - Settings > General > Send messages while a seat is working sends user updates at the next model call by default. Turn it off to queue a turn. Cmd-Return reverses the choice once. Export setup and Import setup are at the end of General.
-- Stop: Stop in a seat's composer ends that run; Stop team (Cmd-period) ends every run in the open project and drops the messages waiting for its seats.
+- Stop: Stop in a seat's composer ends that run; Stop team (Cmd-period) ends every run in the open project and drops the messages waiting for its seats. Stopped seats, and whoever asked them for work, are told nothing more is coming.
 - Hull-wide instructions, learned profile, shortcuts, voice and skills: Settings pages. Settings > Instructions holds the user's own instructions and the Hull chat, project lead and seat prompts, with other editable prompts and guides under Advanced, and shows what a seat receives. When the user says a learned point is wrong (Settings > Learned > Tell Hull), Hull chat records it with correct_profile. Shortcuts are editable in place; Cmd-K opens the command palette.
 
 ## Questions and the Inbox

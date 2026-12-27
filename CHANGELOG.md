@@ -2,6 +2,16 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.79 (2026-12-27) — Full Stop
+
+### Fixed
+
+- When you stop a seat or a team, the seats and whoever asked them for work are now told, so nobody keeps promising a report that won’t come.
+- Hull reports a finished job once, even when a teammate sends it the result early.
+- Scheduling guidance now makes clear that the work, and any file reading, waits for the scheduled time.
+- Hull is less likely to claim a teammate skipped a step that its answer simply did not mention.
+- Seats recover from a mistyped tool name more easily and have clearer macOS shell guidance.
+
 ## v0.1.1-beta.78 (2026-12-27) — One Piece
 
 ### Fixed

@@ -585,16 +585,22 @@ impl Runtime {
         project: Option<hull_core::ProjectId>,
         seat: hull_core::SeatId,
     ) -> Result<(), crate::RuntimeError> {
+        let open = self
+            .store_call(move |store| store.open_requests(project, Some(seat)))
+            .await?;
         let stopped = self
             .inner
             .shell_tasks
             .stop_scope(|scope, owner| scope == project && owner == seat)
             .await;
-        for id in stopped {
+        let ran = stopped.iter().map(|(_, owner)| *owner).collect();
+        for (id, _) in stopped {
             self.store_call(move |store| store.stop_command(&id))
                 .await?;
         }
         self.announce_commands_changed(project);
+        self.tell_stopped(project, open, ran, Default::default(), Commands::Stop)
+            .await;
         Ok(())
     }
 

@@ -3443,6 +3443,52 @@ async fn a_command_for_a_request_that_joined(stopped_later: bool) {
     assert!(store.owed_replies().unwrap().is_empty());
 }
 
+/// A seat that sends Hull its result and then finishes wakes Hull once, with the automatic answer.
+#[tokio::test]
+async fn an_early_message_to_hull_starts_no_turn_before_the_answer() {
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "early",
+            "send_message",
+            serde_json::json!({"to":"Hull","text":"North has 40 beds"}),
+        ),
+        text_turn("Forty beds"),
+        text_turn("The lead counted forty."),
+        text_turn("unwanted"),
+    ]));
+    let ids = BusySeat::new();
+    let runtime = busy_seat_runtime_with_tools(
+        root.path(),
+        provider.clone(),
+        ids,
+        vec![ToolRegistration::project_send_message(ids.project)],
+    )
+    .await;
+    runtime
+        .queue_seat_message(
+            (Some(ids.project), ids.bravo),
+            runtime.hull_seat_id(),
+            ("Count the beds".into(), None),
+            None,
+            None,
+            Settle::No,
+        )
+        .await
+        .unwrap();
+    eventually("Hull answers the reply", || async {
+        provider.request_count() >= 3 && !runtime.has_outstanding_work()
+    })
+    .await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    assert_eq!(provider.request_count(), 3);
+    provider.requests(|requests| {
+        let hull = format!("{:?}", requests[2].messages);
+        assert!(hull.contains("North has 40 beds"), "{hull}");
+        assert!(hull.contains("Forty beds"), "{hull}");
+    });
+}
+
 /// A request is not answered by the interim text of a turn that left a command running. The turn
 /// the command's exit wakes answers it, once. A command started for a request that joined the turn
 /// is waited for by that request alone.
@@ -3451,7 +3497,13 @@ async fn a_request_waits_for_the_command_its_turn_left_running() {
     for stopped_later in [false, true] {
         a_command_for_a_request_that_joined(stopped_later).await;
     }
-    for (from_hull, stop) in [(false, false), (true, false), (false, true)] {
+    // Stopped by Stop team, or by stopping only the idle seat's command.
+    for (from_hull, stop, commands_only) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (false, true, true),
+    ] {
         let root = tempfile::tempdir().unwrap();
         let provider = Arc::new(ScriptedProvider::new(vec![
             tool_turn(
@@ -3506,15 +3558,29 @@ async fn a_request_waits_for_the_command_its_turn_left_running() {
             );
         });
         if stop {
-            runtime.stop_seat(ids.project, ids.alpha).await.unwrap();
-            assert!(
+            if commands_only {
                 runtime
-                    .background_run(Some(ids.project), ids.bravo)
-                    .is_some()
-            );
-            runtime.stop_project(ids.project).await.unwrap();
+                    .stop_background_commands(Some(ids.project), ids.bravo)
+                    .await
+                    .unwrap();
+            } else {
+                runtime.stop_seat(ids.project, ids.alpha).await.unwrap();
+                assert!(
+                    runtime
+                        .background_run(Some(ids.project), ids.bravo)
+                        .is_some()
+                );
+                runtime.stop_project(ids.project).await.unwrap();
+            }
             assert!(!runtime.has_running_commands());
             assert!(runtime.working_seats().is_empty());
+            // Whoever asked hears that nothing is coming, without a turn starting.
+            let told = runtime
+                .transcript_page(Some(ids.project), requester_run.unwrap(), None, 100, 65536)
+                .await
+                .unwrap();
+            let told = format!("{:?}", told.blocks);
+            assert!(told.contains("stopped me before I finished"), "{told}");
             std::fs::write(root.path().join("go"), "").unwrap();
             runtime
                 .queue_seat_message(
@@ -3533,6 +3599,13 @@ async fn a_request_waits_for_the_command_its_turn_left_running() {
             .await;
             runtime.shutdown(ShutdownMode::Drain).await.unwrap();
             assert_eq!(provider.request_count(), 3);
+            provider.requests(|requests| {
+                let next = format!("{:?}", requests[2].messages);
+                assert!(
+                    next.contains("The commands you left running were stopped"),
+                    "{next}"
+                );
+            });
             continue;
         }
         std::fs::write(root.path().join("go"), "").unwrap();
