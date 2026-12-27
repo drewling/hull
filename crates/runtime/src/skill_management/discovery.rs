@@ -84,7 +84,13 @@ pub(super) fn source_roots(
 ) -> Vec<SkillSourceRoot> {
     let mut roots = Vec::new();
     if let (Some(project), Some(project_root)) = (project, project_root) {
-        append_fixed_roots(&mut roots, SkillScope::Project, project_root, Some(project));
+        append_fixed_roots(
+            &mut roots,
+            SkillScope::Project,
+            project_root,
+            Some(project),
+            &configuration.sources,
+        );
     }
     roots.extend(configuration.sources.iter().filter_map(|source| {
         let SkillSourceScope::Project(source_project) = source.scope else {
@@ -95,7 +101,13 @@ pub(super) fn source_roots(
     if let Some(user_root) = user_root {
         let canonical_user_root =
             fs::canonicalize(user_root).unwrap_or_else(|_| user_root.to_path_buf());
-        append_fixed_roots(&mut roots, SkillScope::User, &canonical_user_root, None);
+        append_fixed_roots(
+            &mut roots,
+            SkillScope::User,
+            &canonical_user_root,
+            None,
+            &[],
+        );
     }
     roots.extend(
         configuration
@@ -191,6 +203,7 @@ fn append_fixed_roots(
     scope: SkillScope,
     parent: &Path,
     project: Option<ProjectId>,
+    added: &[RegisteredSource],
 ) {
     let folders = match scope {
         SkillScope::Project => project_folders(parent),
@@ -202,8 +215,22 @@ fn append_fixed_roots(
         for (label, relative) in [("agents", ".agents/skills"), ("claude", ".claude/skills")] {
             let path = folder.join(relative);
             let nested = !repository.as_os_str().is_empty();
-            // The top folders are always listed; a repository's only once it has them.
-            if nested && !path.exists() {
+            // The top folders are always listed; a repository's only once it has them, and only
+            // inside the project: one linking out would leave the whole discovery incomplete.
+            if nested
+                && !fs::canonicalize(&path).is_ok_and(|resolved| {
+                    fs::canonicalize(parent).is_ok_and(|root| resolved.starts_with(root))
+                })
+            {
+                continue;
+            }
+            // A repository folder the user already added keeps that source's ID, so what they
+            // turned off stays off.
+            if nested
+                && fs::canonicalize(&path).is_ok_and(|resolved| {
+                    added.iter().any(|source| source.canonical_root == resolved)
+                })
+            {
                 continue;
             }
             let label = if nested {
