@@ -544,7 +544,7 @@ pub(crate) fn project_create_routine_schema() -> hull_core::ToolSchema {
         "project.create_routine",
         serde_json::json!({
             "type": "object",
-            "description": "Schedule work for yourself, or as the project lead for a named project target. A seat may schedule only a one-off for itself. Set report_requested only when the user asked to receive the routine's eventual outcome: it is then listed in the project's Delivered, never posted back to a chat. Hull accepts it only while this turn serves that user request.",
+            "description": "Schedule work for yourself, or as the project lead for a named project target. Scheduling only saves the instruction: do not read or change its files or start any of its work now, the run does that when due. A seat may schedule only a one-off for itself. Set report_requested only when the user asked to receive the routine's eventual outcome: it is then listed in the project's Delivered, never posted back to a chat. Hull accepts it only while this turn serves that user request.",
             "properties": {
                 "title": {"type": "string"},
                 "instruction": {"type": "string"},
