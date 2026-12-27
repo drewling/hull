@@ -105,19 +105,32 @@ fn find_url_scheme(text: &str) -> Option<(usize, usize)> {
     text.char_indices().find_map(|(index, _)| {
         let tail = &text[index..];
         if tail
-            .get(..8)
-            .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"))
+            .get(..6)
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https:"))
         {
-            Some((index, 8))
+            Some((index, 6))
         } else if tail
-            .get(..7)
-            .is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://"))
+            .get(..5)
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case("http:"))
         {
-            Some((index, 7))
+            Some((index, 5))
         } else {
             None
         }
     })
+}
+
+#[cfg(test)]
+mod url_redaction_tests {
+    use super::redact_embedded_urls;
+
+    #[test]
+    fn masks_malformed_http_url_with_userinfo() {
+        assert_eq!(
+            redact_embedded_urls("visit https:user:password@host.test now"),
+            "visit [URL redacted] now"
+        );
+    }
 }
 
 fn bounded_text(text: &str, max_chars: usize) -> String {

@@ -54,6 +54,16 @@ fn extracts_only_complete_allowlisted_model_files() {
     assert!(!staging.join("extra.txt").exists());
 }
 
+#[test]
+fn a_weighted_model_without_its_weights_is_incomplete() {
+    let directory = tempfile::tempdir().expect("model directory");
+    write_model(directory.path(), &MODEL_FILES, b"model");
+    fs::write(directory.path().join(WEIGHTED_MODEL_MARKER), []).expect("write marker");
+    assert!(!model_files_are_complete(directory.path()));
+    fs::write(directory.path().join(ENCODER_WEIGHTS), b"weights").expect("write weights");
+    assert!(model_files_are_complete(directory.path()));
+}
+
 #[tokio::test]
 async fn download_progress_is_cumulative_and_bounded_by_the_pinned_total() {
     for (total, chunk_sizes, expected) in [(10, [3, 4], [3, 7]), (5, [4, 4], [4, 5])] {

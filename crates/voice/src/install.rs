@@ -32,6 +32,7 @@ pub(crate) const MODEL_FILES: [&str; 4] = [
 /// The encoder's weights, which the pinned archive stores beside it. A model installed from the
 /// earlier archive holds them inside the encoder, so it is complete without this file.
 const ENCODER_WEIGHTS: &str = "encoder.int8.weights";
+const WEIGHTED_MODEL_MARKER: &str = ".hull-encoder-weights";
 const ATTRIBUTION: &str = "Parakeet TDT 0.6B v3 int8 by NVIDIA. Licensed under CC BY 4.0.\nSource: https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3\nLicense: https://creativecommons.org/licenses/by/4.0/\n";
 
 /// Where the model lives under the app's artifact root.
@@ -173,6 +174,9 @@ fn model_files_are_complete(directory: &Path) -> bool {
             fs::symlink_metadata(directory.join(name))
                 .is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0)
         })
+        && (!directory.join(WEIGHTED_MODEL_MARKER).exists()
+            || fs::symlink_metadata(directory.join(ENCODER_WEIGHTS))
+                .is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0))
 }
 
 async fn write_archive_stream<S, B, E>(
@@ -229,6 +233,7 @@ async fn extract_to_staging(
             return Err(VoiceError::InvalidArchive);
         }
         fs::write(staging.path().join("NOTICE.txt"), ATTRIBUTION)?;
+        fs::write(staging.path().join(WEIGHTED_MODEL_MARKER), [])?;
         Ok(staging)
     })
     .await?
