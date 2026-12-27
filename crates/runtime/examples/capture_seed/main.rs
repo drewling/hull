@@ -40,12 +40,6 @@ enum CaptureFixture {
     CompletedResultMarkdown,
     RoutineResult,
     SkillFolders,
-    BusySeatSend,
-    Sidebar,
-    AskUserResult,
-    SavedSummary,
-    Delegation,
-    HostDelegation,
     Demo,
     DemoAway,
     Away,
@@ -81,10 +75,6 @@ const TRANSCRIPT: &[(Role, &str)] = &[
 ];
 
 const MARKDOWN_QUOTE_MESSAGE: &str = "> The original files stay in the project folder.";
-const BUSY_SEAT_SEND_MESSAGE: &str = "After this run finishes, review the current retry behavior.";
-
-const RELAYED_REPLY: &str = "The release notes are ready.\n\n**Changed:**\n- Tightened the intro\n- Fixed the links in `docs/notes.md`";
-const DELEGATION_REQUEST: &str = "Check the release notes for the alpha build and report any gaps.";
 
 const CODE_BLOCK_MESSAGE: &str = r#"```
 plain sample line one
@@ -248,12 +238,6 @@ const FIXTURE_FLAGS: &[(&str, CaptureFixture)] = &[
     ),
     ("--routine-result-fixture", CaptureFixture::RoutineResult),
     ("--skill-folders-fixture", CaptureFixture::SkillFolders),
-    ("--sidebar-fixture", CaptureFixture::Sidebar),
-    ("--busy-seat-send-fixture", CaptureFixture::BusySeatSend),
-    ("--delegation-fixture", CaptureFixture::Delegation),
-    ("--host-delegation-fixture", CaptureFixture::HostDelegation),
-    ("--ask-user-result-fixture", CaptureFixture::AskUserResult),
-    ("--saved-summary-fixture", CaptureFixture::SavedSummary),
     ("--away-long-fixture", CaptureFixture::AwayLong),
     ("--away-empty-fixture", CaptureFixture::AwayEmpty),
     ("--demo-fixture", CaptureFixture::Demo),
@@ -279,7 +263,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--older-runs-fixture|--long-run-fixture|--empty-hull-fixture|--code-block-fixture|--large-code-block-fixture|--markdown-quote-fixture|--tool-row-fixture|--skill-activity-fixture|--queued-message-fixture|--inbox-handling-fixture|--project-home-fixture|--completed-results-fixture|--completed-result-markdown-fixture|--routine-result-fixture|--skill-folders-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--demo-fixture|--demo-away-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--older-runs-fixture|--long-run-fixture|--empty-hull-fixture|--code-block-fixture|--large-code-block-fixture|--markdown-quote-fixture|--tool-row-fixture|--skill-activity-fixture|--queued-message-fixture|--inbox-handling-fixture|--project-home-fixture|--completed-results-fixture|--completed-result-markdown-fixture|--routine-result-fixture|--skill-folders-fixture|--demo-fixture|--demo-away-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -291,16 +275,9 @@ async fn seed(
     root: &std::path::Path,
     fixture: CaptureFixture,
 ) -> Result<String, Box<dyn std::error::Error>> {
-    let sidebar_fixture = matches!(
-        fixture,
-        CaptureFixture::Sidebar | CaptureFixture::ProjectHome
-    );
     let todo_fixture = matches!(
         fixture,
-        CaptureFixture::Sidebar
-            | CaptureFixture::ToolRows
-            | CaptureFixture::SkillActivity
-            | CaptureFixture::QueuedMessage
+        CaptureFixture::ToolRows | CaptureFixture::SkillActivity | CaptureFixture::QueuedMessage
     );
     fs::create_dir_all(root)?;
     let requested_project = ProjectId::new();
@@ -380,22 +357,10 @@ async fn seed(
                 .await?;
         }
     }
-    if sidebar_fixture {
+    if fixture == CaptureFixture::ProjectHome {
         author_sidebar_pods(root)?;
         runtime.project_roster(project, seat_ids.len()).await?;
     }
-    let lead = if fixture == CaptureFixture::Delegation {
-        Some(
-            runtime
-                .ensure_default_project_lead(project)
-                .await?
-                .designation
-                .seat
-                .ok_or("project lead was not provisioned")?,
-        )
-    } else {
-        None
-    };
     runtime.shutdown(ShutdownMode::Drain).await?;
     let store = Store::open(root.join("hull.sqlite"))?;
     let mut transcript_seat = None;
@@ -412,18 +377,13 @@ async fn seed(
         None
     };
 
-    let project_home_scope = if sidebar_fixture {
+    let project_home_scope = if fixture == CaptureFixture::ProjectHome {
         Some(seed_sidebar_fixture(&store, project)?)
     } else {
         None
     };
     let (seat, task) = transcript_seat.ok_or("no seat with a task")?;
     seed_transcript(&store, project, seat, task, fixture)?;
-    if let Some(lead) = lead {
-        let lead_task = TaskId::new();
-        store.create_task(project, lead_task, "Review release notes", lead)?;
-        seed_transcript(&store, project, lead, lead_task, fixture)?;
-    }
     let mut questions = if todo_fixture
         || matches!(
             fixture,
@@ -592,14 +552,9 @@ fn format_seed_summary(
         1
     } else {
         TRANSCRIPT.len()
-            + usize::from(matches!(fixture, CaptureFixture::BusySeatSend))
             + usize::from(fixture == CaptureFixture::ToolRows) * 11
             + usize::from(fixture == CaptureFixture::SkillActivity) * 2
             + usize::from(fixture == CaptureFixture::QueuedMessage) * 2
-            + usize::from(matches!(
-                fixture,
-                CaptureFixture::AskUserResult | CaptureFixture::SavedSummary
-            ))
             + usize::from(fixture == CaptureFixture::Standard)
     };
     format!(
@@ -617,12 +572,6 @@ fn format_seed_summary(
             ", transcript Markdown quote capture data"
         } else if matches!(fixture, CaptureFixture::ProjectHome) {
             ", synthetic Project Home capture data"
-        } else if matches!(fixture, CaptureFixture::AskUserResult) {
-            ", simulated ask_user result"
-        } else if matches!(fixture, CaptureFixture::SavedSummary) {
-            ", simulated saved compaction summary"
-        } else if matches!(fixture, CaptureFixture::BusySeatSend) {
-            ", simulated post-send message to a busy seat"
         } else if fixture == CaptureFixture::ToolRows {
             ", synthetic Running, success, Failed, Denied, and long-title tool rows"
         } else if fixture == CaptureFixture::SkillActivity {
@@ -742,9 +691,6 @@ fn seed_transcript(
     task: TaskId,
     fixture: CaptureFixture,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    if fixture == CaptureFixture::HostDelegation {
-        return seed_host_delegation(store);
-    }
     if fixture == CaptureFixture::OlderRuns {
         for text in [
             "The vault passphrase is saffron-lantern-42.",
@@ -786,7 +732,6 @@ fn seed_transcript(
         store.append_transcript(run, attempt, &message)?;
         Ok(())
     };
-    let mut last_message = None;
     let long_run: Vec<(Role, String)> = (0..1500)
         .map(|n| {
             let role = if n % 2 == 0 {
@@ -818,23 +763,13 @@ fn seed_transcript(
         vec![(Role::Assistant, CODE_BLOCK_MESSAGE)]
     } else if fixture == CaptureFixture::MarkdownQuote {
         vec![(Role::Assistant, MARKDOWN_QUOTE_MESSAGE)]
-    } else if fixture == CaptureFixture::Delegation {
-        Vec::new()
     } else {
-        TRANSCRIPT
-            .iter()
-            .copied()
-            .chain(
-                matches!(fixture, CaptureFixture::BusySeatSend)
-                    .then_some((Role::User, BUSY_SEAT_SEND_MESSAGE)),
-            )
-            .collect()
+        TRANSCRIPT.to_vec()
     };
     for (role, text) in transcript {
         let id = MessageId::new();
         let message = Message::new(id, role, vec![ContentBlock::Text { text: text.into() }]);
         commit_message(message)?;
-        last_message = Some(id);
     }
     if fixture == CaptureFixture::LargeCodeBlock {
         let code = format!(
@@ -897,29 +832,6 @@ fn seed_transcript(
             ))],
         ))?;
     }
-    if matches!(fixture, CaptureFixture::SavedSummary) {
-        let covered = last_message.ok_or("summary requires a preceding message")?;
-        let message = Message::from_text(Role::User, "## Objective\nResume the interrupted project task.\n\n## Decisions\nKeep no session, live output, ended output and retention gaps distinct.\n\n## Next\nAdd a test for the retention gap.")
-        .with_covered_up_to(covered);
-        commit_message(message)?;
-    }
-    if matches!(fixture, CaptureFixture::AskUserResult) {
-        let response = serde_json::to_string(&serde_json::json!({
-            "decision_id": DecisionId::new().as_uuid(),
-            "outcome": "recorded"
-        }))?;
-        let message = Message::new(
-            MessageId::new(),
-            Role::Tool,
-            vec![ContentBlock::ToolResult(ToolResult::new(
-                ToolCallId::new(),
-                ToolOutcome::Success {
-                    content: vec![ContentBlock::Text { text: response }],
-                },
-            ))],
-        );
-        commit_message(message)?;
-    }
     if matches!(fixture, CaptureFixture::Standard) {
         let message = Message::new(
             MessageId::new(),
@@ -930,9 +842,6 @@ fn seed_transcript(
             }],
         );
         commit_message(message)?;
-    }
-    if matches!(fixture, CaptureFixture::Delegation) {
-        return seed_delegation_run(store, run, seat);
     }
     let items = capture_seed_todo_items();
     store.replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
@@ -950,75 +859,6 @@ fn seed_transcript(
     ) {
         store.finish_run(run, hull_core::RunState::Completed, seat, None)?;
     }
-    Ok(())
-}
-
-/// Seeds the Hull-root chat: a host run that delegates to Reviewer, the same messages the seat fixture shows.
-fn seed_host_delegation(store: &Store) -> Result<(), Box<dyn std::error::Error>> {
-    let run = RunId::new();
-    let seat = SeatId::HULL_LEAD;
-    store.begin_run(&hull_store::NewRun {
-        id: run,
-        target: hull_core::RunTarget::Host,
-        seat,
-        route_id: "route".to_owned(),
-        model: "model".to_owned(),
-    })?;
-    seed_delegation_run(store, run, seat)
-}
-
-/// Seeds one completed Builder-to-Reviewer delegation. Finishing the run keeps the seat out of the interrupted state.
-fn seed_delegation_run(
-    store: &Store,
-    run: RunId,
-    seat: SeatId,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let attempt = AttemptId::FIRST;
-    let call_id = ToolCallId::new();
-    let call = ToolCall::new(
-        call_id,
-        "send_message",
-        serde_json::json!({ "to": "Reviewer", "message": DELEGATION_REQUEST }),
-    )?;
-    let messages = [
-        text_message(Role::User, DELEGATION_REQUEST),
-        Message::new(
-            MessageId::new(),
-            Role::Assistant,
-            vec![
-                ContentBlock::Text {
-                    text: "I'll send this to Reviewer and report back.".into(),
-                },
-                ContentBlock::ToolCall(call),
-            ],
-        ),
-        Message::new(
-            MessageId::new(),
-            Role::Tool,
-            vec![ContentBlock::ToolResult(ToolResult::new(
-                call_id,
-                ToolOutcome::Success {
-                    content: vec![ContentBlock::Text {
-                        text: serde_json::json!({"recipient": "Reviewer"}).to_string(),
-                    }],
-                },
-            ))],
-        ),
-        text_message(
-            Role::Assistant,
-            "Reviewer is checking the release notes now.",
-        ),
-        text_message(
-            Role::User,
-            &format!("Message from Reviewer on Hull:\n\n{RELAYED_REPLY}"),
-        )
-        .with_sender_label("Reviewer".to_owned())
-        .with_display_text(RELAYED_REPLY.to_owned()),
-    ];
-    for message in &messages {
-        store.append_transcript(run, attempt, message)?;
-    }
-    store.finish_run(run, RunState::Completed, seat, None)?;
     Ok(())
 }
 

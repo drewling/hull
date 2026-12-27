@@ -50,7 +50,7 @@ For the transcript Markdown quote, set `HULL_CAPTURE_MARKDOWN_QUOTE=1` and use `
 
 For duplicate compatible profiles, set `HULL_CAPTURE_CONFIGURED_MODEL=duplicate` and use `model-picker-duplicate.scn` at 760×480. Two keyless scratch routes share one loopback-only catalog and model. The scene selects and reopens a model but never sends a turn.
 
-For the built-in Sign in with ChatGPT model catalog, set `HULL_CAPTURE_CONFIGURED_MODEL=siwc-catalog` and use `model-picker-siwc-catalog.scn` at 1280×800. Scratch metadata names a nonexistent session; no token is written. The SIWC adapter returns its built-in incomplete catalog without credential lookup or network access. Do not send a model request or attempt sign-in with this fixture. The notice does not establish a real account's available models.
+For the built-in Sign in with ChatGPT model catalog, set `HULL_CAPTURE_CONFIGURED_MODEL=siwc-catalog` and open the composer model picker at 1280×800. Scratch metadata names a nonexistent session; no token is written. The SIWC adapter returns its built-in incomplete catalog without credential lookup or network access. Do not send a model request or attempt sign-in with this fixture. The notice does not establish a real account's available models.
 
 For a ready Hull draft, set `HULL_CAPTURE_CONFIGURED_MODEL=ready` with the default successful catalog and use `composer-ready-draft.scn` at 1280×800. The scenario selects the fixture model, types a scratch draft and waits for enabled Send before capturing; it never sends. A successful offscreen run does not establish native focus or a model response.
 

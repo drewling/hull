@@ -217,8 +217,6 @@ shot|recording)
     [[ ${HULL_CAPTURE_MARKDOWN_QUOTE:-} == 1 ]] && FIXTURES+=(--markdown-quote-fixture)
     [[ ${HULL_CAPTURE_OLDER_RUNS:-} == 1 ]] && FIXTURES+=(--older-runs-fixture)
     [[ ${HULL_CAPTURE_LONG_RUN:-} == 1 ]] && FIXTURES+=(--long-run-fixture)
-    [[ ${HULL_CAPTURE_HOST_DELEGATION:-} == 1 ]] && FIXTURES+=(--host-delegation-fixture)
-    [[ ${HULL_CAPTURE_DELEGATION:-} == 1 ]] && FIXTURES+=(--delegation-fixture)
     [[ ${HULL_CAPTURE_EMPTY_HULL:-} == 1 ]] && FIXTURES+=(--empty-hull-fixture)
     case "${HULL_CAPTURE_DEMO:-}" in
       1) FIXTURES+=(--demo-fixture) ;;
@@ -318,14 +316,6 @@ PYTHON
       printf '{"mcpServers":{"Context7":{"type":"http","url":"http://127.0.0.1:%s/mcp","enabled":true}}}\n' "$port" > "$DATA/mcp.json"
     fi
     unset HULL_CAPTURE_MCP_ROWS
-    if [[ ${HULL_CAPTURE_SLASH_SOURCES:-} == 1 ]]; then
-      mkdir -p "$DATA/.agents/commands" "$HOME_DIR/.agents/commands" \
-        "$DATA/.agents/skills/review-project" "$HOME_DIR/.agents/skills/review-notes"
-      printf '%s\n' 'Check the project release checklist.' > "$DATA/.agents/commands/check-release.md"
-      printf '%s\n' 'Summarize this week’s notes.' > "$HOME_DIR/.agents/commands/summarize-week.md"
-      printf '%s\n' '---' 'name: review-project' 'description: Review the project workspace' '---' 'Review the workspace.' > "$DATA/.agents/skills/review-project/SKILL.md"
-      printf '%s\n' '---' 'name: review-notes' 'description: Review notes for the next meeting' '---' 'Review the notes.' > "$HOME_DIR/.agents/skills/review-notes/SKILL.md"
-    fi
     if [[ ${HULL_CAPTURE_WORK_PLAN:-} == working || ${HULL_CAPTURE_WORK_PLAN:-} == long ]]; then
       python3 - "$DATA/hull.sqlite" "$HULL_CAPTURE_WORK_PLAN" <<'PYTHON'
 import json, sqlite3, sys, uuid
@@ -342,7 +332,7 @@ with sqlite3.connect(sys.argv[1]) as db:
     db.execute("UPDATE seats SET todo_items_json = ? WHERE name = 'Builder'", (json.dumps(items),))
 PYTHON
     fi
-    if [[ ${HULL_CAPTURE_VIEWER:-} == 1 || ${HULL_CAPTURE_VIEWER:-} == unsupported || ${HULL_CAPTURE_VIEWER:-} == source || ${HULL_CAPTURE_VIEWER:-} == cited || ${HULL_CAPTURE_VIEWER:-} == image || ${HULL_CAPTURE_VIEWER:-} == pdf ]]; then
+    if [[ ${HULL_CAPTURE_VIEWER:-} == 1 || ${HULL_CAPTURE_VIEWER:-} == unsupported || ${HULL_CAPTURE_VIEWER:-} == image || ${HULL_CAPTURE_VIEWER:-} == pdf ]]; then
       python3 - "$DATA" "$HULL_CAPTURE_VIEWER" "$ROOT" <<'PYTHON'
 import json, shutil, sqlite3, sys
 from pathlib import Path
@@ -374,12 +364,6 @@ elif sys.argv[2] == "pdf":
     pdf += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode() + b"".join(f"{offset:010} 00000 n \n".encode() for offset in offsets)
     pdf += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
     (root / filename).write_bytes(pdf)
-elif sys.argv[2] in ("source", "cited"):
-    filename = "viewer-source.rs"
-    (root / filename).write_text("".join(
-        f'const ROW_{row:03}: &str = "' + " ".join(f"row-{row:03}-col-{col:02}" for col in range(1, 18)) + '";\n'
-        for row in range(1, 51)
-    ))
 else:
     filename = "viewer-preview.md"
     (root / filename).write_text("# Project report\n\nThe viewer opens this local Markdown file beside the conversation.\n\n## Next steps\n\nReview the result with the team.\n")
@@ -388,8 +372,7 @@ with sqlite3.connect(root / "hull.sqlite") as db:
     for row_id, encoded in rows:
         message = json.loads(encoded)
         if message.get("role") == "assistant" and message.get("content", [{}])[0].get("type") == "text":
-            target = filename + ":12-14" if sys.argv[2] == "cited" else filename
-            message["content"][0]["value"]["text"] = f"[Open project report]({target})"
+            message["content"][0]["value"]["text"] = f"[Open project report]({filename})"
             db.execute("UPDATE transcripts SET message_json=? WHERE id=?", (json.dumps(message), row_id))
             break
     else:
@@ -454,21 +437,6 @@ PYTHON
       cat "$SCEN"
     } > "$DATA/recording.scn"
     SCEN="$DATA/recording.scn"
-  elif [[ ${HULL_VOICE_CAPTURE:-} == recording && " $* " == *" --capture-fixture "* ]]; then
-    echo "recording needs Runtime-backed data; use dev.sh recording or seed --data-dir explicitly" >&2
-    exit 2
-  elif [ $# -eq 0 ]; then
-    begin_capture_scratch
-    DATA=$(make_scratch hull-shot.)
-    HOME_DIR=$(make_scratch hull-home.)
-    SEED_ARGS=()
-    case "${HULL_AWAY_CAPTURE:-}" in
-      long) SEED_ARGS=(--away-long-fixture) ;;
-      empty) SEED_ARGS=(--away-empty-fixture) ;;
-      rows|updates) SEED_ARGS=(--away-fixture) ;;
-    esac
-    run_capture_seed "${SEED_ARGS[@]}"
-    set -- --data-dir "$DATA"
   fi
   ENV_ARGS=("HOME=$HOME_DIR")
   if [[ $MODE == shot ]]; then
