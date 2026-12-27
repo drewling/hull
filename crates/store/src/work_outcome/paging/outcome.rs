@@ -12,16 +12,9 @@ struct OutcomeHeader {
     completion_revision: Option<i64>,
     completion_source_task: Option<String>,
     completion_text_bytes: Option<i64>,
-    completion_flags: OutcomeFlags,
     cancellation_revision: Option<i64>,
     cancellation_source_task: Option<String>,
     cancellation_text_bytes: Option<i64>,
-    cancellation_flags: OutcomeFlags,
-}
-
-struct OutcomeFlags {
-    has_fields: bool,
-    is_complete: bool,
 }
 
 struct Declaration {
@@ -155,12 +148,8 @@ fn load_header(transaction: &Transaction<'_>, task: TaskId) -> Result<OutcomeHea
         .query_row(
             "SELECT project_id,rowid,outcome_revision,outcome_source_task_id,
                     octet_length(outcome_result),
-                    outcome_source_task_id IS NOT NULL OR outcome_result IS NOT NULL OR outcome_actor_json IS NOT NULL OR outcome_declared_at IS NOT NULL,
-                    outcome_source_task_id IS NOT NULL AND outcome_result IS NOT NULL AND outcome_actor_json IS NOT NULL AND outcome_declared_at IS NOT NULL,
                     cancellation_revision,cancellation_source_task_id,
-                    octet_length(cancellation_reason),
-                    cancellation_source_task_id IS NOT NULL OR cancellation_source_run_id IS NOT NULL OR cancellation_source_attempt IS NOT NULL OR cancellation_revision IS NOT NULL OR cancellation_reason IS NOT NULL OR cancellation_actor_json IS NOT NULL OR cancellation_declared_at IS NOT NULL,
-                    cancellation_revision IS NOT NULL AND cancellation_source_task_id IS NOT NULL AND cancellation_source_run_id IS NOT NULL AND cancellation_source_attempt IS NOT NULL AND cancellation_reason IS NOT NULL AND cancellation_actor_json IS NOT NULL AND cancellation_declared_at IS NOT NULL
+                    octet_length(cancellation_reason)
              FROM tasks WHERE id=?1",
             params![task.to_string()],
             |row| {
@@ -170,17 +159,9 @@ fn load_header(transaction: &Transaction<'_>, task: TaskId) -> Result<OutcomeHea
                     completion_revision: row.get(2)?,
                     completion_source_task: row.get(3)?,
                     completion_text_bytes: row.get(4)?,
-                    completion_flags: OutcomeFlags {
-                        has_fields: row.get(5)?,
-                        is_complete: row.get(6)?,
-                    },
-                    cancellation_revision: row.get(7)?,
-                    cancellation_source_task: row.get(8)?,
-                    cancellation_text_bytes: row.get(9)?,
-                    cancellation_flags: OutcomeFlags {
-                        has_fields: row.get(10)?,
-                        is_complete: row.get(11)?,
-                    },
+                    cancellation_revision: row.get(5)?,
+                    cancellation_source_task: row.get(6)?,
+                    cancellation_text_bytes: row.get(7)?,
                 })
             },
         )
@@ -191,42 +172,17 @@ fn load_header(transaction: &Transaction<'_>, task: TaskId) -> Result<OutcomeHea
 fn declaration_identity(
     header: &OutcomeHeader,
 ) -> Result<Option<(WorkOutcomeKind, u64)>, StoreError> {
-    let completion = header.completion_revision.is_some();
-    let cancellation = header.cancellation_revision.is_some();
-    let (kind, revision) = match (completion, cancellation) {
-        (false, false) => {
-            if header.completion_flags.has_fields || header.cancellation_flags.has_fields {
-                return Err(StoreError::Persistence(
-                    crate::PersistenceError::MalformedRecord,
-                ));
-            }
-            return Ok(None);
-        }
-        (true, false) if header.cancellation_flags.has_fields => {
-            return Err(StoreError::Persistence(
-                crate::PersistenceError::MalformedRecord,
-            ));
-        }
-        (true, false) => (WorkOutcomeKind::Completion, header.completion_revision),
-        (false, true) if header.completion_flags.has_fields => {
-            return Err(StoreError::Persistence(
-                crate::PersistenceError::MalformedRecord,
-            ));
-        }
-        (false, true) => (WorkOutcomeKind::Cancellation, header.cancellation_revision),
-        (true, true) => {
+    let (kind, revision) = match (header.completion_revision, header.cancellation_revision) {
+        (None, None) => return Ok(None),
+        (revision @ Some(_), None) => (WorkOutcomeKind::Completion, revision),
+        (None, revision @ Some(_)) => (WorkOutcomeKind::Cancellation, revision),
+        (Some(_), Some(_)) => {
             return Err(StoreError::Persistence(
                 crate::PersistenceError::MalformedRecord,
             ));
         }
     };
-    let revision = nonnegative_count(revision)?;
-    if revision == 0 {
-        return Err(StoreError::Persistence(
-            crate::PersistenceError::MalformedRecord,
-        ));
-    }
-    Ok(Some((kind, revision)))
+    Ok(Some((kind, nonnegative_count(revision)?)))
 }
 
 fn validate_cursor_revision(
@@ -249,31 +205,19 @@ fn declaration_for(
     task: TaskId,
     page: EvidencePage,
 ) -> Result<Declaration, StoreError> {
-    let (revision, source, text_bytes, complete) = match kind {
+    let (revision, source, text_bytes) = match kind {
         WorkOutcomeKind::Completion => (
             header.completion_revision,
             header.completion_source_task.as_deref(),
             header.completion_text_bytes,
-            header.completion_flags.is_complete,
         ),
         WorkOutcomeKind::Cancellation => (
             header.cancellation_revision,
             header.cancellation_source_task.as_deref(),
             header.cancellation_text_bytes,
-            header.cancellation_flags.is_complete,
         ),
     };
-    if !complete {
-        return Err(StoreError::Persistence(
-            crate::PersistenceError::MalformedRecord,
-        ));
-    }
     let revision = nonnegative_count(revision)?;
-    if revision == 0 {
-        return Err(StoreError::Persistence(
-            crate::PersistenceError::MalformedRecord,
-        ));
-    }
     let source_task =
         source
             .map(crate::parse_id::<TaskId>)
