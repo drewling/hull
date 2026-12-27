@@ -38,7 +38,7 @@ pub use events::{Actor, AwayTriage, DecisionBlockerPin, DecisionSnapshot, RunSta
 pub use ids::{
     AttemptId, AwayIntervalId, CommandId, DecisionId, DecisionOptionId, EventId,
     InvalidProviderCallId, InvalidRevision, MessageId, MissionId, OccurrenceId, PodId, ProjectId,
-    ProviderCallId, RoutineId, RunId, SeatId, TaskId, Timestamp, TodoItemId, ToolCallId, WakeId,
+    ProviderCallId, RoutineId, RunId, SeatId, TaskId, Timestamp, TodoItemId, ToolCallId,
 };
 pub use mcp::McpCall;
 pub use messages::{
@@ -87,15 +87,14 @@ pub use user_profile::{
     USER_PROFILE_MAX_TEXT_BYTES, UserProfileSnapshot,
 };
 pub use work::{
-    ClearedResults, CreateWorkInput, DueWakePage, DueWakeProjectPage, MAX_DUE_WAKE_PAGE_SIZE,
-    PROJECT_COMPLETED_WORK_PAGE_SIZE, PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT,
-    PendingWorkObligations, ProjectActiveWorkCandidate, ProjectActiveWorkListItem,
-    ProjectActiveWorkListPage, ProjectActiveWorkPage, ProjectCompletedWorkItem,
-    ProjectCompletedWorkPage, ProjectWorkItem, ProjectWorkPage, TaskState,
-    WORK_OUTCOME_EVIDENCE_PAGE_SIZE, WORK_OUTCOME_TEXT_PAGE_BYTES, WakeFailure, WakeIntent,
-    WakeState, WakeStopReason, WakeTarget, WorkCancellationRecord, WorkDismissalIdentity,
-    WorkDismissalKind, WorkEvidenceArtifactSelection, WorkEvidenceRecord, WorkOutcomeCursor,
-    WorkOutcomeKind, WorkOutcomePage, WorkOutcomeRecord, WorkSnapshot,
+    ClearedResults, CreateWorkInput, PROJECT_COMPLETED_WORK_PAGE_SIZE,
+    PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT, PendingWorkObligations,
+    ProjectActiveWorkCandidate, ProjectActiveWorkListItem, ProjectActiveWorkListPage,
+    ProjectActiveWorkPage, ProjectCompletedWorkItem, ProjectCompletedWorkPage, ProjectWorkItem,
+    ProjectWorkPage, TaskState, WORK_OUTCOME_EVIDENCE_PAGE_SIZE, WORK_OUTCOME_TEXT_PAGE_BYTES,
+    WakeStopReason, WorkCancellationRecord, WorkDismissalIdentity, WorkDismissalKind,
+    WorkEvidenceArtifactSelection, WorkEvidenceRecord, WorkOutcomeCursor, WorkOutcomeKind,
+    WorkOutcomePage, WorkOutcomeRecord, WorkSnapshot,
 };
 pub use workflows::{
     AnswerDecisionInput, AnswerOrigin, BlockedWorkContext, BlockedWorkItem, CreateDecisionInput,

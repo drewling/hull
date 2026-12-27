@@ -313,7 +313,7 @@ impl Runtime {
                 && block.sequence == 1
                 && let Some(context) = store.answer_context_for_run(run)?
             {
-                crate::wake_runtime::restore_answer_display(&mut block.message, &context);
+                restore_answer_display(&mut block.message, &context);
             }
             Ok(page)
         })
@@ -366,7 +366,29 @@ impl Runtime {
     }
 }
 
-/// Marks an idle seat with waiting messages or due wakes whose model cannot be reached.
+/// Answers saved before beta.74 carry no display text or sender. The context of the wake that
+/// started their run says what the person saw; the model input stays as saved.
+fn restore_answer_display(message: &mut Message, context: &str) {
+    let saved = message.role() == Role::User
+        && message.display_text().is_none()
+        && message.sender_label().is_none()
+        && matches!(message.content(), [hull_core::ContentBlock::Text { text }]
+            if text.ends_with(&format!("\n{context}")));
+    if !saved {
+        return;
+    }
+    let shown = Message::continuation(message.id(), context);
+    let Some(display) = shown.display_text() else {
+        return;
+    };
+    let mut restored = message.clone().with_display_text(display.to_owned());
+    if let Some(label) = shown.sender_label() {
+        restored = restored.with_sender_label(label.to_owned());
+    }
+    *message = restored;
+}
+
+/// Marks an idle seat with waiting messages whose model cannot be reached.
 fn flag_unavailable_models(
     store: &hull_store::Store,
     registry: &crate::RouteRegistry,
@@ -376,22 +398,11 @@ fn flag_unavailable_models(
     if registry.host_settings.is_none() {
         return Ok(());
     }
-    let mut waiting: std::collections::HashSet<_> = store
+    let waiting: std::collections::HashSet<_> = store
         .pending_messages(Some(project))?
         .iter()
         .map(|message| message.seat)
         .collect();
-    let due = store.pending_wakes_due_page(
-        project,
-        hull_core::Timestamp::now(),
-        None,
-        hull_core::MAX_DUE_WAKE_PAGE_SIZE,
-    )?;
-    waiting.extend(due.wakes.iter().map(|wake| match wake.target {
-        hull_core::WakeTarget::Host { seat, .. }
-        | hull_core::WakeTarget::Project { seat, .. }
-        | hull_core::WakeTarget::ProjectChat { seat, .. } => seat,
-    }));
     for seat in seats {
         if seat.execution == hull_core::ExecutionState::Idle
             && waiting.contains(&seat.seat)
@@ -410,4 +421,39 @@ fn flag_unavailable_models(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod answer_display_tests {
+    use super::*;
+    use hull_core::{ContentBlock, DecisionResponsePayload, DecisionValue, MessageId, Role};
+
+    #[test]
+    fn inbox_answers_keep_their_source_and_note() {
+        for (source, sender) in [
+            ("manual", None),
+            ("away", Some("Hull, while you were away")),
+        ] {
+            let context = serde_json::json!({
+                "source": source,
+                "response": DecisionResponsePayload::Choose {
+                    value: DecisionValue::Text("North".into()),
+                },
+                "note": "Shortest route",
+            })
+            .to_string();
+            let message = Message::continuation(MessageId::new(), &context);
+            assert_eq!(message.display_text(), Some("North\n\nShortest route"));
+            assert_eq!(message.sender_label(), sender);
+
+            let [ContentBlock::Text { text }] = message.content() else {
+                panic!("expected text");
+            };
+            let mut earlier = Message::from_text(Role::User, text);
+            restore_answer_display(&mut earlier, &context);
+            assert_eq!(earlier.display_text(), message.display_text());
+            assert_eq!(earlier.sender_label(), sender);
+            assert_eq!(earlier.content(), message.content());
+        }
+    }
 }

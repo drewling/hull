@@ -85,6 +85,9 @@ has two seconds to finish, then moves to the background. A command that has run 
 moves the same way with nothing waiting. A background command that exits while the turn that
 started it is still running reaches that turn at its next model request; otherwise it wakes the
 seat.
+Command results, Inbox answers and routine runs are saved messages in the same queue as a
+teammate's, so they start, wait and stop the same way. One that cannot start stays queued and is
+tried again after a restart or a change to the model or project, never in a loop.
 Stopping the run that was waiting for it still stops it.
 
 A turn that ends with a question to the user, work passed on or a command still running keeps only

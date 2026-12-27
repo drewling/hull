@@ -194,19 +194,22 @@ pub(crate) fn close_ended_task(
         [task.to_string()],
     )?;
     transaction.execute(
-        concat!("UPDATE tasks SET revision=revision+1,
+        concat!(
+            "UPDATE tasks SET revision=revision+1,
              state=CASE WHEN last.state='completed' AND tasks.cancellation_revision IS NULL
                  THEN 'completed' ELSE 'cancelled' END
          FROM runs last
          WHERE tasks.id=?1 AND tasks.state='pending' AND tasks.blocked_reason IS NULL
              AND COALESCE(tasks.status,'') NOT IN ('waiting','working')
-             AND ", last_run!(), "
+             AND ",
+            last_run!(),
+            "
              AND last.state<>'running'
              AND NOT EXISTS(SELECT 1 FROM pending_messages WHERE task_id=tasks.id)
-             AND NOT EXISTS(SELECT 1 FROM wake_intents WHERE task_id=tasks.id AND state='pending' AND stop_reason IS NULL)
              AND NOT EXISTS(SELECT 1 FROM commands WHERE task_id=tasks.id AND running)
              AND NOT EXISTS(SELECT 1 FROM decisions JOIN runs ON runs.id=source_run_id
-                 WHERE runs.task_id=tasks.id AND decisions.state='open')"),
+                 WHERE runs.task_id=tasks.id AND decisions.state='open')"
+        ),
         [task.to_string()],
     )?;
     let stopped_parent: Option<String> = transaction

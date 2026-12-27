@@ -2,8 +2,7 @@
 use super::{
     Actor, AnswerOrigin, AnswerSubmissionError, CommandId, Context, DecisionAnswer,
     DecisionConstraint, DecisionOptionId, DecisionResponseKind, DecisionResponsePayload,
-    DecisionValue, DecisionsView, InboxCountInvalidated, ProjectLoadError, continuation_wake,
-    detail,
+    DecisionValue, DecisionsView, InboxCountInvalidated, ProjectLoadError, detail,
 };
 use hull_core::AnswerDecisionInput;
 
@@ -120,14 +119,6 @@ impl DecisionsView {
         let Some(selected) = self.state.selected() else {
             return;
         };
-        let continuation_wake = continuation_wake(
-            &payload,
-            selected.blocker_pin.is_some()
-                || matches!(
-                    selected.source,
-                    Some(hull_core::DecisionSource::ToolCall { .. })
-                ),
-        );
         let input = AnswerDecisionInput {
             answer: DecisionAnswer {
                 decision: selected.request.id,
@@ -140,7 +131,6 @@ impl DecisionsView {
                 note: None,
             },
             owner: None,
-            continuation_wake,
         };
         self.begin_submission(input, cx);
     }

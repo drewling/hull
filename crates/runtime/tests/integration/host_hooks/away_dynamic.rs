@@ -94,7 +94,6 @@ async fn failed_post_tool_hook_keeps_away_question_manually_answerable() {
                 note: None,
             },
             owner: None,
-            continuation_wake: Some(hull_core::WakeId::new()),
         })
         .await
         .unwrap();

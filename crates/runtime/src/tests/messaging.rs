@@ -1,5 +1,6 @@
 use super::*;
 use crate::tools::messaging::{SendMessageFailure, SendSeatMessageInput, Settle};
+use hull_core::Timestamp;
 
 fn assignment_text_blocks<'a>(
     request: &'a hull_providers::testing::RecordedRequest,

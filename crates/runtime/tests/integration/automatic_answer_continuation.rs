@@ -4,7 +4,7 @@ use hull_core::{
     DecisionAnswer, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
     DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionResponsePayload,
     DecisionRevision, DecisionState, DecisionUrgency, Message, MessageId, ProjectId, Role, RunId,
-    RunState, Scope, SeatId, TaskId, Timestamp, WakeId,
+    RunState, Scope, SeatId, TaskId, Timestamp,
 };
 use hull_providers::RouteId;
 use hull_runtime::{
@@ -26,7 +26,6 @@ struct Harness {
     decision: DecisionId,
     option: DecisionOptionId,
     decision_source_run: RunId,
-    wake: WakeId,
     work_input: Message,
 }
 
@@ -219,7 +218,6 @@ async fn harness_with_provider(provider: Arc<ScriptedProvider>) -> Harness {
         decision,
         option,
         decision_source_run,
-        wake: WakeId::new(),
         work_input,
     }
 }
@@ -241,7 +239,6 @@ fn automatic_answer(h: &Harness) -> AnswerDecisionInput {
             note: Some("Routine work, reversible action, no external side effect".into()),
         },
         owner: None,
-        continuation_wake: Some(h.wake),
     }
 }
 
@@ -377,13 +374,6 @@ async fn automatic_resolve_block_answer_commits_and_dispatches_one_continuation(
         h.runtime.answer_decision(altered_owner).await,
         Err(hull_runtime::RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::CommandPayloadConflict
     ));
-    let mut altered_wake = answer;
-    altered_wake.continuation_wake = Some(WakeId::new());
-    assert!(matches!(
-        h.runtime.answer_decision(altered_wake).await,
-        Err(hull_runtime::RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::CommandPayloadConflict
-    ));
-
     let history = h
         .runtime
         .decision_history_page(

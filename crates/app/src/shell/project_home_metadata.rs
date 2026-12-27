@@ -89,7 +89,7 @@ pub(super) fn project_home_metadata(
     } else {
         model
             .recovery_issue
-            .map(|issue| issue.wake_admission_message())
+            .map(|issue| issue.held_work_message())
             .or(
                 (!confirmed && matches!(model.seats, ProjectHomeSection::Ready(_)))
                     .then_some("Live status is unconfirmed."),

@@ -879,6 +879,9 @@ DELETE FROM wake_intents WHERE shell_task_id IS NOT NULL OR decision_id IS NOT N
         AND NOT EXISTS(SELECT 1 FROM pending_messages WHERE task_id=tasks.id)
     ORDER BY wake.rowid;
 DELETE FROM wake_intents WHERE state='pending' AND stop_reason IS NULL;",
+    // Every delivery is a queued message now.
+    "DROP INDEX routine_occurrences_by_wake;
+DROP TABLE wake_intents;",
 ];
 
 /// Creates the schema or upgrades it; `true` when an existing database was upgraded.

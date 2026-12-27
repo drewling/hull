@@ -44,7 +44,6 @@ pub enum AnswerRejection {
 #[non_exhaustive]
 pub enum RuntimeStoreErrorKind {
     OwnerBusy,
-    WakeNotEligible,
     WorkBlocked,
     CoordinatorBusy,
     ProjectNotFound,
@@ -80,9 +79,6 @@ impl RuntimeStoreFailure {
         match self.0 {
             StoreError::Run(hull_store::RunErrorKind::OwnerBusy) => {
                 RuntimeStoreErrorKind::OwnerBusy
-            }
-            StoreError::Run(hull_store::RunErrorKind::WakeNotEligible) => {
-                RuntimeStoreErrorKind::WakeNotEligible
             }
             StoreError::Work(hull_store::WorkErrorKind::Blocked) => {
                 RuntimeStoreErrorKind::WorkBlocked

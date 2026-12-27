@@ -25,18 +25,13 @@ use hull_core::{
     DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionResponsePayload,
     DecisionRevision, DecisionScope, DecisionSource, DecisionState, DecisionUrgency, DecisionValue,
     Message, MessageId, ProjectId, Role, RunId, RunTarget, Scope, SeatId, TaskId, Timestamp,
-    ToolCall, ToolCallId, ToolOutcome, ToolResult, WakeId,
+    ToolCall, ToolCallId, ToolOutcome, ToolResult,
 };
 use hull_store::{
     AnswerDecisionInput, DecisionReadScope, DecisionRecord, NewRun, PendingMessage, Store,
-    StoreError, WakeIntent,
+    StoreError,
 };
 use tempfile::TempDir;
-
-fn pending_wakes(store: &Store, project: ProjectId) -> Result<Vec<WakeIntent>, StoreError> {
-    let due = Timestamp::from_utc(jiff::Timestamp::MAX).unwrap();
-    store.pending_wakes_due(project, due, 10_000)
-}
 
 fn host_wakes(store: &Store) -> Vec<hull_store::PendingMessage> {
     queued_answers(store, None)
@@ -47,6 +42,15 @@ fn queued_answers(store: &Store, project: Option<ProjectId>) -> Vec<hull_store::
     let mut queued = store.pending_messages(project).unwrap();
     queued.retain(|message| message.context.is_some());
     queued
+}
+
+/// Puts back the table the upgrade drops, for tests that rewind a current store.
+fn restore_wake_table(database: &rusqlite::Connection) {
+    for statement in include_str!("../../src/baseline_schema.sql").split(';') {
+        if statement.contains("wake_intents") || statement.contains("routine_occurrences_by_wake") {
+            database.execute_batch(statement).unwrap();
+        }
+    }
 }
 
 fn work_input() -> Vec<Message> {
@@ -189,11 +193,7 @@ fn decision_request(
     }
 }
 
-fn manual_answer(
-    decision: DecisionId,
-    option: DecisionOptionId,
-    continuation_wake: Option<WakeId>,
-) -> AnswerDecisionInput {
+fn manual_answer(decision: DecisionId, option: DecisionOptionId) -> AnswerDecisionInput {
     AnswerDecisionInput {
         answer: DecisionAnswer {
             decision,
@@ -208,7 +208,6 @@ fn manual_answer(
             note: None,
         },
         owner: None,
-        continuation_wake,
     }
 }
 

@@ -1097,7 +1097,8 @@ impl Store {
             ];
             // A composer follow-up or a prior stop pass can share the active task. The run must end first.
             let cancelled = transaction
-                .prepare(&format!("UPDATE tasks SET state='cancelled', revision=revision+1
+                .prepare(&format!(
+                    "UPDATE tasks SET state='cancelled', revision=revision+1
                     WHERE project_id=?1 AND state='pending' AND id IN (
                         SELECT task_id FROM pending_messages WHERE seat_id IN ({seats})
                         UNION SELECT value FROM json_each(?3)
@@ -1109,28 +1110,28 @@ impl Store {
                                 WHERE runs.task_id=waiting.id AND decisions.state='open')
                     )
                     AND NOT EXISTS (SELECT 1 FROM runs WHERE task_id=tasks.id AND state='running')
-                    RETURNING id"))?
+                    RETURNING id"
+                ))?
                 .query_map(arguments, |row| row.get::<_, String>(0))?
                 .collect::<Result<Vec<_>, _>>()?;
             transaction.execute(
-                &format!("UPDATE decisions SET continuation_stop='cancelled' WHERE decision_id IN (
-                    SELECT decision_id FROM pending_messages WHERE seat_id IN ({seats}))"),
+                &format!(
+                    "UPDATE decisions SET continuation_stop='cancelled' WHERE decision_id IN (
+                    SELECT decision_id FROM pending_messages WHERE seat_id IN ({seats}))"
+                ),
                 &arguments[..2],
             )?;
-            let commands = crate::background_commands::stop_seat_commands(&transaction, project, seat)?;
+            let commands =
+                crate::background_commands::stop_seat_commands(&transaction, project, seat)?;
             let messages = transaction.execute(
                 &format!("DELETE FROM pending_messages WHERE is_notice=0 AND seat_id IN ({seats})"),
-                &arguments[..2],
-            )?;
-            let wakes = transaction.execute(
-                &format!("UPDATE wake_intents SET last_failure='cancelled', stop_reason='cancelled', revision=revision+1 WHERE project_id=?1 AND state='pending' AND stop_reason IS NULL AND target_seat IN ({seats})"),
                 &arguments[..2],
             )?;
             for task in cancelled {
                 crate::runs::close_ended_task(&transaction, parse_id(&task)?)?;
             }
             transaction.commit()?;
-            Ok(messages + commands + wakes)
+            Ok(messages + commands)
         })
     }
 
@@ -1424,7 +1425,6 @@ mod tests {
                 crate::GenerateAdmissionOptions {
                     initial_user_turn: queued.user_message.as_ref(),
                     pending_message: Some(&queued),
-                    ..Default::default()
                 },
             )
             .unwrap();
@@ -1477,7 +1477,6 @@ mod tests {
                 crate::GenerateAdmissionOptions {
                     initial_user_turn: Some(&initial),
                     pending_message: Some(&message),
-                    ..Default::default()
                 },
             )
             .unwrap();
@@ -1661,7 +1660,6 @@ mod tests {
                     crate::GenerateAdmissionOptions {
                         initial_user_turn: Some(&work.input[0]),
                         pending_message: Some(message),
-                        ..Default::default()
                     },
                 )
                 .unwrap();
@@ -1821,7 +1819,6 @@ mod tests {
                 crate::GenerateAdmissionOptions {
                     initial_user_turn: notice.user_message.as_ref(),
                     pending_message: Some(&notice),
-                    ..Default::default()
                 },
             )
             .unwrap();

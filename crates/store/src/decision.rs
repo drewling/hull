@@ -417,7 +417,7 @@ fn load_decision_record(
             .transpose()?,
         continuation_stop: continuation_stop
             .as_deref()
-            .map(crate::parse_wake_stop_reason)
+            .map(parse_continuation_stop)
             .transpose()?,
     };
     // The caller already verified the authorized project set in this transaction.
@@ -444,5 +444,17 @@ fn validate_page_limit(limit: usize) -> Result<(), StoreError> {
         Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded))
     } else {
         Ok(())
+    }
+}
+
+fn parse_continuation_stop(value: &str) -> Result<hull_core::WakeStopReason, StoreError> {
+    use hull_core::WakeStopReason;
+    match value {
+        "attempts_exhausted" => Ok(WakeStopReason::AttemptsExhausted),
+        "cancelled" => Ok(WakeStopReason::Cancelled),
+        "source_interrupted" => Ok(WakeStopReason::SourceInterrupted),
+        _ => Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        )),
     }
 }

@@ -97,7 +97,6 @@ opaque_id!(
     EventId,
     ToolCallId,
     MessageId,
-    WakeId,
     DecisionId,
     DecisionOptionId,
     RoutineId,

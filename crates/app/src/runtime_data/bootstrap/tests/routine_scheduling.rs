@@ -204,12 +204,6 @@ async fn assert_fired_once(fixture: &RoutineProofFixture) {
     let routine = page.routines.first().expect("one persisted routine");
     assert!(routine.definition.next_due.is_none());
     assert!(matches!(routine.last_run, Some(last) if last.state == RoutineLastRunState::Ok));
-    let pending = fixture
-        .runtime
-        .pending_wakes_due(fixture.project, Timestamp::now(), 25)
-        .await
-        .expect("read remaining due wakes");
-    assert!(!pending.iter().any(|wake| matches!(wake.target, hull_core::WakeTarget::Project { seat, .. } if seat == fixture.target)));
 }
 
 #[test]

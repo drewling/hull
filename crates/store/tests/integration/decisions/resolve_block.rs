@@ -2,7 +2,7 @@ use super::*;
 use crate::queued_answers;
 use hull_core::{
     BlockedWorkContext, BlockedWorkItem, DecisionHistoryPage, DecisionOptionId,
-    DecisionQuestionKind, DecisionResponseKind, DecisionResponsePayload, WakeId,
+    DecisionQuestionKind, DecisionResponseKind, DecisionResponsePayload,
 };
 use hull_store::AnswerDecisionInput;
 
@@ -31,8 +31,8 @@ fn blocked_decision(
     result
 }
 
-fn answer(decision: DecisionId, option: DecisionOptionId, wake: WakeId) -> AnswerDecisionInput {
-    let mut input = manual_answer(decision, option, Some(wake));
+fn answer(decision: DecisionId, option: DecisionOptionId) -> AnswerDecisionInput {
+    let mut input = manual_answer(decision, option);
     input.answer.payload = DecisionResponsePayload::ResolveBlock {
         answer: "Proceed with the reviewed remediation".into(),
     };
@@ -53,7 +53,7 @@ fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
     let before = store.work_snapshot(project, task, 10).unwrap();
     let profile_before = store.user_profile().unwrap();
     let history_before = history(&store, project, decision);
-    let answer = answer(decision, option, WakeId::new());
+    let answer = answer(decision, option);
     assert!(matches!(
         store.answer_decision(answer.clone()),
         Err(StoreError::Decision(
@@ -91,26 +91,4 @@ fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
             .blocked_reason,
         None
     );
-}
-
-#[test]
-fn duplicate_wake_rolls_back_unblock_and_answer() {
-    let (_directory, store, project, owner, task) = setup();
-    let wake = WakeId::new();
-    let (decision, option) = blocked_decision(&store, project, owner, task);
-    store
-        .answer_decision(answer(decision, option, wake))
-        .unwrap();
-    let (decision, option) = blocked_decision(&store, project, owner, task);
-    let before = store.work_snapshot(project, task, 10).unwrap();
-    assert!(
-        store
-            .answer_decision(answer(decision, option, wake))
-            .is_err()
-    );
-    assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
-    assert_eq!(queued_answers(&store, Some(project)).len(), 1);
-    let record = decision_record(&store, project, decision);
-    assert_eq!(record.snapshot.request.state, DecisionState::Open);
-    assert!(record.answer.is_none());
 }

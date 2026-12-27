@@ -196,8 +196,7 @@ pub(crate) fn work_needs_completion_in(
     let row: Option<(String, Option<String>, String, bool, bool, bool)> = connection
         .query_row(
             "SELECT project_id,owner,state,blocked_reason IS NULL,cancellation_revision IS NULL,
-                    NOT EXISTS(SELECT 1 FROM wake_intents WHERE task_id=tasks.id AND state='pending' AND stop_reason IS NULL)
-                        AND NOT EXISTS(SELECT 1 FROM commands WHERE task_id=tasks.id AND running)
+                    NOT EXISTS(SELECT 1 FROM commands WHERE task_id=tasks.id AND running)
              FROM tasks WHERE id=?1",
             [task.to_string()],
             |row| {
@@ -212,7 +211,7 @@ pub(crate) fn work_needs_completion_in(
             },
         )
         .optional()?;
-    let Some((task_project, task_owner, state, unblocked, not_cancelled, no_pending_wake)) = row
+    let Some((task_project, task_owner, state, unblocked, not_cancelled, no_pending_command)) = row
     else {
         return Ok(false);
     };
@@ -227,5 +226,5 @@ pub(crate) fn work_needs_completion_in(
         && state == hull_core::TaskState::Pending
         && unblocked
         && not_cancelled
-        && no_pending_wake)
+        && no_pending_command)
 }

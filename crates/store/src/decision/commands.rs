@@ -303,10 +303,6 @@ impl Store {
                 .map_err(|source| StoreError::caused(StoreError::Decision(crate::DecisionErrorKind::InvalidPayload), source))?;
             let resolves_block = snapshot.blocker_pin.is_some();
             let resumes_source_run = matches!(snapshot.source, Some(DecisionSource::ToolCall { .. }));
-            let needs_continuation_wake = resolves_block || resumes_source_run;
-            if needs_continuation_wake != input.continuation_wake.is_some() {
-                return Err(StoreError::Decision(crate::DecisionErrorKind::InvalidPayload));
-            }
             if let Some(pin) = snapshot.blocker_pin {
                 let changed = transaction.execute(
                     "UPDATE tasks SET blocked_reason=NULL
@@ -371,7 +367,7 @@ impl Store {
                     crate::work_activity::WorkActivity::Unblocked,
                 )?;
             }
-            if let Some(wake) = input.continuation_wake {
+            if resolves_block || resumes_source_run {
                 let (task, owner, source_run, chat) = match scope {
                     DecisionScope::Host => {
                         let Some(DecisionSource::ToolCall { run, .. }) = snapshot.source else {
@@ -424,7 +420,7 @@ impl Store {
                 } else {
                     crate::pending_messages::insert_continuation(
                         &transaction,
-                        (hull_core::MessageId::from_uuid(wake.as_uuid()), owner, task),
+                        (hull_core::MessageId::new(), owner, task),
                         &context,
                         (source_run.as_deref().map(crate::parse_id).transpose()?, Some(&decision)),
                     )?;

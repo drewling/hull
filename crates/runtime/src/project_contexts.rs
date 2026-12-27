@@ -50,7 +50,7 @@ impl ProjectRecoveryIssue {
         }
     }
 
-    pub fn wake_admission_message(self) -> &'static str {
+    pub fn held_work_message(self) -> &'static str {
         "This project is unavailable. Scheduled work is on hold."
     }
 }
@@ -280,7 +280,7 @@ impl ProjectRuntimeContexts {
     /// A project that cannot open stays paused with its recovery issue recorded.
     pub async fn open_for_due_work(&self, project: ProjectId) -> bool {
         if self.ensure(project).await.is_err() {
-            tracing::error!(%project, operation = "project_context_open", "due project wakes are blocked because their project context could not open");
+            tracing::error!(%project, operation = "project_context_open", "queued project work is blocked because its project context could not open");
             return false;
         }
         self.record_reconciliation(project, None).await;

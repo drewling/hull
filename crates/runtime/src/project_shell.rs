@@ -457,7 +457,7 @@ impl Runtime {
         let (project, owner, source_run) = (context.project(), context.owner, context.run);
         self.store_call(move |store| {
             let not_eligible =
-                || hull_store::StoreError::Run(hull_store::RunErrorKind::WakeNotEligible);
+                || hull_store::StoreError::Run(hull_store::RunErrorKind::InvalidTransition);
             let record = store
                 .run_record(project, source_run)?
                 .ok_or_else(not_eligible)?;
@@ -727,11 +727,11 @@ impl Runtime {
                         store
                             .run_record(project, run)?
                             .ok_or(hull_store::StoreError::Run(
-                                hull_store::RunErrorKind::WakeNotEligible,
+                                hull_store::RunErrorKind::InvalidTransition,
                             ))?;
                     if record.context.owner != owner || record.context.project() != project {
                         return Err(hull_store::StoreError::Run(
-                            hull_store::RunErrorKind::WakeNotEligible,
+                            hull_store::RunErrorKind::InvalidTransition,
                         ));
                     }
                     store.finish_commands(owner, run, &persisted_task_ids, &context)

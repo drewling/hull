@@ -52,7 +52,6 @@ pub(crate) fn fixture() -> (DecisionSnapshot, AnswerDecisionInput) {
             note: None,
         },
         owner: None,
-        continuation_wake: None,
     };
     (snapshot, input)
 }

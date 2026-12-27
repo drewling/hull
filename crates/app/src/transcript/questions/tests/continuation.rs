@@ -253,9 +253,8 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
                 })
         })
         .await;
-    let wake = continuation_wake(root.path(), decision);
     assert_eq!(queued_answers(root.path()), i64::from(!interrupted));
-    // Model an unknown response after commit: resend the identical durable command and wake.
+    // Model an unknown response after commit: resend the identical durable command.
     let history = executor
         .block_on(runtime.decision_history_page(&context, project, decision, None))
         .unwrap();
@@ -274,7 +273,6 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
         .block_on(runtime.answer_decision(hull_runtime::AnswerDecisionInput {
             answer: committed,
             owner: None,
-            continuation_wake: Some(wake),
         }))
         .unwrap();
     assert_eq!(queued_answers(root.path()), i64::from(!interrupted));
@@ -420,20 +418,6 @@ fn interrupt(root: &std::path::Path, run: RunId) {
         )
         .unwrap();
     assert_eq!(changed, 1);
-}
-
-/// The id the answer was saved under.
-fn continuation_wake(root: &std::path::Path, decision: hull_core::DecisionId) -> hull_core::WakeId {
-    let saved: String = rusqlite::Connection::open(root.join("hull.sqlite"))
-        .unwrap()
-        .query_row(
-            "SELECT json_extract(answer_command_json,'$.continuation_wake') FROM decisions
-             WHERE decision_id=?1",
-            [decision.to_string()],
-            |row| row.get(0),
-        )
-        .unwrap();
-    serde_json::from_value(saved.into()).unwrap()
 }
 
 fn queued_answers(root: &std::path::Path) -> i64 {

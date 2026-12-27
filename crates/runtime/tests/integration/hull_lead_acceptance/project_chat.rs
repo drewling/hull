@@ -1,7 +1,7 @@
 use super::*;
 use hull_core::{
     Actor, AnswerOrigin, AwayIntervalId, CreateWorkInput, DecisionAnswer, DecisionResponsePayload,
-    DecisionState, DecisionValue, PresenceMode, Scope, SetPresenceInput, TaskId, WakeId,
+    DecisionState, DecisionValue, PresenceMode, Scope, SetPresenceInput, TaskId,
 };
 use hull_runtime::{AnswerDecisionInput, DecisionInboxFilter, DecisionReadContext};
 
@@ -94,7 +94,6 @@ async fn answer_project_chat(garden: &Garden, question: &hull_core::DecisionSnap
             note: None,
         },
         owner: None,
-        continuation_wake: Some(WakeId::new()),
     };
     garden
         .runtime

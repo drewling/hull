@@ -73,8 +73,6 @@ pub(crate) fn apply_chat_reset(
                      WHERE runs.seat_id=?1 AND running)
                  AND NOT EXISTS(SELECT 1 FROM pending_messages
                      WHERE seat_id=?1 AND context IS NOT NULL AND claimed_run IS NULL)
-                 AND NOT EXISTS(SELECT 1 FROM wake_intents
-                     WHERE target_seat=?1 AND state='pending' AND stop_reason IS NULL)
                  AND NOT EXISTS(SELECT 1 FROM tasks WHERE state='pending' AND status IN ('waiting','working') AND id<>?2
                      AND COALESCE((SELECT state FROM runs WHERE task_id=tasks.id
                          ORDER BY started_at DESC,rowid DESC LIMIT 1),'') NOT IN ('cancelled','interrupted')

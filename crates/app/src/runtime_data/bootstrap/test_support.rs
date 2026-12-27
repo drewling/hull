@@ -372,7 +372,6 @@ pub(crate) fn ask_routed_question(data: &RuntimeProjectData) -> AnswerDecisionIn
         };
         let (_, mut input) = crate::decisions::test_support::fixture();
         input.answer.decision = request.id;
-        input.continuation_wake = Some(hull_core::WakeId::new());
         input.answer.selected_option = request
             .response_options
             .into_iter()

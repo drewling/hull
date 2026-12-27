@@ -433,7 +433,6 @@ fn todo_plan_continues_only_its_task_or_the_host_run_a_wake_resumes() {
             hull_store::GenerateAdmissionOptions {
                 initial_user_turn: queued.user_message.as_ref(),
                 pending_message: Some(&queued),
-                ..hull_store::GenerateAdmissionOptions::default()
             },
         )
         .unwrap();

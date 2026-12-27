@@ -43,7 +43,7 @@ use gpui_kit::TestSupportExt as _;
 use hull_core::{
     Actor, AnswerOrigin, CommandId, DecisionAnswer, DecisionConstraint, DecisionId,
     DecisionOptionId, DecisionResponseKind, DecisionResponsePayload, DecisionValue, ProjectId,
-    SeatId, WakeId,
+    SeatId,
 };
 #[cfg(test)]
 use {crate::runtime_data::RuntimeProjectData, hull_runtime::DecisionInboxFilter};
@@ -936,14 +936,6 @@ impl DecisionsView {
             self.focus_first_row_pending = false;
         }
     }
-}
-
-fn continuation_wake(
-    payload: &DecisionResponsePayload,
-    resumes_pinned_work: bool,
-) -> Option<WakeId> {
-    (resumes_pinned_work || matches!(payload, DecisionResponsePayload::ResolveBlock { .. }))
-        .then(WakeId::new)
 }
 
 fn focus_inbox_after_selection(

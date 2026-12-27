@@ -4,7 +4,7 @@ use hull_core::{
     CommandId, DecisionAnswer, DecisionResponsePayload, DecisionValue, MissedRunPolicy, Occurrence,
     OccurrenceDisposition, OccurrenceId, OccurrenceKey, OccurrenceTiming, PinnedRoutineWork,
     ProjectId, Recurrence, RoutineDefinition, RoutineId, RoutineRevision, Scope, SeatId, TaskId,
-    Timestamp, WakeId,
+    Timestamp,
 };
 use hull_providers::RouteId;
 use hull_runtime::{
@@ -515,7 +515,6 @@ async fn an_answer_to_a_routines_question_continues_its_work()
                 note: None,
             },
             owner: None,
-            continuation_wake: Some(WakeId::new()),
         })
         .await?;
     tokio::time::timeout(Duration::from_secs(10), async {

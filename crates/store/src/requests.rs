@@ -32,9 +32,6 @@ macro_rules! own_hold {
             "(EXISTS(SELECT 1 FROM pending_messages WHERE task_id=",
             $task,
             " AND claimed_run IS NULL AND (message_json IS NULL OR is_notice=1 OR context IS NOT NULL))
-              OR EXISTS(SELECT 1 FROM wake_intents WHERE task_id=",
-            $task,
-            " AND state='pending' AND stop_reason IS NULL)
               OR EXISTS(SELECT 1 FROM commands WHERE running AND task_id=",
             $task,
             ")

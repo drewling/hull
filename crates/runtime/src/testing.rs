@@ -9,7 +9,7 @@ use crate::{
 use crate::{RunChange, Runtime, RuntimeChange};
 use hull_core::{
     Actor, AnswerDecisionInput, AnswerOrigin, CommandId, DecisionAnswer, DecisionResponsePayload,
-    DecisionValue, Message, Role, RunId, RunState, SeatId, Timestamp, WakeId,
+    DecisionValue, Message, Role, RunId, RunState, SeatId, Timestamp,
 };
 use tokio::sync::broadcast::{
     Receiver,
@@ -91,7 +91,6 @@ pub async fn answered_host_question(
                 note: None,
             },
             owner: None,
-            continuation_wake: Some(WakeId::new()),
         })
         .await?;
     Ok(())
@@ -208,6 +207,5 @@ pub fn create_question(
             note: None,
         },
         owner: None,
-        continuation_wake: None,
     })
 }

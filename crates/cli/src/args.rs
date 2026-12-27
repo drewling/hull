@@ -65,7 +65,7 @@ enum Command {
         #[arg(long)]
         idle_after_seconds: Option<u64>,
     },
-    /// Show project, seat and wake counts.
+    /// Show project and seat counts.
     Status,
     /// List seats.
     Seats {

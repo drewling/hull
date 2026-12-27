@@ -333,27 +333,6 @@ CREATE TABLE user_profile_evidence(
     text TEXT NOT NULL,
     at TEXT NOT NULL
 );
-CREATE TABLE wake_intents(
-    id TEXT PRIMARY KEY,
-    project_id TEXT REFERENCES projects(id),
-    task_id TEXT REFERENCES tasks(id),
-    target_seat TEXT NOT NULL,
-    decision_id TEXT REFERENCES decisions(decision_id),
-    source_run_id TEXT REFERENCES runs(id),
-    delivered_run_id TEXT UNIQUE REFERENCES runs(id),
-    state TEXT NOT NULL CHECK(state IN ('pending','delivered')),
-    attempts INTEGER NOT NULL DEFAULT 0,
-    next_attempt_at TEXT,
-    last_failure TEXT CHECK(last_failure IS NULL OR last_failure IN ('transient','target_unavailable','stale_owner','cancelled')),
-    revision INTEGER NOT NULL DEFAULT 0 CHECK(revision >= 0),
-    stop_reason TEXT CHECK(stop_reason IS NULL OR stop_reason IN ('attempts_exhausted','cancelled','source_interrupted')),
-    continuation_context TEXT,
-    -- A shell completion is tied to its source command rather than a decision. The unique
-    -- command id makes persisting a completion idempotent after a transient store failure.
-    shell_task_id TEXT UNIQUE,
-    CHECK((project_id IS NOT NULL AND task_id IS NOT NULL) OR (task_id IS NULL AND decision_id IS NOT NULL AND source_run_id IS NOT NULL) OR (shell_task_id IS NOT NULL AND source_run_id IS NOT NULL))
-);
-CREATE UNIQUE INDEX wake_by_decision ON wake_intents(decision_id) WHERE decision_id IS NOT NULL;
 CREATE INDEX decisions_by_inbox ON decisions(project_id,state,urgency,created_at,decision_id);
 CREATE INDEX decisions_by_project_state ON decisions(project_id,state,created_at,decision_id);
 CREATE INDEX tasks_by_parent ON tasks(parent) WHERE parent IS NOT NULL;
@@ -371,7 +350,6 @@ CREATE INDEX projects_by_archive_order ON projects(archived_at,sort_order,id);
 CREATE INDEX routine_occurrences_by_routine_created ON routine_occurrences(project_id,routine_id,created_at,occurrence_id);
 CREATE INDEX routine_occurrences_by_run ON routine_occurrences(project_id,json_extract(occurrence_json,'$.run'));
 CREATE INDEX routine_occurrences_by_task ON routine_occurrences(project_id,json_extract(occurrence_json,'$.task'));
-CREATE INDEX routine_occurrences_by_wake ON routine_occurrences(project_id,json_extract(occurrence_json,'$.wake'));
 CREATE INDEX routines_by_project_updated ON routines(project_id,deleted_at,updated_at,routine_id);
 CREATE INDEX runs_by_project_state ON runs(project_id,state);
 CREATE INDEX runs_by_task_seat ON runs(task_id,seat_id);

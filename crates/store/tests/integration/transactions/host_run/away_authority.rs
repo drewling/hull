@@ -7,7 +7,7 @@ use hull_core::{
 use hull_store::{AnswerDecisionInput, CreateDecisionInput};
 
 fn automatic_answer(decision: &HostDecision, call: ToolCallId) -> AnswerDecisionInput {
-    let mut input = manual_answer(decision.id, decision.option, Some(WakeId::new()));
+    let mut input = manual_answer(decision.id, decision.option);
     input.answer.command = CommandId::from_uuid(call.as_uuid());
     input.answer.actor = Actor::System;
     input.answer.origin = AnswerOrigin::Automatic {
@@ -162,8 +162,7 @@ fn project_automatic_answer_binds_recorded_call_to_decision_project() {
         option,
         owner,
     };
-    let mut input = automatic_answer(&decision, call);
-    input.continuation_wake = None;
+    let input = automatic_answer(&decision, call);
     let wrong = append_answer_call(&store, run, call, Some(other), &input);
     assert!(matches!(
         store.answer_project_decision_from_run(input.clone(), wrong, owner),
@@ -198,10 +197,8 @@ fn project_seat_answers_host_question_once_while_away() {
         let (project, owner, run) = project_seat_run(&store, &directory);
         assert_eq!(store.project_lead_designation(project).unwrap().seat, None);
         let call = ToolCallId::new();
-        let mut input = automatic_answer(&decision, call);
-        if !from_run {
-            input.continuation_wake = None;
-        }
+        let input = automatic_answer(&decision, call);
+
         let source = append_answer_call(&store, run, call, None, &input);
         let mut changed = input.clone();
         changed.answer.note = Some("Different basis".into());
@@ -288,7 +285,6 @@ fn automatic_host_answer_requires_away_and_live_other_host_run_with_recorded_cal
         retargeted.answer.decision,
         retargeted.answer.selected_option,
     ) = create_unrun_decision(&store, scope, project_owner);
-    retargeted.continuation_wake = None;
     for forged in [
         automatic_answer(&decision, ToolCallId::new()),
         note,

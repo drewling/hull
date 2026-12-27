@@ -58,7 +58,7 @@ fn message(store: &Store) -> PendingMessage {
 
 fn user_answers(store: &Store, asked: &hull_core::DecisionSnapshot) {
     let option = asked.request.response_options[0].id;
-    let answer = manual_answer(asked.request.id, option, Some(hull_core::WakeId::new()));
+    let answer = manual_answer(asked.request.id, option);
     store.answer_decision(answer).unwrap();
 }
 
@@ -92,7 +92,6 @@ fn admit_hull(store: &Store, pending: &PendingMessage) -> Result<hull_core::RunI
         hull_store::GenerateAdmissionOptions {
             initial_user_turn: Some(&initial),
             pending_message: Some(pending),
-            ..Default::default()
         },
     )?;
     Ok(run.id)

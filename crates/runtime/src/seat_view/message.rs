@@ -1072,7 +1072,6 @@ impl Runtime {
             messages: vec![input.message],
             max_output_tokens: execution.max_output_tokens,
             effort: None,
-            wake_admission: None,
             route_registry: None,
             persist_user_turn: true,
             pending_message,

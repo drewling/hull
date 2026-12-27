@@ -1,20 +1,17 @@
-use super::{Message, NewRun, RunContext, Store, StoreError, TransactionBehavior, WakeId, params};
+use super::{Message, NewRun, RunContext, Store, StoreError, TransactionBehavior, params};
 use hull_core::RunTarget;
 use rusqlite::OptionalExtension;
 
 /// Optional inputs persisted as part of the Generate admission transaction.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct GenerateAdmissionOptions<'a> {
-    /// A pending wake delivered exactly once with this run, and the continuation context the
-    /// caller dispatched, which must still match the stored wake.
-    pub wake: Option<(WakeId, Option<&'a str>)>,
     pub initial_user_turn: Option<&'a Message>,
     /// A saved seat message consumed atomically with its first admitted turn.
     pub pending_message: Option<&'a crate::PendingMessage>,
 }
 
 impl Store {
-    /// Atomically starts a run with any wake delivery, saved-message consumption and initial turn,
+    /// Atomically starts a run with any saved-message consumption and initial turn,
     /// followed by the notices its seat has not seen yet.
     ///
     /// # Errors
@@ -25,7 +22,6 @@ impl Store {
         options: GenerateAdmissionOptions<'_>,
     ) -> Result<RunContext, StoreError> {
         let GenerateAdmissionOptions {
-            wake,
             initial_user_turn,
             pending_message,
         } = options;
@@ -39,7 +35,7 @@ impl Store {
                 .transpose()?;
             if let RunTarget::Project { task, .. } = run.target {
                 // Only a new user turn can retry failed or interrupted work on the same task.
-                if wake.is_none() && pending_message.is_none()
+                if pending_message.is_none()
                     && initial_user_turn.is_some_and(|m| m.role() == hull_core::Role::User && m.sender_label().is_none())
                 {
                     transaction.execute(
@@ -60,39 +56,12 @@ impl Store {
                     params![run.id.to_string(), source_run, answer],
                 )?;
             }
-            // A turn started by a wake or another seat's message serves the request; a user's own
-            // does not.
+            // A turn started by another seat's message, a result or an answer serves the request;
+            // a user's own does not.
             if let Some(task) = context.task()
-                && (wake.is_some()
-                    || pending_message.is_some_and(|message| {
-                        !message.typed_by_user()
-                    }))
+                && pending_message.is_some_and(|message| !message.typed_by_user())
             {
                 crate::requests::start(&transaction, task)?;
-            }
-            if let Some((wake, context)) = wake {
-                let delivered = transaction.execute(
-                    "UPDATE wake_intents SET state='delivered', delivered_run_id=?2, attempts=attempts+1
-                     WHERE id=?1 AND state='pending' AND stop_reason IS NULL
-                       AND (next_attempt_at IS NULL OR next_attempt_at<=?3)
-                       AND continuation_context IS ?4",
-                    params![
-                        wake.to_string(),
-                        run.id.to_string(),
-                        hull_core::Timestamp::now().to_string(),
-                        context
-                    ],
-                )?;
-                if delivered != 1 {
-                    return Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible));
-                }
-                transaction.execute(
-                    "UPDATE runs SET continues_run=wake.source_run_id,
-                         answer_context=CASE WHEN wake.decision_id IS NOT NULL
-                             THEN wake.continuation_context END
-                     FROM wake_intents wake WHERE runs.id=?1 AND wake.id=?2",
-                    params![run.id.to_string(), wake.to_string()],
-                )?;
             }
             if let Some(message) = initial_user_turn {
                 transaction.execute(

@@ -459,7 +459,6 @@ async fn lead_question_answered(
 ) {
     use hull_core::{
         Actor, AnswerOrigin, DecisionAnswer, DecisionResponsePayload, DecisionValue, RunState,
-        WakeId,
     };
     use hull_runtime::{AnswerDecisionInput, DecisionInboxFilter, DecisionReadContext};
     let root = tempfile::tempdir().unwrap();
@@ -535,7 +534,6 @@ async fn lead_question_answered(
         .iter()
         .find(|option| option.label == "Yes")
         .unwrap();
-    let wake = WakeId::new();
     let answer = AnswerDecisionInput {
         answer: DecisionAnswer {
             decision: question.id,
@@ -550,7 +548,6 @@ async fn lead_question_answered(
             note: None,
         },
         owner: None,
-        continuation_wake: Some(wake),
     };
     runtime.answer_decision(answer.clone()).await.unwrap();
     runtime.answer_decision(answer).await.unwrap();
@@ -601,7 +598,7 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
 #[tokio::test]
 async fn seat_question_answered_in_inbox_still_replies_to_the_requesting_seat_once() {
     use hull_core::{
-        Actor, AnswerOrigin, DecisionAnswer, DecisionResponsePayload, DecisionValue, SeatId, WakeId,
+        Actor, AnswerOrigin, DecisionAnswer, DecisionResponsePayload, DecisionValue, SeatId,
     };
     use hull_runtime::{AnswerDecisionInput, DecisionInboxFilter, DecisionReadContext};
     let root = tempfile::tempdir().unwrap();
@@ -704,7 +701,6 @@ async fn seat_question_answered_in_inbox_still_replies_to_the_requesting_seat_on
     .await
     .unwrap();
     assert_eq!(question.origin.requester, planter);
-    let wake = WakeId::new();
     runtime
         .answer_decision(AnswerDecisionInput {
             answer: DecisionAnswer {
@@ -725,7 +721,6 @@ async fn seat_question_answered_in_inbox_still_replies_to_the_requesting_seat_on
                 note: None,
             },
             owner: None,
-            continuation_wake: Some(wake),
         })
         .await
         .unwrap();

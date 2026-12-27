@@ -3,7 +3,7 @@ use crate::{
 };
 use hull_core::{
     Actor, DecisionActivityKind, DecisionId, DecisionInboxFilter, DecisionOptionId, DecisionScope,
-    ProjectId, RunId, RunState, RunTarget, SeatId, WakeId, WakeStopReason,
+    ProjectId, RunId, RunState, RunTarget, SeatId, WakeStopReason,
 };
 use hull_store::{DecisionReadScope, Store, StoreError};
 use tempfile::TempDir;
@@ -88,7 +88,7 @@ fn host_inbox_cursor_requires_host_authorization() {
 }
 
 fn answer(store: &Store, decision: &HostDecision) {
-    let answer = manual_answer(decision.id, decision.option, Some(WakeId::new()));
+    let answer = manual_answer(decision.id, decision.option);
     store.answer_decision(answer.clone()).unwrap();
     store.answer_decision(answer).unwrap();
 }
@@ -110,7 +110,6 @@ fn an_answer_is_queued_once_and_consumed_by_its_turn() {
             hull_store::GenerateAdmissionOptions {
                 initial_user_turn: queued.user_message.as_ref(),
                 pending_message: Some(&queued),
-                ..Default::default()
             },
         )
     };

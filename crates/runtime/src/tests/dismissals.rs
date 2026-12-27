@@ -1,4 +1,5 @@
 use super::*;
+use hull_core::Timestamp;
 use hull_core::{WorkDismissalIdentity, WorkDismissalKind};
 use std::collections::{HashMap, HashSet};
 
