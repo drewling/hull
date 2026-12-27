@@ -18,8 +18,7 @@ fn shortcut_retry_does_not_overwrite_preexisting_external_change(
         crate::theme::init_test_app(cx);
         cx.set_global(KeymapState::with_path(path.clone()));
         // Holding the Quick Entry shortcut would register the test process as an app (#7867).
-        let mut preferences =
-            crate::voice_preferences::VoicePreferences::load(Some(root.path()));
+        let mut preferences = crate::voice_preferences::VoicePreferences::load(Some(root.path()));
         preferences.quick_entry_shortcut = false;
         cx.set_global(preferences);
     });
