@@ -367,6 +367,44 @@ async fn automatic_claim_queued_while_away_admits_once_after_return_without_answ
     assert!(store.pending_messages(None).unwrap().is_empty());
 }
 
+#[tokio::test]
+async fn a_triage_turn_ends_once_it_has_answered_its_question() {
+    let root = tempfile::tempdir().unwrap();
+    let (store, project, decision, option) = ready_project_question(root.path()).await;
+    drop(store);
+    let (started, release) = gate();
+    let host = Arc::new(
+        ScriptedProvider::new(vec![
+            tool_turn(
+                "answer",
+                "answer_decision",
+                serde_json::json!({
+                    "project_id": project, "decision_id": decision, "option_id": option,
+                    "answer": "Yes", "basis": "Looks reversible"
+                }),
+            ),
+            text_turn("An unverified table for the original task"),
+        ])
+        .with_gate(started.clone(), release.clone()),
+    );
+    let runtime = open_delayed_host(root.path(), host.clone(), "triage-answer").await;
+    set_away_for_triage(&runtime).await;
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .expect("triage reaches Hull");
+    release.notify_one();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    assert_eq!(host.request_count(), 1);
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let projects = [project];
+    let scope = hull_store::DecisionReadScope::new(&projects, false, Some(project));
+    let saved = store.get_decision(scope, decision).unwrap();
+    assert_eq!(
+        saved.snapshot.request.state,
+        hull_core::DecisionState::Answered
+    );
+}
+
 async fn ask_for_triage(runtime: &Runtime, project: ProjectId, seat: SeatId) {
     let task = hull_core::TaskId::new();
     runtime

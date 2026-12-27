@@ -157,8 +157,12 @@ pub struct ToolRegistrationError;
 
 /// Only direct tools can end or yield a turn. Their display text is independent of this result.
 pub(crate) enum TurnEffect {
-    Assigned { wait: bool },
+    Assigned {
+        wait: bool,
+    },
     Asked(hull_core::DecisionId),
+    /// The claimed Away triage message whose question is now settled.
+    Triaged(hull_core::MessageId),
 }
 
 /// The durable identities and scope for one authorized tool invocation.

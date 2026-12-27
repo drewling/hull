@@ -31,7 +31,7 @@ It uses the [page frame](../ia.md#shared-patterns). Waiting is the shared [quest
 | Refresh failed | Keep loaded rows; after them "Some items could not be loaded." with Retry. |
 | Status unknown | One line naming the known cause in plain words, never a raw error. |
 | Row kinds | Kind labels: "Work completed", "Decision answered", "A failure was recorded", "Work is blocked", "Interrupted by a restart". Waiting questions have no kind label. Failure shows an error mark, blocked and interrupted a waiting mark; their text is full strength, completed and answered muted with no mark. Never call an interrupted or failed item successful. |
-| Row detail | Line 1 is the recorded summary, else the kind label (then no second line). "Why" only if recorded, never inferred. References joined with " · ", one line, truncating. Rows with no target have no hover and are not tab stops. |
+| Row detail | Line 1 is the recorded summary, else the kind label (then no second line). "Why" only if recorded, never inferred. References joined with " · ", one line, truncating. Rows with no target have no hover and are not tab stops. A completed result's report renders as Markdown with inert links and no images; Open leads to the full work. |
 | Long content | Summary and reason wrap to two lines at most; references truncate. At about 700 wide the title may wrap before Done does. Fifty rows scroll inside the page. |
 
 ## Keys

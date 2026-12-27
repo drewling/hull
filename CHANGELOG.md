@@ -2,6 +2,15 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.74 (2026-12-27) — Welcome Back
+
+### Fixed
+
+- When Hull answers an Inbox question while you’re away, it leaves the task report to the agent doing the work.
+- New answers in chat show who answered and why, including when Hull answered for you.
+- While you were away now formats headings and tables in completed reports. Choose Open to read the full report if a cell is cut short.
+- Quick Entry's message box now names the project you are sending to.
+
 ## v0.1.1-beta.73 (2026-12-26) — Clear Out
 
 ### Improved

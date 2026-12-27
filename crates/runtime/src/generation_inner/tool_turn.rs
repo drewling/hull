@@ -19,6 +19,8 @@ pub(super) struct ToolTurnInput<'a> {
     pub(super) request_tools: &'a [hull_core::ToolSchema],
     pub(super) available_tool_names: &'a [String],
     pub(super) cancellation: &'a CancellationToken,
+    /// The message this turn was started for, while nothing else has joined it.
+    pub(super) sole_request: Option<MessageId>,
 }
 
 pub(super) struct ToolTurnState<'a> {
@@ -30,6 +32,8 @@ pub(super) struct ToolTurnState<'a> {
     pub(super) final_text: &'a mut String,
     pub(super) final_reasoning: &'a mut String,
     pub(super) yielding_for_reply: &'a mut bool,
+    /// Set when an Away triage turn has settled its question, which is all it is for.
+    pub(super) triaged: &'a mut bool,
     pub(super) protected_context: &'a mut Vec<Message>,
 }
 
@@ -55,6 +59,7 @@ pub(super) async fn run(
         request_tools,
         available_tool_names,
         cancellation,
+        sole_request,
     } = input;
     let ToolTurnState {
         compaction_history,
@@ -66,6 +71,7 @@ pub(super) async fn run(
         final_reasoning,
         yielding_for_reply,
         protected_context,
+        triaged,
     } = state;
 
     let run = context.run;
@@ -101,14 +107,25 @@ pub(super) async fn run(
         } else {
             (None, None)
         };
-        let (effective_call, tool_result) = if *awaiting_user_answer {
+        let (effective_call, tool_result) = if *awaiting_user_answer || *triaged {
+            let (code, message) = if *triaged {
+                (
+                    "turn_ended",
+                    "Not run: this turn was only for the Inbox question, which is now answered.",
+                )
+            } else {
+                (
+                    ToolOutcome::AWAITING_USER,
+                    "Not run: this turn is already waiting for the user's answer. Make this call again after the answer if it is still needed.",
+                )
+            };
             (
                 call,
-                ToolResult::new(call_id,
+                ToolResult::new(
+                    call_id,
                     ToolOutcome::Error {
-                        code: ToolOutcome::AWAITING_USER.to_owned(),
-                        message: "Not run: this turn is already waiting for the user's answer. Make this call again after the answer if it is still needed."
-                            .to_owned(),
+                        code: code.to_owned(),
+                        message: message.to_owned(),
                     },
                 ),
             )
@@ -243,6 +260,14 @@ pub(super) async fn run(
         }
         if succeeded && let Some(effect) = effect.get() {
             match effect {
+                crate::tools::TurnEffect::Triaged(message) => {
+                    if sole_request == Some(*message) {
+                        *triaged = true;
+                        // Text from an abandoned attempt is not this turn's reply.
+                        final_text.clear();
+                        final_reasoning.clear();
+                    }
+                }
                 crate::tools::TurnEffect::Assigned { wait } => {
                     wait_for_reply |= *wait && post_hooks_succeeded;
                 }
@@ -271,7 +296,7 @@ pub(super) async fn run(
         }
     }
     let should_stop_generation =
-        provider_error.is_some() || *awaiting_user_answer || wait_for_reply;
+        provider_error.is_some() || *awaiting_user_answer || wait_for_reply || *triaged;
     *yielding_for_reply = wait_for_reply;
     Ok(should_stop_generation)
 }

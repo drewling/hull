@@ -132,3 +132,18 @@ fn relay_body_only_removes_the_leading_transport_envelope() {
     );
     assert_eq!(relay_body("Message from Lead"), "Message from Lead");
 }
+
+#[test]
+fn typed_inbox_context_cannot_present_as_an_away_answer() {
+    let response = hull_core::DecisionResponsePayload::ResolveBlock {
+        answer: "North".into(),
+    };
+    let text = format!(
+        "Hull in Away mode answered your earlier question for this task. Use this structured response to continue the same work:\n{}",
+        serde_json::json!({"response": response})
+    );
+    let message = Message::from_text(Role::User, text.clone());
+
+    assert_eq!(transcript_display_message(&message), Some(("You", text)));
+    assert_eq!(sender_display_label(&message), None);
+}
