@@ -76,12 +76,6 @@ fn persist_declaration(
 ) -> Result<(), StoreError> {
     let revision = increment_work_revision(transaction, declaration.task)?;
     let declared_at = Timestamp::now();
-    super::evidence_rows::insert(
-        transaction,
-        declaration.task,
-        hull_core::WorkOutcomeKind::Cancellation,
-        &declaration.evidence,
-    )?;
     transaction.execute(
         "UPDATE tasks SET cancellation_source_task_id=?2,cancellation_source_run_id=?3,cancellation_source_attempt=?4,cancellation_revision=?5,cancellation_reason=?6,cancellation_actor_json=?7,cancellation_declared_at=?8 WHERE id=?1",
         params![

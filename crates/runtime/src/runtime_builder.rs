@@ -2,8 +2,8 @@ use super::tools::{close_logged, connect_mcp_servers};
 use super::{
     ActiveRun, ContentHash, McpServerFailure, McpServerRegistration, McpSession,
     ProjectHostContext, ProjectId, ProjectTeamDefinitionIssueKind, ProviderRegistration,
-    QueuedSeatMessages, Route, RouteRegistry, RunId, Runtime, RuntimeChange, RuntimeError,
-    SeatId, SeatKey, ShellEnvironmentState, Store, ToolBackend, ToolRegistration, ask_user, hooks,
+    QueuedSeatMessages, Route, RouteRegistry, RunId, Runtime, RuntimeChange, RuntimeError, SeatId,
+    SeatKey, ShellEnvironmentState, Store, ToolBackend, ToolRegistration, ask_user, hooks,
     project_edit, project_root, shell, todo, tool_activity,
 };
 use std::{

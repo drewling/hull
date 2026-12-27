@@ -882,6 +882,22 @@ DELETE FROM wake_intents WHERE state='pending' AND stop_reason IS NULL;",
     // Every delivery is a queued message now.
     "DROP INDEX routine_occurrences_by_wake;
 DROP TABLE wake_intents;",
+    // Outcome evidence was also kept row by row. `tasks.evidence_json` is the one record, so first
+    // give it any reference only a row holds. `seats.max_rounds` had no reader. Triage rows an
+    // earlier Hull superseded were only held back by a list on the decision, so they go with it.
+    "UPDATE tasks SET evidence_json=(
+    SELECT json_group_array(json_object('task',tasks.id,'artifact',json(artifact_json),
+            'actor',json(COALESCE(tasks.outcome_actor_json,tasks.cancellation_actor_json)),
+            'attached_at',COALESCE(tasks.outcome_declared_at,tasks.cancellation_declared_at)))
+        FROM (SELECT artifact_json FROM task_outcome_evidence WHERE task_id=tasks.id ORDER BY ordinal))
+    WHERE EXISTS(SELECT 1 FROM task_outcome_evidence held WHERE held.task_id=tasks.id
+        AND NOT EXISTS(SELECT 1 FROM json_each(tasks.evidence_json) kept
+            WHERE json_extract(kept.value,'$.artifact')=json(held.artifact_json)));
+DROP TABLE task_outcome_evidence;
+ALTER TABLE seats DROP COLUMN max_rounds;
+DELETE FROM pending_messages WHERE id IN (
+    SELECT held.value FROM decisions, json_each(decisions.ambiguous_triage_json) held);
+ALTER TABLE decisions DROP COLUMN ambiguous_triage_json;",
 ];
 
 /// Creates the schema or upgrades it; `true` when an existing database was upgraded.

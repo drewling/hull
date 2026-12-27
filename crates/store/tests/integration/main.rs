@@ -44,13 +44,22 @@ fn queued_answers(store: &Store, project: Option<ProjectId>) -> Vec<hull_store::
     queued
 }
 
-/// Puts back the table the upgrade drops, for tests that rewind a current store.
-fn restore_wake_table(database: &rusqlite::Connection) {
+/// Puts back what the upgrade drops, for tests that rewind a current store.
+fn restore_dropped_schema(database: &rusqlite::Connection) {
     for statement in include_str!("../../src/baseline_schema.sql").split(';') {
-        if statement.contains("wake_intents") || statement.contains("routine_occurrences_by_wake") {
+        if statement.contains("wake_intents")
+            || statement.contains("routine_occurrences_by_wake")
+            || statement.contains("CREATE TABLE task_outcome_evidence")
+        {
             database.execute_batch(statement).unwrap();
         }
     }
+    database
+        .execute_batch(
+            "ALTER TABLE seats ADD COLUMN max_rounds INTEGER;
+             ALTER TABLE decisions ADD COLUMN ambiguous_triage_json TEXT NOT NULL DEFAULT '[]';",
+        )
+        .unwrap();
 }
 
 fn work_input() -> Vec<Message> {

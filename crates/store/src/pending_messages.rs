@@ -4,40 +4,27 @@ use hull_core::{
     ContentBlock, Message, MessageId, ProjectId, Role, RunId, RunState, SeatId, TaskId, Timestamp,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
-use sha2::{Digest, Sha256};
 
+/// Whether a queued message may be admitted: a claimed triage message only while its saved row is
+/// Hull's own and no turn has read it.
 pub(crate) fn pending_matches_triage_claim(
     transaction: &Transaction<'_>,
     pending: &PendingMessage,
 ) -> Result<bool, StoreError> {
-    let saved: Option<(Option<String>, String)> = transaction.query_row(
-        "SELECT away_triage_json,ambiguous_triage_json FROM decisions WHERE (json_extract(away_triage_json, '$.state')='claimed' AND json_extract(away_triage_json, '$.message')=?1) OR EXISTS(SELECT 1 FROM json_each(ambiguous_triage_json) WHERE value=?1) ORDER BY EXISTS(SELECT 1 FROM json_each(ambiguous_triage_json) WHERE value=?1) DESC LIMIT 1",
-        [pending.id.to_string()], |row| Ok((row.get(0)?, row.get(1)?)),
-    ).optional()?;
-    let Some((away, ambiguous)) = saved else {
+    let claimed: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM decisions WHERE json_extract(away_triage_json,'$.state')='claimed' AND json_extract(away_triage_json,'$.message')=?1)",
+        [pending.id.to_string()],
+        |row| row.get(0),
+    )?;
+    if !claimed {
         return Ok(true);
-    };
-    let ambiguous: Vec<MessageId> = serde_json::from_str(&ambiguous)?;
-    if ambiguous.contains(&pending.id) {
-        return Ok(false);
     }
-    let away = away.as_deref().map(serde_json::from_str).transpose()?;
-    let Some(hull_core::AwayTriage::Claimed {
-        message_fingerprint,
-        ..
-    }) = away
-    else {
-        return Ok(false);
-    };
-    let exact = read_hull_pending(transaction, pending.seat, pending.id)?
-        .is_some_and(|row| row == *pending)
-        && triage_message_fingerprint(pending)? == message_fingerprint;
     let seen: bool = transaction.query_row(
         "SELECT EXISTS(SELECT 1 FROM transcripts WHERE message_id=?1)",
         [pending.id.to_string()],
         |row| row.get(0),
     )?;
-    Ok(exact && !seen)
+    Ok(!seen && read_hull_pending(transaction, pending.seat, pending.id)?.is_some())
 }
 
 /// The turn ends with one answer, which goes to everyone whose message joined it.
@@ -128,19 +115,6 @@ pub(crate) fn insert_continuation(
     Ok(())
 }
 
-pub(super) fn triage_message_fingerprint(message: &PendingMessage) -> Result<[u8; 32], StoreError> {
-    let bytes = serde_json::to_vec(&(
-        message.id,
-        message.seat,
-        message.work,
-        message.from_seat,
-        &message.text,
-        &message.display_text,
-        timestamp_text(message.created_at),
-    ))?;
-    Ok(Sha256::digest(bytes).into())
-}
-
 pub(super) fn read_hull_pending(
     transaction: &rusqlite::Transaction<'_>,
     hull: SeatId,
@@ -166,19 +140,17 @@ pub(super) fn read_hull_pending(
     }))
 }
 
+/// Removes a claimed triage message still waiting; an admitted one has no row left.
 pub(super) fn remove_claimed_triage(
     transaction: &rusqlite::Transaction<'_>,
     hull: SeatId,
     id: MessageId,
-    expected: [u8; 32],
-) -> Result<bool, StoreError> {
-    let Some(message) = read_hull_pending(transaction, hull, id)? else {
-        return Ok(false);
-    };
-    if triage_message_fingerprint(&message)? != expected {
-        return Ok(false);
-    }
-    Ok(transaction.execute("DELETE FROM pending_messages WHERE id=?1", [id.to_string()])? == 1)
+) -> Result<(), StoreError> {
+    transaction.execute(
+        "DELETE FROM pending_messages WHERE id=?1 AND seat_id=?2 AND from_seat=?2 AND task_id IS NULL AND context IS NULL",
+        params![id.to_string(), hull.to_string()],
+    )?;
+    Ok(())
 }
 
 pub(super) fn framed_pending_text(

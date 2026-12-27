@@ -40,9 +40,6 @@ impl AwayTriageClaim {
         crate::pending_messages::insert_pending_in_transaction(transaction, &self.message, None)?;
         let claimed = AwayTriage::Claimed {
             message: self.message.id,
-            message_fingerprint: crate::pending_messages::triage_message_fingerprint(
-                &self.message,
-            )?,
         };
         transaction.execute(
             "UPDATE decisions SET away_triage_json=?2 WHERE decision_id=?1",

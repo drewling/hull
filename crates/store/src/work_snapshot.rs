@@ -127,6 +127,16 @@ pub(super) fn load_evidence(
     Ok(serde_json::from_str(&evidence_json)?)
 }
 
+/// The references a task's completion or cancellation declared, in declared order. Evidence is
+/// only attached by declaring or by completing the task, so a declared task holds no others.
+pub(crate) fn load_outcome_evidence(
+    transaction: &Transaction<'_>,
+    task: TaskId,
+) -> Result<Vec<hull_core::ArtifactRef>, StoreError> {
+    let records = load_evidence(transaction, task)?;
+    Ok(records.into_iter().map(|record| record.artifact).collect())
+}
+
 pub(super) fn load_evidence_for_project(
     transaction: &Transaction<'_>,
     project: ProjectId,
@@ -204,13 +214,7 @@ fn load_completion(
             actor: serde_json::from_str(&actor)?,
             declared_at: parse_timestamp(&declared_at)?,
             source_task: parse_id(&item)?,
-            evidence: crate::work_outcome::evidence_rows::read_page(
-                transaction,
-                task,
-                hull_core::WorkOutcomeKind::Completion,
-                0,
-                usize::MAX,
-            )?,
+            evidence: load_outcome_evidence(transaction, task)?,
             current,
         })
     })
@@ -248,13 +252,7 @@ pub(super) fn load_cancellation(
                 source_attempt: hull_core::AttemptId::from_number(attempt).ok_or(
                     StoreError::Persistence(crate::PersistenceError::MalformedRecord),
                 )?,
-                evidence: crate::work_outcome::evidence_rows::read_page(
-                    transaction,
-                    task,
-                    hull_core::WorkOutcomeKind::Cancellation,
-                    0,
-                    usize::MAX,
-                )?,
+                evidence: load_outcome_evidence(transaction, task)?,
                 // Evidence attachment advances work revision but does not supersede cancellation.
                 current: true,
             })

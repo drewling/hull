@@ -760,6 +760,15 @@ fn queue_migration_keeps_waiting_results_and_answers() {
         Some(answered),
     );
 
+    // A triage row an earlier Hull superseded, held back only by the list on its decision.
+    connection
+        .execute_batch(&format!(
+            "INSERT INTO pending_messages(id,seat_id,from_seat,text,created_at)
+                 VALUES('superseded','{worker}','{worker}','Old triage','now');
+             UPDATE decisions SET ambiguous_triage_json='[\"superseded\"]' WHERE decision_id='chat';"
+        ))
+        .unwrap();
+
     migrate(
         &mut connection,
         MIGRATIONS,
@@ -767,6 +776,14 @@ fn queue_migration_keeps_waiting_results_and_answers() {
     )
     .unwrap();
 
+    let superseded: i64 = connection
+        .query_row(
+            "SELECT count(*) FROM pending_messages WHERE id='superseded'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(superseded, 0, "a superseded triage row is not delivered");
     let rows = |sql: &str| -> Vec<String> {
         connection
             .prepare(sql)
@@ -852,7 +869,7 @@ fn task_rebuild_migration_preserves_preexisting_task_fields() {
     connection
         .execute(
             "INSERT INTO task_outcome_evidence(task_id,kind,ordinal,artifact_json)
-             VALUES('task','completion',0,'{}')",
+             VALUES('task','completion',0,'{\"path\":\"report.md\"}')",
             [],
         )
         .unwrap();
@@ -890,6 +907,14 @@ fn task_rebuild_migration_preserves_preexisting_task_fields() {
         values,
         (true, "owner".into(), "path context".into(), "done".into())
     );
+    let evidence: String = connection
+        .query_row(
+            "SELECT json_extract(evidence_json,'$[0].artifact.path') FROM tasks WHERE id='task'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(evidence, "report.md", "a reference only a row held is kept");
     let team_delivery_requested: bool = connection
         .query_row(
             "SELECT delivery_requested FROM tasks WHERE id='team'",
@@ -900,7 +925,6 @@ fn task_rebuild_migration_preserves_preexisting_task_fields() {
     assert!(!team_delivery_requested);
     for (table, column, value) in [
         ("runs", "task_id", "task"),
-        ("task_outcome_evidence", "task_id", "task"),
         ("seats", "todo_source_task_id", "task"),
     ] {
         let count: i64 = connection

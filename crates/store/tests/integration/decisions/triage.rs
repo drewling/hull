@@ -1,6 +1,6 @@
 use super::*;
 use crate::{append_success, ask_user, go_away, new_run, open_store, pending_message, sql, work};
-use hull_core::{AwayTriage, CommandId, DecisionRevision, MessageId, RunTarget, ToolCallId};
+use hull_core::{AwayTriage, DecisionRevision, RunTarget, ToolCallId};
 use hull_store::{AwayTriageClaim, PendingMessage};
 
 fn ready_question() -> (TempDir, Store, ProjectId, DecisionId) {
@@ -95,24 +95,6 @@ fn admit_hull(store: &Store, pending: &PendingMessage) -> Result<hull_core::RunI
         },
     )?;
     Ok(run.id)
-}
-
-#[test]
-fn empty_ambiguous_triage_ids_remain_readable_after_reopen() {
-    let (directory, store, project, decision) = ready_question();
-    drop(store);
-    sql(&directory)
-        .execute(
-            "UPDATE decisions SET ambiguous_triage_json='[]' WHERE decision_id=?1",
-            [decision.to_string()],
-        )
-        .unwrap();
-    let reopened = open_store(&directory);
-    assert!(
-        snapshot(&reopened, project, decision)
-            .ambiguous_triage_messages
-            .is_empty()
-    );
 }
 
 #[test]
@@ -251,8 +233,8 @@ fn unknown_attempt_is_not_retried_and_does_not_freeze_another_question() {
     );
     sql(&directory)
         .execute(
-            "UPDATE pending_messages SET text=?1 WHERE id=?2",
-            rusqlite::params!["unrecognized content", first_id.to_string()],
+            "DELETE FROM pending_messages WHERE id=?1",
+            [first_id.to_string()],
         )
         .unwrap();
     assert!(store.next_pending_away_triage().unwrap().is_none());
@@ -305,49 +287,6 @@ fn user_answer_cancels_only_the_exact_unadmitted_triage_message() {
     let pending = store.pending_messages(None).unwrap();
     assert!(pending.iter().any(|message| message.id == other.id));
     assert!(!pending.iter().any(|message| message.id == triage_id));
-}
-
-#[test]
-fn a_row_an_earlier_retry_superseded_stays_undelivered() {
-    let (directory, store, project, decision) = ready_question();
-    go_away(&store);
-    let revision = snapshot(&store, project, decision).request.revision;
-    let input = claim(&store, project, decision, revision);
-    let old = input.message.clone();
-    store.claim_away_triage(input).unwrap().unwrap();
-    drop(store);
-    // What a Hull with "Ask Hull again" saved when it could not remove the earlier row.
-    let current = MessageId::new();
-    let fingerprint = [0_u8; 32];
-    let claimed = serde_json::json!({
-        "state": "claimed", "message": current, "message_fingerprint": fingerprint,
-        "retry": {"command": CommandId::new(), "expected_revision": revision,
-            "expected": {"state": "claimed", "message": old.id}},
-        "retry_payload_hash": fingerprint,
-    });
-    sql(&directory)
-        .execute(
-            "UPDATE decisions SET away_triage_json=?1,ambiguous_triage_json=?2 WHERE decision_id=?3",
-            rusqlite::params![
-                claimed.to_string(),
-                serde_json::to_string(&[old.id]).unwrap(),
-                decision.to_string()
-            ],
-        )
-        .unwrap();
-    let reopened = open_store(&directory);
-    let saved = snapshot(&reopened, project, decision);
-    assert!(
-        matches!(saved.away_triage, Some(AwayTriage::Claimed { message, .. }) if message == current)
-    );
-    assert_eq!(saved.ambiguous_triage_messages, vec![old.id]);
-    assert!(matches!(
-        admit_hull(&reopened, &old),
-        Err(StoreError::Run(hull_store::RunErrorKind::InvalidTransition))
-    ));
-    let unrelated = message(&reopened);
-    reopened.insert_pending_message(&unrelated, None).unwrap();
-    admit_hull(&reopened, &unrelated).unwrap();
 }
 
 #[test]

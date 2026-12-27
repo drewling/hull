@@ -626,7 +626,7 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
     let routine_task = routine_task.unwrap();
     let database = directory.path().join("hull.sqlite3");
     let connection = rusqlite::Connection::open(&database).unwrap();
-    crate::restore_wake_table(&connection);
+    crate::restore_dropped_schema(&connection);
     connection
         .execute_batch(&format!(
             "PRAGMA foreign_keys=OFF; DROP TABLE chat_resets; ALTER TABLE tasks ADD COLUMN source_revision_json TEXT;

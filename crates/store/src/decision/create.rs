@@ -194,7 +194,6 @@ fn persist_decision_create(
         blocker_pin: pin,
         source,
         away_triage: None,
-        ambiguous_triage_messages: Vec::new(),
     };
     insert_snapshot(&transaction, &snapshot)?;
     if let Some(seat) = about_seat {

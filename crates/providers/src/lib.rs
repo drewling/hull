@@ -18,8 +18,8 @@ pub use catalog::{
 };
 pub use provider::{
     ImageLimits, ModelListCompleteness, Provider, ProviderEffort, ProviderError, ProviderEvent,
-    ProviderFuture, ProviderModel, ProviderModelList, ProviderRequest,
-    ProviderSearchResult, ProviderSpeed, ProviderStream,
+    ProviderFuture, ProviderModel, ProviderModelList, ProviderRequest, ProviderSearchResult,
+    ProviderSpeed, ProviderStream,
 };
 pub(crate) use route::parse_retry_after;
 pub use route::{CredentialRef, FailureKind, ProviderId, Route, RouteId};
