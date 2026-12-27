@@ -208,27 +208,6 @@ impl AwayView {
                         item, decision, &view, project, &row_focus, cx,
                     ));
                 }
-                if self.page_first_new.as_deref() == Some(item.id.as_str())
-                    && let Some(previous) = self.page_focus.take()
-                    && previous.is_focused(window)
-                {
-                    self.page_first_new = None;
-                    let request = tokio_util::sync::CancellationToken::new();
-                    if let Some(old) = self.page_focus_request.replace(request.clone()) {
-                        old.cancel();
-                    }
-                    let identity = self.page_identity.clone();
-                    cx.on_next_frame(window, move |view, window, cx| {
-                        if request.is_cancelled() {
-                            return;
-                        }
-                        view.page_focus_request = None;
-                        if Rc::ptr_eq(&identity, &view.page_identity) && previous.is_focused(window)
-                        {
-                            row_focus.focus(window, cx);
-                        }
-                    });
-                }
                 if !waiting {
                     cards = cards.child(briefing_item(
                         item,
@@ -268,16 +247,9 @@ impl AwayView {
         if !self.items.is_empty() {
             content = content.child(sections);
         }
-        if let Some(page) = self.render_page_control(window, cx) {
-            content = content.child(page);
-        }
         if self.briefing_loading {
             content = content.child(briefing_loading(cx));
-        } else if self.items.is_empty()
-            && self.next_cursor.is_none()
-            && self.briefing_loaded
-            && self.briefing_failure.is_none()
-        {
+        } else if self.items.is_empty() && self.briefing_loaded && self.briefing_failure.is_none() {
             content = content.child(briefing_empty(cx));
         }
         content

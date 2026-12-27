@@ -1,5 +1,5 @@
 use super::{ProjectLoadError, RuntimeHostData};
-use hull_core::{AwayBriefingPage, AwayInterval, AwayIntervalId, AwayPolicy, SetPresenceInput};
+use hull_core::{AwayInterval, AwayIntervalId, AwayPolicy, BriefingItem, SetPresenceInput};
 
 impl RuntimeHostData {
     pub(crate) fn is_accepting_reads(&self) -> bool {
@@ -39,17 +39,26 @@ impl RuntimeHostData {
         .await
     }
 
-    pub async fn load_away_briefing_page(
+    /// The whole briefing for `interval`, read page by page.
+    pub async fn load_away_briefing(
         &self,
         interval: AwayIntervalId,
-        cursor: Option<String>,
-    ) -> Result<AwayBriefingPage, ProjectLoadError> {
+    ) -> Result<Vec<BriefingItem>, ProjectLoadError> {
         let runtime = self.runtime.clone();
         self.run_on_executor(async move {
-            runtime
-                .away_briefing_page(interval, cursor)
-                .await
-                .map_err(ProjectLoadError::from)
+            let mut items = Vec::new();
+            let mut cursor = None;
+            loop {
+                let page = runtime
+                    .away_briefing_page(interval, cursor)
+                    .await
+                    .map_err(ProjectLoadError::from)?;
+                items.extend(page.items);
+                cursor = page.next_cursor;
+                if cursor.is_none() {
+                    return Ok(items);
+                }
+            }
         })
         .await
     }
