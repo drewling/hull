@@ -27,6 +27,20 @@ Preview: `python3 -m http.server 4321 -d website`, then open http://127.0.0.1:43
 
 Merges to main that touch `website/` deploy it to GitHub Pages (`.github/workflows/pages.yml`).
 
+## Search and measurement
+
+Each page names itself with `<link rel="canonical">`, and the Pages workflow builds `sitemap.xml` from those links. A redirect stub points its canonical at the destination. Guide pages get theirs from `guide/app/[[...slug]]/page.tsx`. `robots.txt` is served at `/hull/robots.txt`, but crawlers only read the host root (`drewling.github.io/robots.txt`), so submit the sitemap to a search engine directly. Keep `llms.txt` in step with the pages.
+
+The site runs no analytics, cookies or click tracking, and none is approved. What can be read today, with repository push access:
+
+| Question | Read | What it includes |
+| --- | --- | --- |
+| Downloads | `gh api --paginate repos/drewling/hull/releases --jq '.[] \| .tag_name as $t \| .assets[] \| select(.name \| endswith(".zip")) \| [$t, .download_count]'` | Downloads GitHub reports per zip, from any source: release page, Homebrew, in-app updates and our own checks. Not attributable to the site, and not unique people. |
+| Visits to GitHub from the site | `gh api repos/drewling/hull/traffic/popular/referrers` (`drewling.github.io`) | Last 14 days only, top referrers only. |
+| Brew command copies | Not measured | Homebrew publishes no install counts for this tap. |
+
+Download-page views are not counted, so there is no conversion rate yet. If a tool is approved, name the events `download_click`, `brew_copy` and `github_click`, and read conversion as download intent: download-page sessions with a `download_click` or `brew_copy`, counted once each, over all download-page sessions. The button opens the release page, so this is not a completed download. That also needs the pages' `connect-src 'none'` policy changed.
+
 ## Demo loop
 
 The hero video, its poster, the reduced-motion still and the README images come from the **Public demo states** section (page `21 · Public demo states`) of [product.figcraft](../docs/design/product.figcraft): seven 1280x800 frames plus one 440x714 narrow recomposition (`img/demo-narrow.webp`, shown below 760 px instead of the video) composed from instances of the product UI with a "Shop checkout" project, registered in [frames.tsv](../docs/design/previews/frames.tsv) as `public-demo-*.png`. Edit the frames there, not the encoded files. Real Dev captures stay for testing the app; they are not used here because glass can leave transparent holes that render black on GitHub's dark theme and in video.
