@@ -1134,17 +1134,13 @@ impl Store {
                 seat.map(|seat| seat.to_string()),
                 serde_json::to_string(stopped_tasks)?,
             ];
-            // Stop every waiting request the Stop covers before a stopped child closes it. Its
-            // earlier interim text must not become the answer while the team stops.
-            transaction.execute(
-                &format!(
-                    "UPDATE tasks SET status='stopped' WHERE project_id=?1 AND status='waiting'
-                     AND owner IN ({seats}) AND NOT EXISTS (SELECT 1 FROM decisions
-                         JOIN runs ON runs.id=source_run_id
-                         WHERE runs.task_id=tasks.id AND decisions.state='open')"
-                ),
-                &arguments[..2],
-            )?;
+            // An open question survives Stop.
+            let waiting = format!(
+                "SELECT id FROM tasks waiting WHERE owner IN ({seats})
+                 AND status='waiting' AND NOT EXISTS (SELECT 1 FROM decisions
+                     JOIN runs ON runs.id=source_run_id
+                     WHERE runs.task_id=waiting.id AND decisions.state='open')"
+            );
             // A composer follow-up or a prior stop pass can share the active task. The run must end first.
             let cancelled = transaction
                 .prepare(&format!(
@@ -1152,18 +1148,19 @@ impl Store {
                     WHERE project_id=?1 AND state='pending' AND id IN (
                         SELECT task_id FROM pending_messages WHERE seat_id IN ({seats})
                         UNION SELECT value FROM json_each(?3)
-                        -- A request waiting on others stops too; one waiting on the user keeps
-                        -- its question.
-                        UNION SELECT id FROM tasks waiting WHERE owner IN ({seats})
-                            AND status='waiting' AND NOT EXISTS (SELECT 1 FROM decisions
-                                JOIN runs ON runs.id=source_run_id
-                                WHERE runs.task_id=waiting.id AND decisions.state='open')
+                        UNION {waiting}
                     )
                     AND NOT EXISTS (SELECT 1 FROM runs WHERE task_id=tasks.id AND state='running')
                     RETURNING id"
                 ))?
                 .query_map(arguments, |row| row.get::<_, String>(0))?
                 .collect::<Result<Vec<_>, _>>()?;
+            // A delegator can have completed its turn while still waiting. Stop its request
+            // before closing a child can deliver the delegator's interim text as the answer.
+            transaction.execute(
+                &format!("UPDATE tasks SET status='stopped' WHERE id IN ({waiting})"),
+                &arguments[..2],
+            )?;
             transaction.execute(
                 &format!(
                     "UPDATE decisions SET continuation_stop='cancelled' WHERE decision_id IN (
