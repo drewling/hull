@@ -151,6 +151,16 @@ fn routine_list_keeps_an_active_run_now_visible_after_reopen() {
     let fixture = fixture();
     fixture.run_now(fixture.input.clone()).unwrap();
     assert!(fixture.listed().has_active_manual_run);
+    // The seat is told this is the run; the chat shows only the instruction.
+    let sql = "SELECT json_extract(input_json,'$[0]') FROM tasks WHERE id=?1";
+    let task = fixture.input.task.unwrap().to_string();
+    let sent: String = scalar(&fixture.store, sql, [task]);
+    let sent: hull_core::Message = serde_json::from_str(&sent).unwrap();
+    assert!(
+        matches!(sent.content(), [hull_core::ContentBlock::Text { text }]
+        if text == "This is your routine running now:\n\nDo the routine work")
+    );
+    assert_eq!(sent.display_text(), Some("Do the routine work"));
 
     let mut duplicate = fixture.input.clone();
     duplicate.id = OccurrenceId::new();

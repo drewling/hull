@@ -2952,6 +2952,9 @@ async fn an_addition_is_answered_with_the_assignment_it_changes() {
     release.notify_one();
     eventually("Alpha hears once", || async {
         !calls_of(&provider, ids.alpha).is_empty()
+            && !runtime
+                .working_seats()
+                .contains(&(Some(ids.project), ids.alpha))
     })
     .await;
     let (_, run) = begin_requester(&runtime, ids.project, ids.alpha).await;
