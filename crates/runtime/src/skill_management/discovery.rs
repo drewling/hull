@@ -7,6 +7,7 @@ use crate::skills::{
     SkillDefinitionIdentity, SkillDiagnostic, SkillMetadata, SkillRegistry, SkillScope,
     SkillSourceId,
     management::{self, SkillSourceRoot},
+    project_folders,
 };
 use hull_core::ProjectId;
 use std::{fs, path::Path};
@@ -191,18 +192,37 @@ fn append_fixed_roots(
     parent: &Path,
     project: Option<ProjectId>,
 ) {
-    for (label, relative) in [("agents", ".agents/skills"), ("claude", ".claude/skills")] {
-        roots.push(SkillSourceRoot {
-            id: SkillSourceId(match project {
-                Some(project) => format!("fixed:project:{project}:{label}"),
-                None => format!("fixed:user:{label}"),
-            }),
-            scope,
-            path: parent.join(relative),
-            project_root: (scope == SkillScope::Project).then(|| parent.to_path_buf()),
-            fixed_project_root: scope == SkillScope::Project,
-            registered_custom: false,
-        });
+    let folders = match scope {
+        SkillScope::Project => project_folders(parent),
+        _ => vec![parent.to_path_buf()],
+    };
+    for folder in folders {
+        // Empty for the project or home folder itself.
+        let repository = folder.strip_prefix(parent).unwrap_or(&folder);
+        for (label, relative) in [("agents", ".agents/skills"), ("claude", ".claude/skills")] {
+            let path = folder.join(relative);
+            let nested = !repository.as_os_str().is_empty();
+            // The top folders are always listed; a repository's only once it has them.
+            if nested && !path.exists() {
+                continue;
+            }
+            let label = if nested {
+                format!("{}:{label}", repository.display())
+            } else {
+                label.to_owned()
+            };
+            roots.push(SkillSourceRoot {
+                id: SkillSourceId(match project {
+                    Some(project) => format!("fixed:project:{project}:{label}"),
+                    None => format!("fixed:user:{label}"),
+                }),
+                scope,
+                path,
+                project_root: (scope == SkillScope::Project).then(|| parent.to_path_buf()),
+                fixed_project_root: scope == SkillScope::Project,
+                registered_custom: false,
+            });
+        }
     }
 }
 

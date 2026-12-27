@@ -11,7 +11,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::skills::{SkillDiagnosticKind, SkillRegistry, SkillScope, split_frontmatter};
+use crate::skills::{
+    SkillDiagnosticKind, SkillRegistry, SkillScope, project_folders, split_frontmatter,
+};
 use thiserror::Error;
 
 mod context_files;
@@ -213,9 +215,9 @@ fn merge_skill_entries(
 impl CommandRegistry {
     /// Discover prompt commands in precedence order and combine them with built-ins and skills.
     ///
-    /// A project `.agents` command wins over project `.claude`, followed by user `.agents` and
-    /// user `.claude`. Built-ins always win over custom commands, and custom commands win over
-    /// skill shortcuts. Losing paths remain on the winning entry for palette diagnostics.
+    /// A project `.agents` command wins over project `.claude`, followed by the same in each of the
+    /// project's repositories, then user `.agents` and user `.claude`. Built-ins always win over
+    /// custom commands, and custom commands win over skill shortcuts. Losing paths remain on the winning entry for palette diagnostics.
     #[must_use]
     pub fn discover(
         project_root: Option<&Path>,
@@ -595,38 +597,40 @@ fn discover_candidates(
     let mut candidates = Vec::new();
     let mut truncated = false;
     let mut remaining_entries = MAX_DIRECTORY_ENTRIES;
-    for (scope, root) in [
+    let mut priority = 0;
+    'roots: for (scope, root) in [
         (CommandScope::Project, project_root),
         (CommandScope::User, user_root),
     ] {
         let Some(root) = root else { continue };
-        for (folder_priority, folder) in [".agents/commands", ".claude/commands"]
-            .into_iter()
-            .enumerate()
-        {
-            let directory = root.join(folder);
+        let folders = match scope {
+            CommandScope::Project => project_folders(root),
+            CommandScope::User => vec![root.to_path_buf()],
+        };
+        for directory in folders.iter().flat_map(|folder| {
+            [".agents/commands", ".claude/commands"].map(|relative| folder.join(relative))
+        }) {
             let source_label = format!(
-                "{} {folder}",
+                "{} {}",
                 match scope {
                     CommandScope::Project => "project",
                     CommandScope::User => "user",
-                }
+                },
+                directory.strip_prefix(root).unwrap_or(&directory).display()
             );
             if discover_directory(
                 (&directory, ""),
                 &source_label,
                 scope,
-                (usize::from(scope == CommandScope::User) * 2) + folder_priority,
+                priority,
                 &mut remaining_entries,
                 &mut candidates,
                 diagnostics,
             ) {
                 truncated = true;
-                break;
+                break 'roots;
             }
-        }
-        if truncated {
-            break;
+            priority += 1;
         }
     }
     (candidates, truncated)

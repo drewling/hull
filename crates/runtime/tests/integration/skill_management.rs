@@ -38,10 +38,24 @@ async fn fixed_skill_roots_and_builtins_are_not_mutable() {
     let scratch = TempDir::new().unwrap();
     let runtime = Runtime::open_local(scratch.path()).await.unwrap();
     let project = project(&runtime, &scratch).await;
+    let repository = scratch.path().join("project/repo");
+    fs::create_dir_all(repository.join(".git")).unwrap();
+    write_skill(
+        &repository.join(".agents/skills"),
+        "nested",
+        "Nested",
+        "body",
+    );
     let snapshot = runtime
         .skill_management_snapshot(Some(project))
         .await
         .unwrap();
+    assert!(
+        snapshot
+            .definitions
+            .iter()
+            .any(|skill| skill.name == "nested")
+    );
     assert!(
         snapshot
             .sources

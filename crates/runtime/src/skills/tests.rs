@@ -196,9 +196,30 @@ fn linked_skill_folders_load_once_and_without_frontmatter() {
     symlink(&outside, user.join(".claude/skills/tool")).unwrap();
     symlink(temp.path().join("gone"), user.join(".claude/skills/gone")).unwrap();
     symlink(&outside, project.join(".claude/skills/escape")).unwrap();
+    // Repositories inside the project count, after the project's own folders.
+    // "0-plain" sorts first but is not a repository.
+    for repository in ["b-repo", "a-repo", "0-plain"] {
+        fs::create_dir_all(project.join(repository)).unwrap();
+        if repository != "0-plain" {
+            fs::create_dir(project.join(repository).join(".git")).unwrap();
+        }
+        for name in ["nested", "own"] {
+            let file = format!("{repository}/.claude/skills/{name}/SKILL.md");
+            write_skill(&project, &file, name, repository, "body");
+        }
+    }
+    let own = ".claude/skills/own/SKILL.md";
+    write_skill(&project, own, "own", "root", "body");
+    fs::create_dir_all(project.join("a-repo/.claude/commands")).unwrap();
+    fs::write(project.join("a-repo/.claude/commands/ship.md"), "Ship.").unwrap();
 
     let registry = SkillRegistry::discover(Some(&project), Some(&user));
 
+    for (name, from) in [("nested", "a-repo"), ("own", "root")] {
+        assert_eq!(registry.load(name).unwrap().metadata.description, from);
+    }
+    let commands = crate::commands::CommandRegistry::discover(Some(&project), None, &registry);
+    assert!(commands.matching_entry("/ship").is_some());
     let tool = registry.load("tool").unwrap();
     assert_eq!(tool.metadata.description, "Tool from elsewhere");
     assert!(tool.metadata.linked && tool.metadata.shadowed_sources.is_empty());

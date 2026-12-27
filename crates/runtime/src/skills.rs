@@ -197,6 +197,24 @@ pub enum SkillLoadError {
     Read(#[source] std::io::Error),
 }
 
+/// The project folder, then each repository directly inside it in name order. Their skill and
+/// command folders all belong to the project, and an earlier folder wins a name.
+pub(crate) fn project_folders(root: &Path) -> Vec<PathBuf> {
+    let mut folders: Vec<_> = fs::read_dir(root)
+        .inspect_err(|error| tracing::warn!(%error, ?root, "project folder could not be listed"))
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        // A linked folder could lead out of the project.
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .map(|entry| entry.path())
+        .filter(|path| path.join(".git").exists())
+        .collect();
+    folders.sort();
+    folders.insert(0, root.to_path_buf());
+    folders
+}
+
 struct Candidate {
     metadata: SkillMetadata,
     priority: usize,
@@ -231,7 +249,8 @@ struct DiscoveryState {
 
 impl SkillRegistry {
     /// Discovers skills in deterministic precedence order: project `.agents`, project `.claude`,
-    /// user `.agents`, then user `.claude`. A missing root or skills directory is valid.
+    /// the same in each of its repositories, user `.agents`, then user `.claude`. A missing root or
+    /// skills directory is valid.
     #[must_use]
     pub fn discover(project_root: Option<&Path>, user_root: Option<&Path>) -> Self {
         Self::discover_with_directory_limit(project_root, user_root, MAX_DISCOVERED_DIRECTORIES)
@@ -379,8 +398,13 @@ impl DiscoveryState {
                 discovery.push_incomplete(root, "Project folder changed or is unavailable.");
                 continue;
             }
-            for folder in [".agents/skills", ".claude/skills"] {
-                let skills_root = root.join(folder);
+            let folders = match scope {
+                SkillScope::Project => project_folders(root),
+                _ => vec![root.to_path_buf()],
+            };
+            for skills_root in folders.iter().flat_map(|folder| {
+                [".agents/skills", ".claude/skills"].map(|relative| folder.join(relative))
+            }) {
                 if scope == SkillScope::Project
                     && fs::canonicalize(&skills_root)
                         .is_ok_and(|resolved| !resolved.starts_with(root))
