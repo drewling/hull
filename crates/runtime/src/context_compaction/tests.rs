@@ -289,9 +289,7 @@ fn pruning_changes_only_prompt_copy_and_preserves_call_ids() {
 
 #[test]
 fn instruction_budget_names_only_files_and_excludes_skill_index() {
-    use crate::prompt_context::{
-        PromptContextLayer, PromptLayerKind, TokenMeasurement, instruction_budget_error,
-    };
+    use crate::prompt_context::{PromptContextLayer, PromptLayerKind, instruction_budget_error};
     let layers =
         [Some("AGENTS.md"), None, Some("sub/CLAUDE.md")].map(|source| PromptContextLayer {
             prompt: None,
@@ -303,9 +301,6 @@ fn instruction_budget_names_only_files_and_excludes_skill_index() {
             source: source.map(Into::into),
             content: "12345".into(),
             truncated: false,
-            token_measurement: TokenMeasurement::Unavailable {
-                reason: String::new(),
-            },
         });
     let parts = parts(Vec::new());
     assert!(instruction_budget_error(layers.to_vec(), &parts, 2).is_none());

@@ -70,9 +70,6 @@ mod tests {
             source: Some(PathBuf::from("/one/AGENTS.md")),
             content: String::new(),
             truncated: true,
-            token_measurement: super::super::TokenMeasurement::Unavailable {
-                reason: String::new(),
-            },
         };
 
         assert!(truncation_warning(&layer).contains("/one/AGENTS.md"));
