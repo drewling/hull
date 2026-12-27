@@ -437,8 +437,14 @@ fn created_routine(definition: RoutineDefinition) -> ToolOutcome {
         .as_ref()
         .filter(|_| definition.enabled)
         .map_or_else(|| "not scheduled".to_owned(), next_run_label);
+    // A run of a routine has no requester, so its answer is not sent back to any chat.
+    let result = if definition.report_requested {
+        "Its result will be listed in this project's Delivered and will not be sent to this chat, Hull chat or whoever asked for it."
+    } else {
+        "Its result stays in the target seat's chat and is not sent anywhere else."
+    };
     tool_success(format!(
-        "Saved routine {} in project {} for target {}. Schedule: {schedule}. Next run: {next}. Only the target can list or cancel it. Use project.read_routine_status to verify execution if requested. Do not recreate.",
+        "Saved routine {} in project {} for target {}. Schedule: {schedule}. Next run: {next}. {result} Say that when confirming. Only the target can list or cancel it. Use project.read_routine_status to verify execution if requested. Do not recreate.",
         definition.id,
         definition.scope.project(),
         definition.target,
