@@ -38,7 +38,7 @@ async fn cancellation_tool_records_work_without_closing_assignment_or_stopping_r
     runtime
         .create_work(hull_core::CreateWorkInput {
             task,
-            scope: Scope::new(project, None, None).unwrap(),
+            scope: Scope::of_project(project),
             title: "Canceled task".into(),
             outcome: "A durable cancellation reason".into(),
             done_condition: Some("Declare the cancellation".into()),

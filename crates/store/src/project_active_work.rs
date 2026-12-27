@@ -59,7 +59,6 @@ impl Store {
                             (octet_length(t.id) > 64
                              OR COALESCE(octet_length(t.owner),0) > 64
                              OR COALESCE(octet_length(t.mission_id),0) > 64
-                             OR COALESCE(octet_length(t.slice_id),0) > 64
                              OR (t.cancellation_revision IS NOT NULL AND (
                                  COALESCE(octet_length(t.cancellation_reason),0) > ?5
                                  OR COALESCE(octet_length(t.cancellation_actor_json),0) > 1024
@@ -168,25 +167,18 @@ fn load_scope(
     project: ProjectId,
     task: TaskId,
 ) -> Result<Option<Scope>, StoreError> {
-    let row: Option<(Option<String>, Option<String>)> = transaction
+    let row: Option<Option<String>> = transaction
         .query_row(
-            "SELECT mission_id,slice_id FROM tasks WHERE project_id=?1 AND id=?2 AND outcome IS NOT NULL",
+            "SELECT mission_id FROM tasks WHERE project_id=?1 AND id=?2 AND outcome IS NOT NULL",
             params![project.to_string(), task.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.get(0),
         )
         .optional()?;
-    let Some((mission_text, slice_text)) = row else {
+    let Some(mission_text) = row else {
         return Ok(None);
     };
     let mission = mission_text.map(|value| parse_id(&value)).transpose()?;
-    let slice = slice_text.map(|value| parse_id(&value)).transpose()?;
-    let scope = Scope::new(project, mission, slice).map_err(|source| {
-        StoreError::caused(
-            StoreError::Persistence(crate::PersistenceError::MalformedRecord),
-            source,
-        )
-    })?;
-    Ok(Some(scope))
+    Ok(Some(Scope::new(project, mission)))
 }
 
 fn load_pending_obligations(

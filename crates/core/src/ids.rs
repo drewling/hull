@@ -89,7 +89,6 @@ pub struct InvalidRevision;
 opaque_id!(
     ProjectId,
     MissionId,
-    SliceId,
     SeatId,
     PodId,
     TaskId,

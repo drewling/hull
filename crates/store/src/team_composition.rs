@@ -565,12 +565,6 @@ fn remove_object(
             Some("mission"),
             StoreError::Work(crate::WorkErrorKind::MissionNotFound),
         ),
-        TeamObject::Slice(id) => (
-            id.to_string(),
-            "slices",
-            Some("slice"),
-            StoreError::Work(crate::WorkErrorKind::SliceNotFound),
-        ),
     };
     let active = if kind.is_some() { " AND retired=0" } else { "" };
     if count(
@@ -583,12 +577,6 @@ fn remove_object(
     let mut usage = ObjectUse::default();
     let mut history = false;
     if let Some(kind) = kind {
-        if kind == "mission" {
-            history = count(
-                "SELECT COUNT(*) FROM slices WHERE project_id=?1 AND mission_id=?2 AND retired=1",
-                &id,
-            )? > 0;
-        }
         let scope = format!("project_id=?1 AND {kind}_id=?2");
         usage.tasks = count(
             &format!(
@@ -600,7 +588,7 @@ fn remove_object(
             &format!("SELECT COUNT(*) FROM decisions WHERE {scope} AND state='open'"),
             &id,
         )?;
-        history |= count(
+        history = count(
             &format!(
                 "SELECT EXISTS(SELECT 1 FROM tasks WHERE {scope} UNION ALL SELECT 1 FROM decisions WHERE {scope})"
             ),
@@ -613,7 +601,6 @@ fn remove_object(
             let routine: hull_core::RoutineDefinition = serde_json::from_str(&row?)?;
             if match object {
                 TeamObject::Mission(id) => routine.scope.mission() == Some(id),
-                TeamObject::Slice(id) => routine.scope.slice() == Some(id),
                 TeamObject::Pod(_) => false,
             } {
                 usage.routines += 1;
@@ -623,29 +610,7 @@ fn remove_object(
     if usage != ObjectUse::default() {
         return Err(StoreError::Team(crate::TeamErrorKind::ObjectInUse(usage)));
     }
-    if let Some(kind) = kind {
-        if kind == "mission" {
-            let mut slices = transaction.prepare(
-                "SELECT id,EXISTS(SELECT 1 FROM tasks WHERE project_id=?1 AND slice_id=slices.id UNION ALL SELECT 1 FROM decisions WHERE project_id=?1 AND slice_id=slices.id) FROM slices WHERE project_id=?1 AND mission_id=?2 AND retired=0",
-            )?;
-            let rows = slices.query_map(params![project_id, id], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
-            })?;
-            let mut finished_slices = Vec::new();
-            for row in rows {
-                finished_slices.push(row?);
-            }
-            drop(slices);
-            for (slice, has_history) in finished_slices {
-                if has_history {
-                    transaction.execute("UPDATE slices SET retired=1 WHERE id=?1", [&slice])?;
-                    history = true;
-                } else {
-                    transaction.execute("DELETE FROM slices WHERE id=?1", [&slice])?;
-                }
-            }
-        }
-    } else {
+    if kind.is_none() {
         transaction.execute(
             "UPDATE seats SET pod_id=NULL WHERE project_id=?1 AND pod_id=?2",
             params![project_id, id],

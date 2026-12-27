@@ -80,7 +80,7 @@ fn routine_definition(project: ProjectId, target: SeatId) -> RoutineDefinition {
     RoutineDefinition {
         id: RoutineId::new(),
         revision: RoutineRevision::FIRST,
-        scope: Scope::new(project, None, None).unwrap(),
+        scope: Scope::of_project(project),
         target,
         work: PinnedRoutineWork {
             outcome: "Review support tickets".into(),

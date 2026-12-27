@@ -882,13 +882,12 @@ pub(super) async fn remove_team_object(
     let object = match arguments.kind.as_str() {
         "pod" => serde_json::from_value(id).map(TeamObject::Pod).ok(),
         "mission" => serde_json::from_value(id).map(TeamObject::Mission).ok(),
-        "slice" => serde_json::from_value(id).map(TeamObject::Slice).ok(),
         _ => None,
     };
     let Some(object) = object else {
         return tool_error(
             "invalid_team_command",
-            "pass kind as pod, mission or slice and its ID, not its name",
+            "pass kind as pod or mission and its ID, not its name",
         );
     };
     let (run, owner) = (context.run, context.owner);
@@ -910,7 +909,6 @@ pub(super) async fn remove_team_object(
         )))) => {
             let referenced: Vec<String> = [
                 (usage.seats, "seat"),
-                (usage.slices, "slice"),
                 (usage.tasks, "active task"),
                 (usage.routines, "routine"),
                 (usage.decisions, "open decision"),
@@ -922,7 +920,7 @@ pub(super) async fn remove_team_object(
             let action = if usage.seats > 0 {
                 "Move the seats to another pod or Ungrouped first."
             } else {
-                "Finish active work, resolve open decisions, have the target cancel linked routines and remove slices before their mission."
+                "Finish active work, resolve open decisions and have the target cancel linked routines."
             };
             tool_error(
                 "team_object_in_use",
@@ -934,7 +932,7 @@ pub(super) async fn remove_team_object(
             )
         }
         Err(RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::Work(
-            hull_store::WorkErrorKind::MissionNotFound | hull_store::WorkErrorKind::SliceNotFound,
+            hull_store::WorkErrorKind::MissionNotFound,
         )))) => tool_error(
             "team_object_not_found",
             format!(

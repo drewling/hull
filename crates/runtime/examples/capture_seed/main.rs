@@ -12,11 +12,11 @@ mod routine;
 use hull_core::CreateWorkInput;
 use hull_core::{
     Actor, AttemptId, AwayIntervalId, BlockedWorkContext, ContentBlock, CreateMissionInput,
-    CreateSliceInput, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
-    DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision, DecisionState,
-    DecisionUrgency, Message, MessageId, MissionId, PodId, PresenceMode, ProjectId, Role, RunId,
-    RunState, Scope, SeatId, SetPresenceInput, SliceId, TaskId, Timestamp, TodoItem, TodoItemId,
-    TodoPlanContent, TodoStatus, ToolCall, ToolCallId, ToolOutcome, ToolResult,
+    DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind,
+    DecisionRequest, DecisionResponseKind, DecisionRevision, DecisionState, DecisionUrgency,
+    Message, MessageId, MissionId, PodId, PresenceMode, ProjectId, Role, RunId, RunState, Scope,
+    SeatId, SetPresenceInput, TaskId, Timestamp, TodoItem, TodoItemId, TodoPlanContent, TodoStatus,
+    ToolCall, ToolCallId, ToolOutcome, ToolResult,
 };
 use hull_runtime::{Runtime, ShutdownMode};
 use hull_store::{CreateDecisionInput, ReplaceSeatTodoPlanInput, Store};
@@ -439,7 +439,7 @@ async fn seed(
     if fixture == CaptureFixture::InboxHandling {
         seed_question(
             &store,
-            Scope::new(project, None, None)?,
+            Scope::of_project(project),
             seat,
             "Which audit item should the team handle next?",
             &["Review the current work", "Choose another item"],
@@ -475,7 +475,7 @@ async fn seed(
             )],
         })?;
         seed_failed_project_run(&store, designer, failed_task, scope)?;
-        // One question inside the mission so its row, page and slice show a waiting count.
+        // One question inside the mission so its row and page show a waiting count.
         seed_question(
             &store,
             scope,
@@ -505,7 +505,7 @@ async fn seed_completed_result(
     runtime
         .create_work(CreateWorkInput {
             task,
-            scope: Scope::new(project, None, None)?,
+            scope: Scope::of_project(project),
             title: "Review release evidence".into(),
             outcome: "Record notes and archive".into(),
             done_condition: Some("Both evidence references are present".into()),
@@ -699,18 +699,6 @@ fn seed_sidebar_fixture(
         goal: None,
         done_condition: None,
     })?;
-    let mut project_home_scope = None;
-    for name in ["Project tree", "Needs You and seats"] {
-        let slice = SliceId::new();
-        store.create_slice(CreateSliceInput {
-            parent: Scope::new(project, Some(mission), None)?,
-            slice,
-            name: name.into(),
-        })?;
-        if name == "Project tree" {
-            project_home_scope = Some(Scope::new(project, Some(mission), Some(slice))?);
-        }
-    }
     let second_mission = MissionId::new();
     store.create_mission(CreateMissionInput {
         project,
@@ -719,12 +707,7 @@ fn seed_sidebar_fixture(
         goal: None,
         done_condition: None,
     })?;
-    store.create_slice(CreateSliceInput {
-        parent: Scope::new(project, Some(second_mission), None)?,
-        slice: SliceId::new(),
-        name: "Review evidence".into(),
-    })?;
-    project_home_scope.ok_or_else(|| "project-home mission slice was not created".into())
+    Ok(Scope::new(project, Some(mission)))
 }
 
 fn seed_failed_project_run(
@@ -772,7 +755,7 @@ fn seed_transcript(
             store.begin_run(&hull_store::NewRun {
                 id: earlier,
                 target: hull_core::RunTarget::Project {
-                    project: Scope::new(project, None, None)?.project(),
+                    project: Scope::of_project(project).project(),
                     task,
                 },
                 seat,
@@ -791,7 +774,7 @@ fn seed_transcript(
     store.begin_run(&hull_store::NewRun {
         id: run,
         target: hull_core::RunTarget::Project {
-            project: Scope::new(project, None, None)?.project(),
+            project: Scope::of_project(project).project(),
             task,
         },
         seat,
@@ -1173,13 +1156,7 @@ fn seed_questions(
             || (*question).to_owned(),
             |batch| format!("{question} (batch {batch})"),
         );
-        let request = seed_question(
-            store,
-            Scope::new(project, None, None)?,
-            seat,
-            &question,
-            options,
-        )?;
+        let request = seed_question(store, Scope::of_project(project), seat, &question, options)?;
         requests.push((request, seat));
     }
     Ok(requests)

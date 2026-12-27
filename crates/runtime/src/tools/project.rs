@@ -155,7 +155,7 @@ pub(super) fn remove_team_object_schema() -> hull_core::ToolSchema {
         "project.remove_team_object",
         serde_json::json!({
             "type": "object",
-            "description": "Remove a pod or mission by ID. Removing a pod ungroups its seats. A finished mission retires its finished slices and keeps their history; active work, questions and routines block removal.",
+            "description": "Remove a pod or mission by ID. Removing a pod ungroups its seats. A finished mission that has history is retired and keeps it; active work, questions and routines block removal.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project; omit to use the current project."},
                 "kind": {"type": "string", "enum": ["pod", "mission"]},
@@ -354,7 +354,7 @@ impl ToolRegistration {
         }))
     }
 
-    /// Registers the current project's mission and slice tree.
+    /// Registers the current project's mission list.
     #[must_use]
     pub fn project_list_missions(project: ProjectId) -> Self {
         Self::new(std::sync::Arc::new(
@@ -516,7 +516,7 @@ pub(crate) fn project_list_missions_schema() -> hull_core::ToolSchema {
         "project.list_missions",
         serde_json::json!({
             "type": "object",
-            "description": "List a project's missions and their slices.",
+            "description": "List a project's missions.",
             "properties": {"project_id": {"type": "string", "description": "Target project ID; omit to use the current project."}},
             "required": [],
             "additionalProperties": false

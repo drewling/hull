@@ -26,7 +26,9 @@ fn team_definition_file_round_trips_authored_data_and_omits_runtime_secrets() {
 
     fs::write(
         &path,
-        text.replace("name = \"Worker\"", "name = \"Edited worker\""),
+        text.replace("name = \"Worker\"", "name = \"Edited worker\"")
+            // Older Hull versions wrote slices; the file must still load.
+            .replace("goal = ", "slices = []\ngoal = "),
     )
     .expect("edit team file");
     let ProjectTeamFileStatus::Found(edited) =
@@ -389,10 +391,6 @@ fn definition() -> ProjectTeamDefinition {
             name: "First mission".to_owned(),
             goal: Some("Ship the project".to_owned()),
             done_condition: Some("Acceptance passes".to_owned()),
-            slices: vec![ProjectTeamSlice {
-                id: SliceId::new(),
-                name: "First slice".to_owned(),
-            }],
         }],
     }
 }

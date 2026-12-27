@@ -254,7 +254,7 @@ async fn cancellation_stops_open_todo_continuation_without_a_later_provider_call
                     seat,
                     crate::SeatMessageExecution {
                         run,
-                        work: Some((Scope::new(project, None, None).unwrap(), task)),
+                        work: Some((Scope::of_project(project), task)),
                         max_output_tokens: Some(32),
                     },
                     route,

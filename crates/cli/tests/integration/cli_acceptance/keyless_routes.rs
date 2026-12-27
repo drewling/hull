@@ -364,7 +364,7 @@ async fn create_due_routine(data: &Path, project: ProjectId, seat: SeatId) -> hu
             definition: RoutineDefinition {
                 id: routine,
                 revision: RoutineRevision::FIRST,
-                scope: Scope::new(project, None, None).unwrap(),
+                scope: Scope::of_project(project),
                 target: seat,
                 work: PinnedRoutineWork {
                     outcome: "Local routine verified".into(),

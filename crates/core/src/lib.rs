@@ -38,8 +38,7 @@ pub use events::{Actor, AwayTriage, DecisionBlockerPin, DecisionSnapshot, RunSta
 pub use ids::{
     AttemptId, AwayIntervalId, CommandId, DecisionId, DecisionOptionId, EventId,
     InvalidProviderCallId, InvalidRevision, MessageId, MissionId, OccurrenceId, PodId, ProjectId,
-    ProviderCallId, RoutineId, RunId, SeatId, SliceId, TaskId, Timestamp, TodoItemId, ToolCallId,
-    WakeId,
+    ProviderCallId, RoutineId, RunId, SeatId, TaskId, Timestamp, TodoItemId, ToolCallId, WakeId,
 };
 pub use mcp::McpCall;
 pub use messages::{
@@ -51,12 +50,12 @@ pub use paths::{
     SourceRevision, image_media_type,
 };
 pub use project::{
-    CreateMissionInput, CreatePodInput, CreateSeatInput, CreateSliceInput,
-    MAX_SEAT_ROLE_PROMPT_BYTES, MissionTaskState, PodRecord, ProjectCreationOutcome,
-    ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState, ProjectListItem,
-    ProjectListPage, ProjectMission, ProjectMissionSnapshot, ProjectMissionTask, ProjectRecord,
-    ProjectRoster, ProjectSeatCursor, ProjectSeatPage, ProjectSlice, RenamePodInput,
-    RenameSeatInput, SEAT_ICON_NAMES, SeatRecord, SetSeatPodInput, TeamObject,
+    CreateMissionInput, CreatePodInput, CreateSeatInput, MAX_SEAT_ROLE_PROMPT_BYTES,
+    MissionTaskState, PodRecord, ProjectCreationOutcome, ProjectLeadDesignation,
+    ProjectLeadProvision, ProjectLeadState, ProjectListItem, ProjectListPage, ProjectMission,
+    ProjectMissionSnapshot, ProjectMissionTask, ProjectRecord, ProjectRoster, ProjectSeatCursor,
+    ProjectSeatPage, RenamePodInput, RenameSeatInput, SEAT_ICON_NAMES, SeatRecord, SetSeatPodInput,
+    TeamObject,
 };
 pub use project_folders::{ProjectFolder, ProjectFolders};
 pub use routine_commands::{
@@ -64,7 +63,7 @@ pub use routine_commands::{
     EditRoutineInput, RoutineLastRun, RoutineLastRunState, RoutineListItem, RoutineListPage,
     RoutineSchedulerPage, SetRoutinePausedInput,
 };
-pub use scope::{Scope, ScopeError};
+pub use scope::Scope;
 pub use seat_model::{
     InvalidSeatModelRoute, MAX_SEAT_MODEL_ROUTE_ID_BYTES, SeatModelRoute, SeatModelSelection,
 };

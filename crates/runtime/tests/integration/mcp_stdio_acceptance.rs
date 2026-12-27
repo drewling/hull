@@ -282,7 +282,7 @@ async fn generate_command(
             owner,
             hull_runtime::SeatMessageExecution {
                 run: RunId::new(),
-                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                work: Some((Scope::of_project(project), task)),
                 max_output_tokens: Some(64),
             },
             RouteId::from(ROUTE),

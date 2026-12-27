@@ -827,7 +827,7 @@ impl Runtime {
         .await
     }
 
-    /// Returns the coherent mission and slice tree used by the project sidebar.
+    /// Returns the coherent mission tree used by the project sidebar.
     /// Counts include only open decisions routed to the user at the returned project cursor.
     ///
     /// # Errors

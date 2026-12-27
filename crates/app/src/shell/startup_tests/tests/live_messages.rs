@@ -244,7 +244,7 @@ async fn opening_an_active_external_seat_shows_early_output(cx: &mut gpui::TestA
                 seat,
                 hull_runtime::SeatMessageExecution {
                     run,
-                    work: Some((hull_core::Scope::new(project, None, None).unwrap(), task)),
+                    work: Some((hull_core::Scope::of_project(project), task)),
                     max_output_tokens: Some(32),
                 },
                 hull_runtime::RouteId::from("local"),

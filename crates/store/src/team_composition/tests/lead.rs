@@ -39,18 +39,6 @@ fn create_lead_project(
     store.ensure_project_lead(project, lead, None).unwrap();
 }
 
-fn lead_slice_input(
-    project: ProjectId,
-    mission: hull_core::MissionId,
-    name: &str,
-) -> CreateSliceInput {
-    CreateSliceInput {
-        parent: Scope::new(project, Some(mission), None).unwrap(),
-        slice: hull_core::SliceId::new(),
-        name: name.to_owned(),
-    }
-}
-
 struct ArchivedTarget {
     _directory: tempfile::TempDir,
     store: Store,
@@ -214,7 +202,6 @@ fn live_run_cannot_mutate_an_archived_target() {
     let mission_snapshot = f.store.project_mission_snapshot(f.target).unwrap();
     assert_eq!(mission_snapshot.missions.len(), 1);
     assert_eq!(mission_snapshot.missions[0].id, f.mission);
-    assert!(mission_snapshot.missions[0].slices.is_empty());
     let uncommitted: i64 = crate::test_support::scalar(
         &f.store,
         "SELECT (SELECT COUNT(*) FROM pods WHERE id=?1)
@@ -523,9 +510,6 @@ fn unused_team_objects_are_removed_but_referenced_ones_are_refused() {
         f.store.project_roster(f.target, 10).unwrap().seats[0].pod,
         None
     );
-    // Finished slices leave with their mission.
-    let slice = lead_slice_input(f.target, f.mission, "Part");
-    f.store.create_slice(slice).unwrap();
     let mission = hull_core::TeamObject::Mission(f.mission);
     // Another project's run owner cannot reach them by ID, and nothing was removed.
     assert!(matches!(
@@ -548,13 +532,10 @@ fn finished_scope_retires_without_losing_work_on_reopen() {
     use hull_core::{ArtifactRef, ContentHash, ProjectRelativePath, TeamObject};
     let f = archived_target();
     f.store.set_project_archived(f.target, false).unwrap();
-    let part = lead_slice_input(f.target, f.mission, "Part");
-    let slice = part.slice;
-    f.store.create_slice(part).unwrap();
     let task = hull_core::TaskId::new();
     let work = hull_core::CreateWorkInput {
         task,
-        scope: Scope::new(f.target, Some(f.mission), Some(slice)).unwrap(),
+        scope: Scope::new(f.target, Some(f.mission)),
         title: "Proof".into(),
         outcome: "Verified".into(),
         done_condition: Some("Saved".into()),
@@ -566,7 +547,7 @@ fn finished_scope_retires_without_losing_work_on_reopen() {
     };
     f.store.create_work(work.clone()).unwrap();
     let remove = |object| f.store.remove_team_object(f.target, object, f.run, f.owner);
-    assert!(matches!(remove(TeamObject::Slice(slice)),
+    assert!(matches!(remove(TeamObject::Mission(f.mission)),
         Err(StoreError::Team(crate::TeamErrorKind::ObjectInUse(usage))) if usage.tasks == 1));
     f.store
         .complete_work_with_evidence(
@@ -580,9 +561,10 @@ fn finished_scope_retires_without_losing_work_on_reopen() {
         )
         .unwrap();
     let before = f.store.work_snapshot(f.target, task, 10).unwrap();
-    for object in [TeamObject::Slice(slice), TeamObject::Mission(f.mission)] {
-        assert_eq!(remove(object).unwrap(), crate::TeamObjectRemoval::Retired);
-    }
+    assert_eq!(
+        remove(TeamObject::Mission(f.mission)).unwrap(),
+        crate::TeamObjectRemoval::Retired
+    );
     drop(f.store);
     let store = Store::open(f._directory.path().join("archived.sqlite3")).unwrap();
     assert!(

@@ -33,7 +33,7 @@ fn create_work(store: &Store, project: ProjectId, seat: SeatId) -> (TaskId, Task
     store
         .create_work(CreateWorkInput {
             task,
-            scope: Scope::new(project, None, None).unwrap(),
+            scope: Scope::of_project(project),
             title: "W3b blocked obligation".into(),
             outcome: "The routed decision is answered".into(),
             done_condition: Some("The obligation can continue".into()),
@@ -56,7 +56,7 @@ fn decision_request(
     DecisionRequest {
         id: DecisionId::new(),
         revision: DecisionRevision::FIRST,
-        scope: hull_core::DecisionScope::Project(Scope::new(project, None, None).unwrap()),
+        scope: hull_core::DecisionScope::Project(Scope::of_project(project)),
         created_at,
         origin: DecisionOrigin {
             task: Some(task),

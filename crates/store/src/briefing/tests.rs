@@ -82,7 +82,7 @@ fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> TaskId {
     store
         .create_work(crate::CreateWorkInput {
             task,
-            scope: Scope::new(project, None, None).unwrap(),
+            scope: Scope::of_project(project),
             title: "briefing task".to_owned(),
             outcome: "completed".to_owned(),
             done_condition: Some("verified".to_owned()),

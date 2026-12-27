@@ -11,7 +11,6 @@ CREATE TABLE decisions(
     state TEXT NOT NULL CHECK(state IN ('open','answered','cancelled')),
     revision INTEGER NOT NULL CHECK(revision > 0),
     mission_id TEXT,
-    slice_id TEXT,
     origin_task_id TEXT,
     blocked_json TEXT NOT NULL CHECK(json_valid(blocked_json)),
     question_kind TEXT NOT NULL,
@@ -27,8 +26,7 @@ CREATE TABLE decisions(
     answer_command_json TEXT CHECK(answer_command_json IS NULL OR json_valid(answer_command_json)),
     about_seat_id TEXT,
     CHECK((blocker_task_id IS NULL)=(blocker_owner_id IS NULL)),
-    CHECK(project_id IS NOT NULL OR (mission_id IS NULL AND slice_id IS NULL)),
-    CHECK(slice_id IS NULL OR mission_id IS NOT NULL),
+    CHECK(project_id IS NOT NULL OR mission_id IS NULL),
     FOREIGN KEY(source_run_id,source_message_id) REFERENCES transcripts(run_id,message_id),
     CHECK((source_run_id IS NULL AND source_attempt IS NULL AND source_message_id IS NULL AND source_call_id IS NULL)
        OR (source_run_id IS NOT NULL AND source_attempt IS NOT NULL AND ((source_message_id IS NULL AND source_call_id IS NULL) OR (source_message_id IS NOT NULL AND source_call_id IS NOT NULL))))
@@ -204,15 +202,6 @@ CREATE TABLE chat_resets(
     shown_from INTEGER
 );
 CREATE INDEX chat_resets_by_seat ON chat_resets(seat_id,id);
-CREATE TABLE slices(
-    retired INTEGER NOT NULL DEFAULT 0 CHECK(retired IN (0,1)),
-    id TEXT PRIMARY KEY,
-    project_id TEXT NOT NULL REFERENCES projects(id),
-    mission_id TEXT NOT NULL,
-    name TEXT NOT NULL,
-    UNIQUE(project_id,mission_id,id),
-    FOREIGN KEY(project_id,mission_id) REFERENCES missions(project_id,id)
-);
 CREATE TABLE tasks(
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id),
@@ -236,7 +225,6 @@ CREATE TABLE tasks(
     state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','completed','cancelled')),
     blocked_reason TEXT,
     mission_id TEXT,
-    slice_id TEXT,
     outcome TEXT,
     done_condition TEXT,
     revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0),
@@ -256,7 +244,6 @@ CREATE TABLE tasks(
     cancellation_actor_json TEXT,
     cancellation_declared_at TEXT,
     FOREIGN KEY(project_id,mission_id) REFERENCES missions(project_id,id),
-    FOREIGN KEY(project_id,mission_id,slice_id) REFERENCES slices(project_id,mission_id,id),
     CHECK(json_valid(evidence_json)),
     CHECK(outcome IS NULL OR input_json IS NOT NULL),
     CHECK((outcome_revision IS NULL AND outcome_source_task_id IS NULL AND outcome_result IS NULL AND outcome_actor_json IS NULL AND outcome_declared_at IS NULL ) OR (outcome_revision IS NOT NULL AND outcome_source_task_id IS NOT NULL AND outcome_result IS NOT NULL AND outcome_actor_json IS NOT NULL AND outcome_declared_at IS NOT NULL )),

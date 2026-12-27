@@ -477,7 +477,6 @@ impl Store {
                 format!("DELETE FROM pending_messages WHERE seat_id IN ({seats}) OR task_id IN ({tasks})"),
                 format!("DELETE FROM runs WHERE id IN ({runs})"),
                 "DELETE FROM tasks WHERE project_id=?1".to_owned(),
-                "DELETE FROM slices WHERE project_id=?1".to_owned(),
                 "DELETE FROM missions WHERE project_id=?1".to_owned(),
                 "DELETE FROM routine_occurrences WHERE project_id=?1".to_owned(),
                 "DELETE FROM routines WHERE project_id=?1".to_owned(),

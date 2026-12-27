@@ -9,8 +9,8 @@ pub use hull_core::SeatWorkingDirectory;
 pub use hull_core::TranscriptRecord;
 use hull_core::{
     Actor, ArtifactRef, AttemptId, ContentHash, Message, MissionId, ProjectId, ProjectRelativePath,
-    RunContext, RunId, RunState, Scope, SeatId, SeatModelRoute, SeatModelSelection, SliceId,
-    TaskId, Timestamp, WakeId,
+    RunContext, RunId, RunState, Scope, SeatId, SeatModelRoute, SeatModelSelection, TaskId,
+    Timestamp, WakeId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 pub use seat_context::ChatHistory;
@@ -95,7 +95,7 @@ use seat_view::{timestamp_text, validate_project_seat};
 pub use seat_working_directory::SetSeatWorkingDirectoryForRunInput;
 pub use team_definition::{
     ProjectTeamDefinition, ProjectTeamDefinitionSnapshot, ProjectTeamDefinitionSyncOutcome,
-    ProjectTeamMission, ProjectTeamPod, ProjectTeamSeat, ProjectTeamSlice,
+    ProjectTeamMission, ProjectTeamPod, ProjectTeamSeat,
 };
 pub use wake_commands::{WakeFailure, WakeStopReason};
 pub(crate) use wake_commands::{parse_wake_failure, parse_wake_stop_reason};
@@ -113,7 +113,7 @@ const MAX_PROJECT_LIST_LIMIT: usize = 500;
 const BASELINE_SCHEMA_VERSION: i64 = 113;
 /// Current SQLite schema version: the baseline plus one per migration. The release workflow
 /// reads this literal, and a test checks it against `persistence::MIGRATIONS`.
-pub const CURRENT_SCHEMA_VERSION: i64 = 138;
+pub const CURRENT_SCHEMA_VERSION: i64 = 139;
 /// SQLite `application_id` stamped on every Hull database ("HULL" in ASCII).
 const HULL_APPLICATION_ID: i64 = 0x4855_4C4C;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -321,7 +321,7 @@ pub enum TeamErrorKind {
     LeadSeatRemoval,
     ProjectLead(ProjectLeadErrorKind),
     Pod(PodErrorKind),
-    /// A pod, mission or slice still has seats, children or work that refer to it.
+    /// A pod or mission still has seats, children or work that refer to it.
     ObjectInUse(ObjectUse),
 }
 
@@ -336,7 +336,6 @@ pub enum TeamObjectRemoval {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ObjectUse {
     pub seats: u32,
-    pub slices: u32,
     pub routines: u32,
     pub tasks: u32,
     pub decisions: u32,
@@ -353,7 +352,7 @@ impl TeamErrorKind {
             Self::LeadSeatRemoval => "the project lead and the calling seat cannot be removed",
             Self::ProjectLead(kind) => kind.message(),
             Self::Pod(kind) => kind.message(),
-            Self::ObjectInUse(_) => "the pod, mission or slice is still referenced",
+            Self::ObjectInUse(_) => "the pod or mission is still referenced",
         }
     }
 }
@@ -413,7 +412,6 @@ impl ProjectErrorKind {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WorkErrorKind {
     MissionNotFound,
-    SliceNotFound,
     InvalidExecutionInput,
     InvalidOutcome,
     NotFound,
@@ -431,7 +429,6 @@ impl WorkErrorKind {
     fn message(self) -> &'static str {
         match self {
             Self::MissionNotFound => "mission does not belong to the requested project",
-            Self::SliceNotFound => "slice does not belong to the requested mission and project",
             Self::InvalidExecutionInput => {
                 "work execution input is invalid for the requested project"
             }

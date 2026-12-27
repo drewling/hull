@@ -64,7 +64,10 @@ fn held_hull_progress_survives_migration_and_two_reopens_once() {
          ALTER TABLE usage DROP COLUMN reported_cache_read;
          DROP TABLE composer_drafts;
          DROP TABLE work_dismissals;
-         CREATE TABLE portable_definition_sources(project_id TEXT);",
+         CREATE TABLE portable_definition_sources(project_id TEXT);
+         CREATE TABLE slices(id TEXT PRIMARY KEY,project_id TEXT,mission_id TEXT,UNIQUE(project_id,mission_id,id));
+         ALTER TABLE tasks ADD COLUMN slice_id TEXT;
+         ALTER TABLE decisions ADD COLUMN slice_id TEXT;",
     )
     .unwrap();
     db.pragma_update(None, "user_version", 120).unwrap();

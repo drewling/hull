@@ -662,6 +662,9 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
              DROP TABLE composer_drafts;
              DROP TABLE work_dismissals;
              CREATE TABLE portable_definition_sources(project_id TEXT);
+             CREATE TABLE slices(id TEXT PRIMARY KEY,project_id TEXT,mission_id TEXT,UNIQUE(project_id,mission_id,id));
+             ALTER TABLE tasks ADD COLUMN slice_id TEXT;
+             ALTER TABLE decisions ADD COLUMN slice_id TEXT;
              UPDATE tasks SET state='pending'; PRAGMA user_version=114;
              INSERT INTO routines(project_id,routine_id,revision,definition_json,updated_at)
                  VALUES('{project}','r',1,'{{}}','2026-01-01T00:00:00Z');

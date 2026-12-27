@@ -218,9 +218,9 @@ fn insert_snapshot(
         ),
         None => (None, None, None, None),
     };
-    let (mission, slice) = match request.scope {
-        DecisionScope::Host => (None, None),
-        DecisionScope::Project(scope) => (scope.mission(), scope.slice()),
+    let mission = match request.scope {
+        DecisionScope::Host => None,
+        DecisionScope::Project(scope) => scope.mission(),
     };
     let question_kind = match request.question_kind {
         hull_core::DecisionQuestionKind::Choose => "choose",
@@ -228,8 +228,8 @@ fn insert_snapshot(
         hull_core::DecisionQuestionKind::ResolveBlock => "resolve_block",
     };
     transaction.execute(
-        "INSERT INTO decisions(project_id,decision_id,requester_seat_id,source_run_id,source_attempt,source_message_id,source_call_id,urgency,created_at,state,revision,mission_id,slice_id,origin_task_id,blocked_json,question_kind,question,response_options_json,evidence_json,proposal_json,review_links_json,blocker_task_id,blocker_owner_id,away_triage_json,ambiguous_triage_json)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25)",
+        "INSERT INTO decisions(project_id,decision_id,requester_seat_id,source_run_id,source_attempt,source_message_id,source_call_id,urgency,created_at,state,revision,mission_id,origin_task_id,blocked_json,question_kind,question,response_options_json,evidence_json,proposal_json,review_links_json,blocker_task_id,blocker_owner_id,away_triage_json,ambiguous_triage_json)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24)",
         params![
             request.scope.project().map(|project| project.to_string()),
             request.id.to_string(),
@@ -243,7 +243,6 @@ fn insert_snapshot(
             state,
             i64::try_from(request.revision.get()).map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?,
             mission.map(|id| id.to_string()),
-            slice.map(|id| id.to_string()),
             request.origin.task.map(|id| id.to_string()),
             serde_json::to_string(&request.blocked)?,
             question_kind,
@@ -268,22 +267,12 @@ fn json_column<T: serde::de::DeserializeOwned>(row: &Row<'_>, name: &str) -> Res
 fn decision_scope(row: &Row<'_>) -> Result<DecisionScope, StoreError> {
     let project: Option<String> = row.get("project_id")?;
     let mission: Option<String> = row.get("mission_id")?;
-    let slice: Option<String> = row.get("slice_id")?;
     match project {
-        None if mission.is_none() && slice.is_none() => Ok(DecisionScope::Host),
-        Some(project) => Ok(DecisionScope::Project(
-            hull_core::Scope::new(
-                crate::parse_id(&project)?,
-                mission.as_deref().map(crate::parse_id).transpose()?,
-                slice.as_deref().map(crate::parse_id).transpose()?,
-            )
-            .map_err(|source| {
-                StoreError::caused(
-                    StoreError::Persistence(crate::PersistenceError::MalformedRecord),
-                    source,
-                )
-            })?,
-        )),
+        None if mission.is_none() => Ok(DecisionScope::Host),
+        Some(project) => Ok(DecisionScope::Project(hull_core::Scope::new(
+            crate::parse_id(&project)?,
+            mission.as_deref().map(crate::parse_id).transpose()?,
+        ))),
         None => Err(StoreError::Persistence(
             crate::PersistenceError::MalformedRecord,
         )),
@@ -434,7 +423,7 @@ fn load_decision_record(
     };
     // The caller already verified the authorized project set in this transaction.
     if let DecisionScope::Project(scope) = record.snapshot.request.scope {
-        crate::work_validation::validate_scope_mission_and_slice(transaction, &scope, true)?;
+        crate::work_validation::validate_scope_mission(transaction, &scope, true)?;
     }
     Ok(record)
 }

@@ -1,6 +1,6 @@
 use super::*;
 use crate::test_support::{add_project, add_seat, open_store};
-use hull_core::{CreateMissionInput, CreateSliceInput, PodId};
+use hull_core::{CreateMissionInput, PodId};
 
 fn create_project_with_seat(
     store: &Store,

@@ -98,7 +98,7 @@ async fn hull_chat_adds_a_folder_once_before_any_project_exists() {
             seat: lead,
             execution: SeatMessageExecution {
                 run: RunId::new(),
-                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                work: Some((Scope::of_project(project), task)),
                 max_output_tokens: None,
             },
             message: Message::from_text(Role::User, "Water the beds"),
@@ -115,7 +115,7 @@ async fn hull_chat_adds_a_folder_once_before_any_project_exists() {
     reopened
         .create_user_requested_work(CreateWorkInput {
             task: TaskId::new(),
-            scope: Scope::new(second_project, None, None).unwrap(),
+            scope: Scope::of_project(second_project),
             title: "Tend orchard".into(),
             outcome: "Tend orchard".into(),
             done_condition: None,

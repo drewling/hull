@@ -106,7 +106,7 @@ impl Harness {
                     owner,
                     hull_runtime::SeatMessageExecution {
                         run,
-                        work: Some((Scope::new(project, None, None).unwrap(), task)),
+                        work: Some((Scope::of_project(project), task)),
                         max_output_tokens: Some(64),
                     },
                     route,

@@ -136,7 +136,7 @@ async fn lead_request(runtime: &Runtime, project: ProjectId, lead: SeatId, text:
             seat: lead,
             execution: SeatMessageExecution {
                 run: RunId::new(),
-                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                work: Some((Scope::of_project(project), task)),
                 max_output_tokens: Some(512),
             },
             message: Message::from_text(Role::User, text),

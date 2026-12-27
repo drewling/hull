@@ -33,9 +33,8 @@ fn switching_questions_keeps_their_drafts_and_cancels_recording(
             view.dictation = dictation;
             let (mut first, _) = crate::decisions::test_support::fixture();
             let (mut second, _) = crate::decisions::test_support::fixture();
-            first.request.scope = hull_core::DecisionScope::Project(
-                hull_core::Scope::new(project, None, None).expect("question scope"),
-            );
+            first.request.scope =
+                hull_core::DecisionScope::Project(hull_core::Scope::of_project(project));
             second.request.scope = first.request.scope;
             let (first_id, second_id) = (first.request.id, second.request.id);
             view.state.rows = vec![first, second];

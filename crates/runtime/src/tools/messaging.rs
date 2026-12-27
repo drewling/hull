@@ -659,8 +659,7 @@ impl Runtime {
             }
             Some(CreateWorkInput {
                 task,
-                scope: Scope::new(project, scope, None)
-                    .map_err(|_| RuntimeError::InvalidSeatMessage)?,
+                scope: Scope::new(project, scope),
                 title: hull_core::work::work_title(&outcome),
                 outcome,
                 done_condition: None,

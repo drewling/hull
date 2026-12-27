@@ -40,10 +40,10 @@ pub(super) fn validate_scope_parents(
     scope: &Scope,
 ) -> Result<(), StoreError> {
     validate_project_exists(transaction, scope.project())?;
-    validate_scope_mission_and_slice(transaction, scope, false)
+    validate_scope_mission(transaction, scope, false)
 }
 
-pub(super) fn validate_scope_mission_and_slice(
+pub(super) fn validate_scope_mission(
     transaction: &Transaction<'_>,
     scope: &Scope,
     include_retired: bool,
@@ -51,49 +51,35 @@ pub(super) fn validate_scope_mission_and_slice(
     let Some(mission) = scope.mission() else {
         return Ok(());
     };
-    let slice_matches: bool = transaction
+    transaction
         .query_row(
-            "SELECT ?3 IS NULL OR EXISTS(
-                 SELECT 1 FROM slices WHERE id=?3 AND project_id=?1 AND mission_id=?2 AND (?4 OR retired=0)
-             ) FROM missions WHERE project_id=?1 AND id=?2 AND (?4 OR retired=0)",
+            "SELECT 1 FROM missions WHERE project_id=?1 AND id=?2 AND (?3 OR retired=0)",
             params![
                 scope.project().to_string(),
                 mission.to_string(),
-                scope.slice().map(|id| id.to_string()),
-                include_retired,
+                include_retired
             ],
-            |row| row.get(0),
+            |_| Ok(()),
         )
         .optional()?
-        .ok_or(StoreError::Work(crate::WorkErrorKind::MissionNotFound))?;
-    if !slice_matches {
-        return Err(StoreError::Work(crate::WorkErrorKind::SliceNotFound));
-    }
-    Ok(())
+        .ok_or(StoreError::Work(crate::WorkErrorKind::MissionNotFound))
 }
 
 pub(super) fn work_scope(transaction: &Transaction<'_>, task: TaskId) -> Result<Scope, StoreError> {
-    let row: Option<(String, Option<String>, Option<String>)> = transaction
+    let row: Option<(String, Option<String>)> = transaction
         .query_row(
-            "SELECT project_id,mission_id,slice_id FROM tasks WHERE id=?1",
+            "SELECT project_id,mission_id FROM tasks WHERE id=?1",
             [task.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    let Some((project, mission, slice)) = row else {
+    let Some((project, mission)) = row else {
         return Err(StoreError::Work(crate::WorkErrorKind::NotFound));
     };
-    Scope::new(
+    Ok(Scope::new(
         parse_id(&project)?,
         mission.map(|value| parse_id(&value)).transpose()?,
-        slice.map(|value| parse_id(&value)).transpose()?,
-    )
-    .map_err(|source| {
-        StoreError::caused(
-            StoreError::Persistence(crate::PersistenceError::MalformedRecord),
-            source,
-        )
-    })
+    ))
 }
 
 pub(super) fn validate_work_not_cancelled(

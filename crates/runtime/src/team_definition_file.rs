@@ -5,11 +5,10 @@ use crate::{
 };
 use hull_core::{
     ContentHash, DecisionId, MissionId, PodId, ProjectId, ProjectRelativePath, SeatId,
-    SeatModelRoute, SliceId,
+    SeatModelRoute,
 };
 use hull_store::{
-    ProjectTeamDefinition, ProjectTeamMission, ProjectTeamPod, ProjectTeamSeat, ProjectTeamSlice,
-    Store, StoreError,
+    ProjectTeamDefinition, ProjectTeamMission, ProjectTeamPod, ProjectTeamSeat, Store, StoreError,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -152,14 +151,10 @@ struct TeamMissionFile {
     goal: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     done_condition: Option<String>,
-    slices: Vec<TeamSliceFile>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct TeamSliceFile {
-    id: SliceId,
-    name: String,
+    /// Written by an older Hull and not read.
+    #[serde(default, skip_serializing)]
+    #[expect(dead_code, reason = "Accepted so an older file still loads.")]
+    slices: serde::de::IgnoredAny,
 }
 
 impl TeamDefinitionFile {
@@ -206,14 +201,7 @@ impl TeamDefinitionFile {
                     name: mission.name.clone(),
                     goal: mission.goal.clone(),
                     done_condition: mission.done_condition.clone(),
-                    slices: mission
-                        .slices
-                        .iter()
-                        .map(|slice| TeamSliceFile {
-                            id: slice.id,
-                            name: slice.name.clone(),
-                        })
-                        .collect(),
+                    slices: serde::de::IgnoredAny,
                 })
                 .collect(),
         }
@@ -266,14 +254,6 @@ impl TeamDefinitionFile {
                 name: mission.name,
                 goal: mission.goal,
                 done_condition: mission.done_condition,
-                slices: mission
-                    .slices
-                    .into_iter()
-                    .map(|slice| ProjectTeamSlice {
-                        id: slice.id,
-                        name: slice.name,
-                    })
-                    .collect(),
             })
             .collect();
         Ok(ProjectTeamDefinition {

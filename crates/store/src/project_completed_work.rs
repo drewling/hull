@@ -17,7 +17,6 @@ pub(crate) type CompletedWorkRow = (
     String,
     Option<String>,
     Option<String>,
-    Option<String>,
 );
 
 /// The `deliveries` common table: results shown in Delivered for project `?1`, ranked so
@@ -29,7 +28,7 @@ pub(crate) type CompletedWorkRow = (
 /// revisions.
 pub(crate) const DELIVERIES: &str = "deliveries AS (
      SELECT t.rowid AS task_row, t.id, t.revision AS task_revision, t.accepted_at,
-            t.outcome_declared_at, t.mission_id AS mission, t.slice_id AS slice,
+            t.outcome_declared_at, t.mission_id AS mission,
             MAX(ROW_NUMBER() OVER (PARTITION BY COALESCE(t.revision_root,t.id)
                     ORDER BY t.rowid DESC,t.outcome_declared_at DESC,t.id DESC),
                 ROW_NUMBER() OVER (PARTITION BY COALESCE(t.reply_message_id,t.id)
@@ -81,7 +80,7 @@ fn load_completed_work_page(
              )
              SELECT tasks.rowid,tasks.id,tasks.revision,tasks.outcome_declared_at,tasks.outcome_revision,
                     octet_length(tasks.outcome_result),tasks.outcome_source_task_id,tasks.outcome_actor_json,latest,
-                    tasks.mission_id,tasks.slice_id,tasks.outcome_path_context
+                    tasks.mission_id,tasks.outcome_path_context
              FROM visible JOIN tasks ON tasks.rowid=task_row
              ORDER BY tasks.outcome_declared_at DESC,tasks.id DESC LIMIT ?2",
         ))?;
@@ -99,7 +98,6 @@ fn load_completed_work_page(
                     row.get(8)?,
                     row.get(9)?,
                     row.get(10)?,
-                    row.get(11)?,
                 ))
             })?
             .collect::<Result<Vec<_>, _>>()?
@@ -129,20 +127,9 @@ pub(crate) fn parse_completed_work_row(
         actor,
         latest_delivery,
         mission,
-        slice,
         path_context,
     ) = row;
-    let scope = Scope::new(
-        project,
-        mission.as_deref().map(parse_id).transpose()?,
-        slice.as_deref().map(parse_id).transpose()?,
-    )
-    .map_err(|source| {
-        StoreError::caused(
-            StoreError::Persistence(crate::PersistenceError::MalformedRecord),
-            source,
-        )
-    })?;
+    let scope = Scope::new(project, mission.as_deref().map(parse_id).transpose()?);
     let task = parse_id::<TaskId>(&task)?;
     let task_revision = u64::try_from(task_revision)
         .ok()
@@ -263,7 +250,7 @@ mod tests {
                 done_condition: Some("Done".into()),
             })
             .unwrap();
-        let scoped = Scope::new(project, Some(mission), None).unwrap();
+        let scoped = Scope::new(project, Some(mission));
         let lead_scope = std::cell::Cell::new(scoped);
         let next_revision = std::cell::Cell::new(None);
         let start = |owner, requester, origin, notice: bool| {
@@ -396,15 +383,17 @@ mod tests {
         assert!(page.items.iter().any(|item| item.task == continuation));
         assert!(!page.items.iter().any(|item| item.task == reply));
 
-        let slice = hull_core::SliceId::new();
+        let reorder = hull_core::MissionId::new();
         store
-            .create_slice(hull_core::CreateSliceInput {
-                parent: scoped,
-                slice,
+            .create_mission(hull_core::CreateMissionInput {
+                project,
+                mission: reorder,
                 name: "Reorder list".into(),
+                goal: None,
+                done_condition: None,
             })
             .unwrap();
-        let list = Scope::new(project, Some(mission), Some(slice)).unwrap();
+        let list = Scope::new(project, Some(reorder));
         lead_scope.set(list);
         let original = deliver(lead, SeatId::HULL_LEAD, None, false, true);
         store.accept_task(original, Actor::User).unwrap();
@@ -438,7 +427,7 @@ mod tests {
         dismiss(update, false);
         sql(
             &store,
-            "UPDATE tasks SET slice_id=NULL WHERE id=?1",
+            "UPDATE tasks SET mission_id=NULL WHERE id=?1",
             params![update.to_string()],
         );
         let page = store
@@ -447,8 +436,8 @@ mod tests {
         assert!(!page.items.iter().any(|item| item.task == original));
         sql(
             &store,
-            "UPDATE tasks SET slice_id=?1 WHERE id=?2",
-            params![slice.to_string(), update.to_string()],
+            "UPDATE tasks SET mission_id=?1 WHERE id=?2",
+            params![reorder.to_string(), update.to_string()],
         );
         let through = store
             .project_completed_work(project, PROJECT_COMPLETED_WORK_PAGE_SIZE)

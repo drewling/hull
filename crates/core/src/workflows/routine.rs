@@ -341,7 +341,7 @@ mod tests {
     #[test]
     fn routine_validation_limits_instruction_size_and_orders_weekdays() {
         let zone = ValidatedZone::parse("America/Los_Angeles").unwrap();
-        let scope = Scope::new(crate::ProjectId::new(), None, None).unwrap();
+        let scope = Scope::of_project(crate::ProjectId::new());
         let definition = RoutineDefinition {
             id: RoutineId::new(),
             revision: RoutineRevision::FIRST,
@@ -394,7 +394,7 @@ mod tests {
     #[test]
     fn routine_validates_next_due_identity() {
         let routine_id = RoutineId::new();
-        let scope = Scope::new(crate::ProjectId::new(), None, None).unwrap();
+        let scope = Scope::of_project(crate::ProjectId::new());
         let mut definition = RoutineDefinition {
             id: routine_id,
             revision: RoutineRevision::FIRST,

@@ -1,4 +1,4 @@
-use crate::{Actor, MissionId, PodId, ProjectId, Scope, SeatId, SliceId, Timestamp};
+use crate::{Actor, MissionId, PodId, ProjectId, SeatId, Timestamp};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -171,13 +171,6 @@ pub struct CreateMissionInput {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct CreateSliceInput {
-    pub parent: Scope,
-    pub slice: SliceId,
-    pub name: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CreateSeatInput {
     pub project: ProjectId,
     pub seat: SeatId,
@@ -206,7 +199,6 @@ pub struct CreatePodInput {
 pub enum TeamObject {
     Pod(PodId),
     Mission(MissionId),
-    Slice(SliceId),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -255,16 +247,15 @@ pub struct ProjectLeadProvision {
     pub created: bool,
 }
 
-/// One mission and its slices for the project sidebar.
+/// One mission for the project sidebar.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectMission {
     pub id: MissionId,
     pub name: String,
     pub goal: Option<String>,
     pub done_condition: Option<String>,
-    /// Open decisions routed to the user in this mission or any of its slices.
+    /// Open decisions routed to the user in this mission.
     pub needs_you_count: u64,
-    pub slices: Vec<ProjectSlice>,
     /// What Project home lists under the mission. Agents read the work tools instead.
     #[serde(skip)]
     pub tasks: Vec<ProjectMissionTask>,
@@ -305,17 +296,8 @@ pub struct ProjectMissionTask {
     pub result: Option<crate::ProjectCompletedWorkItem>,
 }
 
-/// One slice in a project sidebar mission row.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct ProjectSlice {
-    pub id: SliceId,
-    pub name: String,
-    /// Open decisions routed to the user in this exact slice scope.
-    pub needs_you_count: u64,
-}
-
 /// Coherent, restart-safe mission tree.
-/// Mission order and slice order follow durable insertion order; mission counts include slices.
+/// Mission order follows durable insertion order.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectMissionSnapshot {
     pub project: ProjectId,

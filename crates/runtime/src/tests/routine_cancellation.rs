@@ -211,7 +211,7 @@ fn routine_definition(
     RoutineDefinition {
         id,
         revision,
-        scope: Scope::new(project, None, None).unwrap(),
+        scope: Scope::of_project(project),
         target,
         work: PinnedRoutineWork {
             outcome: outcome.to_owned(),

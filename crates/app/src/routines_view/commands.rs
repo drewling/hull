@@ -219,11 +219,7 @@ impl RoutinesView {
                 definition: original,
             })
         } else {
-            let Ok(scope) = Scope::new(self.data.project(), None, None) else {
-                self.editor_error = Some("Couldn't prepare the routine. Try again.");
-                cx.notify();
-                return;
-            };
+            let scope = Scope::of_project(self.data.project());
             PendingCommand::Create(CreateRoutineInput {
                 scheduled_at: Timestamp::now(),
                 definition: RoutineDefinition {

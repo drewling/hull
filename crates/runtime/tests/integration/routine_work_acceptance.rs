@@ -223,7 +223,7 @@ pub(super) async fn create_one_off(
             definition: RoutineDefinition {
                 id,
                 revision: RoutineRevision::FIRST,
-                scope: Scope::new(project, None, None)?,
+                scope: Scope::of_project(project),
                 target: seat,
                 work: PinnedRoutineWork {
                     outcome: "Release plan reviewed".into(),
@@ -326,7 +326,7 @@ async fn admit_routine_task(
             definition: RoutineDefinition {
                 id: routine,
                 revision: RoutineRevision::FIRST,
-                scope: Scope::new(project, None, None)?,
+                scope: Scope::of_project(project),
                 target: seat,
                 work: PinnedRoutineWork {
                     outcome: outcome.into(),
@@ -605,7 +605,7 @@ async fn skipped_routine_time_stays_skipped_after_reopen_and_the_next_one_runs()
             definition: RoutineDefinition {
                 id: routine,
                 revision: RoutineRevision::FIRST,
-                scope: Scope::new(project, None, None)?,
+                scope: Scope::of_project(project),
                 target: seat,
                 work: PinnedRoutineWork {
                     outcome: "Daily report".into(),

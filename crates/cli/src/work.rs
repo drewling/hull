@@ -18,7 +18,7 @@ pub(super) async fn work_create(
     detach: bool,
     artifact_root: &Path,
 ) -> Result<Value, CliError> {
-    let scope = Scope::new(project, None, None).map_err(|error| CliError(error.to_string()))?;
+    let scope = Scope::of_project(project);
     let prompt = prompt.trim();
     if prompt.is_empty() {
         return Err(CliError("work prompt must not be empty".into()));

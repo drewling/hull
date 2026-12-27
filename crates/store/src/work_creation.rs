@@ -2,7 +2,7 @@ use super::{
     Actor, CreateWorkInput, Message, ProjectId, RunId, SeatId, Store, StoreError, TaskId, parse_id,
     validate_project_exists, validate_scope_parents, validate_seat_membership,
 };
-use hull_core::{CreateMissionInput, CreateSliceInput, MissionId, Scope};
+use hull_core::{CreateMissionInput, MissionId, Scope};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 /// Input for atomically creating a task and the messages its seat starts from.
@@ -79,8 +79,8 @@ pub(super) fn persist_create_work(
     validate_seat_membership(transaction, input.scope.project(), input.owner)?;
     let task_input = first_task_input(transaction, input.owner, &input.input)?;
     transaction.execute(
-        "INSERT INTO tasks(id,project_id,title,accepted_at,delivery_requested,owner,mission_id,slice_id,outcome,done_condition,input_json)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+        "INSERT INTO tasks(id,project_id,title,accepted_at,delivery_requested,owner,mission_id,outcome,done_condition,input_json)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
         params![
             input.task.to_string(),
             input.scope.project().to_string(),
@@ -89,7 +89,6 @@ pub(super) fn persist_create_work(
             delivery_requested,
             input.owner.to_string(),
             input.scope.mission().map(|id| id.to_string()),
-            input.scope.slice().map(|id| id.to_string()),
             input.outcome,
             input.done_condition,
             task_input
@@ -172,42 +171,6 @@ impl Store {
                 |row| row.get(0),
             )?;
             Ok(exists.then_some(mission))
-        })
-    }
-
-    /// Creates a slice under an existing project mission.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the parent mission is invalid, the slice ID already exists, or persistence fails.
-    pub fn create_slice(&self, input: CreateSliceInput) -> Result<(), StoreError> {
-        self.with_connection(move |connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let mission = input
-                .parent
-                .mission()
-                .ok_or(StoreError::Work(crate::WorkErrorKind::MissionNotFound))?;
-            if input.parent.slice().is_some() {
-                return Err(StoreError::Work(crate::WorkErrorKind::MissionNotFound));
-            }
-            validate_project_exists(&transaction, input.parent.project())?;
-            crate::work_validation::validate_scope_mission_and_slice(
-                &transaction,
-                &input.parent,
-                false,
-            )?;
-            transaction.execute(
-                "INSERT INTO slices(id,project_id,mission_id,name) VALUES(?1,?2,?3,?4)",
-                params![
-                    input.slice.to_string(),
-                    input.parent.project().to_string(),
-                    mission.to_string(),
-                    input.name
-                ],
-            )?;
-            transaction.commit()?;
-            Ok(())
         })
     }
 
@@ -334,33 +297,19 @@ impl Store {
         task: TaskId,
     ) -> Result<(Scope, Option<Vec<Message>>), StoreError> {
         self.with_connection(|connection| {
-            let (task_project, mission, slice, input): (
-                String,
-                Option<String>,
-                Option<String>,
-                Option<String>,
-            ) = connection
-                .query_row(
-                    "SELECT project_id,mission_id,slice_id,input_json FROM tasks WHERE id=?1",
-                    [task.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-                )
-                .optional()?
-                .ok_or(StoreError::Work(crate::WorkErrorKind::TaskNotFound))?;
+            let (task_project, mission, input): (String, Option<String>, Option<String>) =
+                connection
+                    .query_row(
+                        "SELECT project_id,mission_id,input_json FROM tasks WHERE id=?1",
+                        [task.to_string()],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    )
+                    .optional()?
+                    .ok_or(StoreError::Work(crate::WorkErrorKind::TaskNotFound))?;
             if parse_id::<ProjectId>(&task_project)? != project {
                 return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
             }
-            let scope = Scope::new(
-                project,
-                mission.as_deref().map(parse_id).transpose()?,
-                slice.as_deref().map(parse_id).transpose()?,
-            )
-            .map_err(|source| {
-                StoreError::caused(
-                    StoreError::Persistence(crate::PersistenceError::MalformedRecord),
-                    source,
-                )
-            })?;
+            let scope = Scope::new(project, mission.as_deref().map(parse_id).transpose()?);
             let input = input
                 .map(|input| serde_json::from_str(&input).map_err(StoreError::from))
                 .transpose()?;

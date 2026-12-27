@@ -711,8 +711,7 @@ impl RuntimeProjectData {
             "File attachment".to_owned()
         };
         let task = TaskId::new();
-        let scope = Scope::new(self.project, None, None)
-            .map_err(|_| "The project scope could not be prepared for this seat.".to_owned())?;
+        let scope = Scope::of_project(self.project);
         self.start_work_with_progress(
             WorkStartPlan {
                 create: CreateWorkInput {

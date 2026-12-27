@@ -28,7 +28,7 @@ fn fixture_with_report_requested(report_requested: bool) -> Fixture {
 
     let routine = RoutineId::new();
     let at = Timestamp::now();
-    let scope = Scope::new(project, None, None).unwrap();
+    let scope = Scope::of_project(project);
     let definition = RoutineDefinition {
         id: routine,
         revision: RoutineRevision::FIRST,

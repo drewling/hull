@@ -57,7 +57,7 @@ async fn admitted_message_to_named_teammate_is_saved_during_drain() {
                 seat,
                 SeatMessageExecution {
                     run: RunId::new(),
-                    work: Some((Scope::new(project, None, None).unwrap(), task)),
+                    work: Some((Scope::of_project(project), task)),
                     max_output_tokens: Some(128),
                 },
                 route,
@@ -152,7 +152,7 @@ async fn run_team_request(runtime: &Runtime, project: ProjectId, seat: SeatId, r
             seat,
             SeatMessageExecution {
                 run: RunId::new(),
-                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                work: Some((Scope::of_project(project), task)),
                 max_output_tokens: Some(128),
             },
             route.clone(),

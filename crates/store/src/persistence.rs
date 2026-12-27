@@ -591,6 +591,96 @@ UPDATE runs SET route_id=(SELECT account FROM temp.saved_routes AS saved WHERE s
 DROP TABLE temp.saved_routes;",
     // Hull no longer reads `.hull/project.json`, the only writer of this table.
     "DROP TABLE portable_definition_sources",
+    // Nothing but a hand-written team file could create a slice. A column named in a constraint
+    // cannot be dropped, so both tables are rebuilt.
+    "CREATE TABLE decisions_rebuilt(
+    project_id TEXT REFERENCES projects(id),
+    decision_id TEXT PRIMARY KEY,
+    requester_seat_id TEXT NOT NULL REFERENCES seats(id),
+    source_run_id TEXT REFERENCES runs(id),
+    source_attempt INTEGER CHECK(source_attempt IS NULL OR source_attempt > 0),
+    source_message_id TEXT,
+    source_call_id TEXT,
+    urgency TEXT NOT NULL CHECK(urgency IN ('urgent','normal')),
+    created_at TEXT NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('open','answered','cancelled')),
+    revision INTEGER NOT NULL CHECK(revision > 0),
+    mission_id TEXT,
+    origin_task_id TEXT,
+    blocked_json TEXT NOT NULL CHECK(json_valid(blocked_json)),
+    question_kind TEXT NOT NULL,
+    question TEXT NOT NULL,
+    response_options_json TEXT NOT NULL CHECK(json_valid(response_options_json)),
+    evidence_json TEXT NOT NULL CHECK(json_valid(evidence_json)),
+    proposal_json TEXT CHECK(proposal_json IS NULL OR json_valid(proposal_json)),
+    review_links_json TEXT NOT NULL CHECK(json_valid(review_links_json)),
+    blocker_task_id TEXT,
+    blocker_owner_id TEXT,
+    away_triage_json TEXT CHECK(away_triage_json IS NULL OR json_valid(away_triage_json)),
+    ambiguous_triage_json TEXT NOT NULL CHECK(json_valid(ambiguous_triage_json)),
+    answer_command_json TEXT CHECK(answer_command_json IS NULL OR json_valid(answer_command_json)),
+    about_seat_id TEXT,
+    CHECK((blocker_task_id IS NULL)=(blocker_owner_id IS NULL)),
+    CHECK(project_id IS NOT NULL OR mission_id IS NULL),
+    FOREIGN KEY(source_run_id,source_message_id) REFERENCES transcripts(run_id,message_id),
+    CHECK((source_run_id IS NULL AND source_attempt IS NULL AND source_message_id IS NULL AND source_call_id IS NULL)
+       OR (source_run_id IS NOT NULL AND source_attempt IS NOT NULL AND ((source_message_id IS NULL AND source_call_id IS NULL) OR (source_message_id IS NOT NULL AND source_call_id IS NOT NULL))))
+);
+INSERT INTO decisions_rebuilt(project_id,decision_id,requester_seat_id,source_run_id,source_attempt,source_message_id,source_call_id,urgency,created_at,state,revision,mission_id,origin_task_id,blocked_json,question_kind,question,response_options_json,evidence_json,proposal_json,review_links_json,blocker_task_id,blocker_owner_id,away_triage_json,ambiguous_triage_json,answer_command_json,about_seat_id)
+ SELECT project_id,decision_id,requester_seat_id,source_run_id,source_attempt,source_message_id,source_call_id,urgency,created_at,state,revision,mission_id,origin_task_id,blocked_json,question_kind,question,response_options_json,evidence_json,proposal_json,review_links_json,blocker_task_id,blocker_owner_id,away_triage_json,ambiguous_triage_json,answer_command_json,about_seat_id FROM decisions;
+DROP TABLE decisions;
+ALTER TABLE decisions_rebuilt RENAME TO decisions;
+CREATE UNIQUE INDEX decisions_by_source_call ON decisions(source_run_id,source_call_id) WHERE source_call_id IS NOT NULL;
+CREATE INDEX decisions_by_inbox ON decisions(project_id,state,urgency,created_at,decision_id);
+CREATE INDEX decisions_by_project_state ON decisions(project_id,state,created_at,decision_id);
+CREATE TABLE tasks_rebuilt(
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    title TEXT NOT NULL,
+    accepted_at TEXT,
+    delivery_requested INTEGER NOT NULL DEFAULT 0 CHECK(delivery_requested IN (0,1)),
+    owner TEXT,
+    requester_seat TEXT,
+    requester_run TEXT REFERENCES runs(id),
+    origin_task TEXT,
+    revision_root TEXT REFERENCES tasks_rebuilt(id),
+    reply_message_id TEXT,
+    needs_no_answer INTEGER NOT NULL DEFAULT 0 CHECK(needs_no_answer IN (0,1)),
+    state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','completed','cancelled')),
+    blocked_reason TEXT,
+    mission_id TEXT,
+    outcome TEXT,
+    done_condition TEXT,
+    revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0),
+    input_json TEXT,
+    evidence_json TEXT NOT NULL DEFAULT '[]',
+    outcome_revision INTEGER CHECK(outcome_revision IS NULL OR outcome_revision > 0),
+    outcome_source_task_id TEXT REFERENCES tasks_rebuilt(id),
+    outcome_result TEXT,
+    outcome_path_context TEXT,
+    outcome_actor_json TEXT,
+    outcome_declared_at TEXT,
+    cancellation_source_task_id TEXT REFERENCES tasks_rebuilt(id),
+    cancellation_source_run_id TEXT REFERENCES runs(id),
+    cancellation_source_attempt INTEGER CHECK(cancellation_source_attempt IS NULL OR cancellation_source_attempt > 0),
+    cancellation_revision INTEGER CHECK(cancellation_revision IS NULL OR cancellation_revision > 0),
+    cancellation_reason TEXT,
+    cancellation_actor_json TEXT,
+    cancellation_declared_at TEXT,
+    FOREIGN KEY(project_id,mission_id) REFERENCES missions(project_id,id),
+    CHECK(json_valid(evidence_json)),
+    CHECK(outcome IS NULL OR input_json IS NOT NULL),
+    CHECK((outcome_revision IS NULL AND outcome_source_task_id IS NULL AND outcome_result IS NULL AND outcome_actor_json IS NULL AND outcome_declared_at IS NULL ) OR (outcome_revision IS NOT NULL AND outcome_source_task_id IS NOT NULL AND outcome_result IS NOT NULL AND outcome_actor_json IS NOT NULL AND outcome_declared_at IS NOT NULL )),
+    CHECK((cancellation_revision IS NULL AND cancellation_source_task_id IS NULL AND cancellation_source_run_id IS NULL AND cancellation_source_attempt IS NULL AND cancellation_reason IS NULL AND cancellation_actor_json IS NULL AND cancellation_declared_at IS NULL ) OR (cancellation_revision IS NOT NULL AND cancellation_source_task_id IS NOT NULL AND cancellation_source_run_id IS NOT NULL AND cancellation_source_attempt IS NOT NULL AND cancellation_reason IS NOT NULL AND cancellation_actor_json IS NOT NULL AND cancellation_declared_at IS NOT NULL ))
+);
+INSERT INTO tasks_rebuilt(id,project_id,title,accepted_at,delivery_requested,owner,requester_seat,requester_run,origin_task,revision_root,reply_message_id,needs_no_answer,state,blocked_reason,mission_id,outcome,done_condition,revision,input_json,evidence_json,outcome_revision,outcome_source_task_id,outcome_result,outcome_path_context,outcome_actor_json,outcome_declared_at,cancellation_source_task_id,cancellation_source_run_id,cancellation_source_attempt,cancellation_revision,cancellation_reason,cancellation_actor_json,cancellation_declared_at)
+ SELECT id,project_id,title,accepted_at,delivery_requested,owner,requester_seat,requester_run,origin_task,revision_root,reply_message_id,needs_no_answer,state,blocked_reason,mission_id,outcome,done_condition,revision,input_json,evidence_json,outcome_revision,outcome_source_task_id,outcome_result,outcome_path_context,outcome_actor_json,outcome_declared_at,cancellation_source_task_id,cancellation_source_run_id,cancellation_source_attempt,cancellation_revision,cancellation_reason,cancellation_actor_json,cancellation_declared_at FROM tasks;
+DROP TABLE tasks;
+ALTER TABLE tasks_rebuilt RENAME TO tasks;
+CREATE INDEX tasks_by_requester_run ON tasks(requester_run,reply_message_id) WHERE requester_run IS NOT NULL;
+CREATE INDEX tasks_by_project_owner_state ON tasks(project_id,owner,state,id);
+CREATE INDEX tasks_by_project_id ON tasks(project_id,id);
+DROP TABLE slices;",
 ];
 
 /// Creates the schema or upgrades it; `true` when an existing database was upgraded.

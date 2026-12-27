@@ -264,7 +264,7 @@ async fn generate_todo_run(
             seat,
             crate::SeatMessageExecution {
                 run: RunId::new(),
-                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                work: Some((Scope::of_project(project), task)),
                 max_output_tokens: Some(32),
             },
             route,

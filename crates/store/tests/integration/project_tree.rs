@@ -1,7 +1,7 @@
 use crate::{decision_request, manual_answer, work};
 use hull_core::{
-    Actor, CreateMissionInput, CreateSliceInput, DecisionId, DecisionOptionId, DecisionScope,
-    ProjectId, Scope, SeatId, SliceId, TaskId,
+    Actor, CreateMissionInput, DecisionId, DecisionOptionId, DecisionScope, ProjectId, Scope,
+    SeatId, TaskId,
 };
 use hull_store::{CreateDecisionInput, Store};
 use tempfile::TempDir;
@@ -15,26 +15,13 @@ fn mission_tree_counts_latest_user_decisions_and_survives_reopen() {
     let seat = SeatId::new();
     let first_mission = hull_core::MissionId::new();
     let second_mission = hull_core::MissionId::new();
-    let slice = SliceId::new();
-    let second_slice = SliceId::new();
-    create_tree(
-        &store,
-        project,
-        seat,
-        first_mission,
-        second_mission,
-        slice,
-        second_slice,
-    );
-    let (decision, option) = create_slice_decisions(&store, project, seat, first_mission, slice);
+    create_tree(&store, project, seat, first_mission, second_mission);
+    let (decision, option) = create_mission_decisions(&store, project, seat, first_mission);
 
     let before_reopen = store.project_mission_snapshot(project).unwrap();
     assert_eq!(before_reopen.missions.len(), 2);
     assert_eq!(before_reopen.missions[0].id, first_mission);
-    assert_eq!(before_reopen.missions[0].slices[0].id, slice);
-    assert_eq!(before_reopen.missions[0].slices[1].id, second_slice);
     assert_eq!(before_reopen.missions[0].needs_you_count, 2);
-    assert_eq!(before_reopen.missions[0].slices[0].needs_you_count, 2);
     assert_eq!(before_reopen.missions[1].needs_you_count, 0);
     drop(store);
 
@@ -58,8 +45,6 @@ fn create_tree(
     seat: SeatId,
     first_mission: hull_core::MissionId,
     second_mission: hull_core::MissionId,
-    slice: SliceId,
-    second_slice: SliceId,
 ) {
     store
         .create_project(project, "Sidebar project", std::path::Path::new("/project"))
@@ -81,31 +66,16 @@ fn create_tree(
             })
             .unwrap();
     }
-    store
-        .create_slice(CreateSliceInput {
-            parent: Scope::new(project, Some(first_mission), None).unwrap(),
-            slice,
-            name: "First slice".to_owned(),
-        })
-        .unwrap();
-    store
-        .create_slice(CreateSliceInput {
-            parent: Scope::new(project, Some(first_mission), None).unwrap(),
-            slice: second_slice,
-            name: "Second slice".to_owned(),
-        })
-        .unwrap();
 }
 
-fn create_slice_decisions(
+fn create_mission_decisions(
     store: &Store,
     project: ProjectId,
     seat: SeatId,
     mission: hull_core::MissionId,
-    slice: SliceId,
 ) -> (DecisionId, DecisionOptionId) {
     let task = TaskId::new();
-    let scope = Scope::new(project, Some(mission), Some(slice)).unwrap();
+    let scope = Scope::new(project, Some(mission));
     store
         .create_work(hull_core::CreateWorkInput {
             scope,

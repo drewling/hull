@@ -2063,7 +2063,6 @@ async fn an_assignment_carries_its_mission_and_rejects_foreign_scope() {
     finish(&runtime, asking, ids.alpha).await;
     let snapshot = runtime.work_snapshot(ids.project, task, 10).await.unwrap();
     assert_eq!(snapshot.scope.mission(), Some(mission));
-    assert_eq!(snapshot.scope.slice(), None);
     assert_eq!(snapshot.owner, ids.bravo);
     let context = crate::DecisionReadContext::for_local_user_including_host(vec![ids.project]);
     let asked = tokio::time::timeout(std::time::Duration::from_secs(10), async {
@@ -2083,7 +2082,7 @@ async fn an_assignment_carries_its_mission_and_rejects_foreign_scope() {
     assert_eq!(asked.request.origin.task, Some(task));
     assert_eq!(
         asked.request.scope,
-        hull_core::DecisionScope::Project(Scope::new(ids.project, Some(mission), None).unwrap())
+        hull_core::DecisionScope::Project(Scope::new(ids.project, Some(mission)))
     );
     let listed = runtime.project_mission_snapshot(ids.project).await.unwrap();
     assert_eq!(
