@@ -14,7 +14,6 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 - Stop now ends a turn that is stuck reading a project's instructions, hooks or skills, for example behind a macOS permission prompt.
 - Hull chat no longer says work has started just because a lead received your message.
-- An agent asked for an exact format no longer adds an introduction above it.
 - A Hull or project chat is now told the results of a command even when the turn that started it failed.
 
 ## v0.1.1-beta.75 (2026-12-27) — Less Is More
