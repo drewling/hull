@@ -2,8 +2,8 @@ use hull_core::ProjectId;
 use hull_runtime::{
     Runtime, ShutdownMode, SkillSourceKind, SkillSourceScope,
     skills::discovery::{
-        GitHubSkillCandidate, GitHubSkillDestination, GitHubSkillInstallIssue,
-        GitHubSkillInstallOutcome, GitHubSkillInstallPreviewOutcome, GitHubSkillRepositoryId,
+        GitHubSkillCandidate, GitHubSkillDestination, GitHubSkillInstallOutcome,
+        GitHubSkillInstallPreviewOutcome, GitHubSkillIssue, GitHubSkillRepositoryId,
     },
 };
 use std::{fs, path::Path};
@@ -246,7 +246,7 @@ async fn install_rejects_a_destination_that_changed_after_preview() {
             .install_discovered_github_skill(second)
             .await
             .unwrap(),
-        GitHubSkillInstallOutcome::Rejected(GitHubSkillInstallIssue::DestinationChanged)
+        GitHubSkillInstallOutcome::Rejected(GitHubSkillIssue::DestinationChanged)
     );
     assert!(!source.join("demo-skill").exists());
     assert!(!moved_source.join("demo-skill").exists());

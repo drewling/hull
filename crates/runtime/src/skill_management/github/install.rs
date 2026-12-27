@@ -45,14 +45,14 @@ impl Runtime {
     ) -> Result<GitHubSkillInstallPreviewOutcome, RuntimeError> {
         if discovery::github::validate_install_candidate(&candidate).is_err() {
             return Ok(GitHubSkillInstallPreviewOutcome::Rejected(
-                GitHubSkillInstallIssue::CandidateChanged,
+                GitHubSkillIssue::CandidateChanged,
             ));
         }
         let context = match self.install_context(destination.scope).await {
             Ok(context) => context,
             Err(RuntimeError::ProjectRootChanged) => {
                 return Ok(GitHubSkillInstallPreviewOutcome::Rejected(
-                    GitHubSkillInstallIssue::DestinationUnavailable,
+                    GitHubSkillIssue::DestinationUnavailable,
                 ));
             }
             Err(error) => return Err(error),
@@ -75,7 +75,7 @@ impl Runtime {
             Ok(context) => context,
             Err(RuntimeError::ProjectRootChanged) => {
                 return Ok(GitHubSkillInstallOutcome::Rejected(
-                    GitHubSkillInstallIssue::DestinationChanged,
+                    GitHubSkillIssue::DestinationChanged,
                 ));
             }
             Err(error) => return Err(error),
@@ -101,7 +101,7 @@ impl Runtime {
             Ok(context) => context,
             Err(RuntimeError::ProjectRootChanged) => {
                 return Ok(GitHubSkillInstallOutcome::Rejected(
-                    GitHubSkillInstallIssue::DestinationChanged,
+                    GitHubSkillIssue::DestinationChanged,
                 ));
             }
             Err(error) => return Err(error),
@@ -137,11 +137,11 @@ impl Runtime {
 enum PreviewDestinationValidation {
     Ready(PathBuf),
     Conflict(PathBuf),
-    Rejected(GitHubSkillInstallIssue),
+    Rejected(GitHubSkillIssue),
 }
 
 enum InstallCommitValidation<'a> {
-    Rejected(GitHubSkillInstallIssue),
+    Rejected(GitHubSkillIssue),
     Conflict(PathBuf),
     Ready {
         root: PathBuf,
@@ -163,7 +163,7 @@ fn build_install_preview(
         .contains(&request.candidate.repository)
     {
         return Ok(GitHubSkillInstallPreviewOutcome::Rejected(
-            GitHubSkillInstallIssue::SourceNotAdded,
+            GitHubSkillIssue::SourceNotAdded,
         ));
     }
     if request
@@ -173,7 +173,7 @@ fn build_install_preview(
         .is_some_and(|root| hull_store::validate_project_root(root).is_err())
     {
         return Ok(GitHubSkillInstallPreviewOutcome::Rejected(
-            GitHubSkillInstallIssue::DestinationUnavailable,
+            GitHubSkillIssue::DestinationUnavailable,
         ));
     }
     let configuration: SkillConfiguration = read_configuration(&request.context.source_path)?;
@@ -186,7 +186,7 @@ fn build_install_preview(
     )?
     else {
         return Ok(GitHubSkillInstallPreviewOutcome::Rejected(
-            GitHubSkillInstallIssue::DestinationUnavailable,
+            GitHubSkillIssue::DestinationUnavailable,
         ));
     };
     let target_name = match candidate_target_name(&request.candidate) {
@@ -228,7 +228,7 @@ fn validate_preview(
         .contains(&request.preview.candidate.repository)
     {
         return Ok(GitHubSkillInstallPreviewOutcome::Rejected(
-            GitHubSkillInstallIssue::SourceNotAdded,
+            GitHubSkillIssue::SourceNotAdded,
         ));
     }
     let configuration: SkillConfiguration = read_configuration(&request.context.source_path)?;
@@ -271,7 +271,7 @@ fn validate_preview_destination(
 ) -> Result<PreviewDestinationValidation, RuntimeError> {
     if project_root.is_some_and(|root| hull_store::validate_project_root(root).is_err()) {
         return Ok(PreviewDestinationValidation::Rejected(
-            GitHubSkillInstallIssue::DestinationChanged,
+            GitHubSkillIssue::DestinationChanged,
         ));
     }
     let Some(root) = resolve_destination(
@@ -283,12 +283,12 @@ fn validate_preview_destination(
     )?
     else {
         return Ok(PreviewDestinationValidation::Rejected(
-            GitHubSkillInstallIssue::DestinationChanged,
+            GitHubSkillIssue::DestinationChanged,
         ));
     };
     if root != preview.source_root {
         return Ok(PreviewDestinationValidation::Rejected(
-            GitHubSkillInstallIssue::DestinationChanged,
+            GitHubSkillIssue::DestinationChanged,
         ));
     }
     let target_name = match candidate_target_name(&preview.candidate) {
@@ -298,7 +298,7 @@ fn validate_preview_destination(
     let target_path = root.join(target_name);
     if target_path != preview.target_path {
         return Ok(PreviewDestinationValidation::Rejected(
-            GitHubSkillInstallIssue::CandidateChanged,
+            GitHubSkillIssue::CandidateChanged,
         ));
     }
     match discovery::install::inspect_install_target(&root, target_name) {
@@ -309,7 +309,7 @@ fn validate_preview_destination(
             Ok(PreviewDestinationValidation::Ready(root))
         }
         Ok(_) => Ok(PreviewDestinationValidation::Rejected(
-            GitHubSkillInstallIssue::DestinationChanged,
+            GitHubSkillIssue::DestinationChanged,
         )),
         Err(error) => Ok(PreviewDestinationValidation::Rejected(
             package_install_issue(error),
@@ -319,13 +319,13 @@ fn validate_preview_destination(
 
 pub(super) fn candidate_target_name(
     candidate: &GitHubSkillCandidate,
-) -> Result<&str, GitHubSkillInstallIssue> {
+) -> Result<&str, GitHubSkillIssue> {
     candidate
         .skill_path
         .rsplit('/')
         .next()
         .filter(|name| !name.contains('/') && discovery::github::safe_git_path(name))
-        .ok_or(GitHubSkillInstallIssue::CandidateChanged)
+        .ok_or(GitHubSkillIssue::CandidateChanged)
 }
 
 fn validate_install_commit<'a>(
@@ -342,7 +342,7 @@ fn validate_install_commit<'a>(
         .contains(&preview.candidate.repository)
     {
         return Ok(InstallCommitValidation::Rejected(
-            GitHubSkillInstallIssue::SourceNotAdded,
+            GitHubSkillIssue::SourceNotAdded,
         ));
     }
     let configuration: SkillConfiguration = read_configuration(&context.source_path)?;
@@ -410,25 +410,21 @@ fn commit_install(request: InstallCommit) -> Result<GitHubSkillInstallOutcome, R
 
 pub(super) fn package_install_issue(
     error: discovery::install::PackageInstallError,
-) -> GitHubSkillInstallIssue {
+) -> GitHubSkillIssue {
     match error {
-        discovery::install::PackageInstallError::Conflict => {
-            GitHubSkillInstallIssue::FilesystemFailure
-        }
+        discovery::install::PackageInstallError::Conflict => GitHubSkillIssue::FilesystemFailure,
         discovery::install::PackageInstallError::AtomicNoReplaceUnsupported => {
-            GitHubSkillInstallIssue::AtomicNoReplaceUnsupported
+            GitHubSkillIssue::AtomicNoReplaceUnsupported
         }
-        discovery::install::PackageInstallError::UnsafePackage => {
-            GitHubSkillInstallIssue::UnsafePackage
-        }
+        discovery::install::PackageInstallError::UnsafePackage => GitHubSkillIssue::UnsafePackage,
         discovery::install::PackageInstallError::DestinationUnavailable => {
-            GitHubSkillInstallIssue::DestinationUnavailable
+            GitHubSkillIssue::DestinationUnavailable
         }
         discovery::install::PackageInstallError::DestinationChanged => {
-            GitHubSkillInstallIssue::DestinationChanged
+            GitHubSkillIssue::DestinationChanged
         }
         discovery::install::PackageInstallError::FilesystemFailure => {
-            GitHubSkillInstallIssue::FilesystemFailure
+            GitHubSkillIssue::FilesystemFailure
         }
     }
 }

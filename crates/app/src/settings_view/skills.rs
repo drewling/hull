@@ -3,7 +3,7 @@ use gpui::{AppContext, Context, Entity, Window};
 use gpui_component::input::{InputEvent, InputState};
 use hull_core::ProjectId;
 use hull_runtime::skills::discovery::{
-    GitHubSkillInstallIssue, GitHubSkillUpdate, GitHubSkillUpdateCheck, GitHubSkillUpdateOutcome,
+    GitHubSkillIssue, GitHubSkillUpdate, GitHubSkillUpdateCheck, GitHubSkillUpdateOutcome,
 };
 use hull_runtime::skills::{SkillDefinitionIdentity, SkillSourceId};
 use hull_runtime::{
@@ -905,12 +905,12 @@ impl SkillsView {
     }
 }
 
-fn update_issue_message(issue: GitHubSkillInstallIssue) -> &'static str {
+fn update_issue_message(issue: GitHubSkillIssue) -> &'static str {
     match issue {
-        GitHubSkillInstallIssue::CandidateChanged => {
+        GitHubSkillIssue::CandidateChanged => {
             "The skill changed on GitHub while Hull was checking, or it was moved or removed."
         }
-        GitHubSkillInstallIssue::RequestTimedOut => "GitHub didn’t respond.",
+        GitHubSkillIssue::RequestTimedOut => "GitHub didn’t respond.",
         issue => discover::install_issue_message(issue),
     }
 }

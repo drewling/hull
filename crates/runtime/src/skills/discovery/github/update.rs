@@ -1,8 +1,8 @@
 use super::super::{
-    GitHubSkillCandidate, GitHubSkillFileChange, GitHubSkillFileChangeKind,
-    GitHubSkillInstallIssue, GitHubSkillRepositoryId, GitHubSkillScanIssue,
+    GitHubSkillCandidate, GitHubSkillFileChange, GitHubSkillFileChangeKind, GitHubSkillIssue,
+    GitHubSkillRepositoryId,
 };
-use super::client::{PinnedGitHubClient, install_issue};
+use super::client::{PinnedGitHubClient, request_issue};
 use super::scan::CandidateScan;
 use std::{collections::BTreeMap, time::Duration};
 
@@ -25,7 +25,7 @@ pub(crate) async fn latest_revision(
     skill_path: &str,
     installed_commit_sha: &str,
     installed_directory_tree_sha: &str,
-) -> Result<LatestRevision, GitHubSkillInstallIssue> {
+) -> Result<LatestRevision, GitHubSkillIssue> {
     tokio::time::timeout(
         CHECK_DEADLINE,
         latest_revision_inner(
@@ -36,7 +36,7 @@ pub(crate) async fn latest_revision(
         ),
     )
     .await
-    .unwrap_or(Err(GitHubSkillInstallIssue::RequestTimedOut))
+    .unwrap_or(Err(GitHubSkillIssue::RequestTimedOut))
 }
 
 async fn latest_revision_inner(
@@ -44,27 +44,27 @@ async fn latest_revision_inner(
     skill_path: &str,
     installed_commit_sha: &str,
     installed_directory_tree_sha: &str,
-) -> Result<LatestRevision, GitHubSkillInstallIssue> {
-    let client = PinnedGitHubClient::connect().await.map_err(install_issue)?;
+) -> Result<LatestRevision, GitHubSkillIssue> {
+    let client = PinnedGitHubClient::connect().await.map_err(request_issue)?;
     let (commit_sha, tree_sha) = client
         .latest_commit(repository)
         .await
-        .map_err(install_issue)?;
+        .map_err(request_issue)?;
     if commit_sha == installed_commit_sha {
         return Ok(LatestRevision::Unchanged);
     }
     let tree = client
         .recursive_tree(repository, &tree_sha)
         .await
-        .map_err(install_issue)?;
+        .map_err(request_issue)?;
     if tree.truncated {
-        return Err(GitHubSkillInstallIssue::TreeTruncated);
+        return Err(GitHubSkillIssue::TreeTruncated);
     }
     let directory = tree
         .tree
         .iter()
         .find(|entry| entry.path == skill_path && entry.object_type == "tree")
-        .ok_or(GitHubSkillInstallIssue::CandidateChanged)?;
+        .ok_or(GitHubSkillIssue::CandidateChanged)?;
     if directory.sha == installed_directory_tree_sha {
         return Ok(LatestRevision::Unchanged);
     }
@@ -73,7 +73,7 @@ async fn latest_revision_inner(
         .tree
         .iter()
         .find(|entry| entry.path == skill_file)
-        .ok_or(GitHubSkillInstallIssue::CandidateChanged)?;
+        .ok_or(GitHubSkillIssue::CandidateChanged)?;
     let candidate = CandidateScan {
         client: &client,
         repository,
@@ -82,22 +82,21 @@ async fn latest_revision_inner(
         entries: &tree.tree,
     }
     .candidate(entry)
-    .await
-    .map_err(scan_install_issue)?;
+    .await?;
     let prefix = format!("{skill_path}/");
     let installed_tree = client
         .recursive_tree(repository, installed_directory_tree_sha)
         .await
-        .map_err(install_issue)?;
+        .map_err(request_issue)?;
     if installed_tree.truncated {
-        return Err(GitHubSkillInstallIssue::TreeTruncated);
+        return Err(GitHubSkillIssue::TreeTruncated);
     }
     let changes = changed_files(&installed_tree.tree, &tree.tree, &prefix);
     // GitHub caps compare at 300 repository-wide files; use it only for optional line counts.
     let stats = client
         .compare(repository, installed_commit_sha, &commit_sha)
         .await
-        .map_err(install_issue)?;
+        .map_err(request_issue)?;
     let line_counts: BTreeMap<_, _> = stats
         .iter()
         .filter(|file| file.additions != 0 || file.deletions != 0)
@@ -148,30 +147,4 @@ pub(super) fn changed_files<'a>(
         changes.insert(path, GitHubSkillFileChangeKind::Removed);
     }
     changes
-}
-
-fn scan_install_issue(issue: GitHubSkillScanIssue) -> GitHubSkillInstallIssue {
-    match issue {
-        GitHubSkillScanIssue::NotFoundOrUnavailable
-        | GitHubSkillScanIssue::ServiceUnavailable
-        | GitHubSkillScanIssue::SourceNotAdded => GitHubSkillInstallIssue::RepositoryUnavailable,
-        GitHubSkillScanIssue::AccessDenied => GitHubSkillInstallIssue::AccessDenied,
-        GitHubSkillScanIssue::RateLimited => GitHubSkillInstallIssue::RateLimited,
-        GitHubSkillScanIssue::NetworkUnavailable => GitHubSkillInstallIssue::NetworkUnavailable,
-        GitHubSkillScanIssue::RequestTimedOut => GitHubSkillInstallIssue::RequestTimedOut,
-        GitHubSkillScanIssue::InvalidResponse => GitHubSkillInstallIssue::InvalidResponse,
-        GitHubSkillScanIssue::ResponseTooLarge => GitHubSkillInstallIssue::ResponseTooLarge,
-        GitHubSkillScanIssue::TreeTruncated => GitHubSkillInstallIssue::TreeTruncated,
-        GitHubSkillScanIssue::SkillEntryLimitExceeded
-        | GitHubSkillScanIssue::MetadataLimitExceeded
-        | GitHubSkillScanIssue::PackageLimitExceeded => {
-            GitHubSkillInstallIssue::PackageLimitExceeded
-        }
-        GitHubSkillScanIssue::UnsafeRepositoryPath | GitHubSkillScanIssue::UnsafePackage => {
-            GitHubSkillInstallIssue::UnsafePackage
-        }
-        GitHubSkillScanIssue::SkillDefinitionInvalid | GitHubSkillScanIssue::BlobMismatch => {
-            GitHubSkillInstallIssue::CandidateChanged
-        }
-    }
 }

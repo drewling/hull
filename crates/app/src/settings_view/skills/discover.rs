@@ -4,8 +4,8 @@ use super::*;
 use gpui::{AppContext, Context, Entity, WeakEntity, Window};
 use gpui_component::input::{InputEvent, InputState};
 use hull_runtime::skills::discovery::{
-    GitHubSkillCandidate, GitHubSkillDestination, GitHubSkillInstallIssue,
-    GitHubSkillInstallOutcome, GitHubSkillInstallPreview, GitHubSkillInstallPreviewOutcome,
+    GitHubSkillCandidate, GitHubSkillDestination, GitHubSkillInstallOutcome,
+    GitHubSkillInstallPreview, GitHubSkillInstallPreviewOutcome, GitHubSkillIssue,
     GitHubSkillRepositories, GitHubSkillRepository, GitHubSkillRepositoryAddOutcome,
     GitHubSkillRepositoryId, GitHubSkillRepositoryRemoveOutcome, GitHubSkillScan,
 };
@@ -32,8 +32,8 @@ enum CandidateInstallState {
         target_path: PathBuf,
     },
     Conflict(PathBuf),
-    PreviewRejected(GitHubSkillInstallIssue),
-    InstallRejected(GitHubSkillInstallIssue),
+    PreviewRejected(GitHubSkillIssue),
+    InstallRejected(GitHubSkillIssue),
     Installing(PathBuf),
     Installed(PathBuf),
     Failed(String),

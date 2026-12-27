@@ -1,4 +1,4 @@
-use super::super::GitHubSkillScanIssue;
+use super::super::GitHubSkillIssue;
 use super::{
     PACKAGE_FILE_LIMIT, SKILL_FILE_BYTE_LIMIT, SOURCE_METADATA_BYTE_LIMIT,
     SOURCE_SKILL_ENTRY_LIMIT,
@@ -60,7 +60,7 @@ fn package_tree_enforces_file_modes_and_aggregate_limits() {
     let symlink = tree_entry("skills/demo/link", "120000", "blob", Some(8));
     assert!(matches!(
         package_files(&[skill_file.clone(), symlink], "skills/demo"),
-        Err(GitHubSkillScanIssue::UnsafePackage)
+        Err(GitHubSkillIssue::UnsafePackage)
     ));
     let oversized = tree_entry(
         "skills/demo/large.bin",
@@ -70,7 +70,7 @@ fn package_tree_enforces_file_modes_and_aggregate_limits() {
     );
     assert!(matches!(
         package_files(&[skill_file.clone(), oversized], "skills/demo"),
-        Err(GitHubSkillScanIssue::PackageLimitExceeded)
+        Err(GitHubSkillIssue::PackageLimitExceeded)
     ));
     let numbered = |count: usize, size: usize| {
         (0..count)
@@ -80,12 +80,12 @@ fn package_tree_enforces_file_modes_and_aggregate_limits() {
     let total_bytes_exceeded = numbered(9, SKILL_FILE_BYTE_LIMIT);
     assert!(matches!(
         package_files(&total_bytes_exceeded, "skills/demo"),
-        Err(GitHubSkillScanIssue::PackageLimitExceeded)
+        Err(GitHubSkillIssue::PackageLimitExceeded)
     ));
     let file_count_exceeded = numbered(PACKAGE_FILE_LIMIT + 1, 1);
     assert!(matches!(
         package_files(&file_count_exceeded, "skills/demo"),
-        Err(GitHubSkillScanIssue::PackageLimitExceeded)
+        Err(GitHubSkillIssue::PackageLimitExceeded)
     ));
 }
 
@@ -101,7 +101,7 @@ fn source_skill_entries_report_entry_and_metadata_limits_before_fetching() {
     assert_eq!(within_limit.unwrap().len(), SOURCE_SKILL_ENTRY_LIMIT);
     assert!(matches!(
         source_skill_entries(&skills(SOURCE_SKILL_ENTRY_LIMIT + 1)),
-        Err(GitHubSkillScanIssue::SkillEntryLimitExceeded)
+        Err(GitHubSkillIssue::PackageLimitExceeded)
     ));
 
     let half = (SOURCE_METADATA_BYTE_LIMIT / 2) as u64;
@@ -112,7 +112,7 @@ fn source_skill_entries_report_entry_and_metadata_limits_before_fetching() {
     ];
     assert!(matches!(
         source_skill_entries(&metadata_too_large),
-        Err(GitHubSkillScanIssue::MetadataLimitExceeded)
+        Err(GitHubSkillIssue::PackageLimitExceeded)
     ));
 }
 
