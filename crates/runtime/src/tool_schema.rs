@@ -274,6 +274,7 @@ mod tests {
                 schema,
                 &json!({"pattern":".", "head_limit":250})
             ));
+            assert!(!tool_arguments_match(schema, &json!({"pattern":""})));
         }
         let schema = crate::project_list_dir::schema().schema;
         assert!(supported_host_tool_schema(&schema));

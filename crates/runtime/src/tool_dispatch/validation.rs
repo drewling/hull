@@ -1,24 +1,29 @@
 use super::{RuntimeError, ToolBackend, ToolCall};
 use hull_core::RunContext;
 
+/// A project tool runs only for its own project: the run's, or the one the call targets.
+/// Dispatch has already checked the arguments against the tool's schema.
 pub(super) fn validate_tool_backend(
     backend: &ToolBackend,
     context: &RunContext,
     call: &ToolCall,
 ) -> Result<(), RuntimeError> {
-    match backend {
-        ToolBackend::Host(tool) | ToolBackend::BuiltinWeb(tool)
-            if !tool.validate(context, call) =>
-        {
-            Err(RuntimeError::InvalidToolArguments)
-        }
-        // Dispatch checks project ownership; MCP validates the call against its session catalog;
-        // lead tools validate their own arguments; a tool that needs a project never runs.
-        ToolBackend::Mcp { .. }
-        | ToolBackend::Host(_)
-        | ToolBackend::BuiltinWeb(_)
-        | ToolBackend::Lead
-        | ToolBackend::ProjectRequired => Ok(()),
+    // Other backends check themselves: MCP against its session catalog, lead tools in
+    // `tools::host`, and a tool that needs a project never runs.
+    let (ToolBackend::Host(tool) | ToolBackend::BuiltinWeb(tool)) = backend else {
+        return Ok(());
+    };
+    let Some(project) = tool.project_scope() else {
+        return Ok(());
+    };
+    let target = call
+        .arguments()
+        .get("project_id")
+        .and_then(|value| serde_json::from_value(value.clone()).ok());
+    if context.project() == Some(project) || target == Some(project) {
+        Ok(())
+    } else {
+        Err(RuntimeError::InvalidToolArguments)
     }
 }
 

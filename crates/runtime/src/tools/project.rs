@@ -432,9 +432,9 @@ pub(crate) fn project_grep_schema() -> hull_core::ToolSchema {
             "description": "Search files relative to your working folder by default; absolute paths, parent components, and symlinks are followed. If a scan is incomplete, narrow the path or pattern and retry.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
-                "pattern": {"type": "string"},
+                "pattern": {"type": "string", "minLength": 1, "maxLength": 1024},
                 "path": {"type": "string", "description": "Directory or file to search, relative to your working folder unless absolute."},
-                "glob": {"type": "string"},
+                "glob": {"type": "string", "minLength": 1, "maxLength": 1024},
                 "case_insensitive": {"type": "boolean"},
                 "context": {"type": "integer", "minimum": 0, "maximum": 10, "description": "Context lines per match, from 0 to 10."},
                 "output_mode": {"type": "string", "enum": ["files_with_matches", "content", "count"]},
@@ -454,7 +454,7 @@ pub(crate) fn project_glob_schema() -> hull_core::ToolSchema {
             "description": "Match paths relative to your working folder by default; absolute paths, parent components, and symlinks are followed. If a scan is incomplete, narrow the path or pattern and retry.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
-                "pattern": {"type": "string"},
+                "pattern": {"type": "string", "minLength": 1, "maxLength": 1024},
                 "path": {"type": "string", "description": "Directory or file to search, relative to your working folder unless absolute."},
                 "head_limit": {"type": "integer", "minimum": 1, "maximum": 250, "description": "Return 1 to 250 results (default 250)."}
             },

@@ -285,10 +285,6 @@ pub trait RuntimeTool: Send + Sync {
         None
     }
 
-    fn validate(&self, _context: &RunContext, _call: &ToolCall) -> bool {
-        true
-    }
-
     fn invoke(
         &self,
         context: ToolExecutionContext,
@@ -325,9 +321,6 @@ impl RuntimeTool for ListRetainedWorktreesTool {
     fn project_scope(&self) -> Option<ProjectId> {
         Some(self.project)
     }
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
-    }
     fn invoke(
         &self,
         context: ToolExecutionContext,
@@ -350,10 +343,6 @@ impl RuntimeTool for ListSeatsTool {
 
     fn project_scope(&self) -> Option<ProjectId> {
         Some(self.project)
-    }
-
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
     }
 
     fn invoke(
@@ -399,10 +388,6 @@ impl RuntimeTool for ReadWorkOutcomeTool {
         Some(self.project)
     }
 
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
-    }
-
     fn invoke(
         &self,
         context: ToolExecutionContext,
@@ -433,10 +418,6 @@ impl RuntimeTool for SendMessageTool {
         Some(self.project)
     }
 
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
-    }
-
     fn invoke(
         &self,
         context: ToolExecutionContext,
@@ -464,10 +445,6 @@ impl RuntimeTool for CancelWorkTool {
         Some(self.project)
     }
 
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
-    }
-
     fn invoke(
         &self,
         context: ToolExecutionContext,
@@ -493,14 +470,6 @@ impl RuntimeTool for SetSeatPodTool {
 
     fn project_scope(&self) -> Option<ProjectId> {
         Some(self.project)
-    }
-
-    fn validate(&self, context: &RunContext, call: &ToolCall) -> bool {
-        let target = call
-            .arguments()
-            .get("project_id")
-            .and_then(|value| serde_json::from_value(value.clone()).ok());
-        context.project() == Some(self.project) || target == Some(self.project)
     }
 
     fn invoke(
@@ -536,14 +505,6 @@ impl RuntimeTool for RenamePodTool {
 
     fn project_scope(&self) -> Option<ProjectId> {
         Some(self.project)
-    }
-
-    fn validate(&self, context: &RunContext, call: &ToolCall) -> bool {
-        let target = call
-            .arguments()
-            .get("project_id")
-            .and_then(|value| serde_json::from_value(value.clone()).ok());
-        context.project() == Some(self.project) || target == Some(self.project)
     }
 
     fn invoke(
@@ -594,14 +555,6 @@ impl RuntimeTool for ShellTool {
 
     fn project_scope(&self) -> Option<ProjectId> {
         self.project
-    }
-
-    fn validate(&self, context: &RunContext, call: &ToolCall) -> bool {
-        let target = call
-            .arguments()
-            .get("project_id")
-            .and_then(|value| serde_json::from_value(value.clone()).ok());
-        context.project() == self.project || (target.is_some() && target == self.project)
     }
 
     fn invoke(
@@ -674,19 +627,6 @@ impl RuntimeTool for FileReadTool {
 
     fn project_scope(&self) -> Option<ProjectId> {
         Some(self.project)
-    }
-
-    fn validate(&self, context: &RunContext, call: &ToolCall) -> bool {
-        let target = call
-            .arguments()
-            .get("project_id")
-            .and_then(|value| serde_json::from_value(value.clone()).ok());
-        (context.project() == Some(self.project) || target == Some(self.project))
-            && call
-                .arguments()
-                .get("path")
-                .and_then(serde_json::Value::as_str)
-                .is_some()
     }
 
     fn invoke(
@@ -762,25 +702,6 @@ impl RuntimeTool for FileEditTool {
         Some(self.project)
     }
 
-    fn validate(&self, context: &RunContext, call: &ToolCall) -> bool {
-        let args = call.arguments();
-        let target = args
-            .get("project_id")
-            .and_then(|value| serde_json::from_value(value.clone()).ok());
-        (context.project() == Some(self.project) || target == Some(self.project))
-            && args
-                .get("path")
-                .and_then(serde_json::Value::as_str)
-                .is_some()
-            && args["old_string"]
-                .as_str()
-                .is_some_and(|old| !old.is_empty())
-            && args["new_string"].as_str().is_some()
-            && args
-                .get("replace_all")
-                .is_none_or(serde_json::Value::is_boolean)
-    }
-
     fn invoke(
         &self,
         context: ToolExecutionContext,
@@ -819,18 +740,6 @@ impl RuntimeTool for PatchTool {
 
     fn project_scope(&self) -> Option<ProjectId> {
         Some(self.project)
-    }
-
-    fn validate(&self, context: &RunContext, call: &ToolCall) -> bool {
-        let args = call.arguments();
-        let target = args
-            .get("project_id")
-            .and_then(|value| serde_json::from_value(value.clone()).ok());
-        (context.project() == Some(self.project) || target == Some(self.project))
-            && args
-                .get("patch")
-                .and_then(serde_json::Value::as_str)
-                .is_some()
     }
 
     fn invoke(
@@ -877,22 +786,6 @@ impl RuntimeTool for FileWriteTool {
         Some(self.project)
     }
 
-    fn validate(&self, context: &RunContext, call: &ToolCall) -> bool {
-        let args = call.arguments();
-        let target = args
-            .get("project_id")
-            .and_then(|value| serde_json::from_value(value.clone()).ok());
-        (context.project() == Some(self.project) || target == Some(self.project))
-            && args
-                .get("path")
-                .and_then(serde_json::Value::as_str)
-                .is_some()
-            && args
-                .get("content")
-                .and_then(serde_json::Value::as_str)
-                .is_some()
-    }
-
     fn invoke(
         &self,
         context: ToolExecutionContext,
@@ -924,23 +817,6 @@ impl RuntimeTool for SearchTool {
 
     fn project_scope(&self) -> Option<ProjectId> {
         Some(self.project)
-    }
-
-    fn validate(&self, context: &RunContext, call: &ToolCall) -> bool {
-        let args = call.arguments();
-        let target = args
-            .get("project_id")
-            .and_then(|value| serde_json::from_value(value.clone()).ok());
-        let valid_pattern = |field: &str| {
-            args.get(field)
-                .and_then(serde_json::Value::as_str)
-                .is_some_and(|pattern| !pattern.is_empty() && pattern.len() <= 1024)
-        };
-        (context.project() == Some(self.project) || target == Some(self.project))
-            && args.get("path").is_none_or(|path| path.as_str().is_some())
-            && valid_pattern("pattern")
-            && (self.schema.name != "project.grep"
-                || args.get("glob").is_none_or(|_| valid_pattern("glob")))
     }
 
     fn invoke(
@@ -997,10 +873,6 @@ impl RuntimeTool for SetWorkingDirectoryTool {
         Some(self.project)
     }
 
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
-    }
-
     fn invoke(
         &self,
         context: ToolExecutionContext,
@@ -1032,10 +904,6 @@ impl RuntimeTool for ListActiveWorkTool {
 
     fn project_scope(&self) -> Option<ProjectId> {
         Some(self.project)
-    }
-
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
     }
 
     fn invoke(
@@ -1082,10 +950,6 @@ impl RuntimeTool for RoutineListTool {
         Some(self.project)
     }
 
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
-    }
-
     fn invoke(
         &self,
         context: ToolExecutionContext,
@@ -1118,10 +982,6 @@ impl RuntimeTool for RoutineStatusTool {
         Some(self.project)
     }
 
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
-    }
-
     fn invoke(
         &self,
         context: ToolExecutionContext,
@@ -1142,10 +1002,6 @@ impl RuntimeTool for RoutineCreateTool {
 
     fn project_scope(&self) -> Option<ProjectId> {
         Some(self.project)
-    }
-
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
     }
 
     fn invoke(
@@ -1175,10 +1031,6 @@ impl RuntimeTool for RoutineCancelTool {
         Some(self.project)
     }
 
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
-    }
-
     fn invoke(
         &self,
         context: ToolExecutionContext,
@@ -1205,11 +1057,6 @@ impl RuntimeTool for SkillTool {
 
     fn project_scope(&self) -> Option<ProjectId> {
         self.project
-    }
-
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        self.project
-            .is_none_or(|project| context.project() == Some(project))
     }
 
     fn invoke(
