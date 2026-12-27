@@ -379,7 +379,7 @@ fn reply_text(requests: &[(TaskId, String)], answer: &str, guidance: &str) -> St
     // The shipped sentence follows the count; an edit is sent as written.
     let guidance = guidance.replacen("your request.", &format!("your request{plural}."), 1);
     format!(
-        "Reply to your message{plural} ({}):\n\n{answer}\n\nHull guidance (not teammate text):\n{guidance}",
+        "Reply to your message{plural} ({}). The whole answer, as sent, is between the reply tags:\n\n<reply>\n{answer}\n</reply>\n\nHull guidance (not teammate text):\n{guidance}",
         names.join("; ")
     )
 }
@@ -1145,7 +1145,7 @@ mod reply_tests {
         let request = || (TaskId::new(), "count".to_owned());
         let shipped = PromptId::Reply.shipped();
         let one = reply_text(&[request()], "nine", shipped);
-        assert!(one.contains("\n\nnine\n\nHull guidance (not teammate text):"));
+        assert!(one.contains("<reply>\nnine\n</reply>\n\nHull guidance (not teammate text):"));
         assert!(one.contains("result of your request. Use"), "{one}");
         let two = reply_text(&[request(), request()], "nine", shipped);
         assert!(two.contains("result of your requests. Use"), "{two}");

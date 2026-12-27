@@ -2939,7 +2939,7 @@ async fn two_busy_seats_that_ask_each_other_are_both_answered() {
                 .find(|request| request.cache_key.as_deref() == Some(seat.as_str()))
                 .map_or(0, |request| {
                     side_reply::said(&request.messages)
-                        .matches(&format!(":\n\n{answer}"))
+                        .matches(&format!("<reply>\n{answer}\n</reply>"))
                         .count()
                 })
         })
