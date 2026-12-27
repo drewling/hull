@@ -1,7 +1,6 @@
 use super::{SeatTodoView, TodoPlanLoadState};
 use crate::toast_stack::{Notice, ToastScope, ToastWindowExt as _};
 use gpui::{Context, Window};
-use hull_core::TodoPlanCursor;
 use std::rc::Rc;
 
 impl SeatTodoView {
@@ -16,10 +15,6 @@ impl SeatTodoView {
             self.sync_feedback(window, cx);
         } else {
             self.clear_feedback(window, cx);
-            if matches!(&self.state, TodoPlanLoadState::Ready(plan) if plan.continuation_error.is_some())
-            {
-                self.announced_failure = None;
-            }
         }
     }
 
@@ -30,19 +25,15 @@ impl SeatTodoView {
         self.toast_scope = ToastScope::new(cx);
     }
 
-    fn failure(&self) -> Option<(Rc<()>, Option<TodoPlanCursor>)> {
+    fn failure(&self) -> Option<Rc<()>> {
         match &self.state {
-            TodoPlanLoadState::Failed(failure) => Some((failure.clone(), None)),
-            TodoPlanLoadState::Ready(plan) => Some((
-                plan.continuation_error.clone()?,
-                Some(plan.next_cursor.clone()?),
-            )),
-            TodoPlanLoadState::Loading => None,
+            TodoPlanLoadState::Failed(failure) => Some(failure.clone()),
+            TodoPlanLoadState::Ready(_) | TodoPlanLoadState::Loading => None,
         }
     }
 
     pub(super) fn sync_feedback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((failure, cursor)) = self.failure().filter(|_| self.popup_open) else {
+        let Some(failure) = self.failure().filter(|_| self.popup_open) else {
             return;
         };
         if self
@@ -55,7 +46,6 @@ impl SeatTodoView {
         self.announced_failure = Some(failure.clone());
         let target = self.target;
         let dismiss_failure = failure.clone();
-        let dismiss_cursor = cursor.clone();
         let dismiss_view = cx.weak_entity();
         let retry_view = cx.weak_entity();
         let scope = self.toast_scope.clone();
@@ -65,11 +55,7 @@ impl SeatTodoView {
         window.push_toast(
             Notice::error()
                 .id1::<Self>(("work-plan", cx.entity_id()))
-                .message(if cursor.is_some() {
-                    "Couldn’t load more plan steps."
-                } else {
-                    "Couldn’t load the work plan."
-                })
+                .message("Couldn’t load the work plan.")
                 .scoped(scope.clone())
                 .with_dismiss("work-plan-toast-dismiss")
                 .on_dismiss(move |window, cx| {
@@ -80,28 +66,22 @@ impl SeatTodoView {
                                 || !view.popup_open
                                 || !view.feedback_visible
                                 || !Rc::ptr_eq(&view.feedback_owner, &dismiss_owner)
-                                || !view.matches_failure(&dismiss_failure, &dismiss_cursor)
+                                || !view.matches_failure(&dismiss_failure)
                             {
                                 return;
                             }
                             view.feedback_visible = false;
-                            if dismiss_cursor.is_some() {
-                                view.announced_failure = None;
-                            }
-                            if focused && dismiss_cursor.is_some() {
-                                view.plan_scroll_focus.focus(window, cx);
-                            } else if focused {
+                            if focused {
                                 let focus = view.retry_focus.clone();
                                 let anchor = view.close_focus.clone();
                                 anchor.focus(window, cx);
                                 let failure = dismiss_failure.clone();
-                                let cursor = dismiss_cursor.clone();
                                 // Frame callbacks precede drawing the newly revealed Retry scope.
                                 cx.on_next_frame(window, move |_, window, cx| {
                                     cx.on_next_frame(window, move |view, window, cx| {
                                         if view.popup_open
                                             && view.target == target
-                                            && view.matches_failure(&failure, &cursor)
+                                            && view.matches_failure(&failure)
                                             && anchor.is_focused(window)
                                         {
                                             focus.focus(window, cx);
@@ -117,7 +97,6 @@ impl SeatTodoView {
                 .action(move |_, _| {
                     let view = retry_view.clone();
                     let failure = failure.clone();
-                    let cursor = cursor.clone();
                     let scope = scope.clone();
                     let owner = owner.clone();
                     crate::components::toast_retry("work-plan-toast-retry").on_click(
@@ -127,24 +106,16 @@ impl SeatTodoView {
                                     || !view.popup_open
                                     || !view.feedback_visible
                                     || !Rc::ptr_eq(&view.feedback_owner, &owner)
-                                    || !view.matches_failure(&failure, &cursor)
+                                    || !view.matches_failure(&failure)
                                     || view.load_task.is_some()
                                 {
                                     return;
                                 }
-                                let focused = scope.focus().contains_focused(window, cx);
-                                if cursor.is_some() {
-                                    if focused {
-                                        view.plan_scroll_focus.focus(window, cx);
-                                    }
-                                    view.load_more(window, cx);
-                                } else {
-                                    if focused {
-                                        view.close_focus.focus(window, cx);
-                                        window.focus_next(cx);
-                                    }
-                                    view.load(window, cx);
+                                if scope.focus().contains_focused(window, cx) {
+                                    view.close_focus.focus(window, cx);
+                                    window.focus_next(cx);
                                 }
+                                view.load(window, cx);
                             })
                             .ok();
                         },
@@ -156,8 +127,8 @@ impl SeatTodoView {
         cx.notify();
     }
 
-    fn matches_failure(&self, failure: &Rc<()>, cursor: &Option<TodoPlanCursor>) -> bool {
+    fn matches_failure(&self, failure: &Rc<()>) -> bool {
         self.failure()
-            .is_some_and(|(live, live_cursor)| Rc::ptr_eq(&live, failure) && &live_cursor == cursor)
+            .is_some_and(|live| Rc::ptr_eq(&live, failure))
     }
 }

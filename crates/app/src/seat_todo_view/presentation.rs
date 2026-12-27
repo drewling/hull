@@ -1,53 +1,18 @@
-use super::{SeatTodoView, TodoPlanLoadState, TodoPlanPages, todo_item_row};
+use super::{SeatTodoView, todo_item_row};
 use crate::theme::spacing;
 use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
     div, prelude::*, px,
 };
 use gpui_component::scroll::ScrollableElement;
+use hull_core::TodoPlanPage;
 
 pub(super) fn render_expanded_plan(
     view: &SeatTodoView,
-    plan: &TodoPlanPages,
+    plan: &TodoPlanPage,
     cx: &mut Context<SeatTodoView>,
 ) -> impl IntoElement {
-    let scroll = if view.fallback_scroll.1.get() {
-        &view.fallback_scroll.0
-    } else {
-        &view.plan_scroll
-    };
-    let measured_scroll = scroll.clone();
-    let weak = cx.weak_entity();
-    let next_cursor = plan
-        .next_cursor
-        .clone()
-        .filter(|_| !plan.loading_more && plan.continuation_error.is_none());
-    let target = view.target;
     div()
-        .on_children_prepainted(move |_, window, _| {
-            if let Some(cursor) = next_cursor.as_ref()
-                && measured_scroll.max_offset().y + measured_scroll.offset().y <= px(64.)
-            {
-                let weak = weak.clone();
-                let cursor = cursor.clone();
-                let scroll = measured_scroll.clone();
-                window.on_next_frame(move |window, cx| {
-                    weak.update(cx, |view, cx| {
-                        if view.popup_open
-                            && view.expanded
-                            && view.target == target
-                            && scroll.max_offset().y + scroll.offset().y <= px(64.)
-                            && matches!(&view.state, TodoPlanLoadState::Ready(plan)
-                                if plan.next_cursor.as_ref() == Some(&cursor)
-                                    && !plan.loading_more && plan.continuation_error.is_none())
-                        {
-                            view.load_more(window, cx);
-                        }
-                    })
-                    .ok();
-                });
-            }
-        })
         .w_full()
         .min_h_0()
         .when(view.fallback_scroll.1.get(), |content| content.flex_none())
@@ -60,7 +25,7 @@ pub(super) fn render_expanded_plan(
 
 fn render_ready_plan(
     view: &SeatTodoView,
-    plan: &TodoPlanPages,
+    plan: &TodoPlanPage,
     cx: &mut Context<SeatTodoView>,
 ) -> gpui::AnyElement {
     div()
