@@ -559,7 +559,7 @@ impl Store {
                  LEFT JOIN runs source ON source.id=request.requester_run
                  WHERE pending.id=?1 AND pending.seat_id=request.requester_seat
                    AND pending.task_id IN (request.parent,source.task_id))
-                 -- A change an earlier version saved for the requester's open request.
+                 -- An addition (`adds_to`), or a change to the requester's open request.
                  OR EXISTS(SELECT 1 FROM pending_messages pending
                      JOIN tasks task ON task.id=pending.task_id
                      WHERE pending.id=?1 AND pending.from_seat=task.requester_seat)",
@@ -988,6 +988,24 @@ impl Store {
                 && reply_is_waiting(&transaction, message.from_seat, message.seat)?
             {
                 return Ok(false);
+            }
+            // A seat's message bound to work it does not create changes an assignment, which
+            // must still be open and from this sender.
+            if authority.is_some()
+                && work.is_none()
+                && let Some((_, task)) = message.work
+                && !transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND owner=?2
+                         AND requester_seat=?3 AND status IN ('waiting','working'))",
+                    params![
+                        task.to_string(),
+                        message.seat.to_string(),
+                        message.from_seat.to_string()
+                    ],
+                    |row| row.get::<_, bool>(0),
+                )?
+            {
+                return Err(StoreError::Work(crate::WorkErrorKind::NotFound));
             }
             if !mark_delivered(&transaction, message.id, settles)? {
                 return Ok(false);

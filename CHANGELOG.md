@@ -2,6 +2,15 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.78 (2026-12-27) — One Piece
+
+### Fixed
+
+- A follow-up that changes work your team is still doing now joins that work, so you get one report that includes it instead of an early partial one.
+- Leads are less likely to hold up a finished report with a timer while waiting for teammates.
+- Asking Hull for something later, such as “in a minute”, now more reliably saves a routine that survives quitting, and Hull says where the result will appear.
+- Hull now passes on a teammate’s one-word answer instead of questioning whether the work was done.
+
 ## v0.1.1-beta.77 (2026-12-27) — Say When
 
 ### Improved
