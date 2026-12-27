@@ -1291,7 +1291,7 @@ impl FilePreview {
             .flex()
             .flex_col()
             .when(self.under_title_strip, |panel| {
-                panel.pt(px(crate::shell::TITLEBAR_HEIGHT))
+                panel.pt(px(crate::shell::title_strip_top(cx)))
             })
             .when(narrow, |panel| panel.w_full().min_w_0())
             .when(!narrow, |panel| {

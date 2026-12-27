@@ -38,10 +38,24 @@ async fn fixed_skill_roots_and_builtins_are_not_mutable() {
     let scratch = TempDir::new().unwrap();
     let runtime = Runtime::open_local(scratch.path()).await.unwrap();
     let project = project(&runtime, &scratch).await;
+    let repository = scratch.path().join("project/repo");
+    fs::create_dir_all(repository.join(".git")).unwrap();
+    write_skill(
+        &repository.join(".agents/skills"),
+        "nested",
+        "Nested",
+        "body",
+    );
     let snapshot = runtime
         .skill_management_snapshot(Some(project))
         .await
         .unwrap();
+    assert!(
+        snapshot
+            .definitions
+            .iter()
+            .any(|skill| skill.name == "nested")
+    );
     assert!(
         snapshot
             .sources
@@ -56,6 +70,33 @@ async fn fixed_skill_roots_and_builtins_are_not_mutable() {
             .filter(|definition| definition.source_id.0 == "builtin")
             .all(|definition| !definition.can_delete)
     );
+
+    // Added by hand, a repository's folder stays that one source. Another repository linking
+    // out of the project is left out without making every skill's status unknown.
+    runtime
+        .register_skill_source(
+            SkillSourceScope::Project(project),
+            &repository.join(".agents/skills"),
+        )
+        .await
+        .unwrap();
+    let linked = scratch.path().join("project/linked/.claude");
+    fs::create_dir_all(scratch.path().join("project/linked/.git")).unwrap();
+    fs::create_dir_all(&linked).unwrap();
+    fs::create_dir_all(scratch.path().join("outside")).unwrap();
+    std::os::unix::fs::symlink(scratch.path().join("outside"), linked.join("skills")).unwrap();
+    let snapshot = runtime
+        .skill_management_snapshot(Some(project))
+        .await
+        .unwrap();
+    assert!(snapshot.discovery_complete);
+    let nested: Vec<_> = snapshot
+        .definitions
+        .iter()
+        .filter(|skill| skill.name == "nested")
+        .collect();
+    assert_eq!(nested.len(), 1);
+    assert!(!nested[0].source_id.0.starts_with("fixed:"));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

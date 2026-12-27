@@ -86,6 +86,26 @@ const TITLEBAR_WINDOWED_LEADING_INSET: f32 = 76.0;
 const TITLEBAR_FULLSCREEN_LEADING_INSET: f32 = 12.0;
 const TITLEBAR_CONTENT_LEADING_INSET: f32 = 16.0;
 
+/// How far the title strip's window controls reach into the main pane: nothing beside an expanded
+/// sidebar, which holds them.
+pub(crate) struct TitleStripControls(pub(crate) f32);
+
+impl gpui::Global for TitleStripControls {}
+
+pub(crate) fn title_strip_controls(cx: &gpui::App) -> f32 {
+    cx.try_global::<TitleStripControls>()
+        .map_or(0., |controls| controls.0)
+}
+
+/// The room a view's top needs to clear those controls.
+pub(crate) fn title_strip_top(cx: &gpui::App) -> f32 {
+    if title_strip_controls(cx) > 0. {
+        TITLEBAR_HEIGHT
+    } else {
+        0.
+    }
+}
+
 enum ProjectCommandOutcome {
     Saved,
     Created(ProjectId),

@@ -1,6 +1,6 @@
 use super::*;
 use crate::components::back_button;
-use crate::components::{PAGE_TITLE_TOP, page_title, segmented_control};
+use crate::components::{page_title, segmented_control};
 use crate::theme::ActiveHullTheme as _;
 
 const INBOX_COUNT_SIZE: f32 = 20.0;
@@ -20,12 +20,12 @@ pub(crate) fn option_button_label(option_label: &str, payload: &DecisionResponse
 }
 
 impl DecisionsView {
-    pub(crate) fn render_header() -> gpui::Div {
-        // The title sits where every page title sits.
+    pub(crate) fn render_header(cx: &gpui::App) -> gpui::Div {
+        // The list is a full-height pane, so its title starts at the top.
         div()
             .w_full()
             .px(px(spacing::MD))
-            .pt(px(PAGE_TITLE_TOP))
+            .pt(px(crate::shell::title_strip_top(cx) + spacing::MD))
             .pb(px(spacing::XS))
             .child(page_title("Inbox"))
     }
@@ -126,7 +126,7 @@ pub(crate) fn unavailable_inbox_header<V: 'static>(
         cx,
     );
     div()
-        .child(DecisionsView::render_header())
+        .child(DecisionsView::render_header(cx))
         .child(inbox_tab_row(cx).child(segments))
 }
 
@@ -160,7 +160,7 @@ impl Render for DecisionsView {
             .border_r_1()
             .border_color(theme.border)
             .relative()
-            .child(Self::render_header())
+            .child(Self::render_header(cx))
             .child(self.render_tabs(window, cx))
             .child(self.render_list(window, cx).w_full().flex_1().min_h_0());
         let narrow = window.bounds().size.width < px(INBOX_DETAIL_BREAKPOINT);
@@ -188,7 +188,7 @@ impl Render for DecisionsView {
                         .flex()
                         .justify_start()
                         .px_6()
-                        .pt(px(crate::shell::TITLEBAR_HEIGHT))
+                        .pt(px(crate::shell::title_strip_top(cx) + spacing::XS))
                         .child(back_button("inbox-back", "questions").on_click(cx.listener(
                             |this, _, window, cx| {
                                 this.close_detail(window, cx);

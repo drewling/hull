@@ -442,7 +442,6 @@ impl DecisionsView {
 
     pub(super) fn refresh_history(&mut self, cx: &mut Context<Self>) {
         let Some(selected) = self.state.selected() else {
-            self.history.clear();
             let direct_selected = self.direct_decision_target.is_some_and(|(_, id)| {
                 self.state.selected == Some(id) && self.state.direct_detail_id() == Some(id)
             });
@@ -465,7 +464,6 @@ impl DecisionsView {
         projects: Vec<ProjectId>,
         cx: &mut Context<Self>,
     ) {
-        self.history.clear();
         self.clear_detail_read_error(cx);
         let Some(selected) = self.state.selected() else {
             return;
@@ -523,43 +521,14 @@ impl DecisionsView {
                                 None
                             }
                         };
-                        let automatic = answer.as_ref().is_some_and(|answer| {
-                            matches!(answer.origin, hull_core::AnswerOrigin::Automatic { .. })
-                        });
-                        let manual_answer = answer
-                            .as_ref()
-                            .filter(|answer| {
-                                matches!(answer.origin, hull_core::AnswerOrigin::Manual)
-                            })
-                            .and_then(|answer| {
-                                this.state.selected().and_then(|snapshot| {
-                                    super::correction::answer_text(&snapshot.request, answer)
-                                })
-                            });
                         this.recorded_answer = answer.map(|answer| (id, answer));
-                        this.answered_at = page
+                        this.finished = page
                             .items
-                            .iter()
+                            .into_iter()
                             .find(|activity| {
-                                activity.kind == hull_core::DecisionActivityKind::Answered
+                                activity.kind != hull_core::DecisionActivityKind::Opened
                             })
-                            .map(|activity| (id, activity.at));
-                        // An opening alone says nothing the list's age doesn't.
-                        let happened = page.items.iter().any(|activity| {
-                            activity.kind != hull_core::DecisionActivityKind::Opened
-                        });
-                        this.history = page
-                            .items
-                            .iter()
-                            .filter(|_| happened)
-                            .map(|activity| {
-                                format_history_activity(
-                                    activity,
-                                    automatic,
-                                    manual_answer.as_deref(),
-                                )
-                            })
-                            .collect();
+                            .map(|activity| (id, activity.at, activity.reason));
                     }
                     Err(_) => {
                         this.set_detail_read_error(cx);
@@ -570,33 +539,4 @@ impl DecisionsView {
             .ok();
         }));
     }
-}
-
-fn format_history_activity(
-    activity: &hull_core::DecisionActivity,
-    automatic: bool,
-    manual_answer: Option<&str>,
-) -> String {
-    let label = match activity.kind {
-        hull_core::DecisionActivityKind::Opened => "Question opened".to_owned(),
-        hull_core::DecisionActivityKind::Answered => format!(
-            "{} · {}",
-            if automatic {
-                "Answered automatically while you were away"
-            } else {
-                "Answered"
-            },
-            manual_answer
-                .or(activity.answer_label.as_deref())
-                .unwrap_or("Answer")
-        ),
-        hull_core::DecisionActivityKind::Cancelled => match activity.reason.as_deref() {
-            Some(reason) => format!("Question withdrawn: {reason}"),
-            None => "Question cancelled".to_owned(),
-        },
-    };
-    format!(
-        "{label} · {}",
-        crate::format::relative_age_since(activity.at)
-    )
 }

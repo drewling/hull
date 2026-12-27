@@ -7,6 +7,7 @@ use crate::skills::{
     SkillDefinitionIdentity, SkillDiagnostic, SkillMetadata, SkillRegistry, SkillScope,
     SkillSourceId,
     management::{self, SkillSourceRoot},
+    project_folders,
 };
 use hull_core::ProjectId;
 use std::{fs, path::Path};
@@ -83,7 +84,13 @@ pub(super) fn source_roots(
 ) -> Vec<SkillSourceRoot> {
     let mut roots = Vec::new();
     if let (Some(project), Some(project_root)) = (project, project_root) {
-        append_fixed_roots(&mut roots, SkillScope::Project, project_root, Some(project));
+        append_fixed_roots(
+            &mut roots,
+            SkillScope::Project,
+            project_root,
+            Some(project),
+            &configuration.sources,
+        );
     }
     roots.extend(configuration.sources.iter().filter_map(|source| {
         let SkillSourceScope::Project(source_project) = source.scope else {
@@ -94,7 +101,13 @@ pub(super) fn source_roots(
     if let Some(user_root) = user_root {
         let canonical_user_root =
             fs::canonicalize(user_root).unwrap_or_else(|_| user_root.to_path_buf());
-        append_fixed_roots(&mut roots, SkillScope::User, &canonical_user_root, None);
+        append_fixed_roots(
+            &mut roots,
+            SkillScope::User,
+            &canonical_user_root,
+            None,
+            &[],
+        );
     }
     roots.extend(
         configuration
@@ -190,19 +203,53 @@ fn append_fixed_roots(
     scope: SkillScope,
     parent: &Path,
     project: Option<ProjectId>,
+    added: &[RegisteredSource],
 ) {
-    for (label, relative) in [("agents", ".agents/skills"), ("claude", ".claude/skills")] {
-        roots.push(SkillSourceRoot {
-            id: SkillSourceId(match project {
-                Some(project) => format!("fixed:project:{project}:{label}"),
-                None => format!("fixed:user:{label}"),
-            }),
-            scope,
-            path: parent.join(relative),
-            project_root: (scope == SkillScope::Project).then(|| parent.to_path_buf()),
-            fixed_project_root: scope == SkillScope::Project,
-            registered_custom: false,
-        });
+    let folders = match scope {
+        SkillScope::Project => project_folders(parent),
+        _ => vec![parent.to_path_buf()],
+    };
+    for folder in folders {
+        // Empty for the project or home folder itself.
+        let repository = folder.strip_prefix(parent).unwrap_or(&folder);
+        for (label, relative) in [("agents", ".agents/skills"), ("claude", ".claude/skills")] {
+            let path = folder.join(relative);
+            let nested = !repository.as_os_str().is_empty();
+            // The top folders are always listed; a repository's only once it has them, and only
+            // inside the project: one linking out would leave the whole discovery incomplete.
+            if nested
+                && !fs::canonicalize(&path).is_ok_and(|resolved| {
+                    fs::canonicalize(parent).is_ok_and(|root| resolved.starts_with(root))
+                })
+            {
+                continue;
+            }
+            // A repository folder the user already added keeps that source's ID, so what they
+            // turned off stays off.
+            if nested
+                && fs::canonicalize(&path).is_ok_and(|resolved| {
+                    added.iter().any(|source| source.canonical_root == resolved)
+                })
+            {
+                continue;
+            }
+            let label = if nested {
+                format!("{}:{label}", repository.display())
+            } else {
+                label.to_owned()
+            };
+            roots.push(SkillSourceRoot {
+                id: SkillSourceId(match project {
+                    Some(project) => format!("fixed:project:{project}:{label}"),
+                    None => format!("fixed:user:{label}"),
+                }),
+                scope,
+                path,
+                project_root: (scope == SkillScope::Project).then(|| parent.to_path_buf()),
+                fixed_project_root: scope == SkillScope::Project,
+                registered_custom: false,
+            });
+        }
     }
 }
 

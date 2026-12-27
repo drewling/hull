@@ -13,9 +13,9 @@ o Question title  3h  | meta line, context, source
   Hull is handling 1  | Your answer…
                       |                        [Answer]
 ```
-Below the compact breakpoint the detail replaces the list with a back control; content is a centred column (720 max) holding question, choices, editor and footer, with the footer directly under the editor unless content is taller than the pane. Filter tabs use a bordered segmented control; the list is the shared [question row](../ia.md#shared-patterns) and answer choices use separate rounded surfaces. The Inbox keeps its own layout but its title sits where every page title sits. The 28-point [Dictate](../previews/inbox-answer-dictate.png) and [Stop](../previews/inbox-answer-recording.png) controls sit 8 points from both the right and bottom edges of the custom answer field. Answer stays in the footer. Changing tab always leaves detail and moves focus to the tab. Navigation, choice and Retry shortcuts appear in tooltips on their rows and controls, not in the footer.
+Below the compact breakpoint the detail replaces the list with a back control; content is a centred column (720 max) holding question, choices, editor and footer, with the footer directly under the editor unless content is taller than the pane. Filter tabs use a bordered segmented control; the list is the shared [question row](../ia.md#shared-patterns) and answer choices use separate rounded surfaces. The Inbox list is a full-height pane: its title starts 16pt down, or 16pt below the title strip when the strip holds window controls over it (collapsed or narrow sidebar). The 28-point [Dictate](../previews/inbox-answer-dictate.png) and [Stop](../previews/inbox-answer-recording.png) controls sit 8 points from both the right and bottom edges of the custom answer field. Answer stays in the footer. Changing tab always leaves detail and moves focus to the tab. Navigation, choice and Retry shortcuts appear in tooltips on their rows and controls, not in the footer.
 
-The detail lists history only once something happened beyond the opening; a new question shows none, since the list already gives its age.
+A finished question shows one outcome panel under it, the Answered frame's: the answer as given, or "Question withdrawn" with the reason. There is no history list, and no separate "cancelled" line.
 
 ## States
 | State | What shows |

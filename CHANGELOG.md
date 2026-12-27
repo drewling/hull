@@ -2,6 +2,18 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.85 (2026-12-27) — Head Room
+
+### Improved
+
+- A withdrawn question now reads like an answered one: who asked, the question, then why it was withdrawn and when.
+
+### Fixed
+
+- Seat chats and the Inbox no longer leave an empty band at the top of the window.
+- The list of turns beside a chat stays below the title bar, and its previews no longer show Markdown symbols.
+- Agents now find skills kept in a repository inside your project folder.
+
 ## v0.1.1-beta.84 (2026-12-27) — Shush
 
 ### Improved

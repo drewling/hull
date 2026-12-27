@@ -129,7 +129,7 @@ async fn answer_elsewhere_makes_inline_question_read_only_without_losing_the_dra
         .condition(&view, |view, _| view.recorded_answer.is_some())
         .await;
     window.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(window.debug_bounds("inbox-given-answer").is_some());
+    assert!(window.debug_bounds("inbox-outcome").is_some());
     window.simulate_keystrokes("secondary-enter");
     window.update(|_, cx| assert!(view.read(cx).state.pending_answer.is_none()));
     let history = executor

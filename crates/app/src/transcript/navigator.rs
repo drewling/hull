@@ -86,7 +86,7 @@ pub(super) fn turns(rows: &[TranscriptRow]) -> Vec<Turn> {
         let Some((_, text)) = presentation::transcript_display_message(message) else {
             continue;
         };
-        let text = crate::format::without_control_and_bidi(&text);
+        let text = crate::format::without_control_and_bidi(&crate::components::plain_text(&text));
         if text.trim().is_empty() {
             continue;
         }
@@ -311,8 +311,8 @@ impl TranscriptView {
     fn turn_preview(&self, position: f32, turn: &Turn, cx: &gpui::App) -> impl IntoElement {
         let theme = cx.hull_theme();
         let scroll = self.navigator.scroll.0.borrow().base_handle.clone();
-        let available_height =
-            self.list.viewport_bounds().size.height - px(spacing::MD * 2.0 + PREVIEW_HEIGHT);
+        let available_height = self.list.viewport_bounds().size.height
+            - px(spacing::MD * 2.0 + PREVIEW_HEIGHT + self.title_strip_inset());
         let preview_top = (px(MARK_PITCH * position) + scroll.offset().y)
             .max(gpui::Pixels::ZERO)
             .min(available_height.max(gpui::Pixels::ZERO));
@@ -489,7 +489,7 @@ impl TranscriptView {
             div()
                 .absolute()
                 .left(px(RAIL_INSET))
-                .top(px(spacing::MD))
+                .top(px(spacing::MD + self.title_strip_inset()))
                 .bottom(px(spacing::MD))
                 .w(px(RAIL_HIT_WIDTH))
                 .child(rail)

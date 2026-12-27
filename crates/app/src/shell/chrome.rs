@@ -73,6 +73,31 @@ pub(super) fn sidebar_toggle_tooltip(label: &str, keymap: Option<&KeymapState>) 
         .map_or_else(|| label.to_owned(), |chord| format!("{label} ({chord})"))
 }
 
+/// Where the strip's controls end, measured from the main pane's left edge.
+pub(super) fn controls_over_content(shell: &AppShell, layout: ShellLayout, cx: &gpui::App) -> f32 {
+    if !layout.narrow && layout.sidebar_visible && !layout.sidebar_collapsed {
+        return 0.;
+    }
+    let leading = if layout.fullscreen {
+        TITLEBAR_FULLSCREEN_LEADING_INSET
+    } else {
+        TITLEBAR_WINDOWED_LEADING_INSET
+    };
+    let switcher = if layout.narrow {
+        crate::sidebar::SIDEBAR_RAIL_WIDTH + spacing::XS
+    } else if layout.sidebar_visible {
+        TITLEBAR_SWITCHER_WIDTH + spacing::XS
+    } else {
+        0.
+    };
+    let rail = if layout.narrow || layout.sidebar_visible {
+        crate::sidebar::SIDEBAR_RAIL_WIDTH.min(shell.sidebar.read(cx).width())
+    } else {
+        0.
+    };
+    leading + crate::theme::CONTROL_HEIGHT + switcher - rail
+}
+
 /// The top strip. Beside an expanded sidebar its left part is that sidebar's surface, so the
 /// sidebar runs the full height with the window controls and project switcher inside it.
 pub(super) fn render_titlebar(

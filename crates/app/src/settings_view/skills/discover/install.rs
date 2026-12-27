@@ -545,7 +545,12 @@ fn destination_label(source: &SkillSourceView) -> String {
                 .filter_map(|component| component.as_os_str().to_str())
                 .filter(|part| *part != "/")
                 .rev()
-                .take(2)
+                // A project's third part tells its repositories' folders apart.
+                .take(if source.scope == Some(SkillSourceScope::User) {
+                    2
+                } else {
+                    3
+                })
                 .collect::<Vec<_>>()
                 .into_iter()
                 .rev()

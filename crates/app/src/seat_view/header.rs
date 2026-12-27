@@ -134,9 +134,8 @@ impl SeatView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let Some(seat) = self.seat() else {
-            // The Hull chat has no header bar; its actions float top right where seats keep theirs,
-            // below the title strip its transcript scrolls under.
-            let top = px(spacing::XS + crate::shell::TITLEBAR_HEIGHT);
+            // The Hull chat has no header bar; its actions float top right where seats keep theirs.
+            let top = px(spacing::XS);
             let hull_actions = (self.target.project.is_none()).then(|| {
                 gpui::deferred(
                     div()
@@ -147,6 +146,7 @@ impl SeatView {
                 )
             });
             let back = self.render_back(cx).map(|back| {
+                let top = top + px(crate::shell::title_strip_top(cx));
                 gpui::deferred(div().absolute().top(top).left(px(spacing::MD)).child(back))
             });
             return div()
@@ -188,7 +188,8 @@ impl SeatView {
                 div()
                     .w_full()
                     .min_w_0()
-                    .px(px(spacing::MD))
+                    .pr(px(spacing::MD))
+                    .pl(px(crate::shell::title_strip_controls(cx) + spacing::MD))
                     .flex()
                     .items_center()
                     .gap(px(spacing::XS))
