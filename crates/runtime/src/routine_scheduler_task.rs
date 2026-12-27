@@ -193,10 +193,12 @@ async fn scheduler_loop(
             .ok()
             .and_then(|contexts| contexts.as_ref().and_then(Weak::upgrade));
         changed.begin_scan();
-        let scanned_deadline = match scan_and_fire(&host, contexts.as_deref(), now, &stop).await {
-            Ok(deadline) => deadline,
-            Err(_) => resync_deadline(now),
-        };
+        let mut retry_at = None;
+        let scanned_deadline =
+            match scan_and_fire(&host, contexts.as_deref(), now, &mut retry_at, &stop).await {
+                Ok(deadline) => deadline,
+                Err(_) => resync_deadline(now),
+            };
         if changed.end_scan() {
             drop(host.inner.changes.send(crate::RuntimeChange::Settled));
         }
@@ -209,23 +211,24 @@ async fn scheduler_loop(
         if runtime.upgrade().is_none() || stop.is_cancelled() {
             return;
         }
-        if let Some(deadline) = pending_deadline {
+        let wake_at = pending_deadline.map(|deadline| {
             let delay = Duration::try_from(deadline.as_utc() - Timestamp::now().as_utc())
                 .unwrap_or(Duration::ZERO);
             let now = tokio::time::Instant::now();
-            let deadline = now.checked_add(delay).unwrap_or(now);
-            tokio::select! {
-                () = tokio::time::sleep_until(deadline) => { pending_deadline = None; profile_check = true; },
-                () = &mut notified => profile_check = true,
-                Some(result) = profile_tasks.join_next() => log_profile_task(result),
-                () = stop.cancelled() => return,
+            now.checked_add(delay).unwrap_or(now)
+        });
+        let unset = tokio::time::Instant::now();
+        tokio::select! {
+            () = tokio::time::sleep_until(wake_at.unwrap_or(unset)), if wake_at.is_some() => {
+                pending_deadline = None;
+                profile_check = true;
             }
-        } else {
-            tokio::select! {
-                () = &mut notified => profile_check = true,
-                Some(result) = profile_tasks.join_next() => log_profile_task(result),
-                () = stop.cancelled() => return,
+            () = tokio::time::sleep_until(retry_at.unwrap_or(unset)), if retry_at.is_some() => {
+                profile_check = true;
             }
+            () = &mut notified => profile_check = true,
+            Some(result) = profile_tasks.join_next() => log_profile_task(result),
+            () = stop.cancelled() => return,
         }
     }
 }
@@ -240,6 +243,7 @@ async fn scan_and_fire(
     runtime: &crate::Runtime,
     contexts: Option<&ProjectRuntimeContexts>,
     now: Timestamp,
+    retry_at: &mut Option<tokio::time::Instant>,
     stop: &CancellationToken,
 ) -> Result<Option<Timestamp>, crate::RuntimeError> {
     if stop.is_cancelled() {
@@ -313,7 +317,7 @@ async fn scan_and_fire(
         project_offset = next;
     }
 
-    deliver_ready_continuations(runtime, contexts, &active_projects, stop).await?;
+    *retry_at = deliver_ready_continuations(runtime, contexts, &active_projects, stop).await?;
 
     Ok(earliest
         .filter(|due| *due > now)
@@ -323,14 +327,17 @@ async fn scan_and_fire(
 }
 
 /// Hands each finished command's result, answer and routine run to its seat. One that cannot start
-/// stays saved and is tried again no sooner than the next clock resync, so a persistent error never
-/// loops.
+/// stays saved and is tried again no sooner than a resync later, so a persistent error never loops.
+/// Returns when the first one tried or held back is next due.
 async fn deliver_ready_continuations(
     runtime: &crate::Runtime,
     contexts: Option<&ProjectRuntimeContexts>,
     active_projects: &[ProjectId],
     stop: &CancellationToken,
-) -> Result<(), crate::RuntimeError> {
+) -> Result<Option<tokio::time::Instant>, crate::RuntimeError> {
+    // The monotonic clock both times a retry and says when it is due: the wall clock drifts from
+    // it, across a sleep by hours, and a wait mixing the two can spin.
+    let mut retry_at: Option<tokio::time::Instant> = None;
     let ready = runtime
         .store_call(|store| store.ready_continuations())
         .await?;
@@ -362,10 +369,13 @@ async fn deliver_ready_continuations(
                 .lock()
                 .map_err(|_| crate::RuntimeError::StoreWorkerFailed)?;
             let now = tokio::time::Instant::now();
-            if handed_over
+            let held = handed_over
                 .get(&message.id)
-                .is_some_and(|last| now.duration_since(*last) < RESYNC)
-            {
+                .map(|last| *last + RESYNC)
+                .filter(|due| *due > now);
+            let due = held.unwrap_or(now + RESYNC);
+            retry_at = Some(retry_at.map_or(due, |first| first.min(due)));
+            if held.is_some() {
                 continue;
             }
             handed_over.insert(message.id, now);
@@ -383,7 +393,7 @@ async fn deliver_ready_continuations(
             }
         }
     }
-    Ok(())
+    Ok(retry_at)
 }
 
 fn resync_deadline(now: Timestamp) -> Option<Timestamp> {

@@ -128,6 +128,6 @@ fn deleting_a_mission_says_its_unread_answer_will_not_arrive() {
     store.delete_mission(project, mission).unwrap();
     assert_eq!(
         decision_record(&store, project, decision).continuation_stop,
-        Some(hull_core::WakeStopReason::Cancelled)
+        Some(hull_core::ContinuationStop::Cancelled)
     );
 }

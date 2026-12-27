@@ -20,12 +20,12 @@ enum AutomaticAnswerTarget {
 }
 
 impl Store {
-    /// Records a decision answer and, for `ResolveBlock`, atomically unblocks and queues one wake intent.
+    /// Records a decision answer and, for `ResolveBlock`, atomically unblocks and saves the answer for the asking seat.
     ///
     /// # Errors
     ///
     /// Returns an error for stale state, unauthorized actors, invalid answers, or a changed blocker pin.
-    // Keep answer, blocker update, wake intent, and event in one transaction boundary.
+    // Keep answer, blocker update, saved message, and activity in one transaction boundary.
     pub fn answer_decision(&self, input: AnswerDecisionInput) -> Result<(), StoreError> {
         self.answer_decision_inner(input, None)
     }
@@ -56,7 +56,7 @@ impl Store {
         self.answer_decision_inner(input, Some((source, owner, AutomaticAnswerTarget::Project)))
     }
 
-    /// Withdraws an open question on behalf of the seat that asked it. No wake is queued.
+    /// Withdraws an open question on behalf of the seat that asked it. Nothing is queued for the seat.
     ///
     /// # Errors
     /// Returns an error when the decision is missing, answered, withdrawn already, asked by
@@ -254,7 +254,7 @@ impl Store {
     )]
     #[expect(
         clippy::too_many_lines,
-        reason = "Answer authorization, decision state, event, and wake must settle in one transaction."
+        reason = "Answer authorization, decision state, activity, and the saved message must settle in one transaction."
     )]
     fn answer_decision_inner(
         &self,

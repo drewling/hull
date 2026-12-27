@@ -71,7 +71,7 @@ async fn live_question_continues(test_cx: &mut gpui::TestAppContext) {
         transcript(harness.read(cx).view.read(cx))
     });
     let mut updates = window.notifications(&transcript);
-    test_support::start_wake_scheduler(&data);
+    test_support::start_scheduler(&data);
     let mut admitted = hull_runtime::testing::run_starts(&runtime);
     let mut changes = runtime.subscribe_changes();
     let run = RunId::new();

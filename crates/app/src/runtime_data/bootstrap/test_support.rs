@@ -140,7 +140,7 @@ pub(crate) fn host_without_projects(runtime: Runtime, executor: Handle) -> Runti
     }
 }
 
-pub(crate) fn start_wake_scheduler(data: &RuntimeHostData) {
+pub(crate) fn start_scheduler(data: &RuntimeHostData) {
     let _enter = data.executor.enter();
     data.runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {

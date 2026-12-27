@@ -447,12 +447,12 @@ fn validate_page_limit(limit: usize) -> Result<(), StoreError> {
     }
 }
 
-fn parse_continuation_stop(value: &str) -> Result<hull_core::WakeStopReason, StoreError> {
-    use hull_core::WakeStopReason;
+fn parse_continuation_stop(value: &str) -> Result<hull_core::ContinuationStop, StoreError> {
+    use hull_core::ContinuationStop;
     match value {
-        "attempts_exhausted" => Ok(WakeStopReason::AttemptsExhausted),
-        "cancelled" => Ok(WakeStopReason::Cancelled),
-        "source_interrupted" => Ok(WakeStopReason::SourceInterrupted),
+        "attempts_exhausted" => Ok(ContinuationStop::AttemptsExhausted),
+        "cancelled" => Ok(ContinuationStop::Cancelled),
+        "source_interrupted" => Ok(ContinuationStop::SourceInterrupted),
         _ => Err(StoreError::Persistence(
             crate::PersistenceError::MalformedRecord,
         )),

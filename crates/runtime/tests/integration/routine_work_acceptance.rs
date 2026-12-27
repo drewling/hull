@@ -379,11 +379,11 @@ async fn a_routine_start_that_failed_is_tried_again_without_a_restart()
     assert_eq!(queued_runs(&fixture.data_dir), 1);
     database.execute_batch("DROP TRIGGER refuse_runs")?;
 
-    // The clock resync is the only thing left to try it.
+    // The clock resync is the only thing left to try it. The paused clock jumps from one timer to
+    // the next, so a resync that skips it and waits for a second one runs out of time here.
     tokio::time::pause();
-    tokio::time::advance(Duration::from_secs(61)).await;
+    tokio::time::timeout(Duration::from_secs(90), fixture.started.notified()).await?;
     tokio::time::resume();
-    tokio::time::timeout(Duration::from_secs(10), fixture.started.notified()).await?;
     fixture.release.notify_one();
     fixture.runtime.shutdown(ShutdownMode::Drain).await?;
     assert_eq!(queued_runs(&fixture.data_dir), 0);

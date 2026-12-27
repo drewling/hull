@@ -1078,9 +1078,9 @@ impl Store {
 
     /// Drops undelivered messages to a project's seats, or to one seat when `seat` is given, and
     /// cancels the tasks created to receive them, along with the still-pending `stopped_tasks` of
-    /// runs the caller cancelled. Pending wakes for those seats stop the way a cancelled wake
-    /// dispatch does. Nothing here starts again, even after a relaunch.
-    /// Returns how many messages and wakes were stopped.
+    /// runs the caller cancelled. Answers waiting for those seats are marked cancelled and their
+    /// background commands stop waking them. Nothing here starts again, even after a relaunch.
+    /// Returns how many messages and commands were stopped.
     ///
     /// # Errors
     /// Returns an error if the write fails.

@@ -87,12 +87,12 @@ pub use user_profile::{
     USER_PROFILE_MAX_TEXT_BYTES, UserProfileSnapshot,
 };
 pub use work::{
-    ClearedResults, CreateWorkInput, PROJECT_COMPLETED_WORK_PAGE_SIZE,
+    ClearedResults, ContinuationStop, CreateWorkInput, PROJECT_COMPLETED_WORK_PAGE_SIZE,
     PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT, PendingWorkObligations,
     ProjectActiveWorkCandidate, ProjectActiveWorkListItem, ProjectActiveWorkListPage,
     ProjectActiveWorkPage, ProjectCompletedWorkItem, ProjectCompletedWorkPage, ProjectWorkItem,
     ProjectWorkPage, TaskState, WORK_OUTCOME_EVIDENCE_PAGE_SIZE, WORK_OUTCOME_TEXT_PAGE_BYTES,
-    WakeStopReason, WorkCancellationRecord, WorkDismissalIdentity, WorkDismissalKind,
+    WorkCancellationRecord, WorkDismissalIdentity, WorkDismissalKind,
     WorkEvidenceArtifactSelection, WorkEvidenceRecord, WorkOutcomeCursor, WorkOutcomeKind,
     WorkOutcomePage, WorkOutcomeRecord, WorkSnapshot,
 };

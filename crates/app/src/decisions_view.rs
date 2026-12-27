@@ -171,7 +171,7 @@ pub(crate) struct DecisionsView {
     )>,
     inline_refresh_pending: bool,
     /// Why each loaded question's continuation stopped, when it did.
-    continuation_stops: HashMap<DecisionId, hull_core::WakeStopReason>,
+    continuation_stops: HashMap<DecisionId, hull_core::ContinuationStop>,
     submitted_decisions: HashMap<DecisionId, Option<ProjectId>>,
     pending_continuation_reads: HashMap<DecisionId, Option<ProjectId>>,
     continuation_read_task: Option<Task<()>>,

@@ -22,7 +22,7 @@ pub struct CreateWorkInput {
 /// Why an answer will never reach the seat that asked.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum WakeStopReason {
+pub enum ContinuationStop {
     AttemptsExhausted,
     Cancelled,
     SourceInterrupted,

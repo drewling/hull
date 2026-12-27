@@ -2,8 +2,8 @@ use crate::{
     ask_user, create_project, decision_request, host_wakes, manual_answer, new_run, open_store,
 };
 use hull_core::{
-    Actor, DecisionActivityKind, DecisionId, DecisionInboxFilter, DecisionOptionId, DecisionScope,
-    ProjectId, RunId, RunState, RunTarget, SeatId, WakeStopReason,
+    Actor, ContinuationStop, DecisionActivityKind, DecisionId, DecisionInboxFilter,
+    DecisionOptionId, DecisionScope, ProjectId, RunId, RunState, RunTarget, SeatId,
 };
 use hull_store::{DecisionReadScope, Store, StoreError};
 use tempfile::TempDir;
@@ -138,7 +138,7 @@ fn a_stopped_hull_turn_never_gets_its_answer_and_the_question_says_so() {
             .unwrap();
         assert_eq!(
             record.continuation_stop,
-            Some(WakeStopReason::SourceInterrupted)
+            Some(ContinuationStop::SourceInterrupted)
         );
     }
 }
