@@ -119,62 +119,7 @@ impl Git<'_> {
         }
     }
 
-    /// Git reports canonical worktree roots, even when a seat works in a project subfolder.
-    pub(crate) async fn list_worktrees(
-        &self,
-        root: &Path,
-        owned: &Path,
-        active: &[(String, PathBuf)],
-        cancellation: &CancellationToken,
-    ) -> Result<Vec<serde_json::Value>, String> {
-        let owned = match tokio::fs::canonicalize(owned).await {
-            Ok(path) => path,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => return Err(format!("Could not inspect {}: {error}", owned.display())),
-        };
-        let listed = self
-            .run(
-                root,
-                &["worktree", "list", "--porcelain", "-z"],
-                cancellation,
-            )
-            .await?;
-        let mut worktrees = Vec::new();
-        for record in listed.split("\0\0") {
-            let mut fields = record.split('\0');
-            let Some(path) = fields
-                .next()
-                .and_then(|line| line.strip_prefix("worktree "))
-                .map(Path::new)
-            else {
-                continue;
-            };
-            if path.parent() != Some(owned.as_path()) {
-                continue;
-            }
-            if fields.any(|line| line.starts_with("prunable ")) {
-                continue;
-            }
-            let active_seat = active
-                .iter()
-                .find_map(|(name, checkout)| checkout.starts_with(path).then_some(name));
-            let reason = if let Some(name) = active_seat {
-                format!("active seat {name}")
-            } else {
-                match self.protection_reason(root, path, cancellation).await {
-                    Ok(Some(reason)) => reason,
-                    Ok(None) => "no current protection reason found".to_owned(),
-                    Err(error) => format!("could not verify whether local work is safe: {error}"),
-                }
-            };
-            worktrees
-                .push(serde_json::json!({"path":path,"active_seat":active_seat,"reason":reason}));
-        }
-        Ok(worktrees)
-    }
-
-    /// The reasons a checkout must stay in place. Both removal and inspection use this so Git's
-    /// ignored files get the same protection as visible local work.
+    /// The reasons a checkout must stay in place, including ignored files.
     async fn protection_reason(
         &self,
         project_root: &Path,

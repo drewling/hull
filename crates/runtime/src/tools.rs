@@ -65,7 +65,6 @@ pub(crate) fn host_tool_registrations_with_user_root(
     tools.push(fetch.unwrap_or_else(crate::web_fetch::registration));
     tools.push(ToolRegistration::project_send_message(project));
     tools.push(ToolRegistration::project_list_seats(project));
-    tools.push(ToolRegistration::project_list_retained_worktrees(project));
     tools.push(ToolRegistration::project_list_active_work(project));
     tools.extend([
         ToolRegistration::project_cancel_own_routine(project),
@@ -307,33 +306,6 @@ pub trait RuntimeTool: Send + Sync {
 struct ListSeatsTool {
     project: ProjectId,
     schema: ToolSchema,
-}
-
-struct ListRetainedWorktreesTool {
-    project: ProjectId,
-    schema: ToolSchema,
-}
-
-impl RuntimeTool for ListRetainedWorktreesTool {
-    fn schema(&self) -> &ToolSchema {
-        &self.schema
-    }
-    fn project_scope(&self) -> Option<ProjectId> {
-        Some(self.project)
-    }
-    fn invoke(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
-        Box::pin(async move {
-            Ok(
-                crate::team_composition::list_retained_worktrees(&context, &call, cancellation)
-                    .await,
-            )
-        })
-    }
 }
 
 impl RuntimeTool for ListSeatsTool {
