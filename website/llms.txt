@@ -2,7 +2,7 @@
 
 > Hull is a native Mac app for running a team of AI agents: you brief a project lead, follow each assignment and answer questions in one Inbox.
 
-Hull is beta, free and open source (Apache 2.0). It runs on Apple silicon with macOS 26 or later and needs a model provider: a ChatGPT or Claude sign-in, an API key or a local model. Releases are signed with a Developer ID and notarized by Apple. Homebrew: `brew install --cask drewling/tap/hull`.
+Hull is beta, free and open source (Apache 2.0). It runs on Apple silicon with macOS 26 or later and needs a model provider: a ChatGPT or Claude sign-in, an API key or a local model. Releases from beta.11 onward are signed with a Developer ID and notarized by Apple. Homebrew: `brew install --cask drewling/tap/hull`.
 
 ## Product
 
