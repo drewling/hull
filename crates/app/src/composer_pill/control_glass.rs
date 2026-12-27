@@ -151,11 +151,15 @@ fn glass_clip(
 /// The one glass surface, under its parent's bounds. Where native glass shows, it supplies the edge
 /// and the caller draws no border. Where it does not (Reduce transparency, Increase contrast, a
 /// disabled or fading `control`), the same shape is painted solid with a 1px border.
+///
+/// `outline` is the width of an opaque outline the caller paints around these bounds. The glass
+/// extends under it, so the outline covers the rim and is the only edge, solid fill included.
 pub(crate) fn underlay(
     id: String,
     radius: f32,
     tint: gpui::Hsla,
     control: bool,
+    outline: f32,
 ) -> impl IntoElement {
     let tint: gpui::Rgba = tint.into();
     canvas(
@@ -185,7 +189,7 @@ pub(crate) fn underlay(
             // overlay mask is outset or it cuts the circle's left and right edges.
             let dark = theme.dark;
             let mask = native(window.content_mask().bounds, window);
-            let bounds = native(bounds, window);
+            let bounds = native(bounds.dilate(gpui::px(outline)), window);
             let clip = bounds.intersect(&mask);
             let visible = clip.size.width > gpui::px(0.) && clip.size.height > gpui::px(0.);
             let clip = glass_clip(bounds, clip, mask);
@@ -212,22 +216,29 @@ pub(crate) fn underlay(
                     clip.size.height.into(),
                     visible,
                     1.,
-                    radius * zoom,
+                    (radius + outline) * zoom,
                 );
             }
             (visible, radius, None)
         },
         move |bounds, (visible, radius, solid), window, _| {
             if visible {
+                // A cutout takes the draw order of whatever it overlaps, so text behind a menu
+                // would draw over it. This all but invisible quad, which the cutout erases,
+                // puts the surface above that content first.
+                window.paint_quad(
+                    gpui::fill(bounds, gpui::black().opacity(0.001)).corner_radii(gpui::px(radius)),
+                );
                 window.paint_glass_cutout(bounds, gpui::px(radius));
             }
             if let Some(theme) = solid {
                 let corners = gpui::Corners::all(gpui::px(radius));
                 let fill = |color| gpui::fill(bounds, color).corner_radii(corners);
                 window.paint_quad(fill(theme.raised));
+                let border = if outline > 0. { 0. } else { 1. };
                 window.paint_quad(
                     fill(tint)
-                        .border_widths(gpui::px(1.))
+                        .border_widths(gpui::px(border))
                         .border_color(theme.border),
                 );
             }

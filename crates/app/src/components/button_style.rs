@@ -44,6 +44,7 @@ impl gpui::RenderOnce for GlassFill {
                 1000.,
                 tint.into(),
                 true,
+                0.,
             ))
             // Glass does not react to the pointer, so the tint does.
             .child(

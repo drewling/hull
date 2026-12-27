@@ -209,7 +209,18 @@ pub(super) fn outline_layers(
     #[cfg(target_os = "macos")]
     let panel = gpui::ParentElement::child(
         panel,
-        super::control_glass::underlay(glass_id, COMPOSER_RADIUS - 1.0, fill.into(), false),
+        super::control_glass::underlay(
+            glass_id,
+            COMPOSER_RADIUS - 1.0,
+            fill.into(),
+            false,
+            // The Hull chat gradient and the keyboard ring show 1px around the panel.
+            if glow == ComposerGlow::Plain && ring <= 0.001 {
+                0.0
+            } else {
+                1.0
+            },
+        ),
     );
     #[cfg(not(target_os = "macos"))]
     let panel = panel.bg(fill).id(glass_id);

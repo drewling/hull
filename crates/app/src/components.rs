@@ -794,6 +794,7 @@ pub(crate) fn composer_menu_shell(
         crate::theme::MENU_RADIUS,
         cx.theme().popover,
         false,
+        0.,
     );
     div()
         .id(id)
@@ -803,8 +804,11 @@ pub(crate) fn composer_menu_shell(
         .flex()
         .flex_col()
         .menu_surface_style(cx)
-        // The glass is the edge, so the popover ring is left out.
-        .shadow(Vec::new())
+        // The glass is the edge, so the popover keeps its elevation and loses its ring.
+        .shadow(gpui_component::popover_shadow(
+            gpui::transparent_black(),
+            1.,
+        ))
         .relative()
         .bg(gpui::transparent_black())
         .child(glass)

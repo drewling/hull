@@ -414,6 +414,7 @@ impl Render for Notice {
                                 TOAST_RADIUS,
                                 tint,
                                 false,
+                                0.,
                             )),
                             // A toast behind the front one has no glass, so it keeps a border.
                             None => card.child(
