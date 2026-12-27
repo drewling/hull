@@ -728,6 +728,13 @@ fn capped_output(mut output: String, reserved_bytes: usize) -> String {
 /// What to call instead of a name the script's `tools` does not have, such as
 /// `project__read_file` for `project.read_file`.
 fn unlisted_tool(name: &str, listed: &[String]) -> String {
+    let advice = listed_spelling(name, listed)
+        .unwrap_or_else(|| "Object.keys(tools) lists the names you can call.".into());
+    format!("The script read tools[{name:?}], which is not a tool here. {advice}")
+}
+
+/// How to call the tool `name` misspells, if it names one.
+fn listed_spelling(name: &str, listed: &[String]) -> Option<String> {
     let spelling = |name: &str| {
         name.chars()
             .filter(char::is_ascii_alphanumeric)
@@ -735,14 +742,28 @@ fn unlisted_tool(name: &str, listed: &[String]) -> String {
             .to_ascii_lowercase()
     };
     let wanted = spelling(name);
-    let advice = if let Some(tool) = DIRECT_ONLY.iter().find(|tool| spelling(tool) == wanted) {
-        format!("Call {tool} directly, not from code.")
-    } else if let Some(tool) = listed.iter().find(|tool| spelling(tool) == wanted) {
-        format!("The listed name is tools[\"{tool}\"].")
-    } else {
-        "Object.keys(tools) lists the names you can call.".into()
-    };
-    format!("The script read tools[{name:?}], which is not a tool here. {advice}")
+    if let Some(tool) = DIRECT_ONLY.iter().find(|tool| spelling(tool) == wanted) {
+        return Some(format!("Call {tool} directly, not from code."));
+    }
+    let tool = listed.iter().find(|tool| spelling(tool) == wanted)?;
+    Some(format!("The listed name is tools[\"{tool}\"]."))
+}
+
+/// The hint for `tools.<namespace>.<tool>`, which fails on the missing namespace. Only when the
+/// property read from it spells a real tool, so other undefined values are left alone.
+fn nested_tool(namespace: &str, error: &str, listed: &[String]) -> Option<String> {
+    let property = error
+        .split_once("cannot read property '")?
+        .1
+        .strip_suffix("' of undefined")?;
+    [format!("{namespace}.{property}"), property.to_owned()]
+        .iter()
+        .find_map(|name| {
+            let advice = listed_spelling(name, listed)?;
+            Some(format!(
+                "tools has no {namespace:?} namespace: each tool is one name. {advice}"
+            ))
+        })
 }
 
 struct RunFailure {
@@ -911,16 +932,18 @@ globalThis.tools = new Proxy(Object.create(null), {{
                 Ok(()) => Ok(output),
                 Err(mut message) => {
                     // Reading an unlisted name stays undefined, so a later failed call mentions it.
-                    if message
-                        .lines()
-                        .next()
-                        .is_some_and(|line| line.ends_with("not a function"))
+                    if let Some(line) = message.lines().next()
                         && let Ok(name) = ctx.eval::<String, _>("__unlisted")
                         // A property name comes from the script, so it cannot make an error large.
                         && name.len() <= 128
+                        && let Some(hint) = if line.ends_with("not a function") {
+                            Some(unlisted_tool(&name, tools))
+                        } else {
+                            nested_tool(&name, line, tools)
+                        }
                     {
                         message.push('\n');
-                        message.push_str(&unlisted_tool(&name, tools));
+                        message.push_str(&hint);
                     }
                     Err(RunFailure { message, output })
                 }
@@ -1019,6 +1042,12 @@ mod tests {
                 "{message}"
             );
         }
+        let nested = fail("await tools.project.read_file({path: 'a'})").await;
+        assert!(
+            nested.contains("no \"project\" namespace")
+                && nested.contains("tools[\"project.read_file\"]"),
+            "{nested}"
+        );
         assert_eq!(
             fail("return [tools.nope === undefined, 'nope' in tools]").await,
             "[true,false]"
@@ -1026,6 +1055,7 @@ mod tests {
         for code in [
             "const value = 1; value()",
             "if (tools.nope) {} null.field",
+            "if (tools.nope) {} ({}).missing.field",
             "const probe = tools.nope; const read = tools['project.read_file']; [].trim()",
         ] {
             let message = fail(code).await;
