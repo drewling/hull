@@ -303,12 +303,13 @@ pub trait RuntimeTool: Send + Sync {
     }
 }
 
-struct ListSeatsTool {
+/// Every project tool but the shell, which Hull chat also runs without a project.
+struct ProjectTool {
     project: ProjectId,
     schema: ToolSchema,
 }
 
-impl RuntimeTool for ListSeatsTool {
+impl RuntimeTool for ProjectTool {
     fn schema(&self) -> &ToolSchema {
         &self.schema
     }
@@ -324,180 +325,228 @@ impl RuntimeTool for ListSeatsTool {
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
         Box::pin(async move {
-            let outcome = if call.arguments().get("project_id").is_some() {
-                crate::team_composition::list_seats_of_project(
-                    &context.runtime,
-                    (context.run.run, context.run.owner),
-                    &call,
+            let project = self.project;
+            let runtime = context.runtime.clone();
+            Ok(match self.schema.name.as_str() {
+                "project.read_file"
+                | "project.write_file"
+                | "project.edit"
+                | "project.apply_patch" => file_tool(project, context, &call, cancellation).await?,
+                "project.grep" | "project.glob" => {
+                    search_tool(project, context, &call, cancellation).await?
+                }
+                "project.list_seats" if call.arguments().get("project_id").is_some() => {
+                    crate::team_composition::list_seats_of_project(
+                        &runtime,
+                        (context.run.run, context.run.owner),
+                        &call,
+                        cancellation,
+                    )
+                    .await
+                }
+                "project.list_seats" => {
+                    crate::team_composition::list_project_seats(
+                        &runtime,
+                        project,
+                        &call,
+                        cancellation,
+                    )
+                    .await
+                }
+                "project.list_active_work" if call.arguments().get("project_id").is_some() => {
+                    crate::team_composition::list_active_work_of_project(
+                        &runtime,
+                        (context.run.run, context.attempt, context.run.owner),
+                        &call,
+                        cancellation,
+                    )
+                    .await
+                }
+                "project.list_active_work" => {
+                    crate::team_composition::list_project_active_work(
+                        &runtime,
+                        project,
+                        (context.run.run, context.run.owner),
+                        &call,
+                        cancellation,
+                    )
+                    .await
+                }
+                "project.list_missions" => {
+                    crate::team_composition::list_project_missions(&runtime, project, cancellation)
+                        .await
+                }
+                "project.read_work_outcome" => {
+                    crate::team_composition::read_work_outcome(
+                        &runtime,
+                        &context,
+                        &call,
+                        cancellation,
+                    )
+                    .await
+                }
+                "send_message" => messaging::send_message(&runtime, context, &call).await,
+                "project.cancel_work" => {
+                    work_outcome::cancel_work(&runtime, context, &call, cancellation).await
+                }
+                "project.set_seat_pod" => {
+                    crate::team_composition::set_seat_pod(
+                        &runtime,
+                        project,
+                        context.run.owner,
+                        context.run.run,
+                        context.run.owner,
+                        &call,
+                        cancellation,
+                    )
+                    .await
+                }
+                "project.rename_pod" => {
+                    crate::team_composition::rename_pod(
+                        &runtime,
+                        project,
+                        context.run.owner,
+                        context.run.run,
+                        context.run.owner,
+                        &call,
+                        cancellation,
+                    )
+                    .await
+                }
+                "project.set_working_directory" => {
+                    crate::seat_working_directory_tool::set_working_directory(
+                        &runtime,
+                        &context.run,
+                        context.attempt,
+                        &call,
+                        cancellation,
+                    )
+                    .await
+                }
+                "project.create_routine" => {
+                    routine::create_routine(&runtime, context, &call, cancellation).await
+                }
+                "project.list_own_routines" => {
+                    routine::list_own_routines(&runtime, context, &call, cancellation).await
+                }
+                "project.read_routine_status" => {
+                    routine::read_routine_status(&runtime, context, &call, cancellation).await
+                }
+                "project.cancel_own_routine" => {
+                    routine::cancel_own_routine(&runtime, context, &call, cancellation).await
+                }
+                name => tool_error("unknown_tool", format!("`{name}` is not a project tool.")),
+            })
+        })
+    }
+}
+
+async fn file_tool(
+    project: ProjectId,
+    context: ToolExecutionContext,
+    call: &ToolCall,
+    cancellation: CancellationToken,
+) -> Result<ToolOutcome, ToolFailure> {
+    let root = match context.file_working_folder(project, call).await? {
+        Ok(root) => root,
+        Err(outcome) => return Ok(outcome),
+    };
+    let targeted = (project, call.arguments().get("project_id").is_some());
+    Ok(match call.name() {
+        "project.read_file" => context
+            .runtime
+            .project_file_read(
+                targeted,
+                root,
+                &context.run,
+                context.tool_round,
+                context.code_mode_scope,
+                call,
+                cancellation,
+            )
+            .await
+            .unwrap_or_else(|error| {
+                let path = call.arguments()["path"].as_str().unwrap_or_default();
+                tool_error(
+                    "file_read_failed",
+                    format!(
+                        "project file {path:?} could not be read: {}. Paths are relative to the project folder; list the directory to find the right one.",
+                        file_read_reason(&error)
+                    ),
+                )
+            }),
+        "project.edit" => {
+            crate::project_edit::edit(
+                &context.runtime,
+                targeted,
+                root,
+                &context.run,
+                context.tool_round,
+                context.code_mode_scope,
+                call,
+                cancellation,
+            )
+            .await
+        }
+        "project.apply_patch" if !root.is_dir() => invalid_tool_arguments(),
+        "project.apply_patch" => {
+            context
+                .runtime
+                .apply_project_patch(
+                    targeted,
+                    root,
+                    &context.run,
+                    context.tool_round,
+                    context.code_mode_scope,
+                    call,
                     cancellation,
                 )
                 .await
-            } else {
-                crate::team_composition::list_project_seats(
-                    &context.runtime,
-                    self.project,
-                    &call,
-                    cancellation,
-                )
+        }
+        _ => {
+            context
+                .runtime
+                .project_file_write(project, root, &context.run, call, cancellation)
                 .await
-            };
-            Ok(outcome)
-        })
-    }
+        }
+    })
 }
 
-struct ReadWorkOutcomeTool {
+async fn search_tool(
     project: ProjectId,
-    schema: ToolSchema,
-}
-
-impl RuntimeTool for ReadWorkOutcomeTool {
-    fn schema(&self) -> &ToolSchema {
-        &self.schema
-    }
-
-    fn project_scope(&self) -> Option<ProjectId> {
-        Some(self.project)
-    }
-
-    fn invoke(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
-        Box::pin(async move {
-            let runtime = context.runtime.clone();
-            Ok(
-                crate::team_composition::read_work_outcome(&runtime, &context, &call, cancellation)
-                    .await,
-            )
-        })
-    }
-}
-
-struct SendMessageTool {
-    project: ProjectId,
-    schema: ToolSchema,
-}
-
-impl RuntimeTool for SendMessageTool {
-    fn schema(&self) -> &ToolSchema {
-        &self.schema
-    }
-
-    fn project_scope(&self) -> Option<ProjectId> {
-        Some(self.project)
-    }
-
-    fn invoke(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        _: CancellationToken,
-    ) -> ToolFuture<'_> {
-        Box::pin(async move {
-            let runtime = context.runtime.clone();
-            Ok(messaging::send_message(&runtime, context, &call).await)
-        })
-    }
-}
-
-struct CancelWorkTool {
-    project: ProjectId,
-    schema: ToolSchema,
-}
-
-impl RuntimeTool for CancelWorkTool {
-    fn schema(&self) -> &ToolSchema {
-        &self.schema
-    }
-
-    fn project_scope(&self) -> Option<ProjectId> {
-        Some(self.project)
-    }
-
-    fn invoke(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
-        Box::pin(async move {
-            let runtime = context.runtime.clone();
-            Ok(work_outcome::cancel_work(&runtime, context, &call, cancellation).await)
-        })
-    }
-}
-
-struct SetSeatPodTool {
-    project: ProjectId,
-    schema: ToolSchema,
-}
-
-impl RuntimeTool for SetSeatPodTool {
-    fn schema(&self) -> &ToolSchema {
-        &self.schema
-    }
-
-    fn project_scope(&self) -> Option<ProjectId> {
-        Some(self.project)
-    }
-
-    fn invoke(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
-        Box::pin(async move {
-            Ok(crate::team_composition::set_seat_pod(
-                &context.runtime,
-                self.project,
-                context.run.owner,
-                context.run.run,
-                context.run.owner,
-                &call,
-                cancellation,
-            )
-            .await)
-        })
-    }
-}
-
-struct RenamePodTool {
-    project: ProjectId,
-    schema: ToolSchema,
-}
-
-impl RuntimeTool for RenamePodTool {
-    fn schema(&self) -> &ToolSchema {
-        &self.schema
-    }
-
-    fn project_scope(&self) -> Option<ProjectId> {
-        Some(self.project)
-    }
-
-    fn invoke(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
-        Box::pin(async move {
-            Ok(crate::team_composition::rename_pod(
-                &context.runtime,
-                self.project,
-                context.run.owner,
-                context.run.run,
-                context.run.owner,
-                &call,
-                cancellation,
-            )
-            .await)
-        })
-    }
+    context: ToolExecutionContext,
+    call: &ToolCall,
+    cancellation: CancellationToken,
+) -> Result<ToolOutcome, ToolFailure> {
+    let root = context
+        .runtime
+        .bound_project_root(project)
+        .await
+        .map_err(|_| ToolFailure)?;
+    let root = root.path().to_path_buf();
+    let root = if call_paths_are_absolute(call) {
+        root
+    } else {
+        match context.resolve_working_folder(project, root).await {
+            Ok(root) => root,
+            Err(outcome) => return Ok(outcome),
+        }
+    };
+    let target = call
+        .arguments()
+        .get("project_id")
+        .and_then(|value| serde_json::from_value(value.clone()).ok());
+    let search = crate::project_search::ProjectSearchContext::from_dispatch(
+        project,
+        root,
+        context.run.project(),
+        target,
+    );
+    Ok(if call.name() == "project.grep" {
+        crate::project_search::grep(search, call, cancellation).await
+    } else {
+        crate::project_search::glob(search, call, cancellation).await
+    })
 }
 
 /// True when every path the call names is absolute, so no working folder is needed.
@@ -587,57 +636,6 @@ impl RuntimeTool for ShellTool {
     }
 }
 
-struct FileReadTool {
-    project: ProjectId,
-    schema: ToolSchema,
-}
-
-impl RuntimeTool for FileReadTool {
-    fn schema(&self) -> &ToolSchema {
-        &self.schema
-    }
-
-    fn project_scope(&self) -> Option<ProjectId> {
-        Some(self.project)
-    }
-
-    fn invoke(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
-        Box::pin(async move {
-            let root = match context.file_working_folder(self.project, &call).await? {
-                Ok(root) => root,
-                Err(outcome) => return Ok(outcome),
-            };
-            Ok(context
-                .runtime
-                .project_file_read(
-                    (self.project, call.arguments().get("project_id").is_some()),
-                    root,
-                    &context.run,
-                    context.tool_round,
-                    context.code_mode_scope,
-                    &call,
-                    cancellation,
-                )
-                .await
-                .unwrap_or_else(|error| {
-                    let path = call.arguments()["path"].as_str().unwrap_or_default();
-                    tool_error(
-                        "file_read_failed",
-                        format!(
-                            "project file {path:?} could not be read: {}. Paths are relative to the project folder; list the directory to find the right one.",
-                            file_read_reason(&error)
-                        ),
-                    )
-                }))
-        })
-    }
-}
-
 pub(crate) fn file_read_reason(error: &crate::RuntimeError) -> &'static str {
     let mut source = std::error::Error::source(error);
     while let Some(cause) = source {
@@ -658,362 +656,6 @@ pub(crate) fn file_read_reason(error: &crate::RuntimeError) -> &'static str {
         return "the path is not a regular file (it may be a directory)";
     }
     "the file could not be read"
-}
-
-struct FileEditTool {
-    project: ProjectId,
-    schema: ToolSchema,
-}
-
-impl RuntimeTool for FileEditTool {
-    fn schema(&self) -> &ToolSchema {
-        &self.schema
-    }
-
-    fn project_scope(&self) -> Option<ProjectId> {
-        Some(self.project)
-    }
-
-    fn invoke(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
-        Box::pin(async move {
-            let root = match context.file_working_folder(self.project, &call).await? {
-                Ok(root) => root,
-                Err(outcome) => return Ok(outcome),
-            };
-            Ok(crate::project_edit::edit(
-                &context.runtime,
-                (self.project, call.arguments().get("project_id").is_some()),
-                root,
-                &context.run,
-                context.tool_round,
-                context.code_mode_scope,
-                &call,
-                cancellation,
-            )
-            .await)
-        })
-    }
-}
-
-struct PatchTool {
-    project: ProjectId,
-    schema: ToolSchema,
-}
-
-impl RuntimeTool for PatchTool {
-    fn schema(&self) -> &ToolSchema {
-        &self.schema
-    }
-
-    fn project_scope(&self) -> Option<ProjectId> {
-        Some(self.project)
-    }
-
-    fn invoke(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
-        Box::pin(async move {
-            let root = match context.file_working_folder(self.project, &call).await? {
-                Ok(root) => root,
-                Err(outcome) => return Ok(outcome),
-            };
-            if !root.is_dir() {
-                return Ok(invalid_tool_arguments());
-            }
-            Ok(context
-                .runtime
-                .apply_project_patch(
-                    (self.project, call.arguments().get("project_id").is_some()),
-                    root,
-                    &context.run,
-                    context.tool_round,
-                    context.code_mode_scope,
-                    &call,
-                    cancellation,
-                )
-                .await)
-        })
-    }
-}
-
-struct FileWriteTool {
-    project: ProjectId,
-    schema: ToolSchema,
-}
-
-impl RuntimeTool for FileWriteTool {
-    fn schema(&self) -> &ToolSchema {
-        &self.schema
-    }
-
-    fn project_scope(&self) -> Option<ProjectId> {
-        Some(self.project)
-    }
-
-    fn invoke(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
-        Box::pin(async move {
-            let root = match context.file_working_folder(self.project, &call).await? {
-                Ok(root) => root,
-                Err(outcome) => return Ok(outcome),
-            };
-            Ok(context
-                .runtime
-                .project_file_write(self.project, root, &context.run, &call, cancellation)
-                .await)
-        })
-    }
-}
-
-struct SearchTool {
-    project: ProjectId,
-    schema: ToolSchema,
-}
-
-impl RuntimeTool for SearchTool {
-    fn schema(&self) -> &ToolSchema {
-        &self.schema
-    }
-
-    fn project_scope(&self) -> Option<ProjectId> {
-        Some(self.project)
-    }
-
-    fn invoke(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
-        Box::pin(async move {
-            let root = context
-                .runtime
-                .bound_project_root(self.project)
-                .await
-                .map_err(|_| ToolFailure)?;
-            let root = root.path().to_path_buf();
-            let root = if call_paths_are_absolute(&call) {
-                root
-            } else {
-                match context.resolve_working_folder(self.project, root).await {
-                    Ok(root) => root,
-                    Err(outcome) => return Ok(outcome),
-                }
-            };
-            let target = call
-                .arguments()
-                .get("project_id")
-                .and_then(|value| serde_json::from_value(value.clone()).ok());
-            let search = crate::project_search::ProjectSearchContext::from_dispatch(
-                self.project,
-                root,
-                context.run.project(),
-                target,
-            );
-            Ok(if self.schema.name == "project.grep" {
-                crate::project_search::grep(search, &call, cancellation).await
-            } else {
-                crate::project_search::glob(search, &call, cancellation).await
-            })
-        })
-    }
-}
-
-struct SetWorkingDirectoryTool {
-    project: ProjectId,
-    schema: ToolSchema,
-}
-
-impl RuntimeTool for SetWorkingDirectoryTool {
-    fn schema(&self) -> &ToolSchema {
-        &self.schema
-    }
-
-    fn project_scope(&self) -> Option<ProjectId> {
-        Some(self.project)
-    }
-
-    fn invoke(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
-        Box::pin(async move {
-            Ok(crate::seat_working_directory_tool::set_working_directory(
-                &context.runtime,
-                &context.run,
-                context.attempt,
-                &call,
-                cancellation,
-            )
-            .await)
-        })
-    }
-}
-
-struct ListActiveWorkTool {
-    project: ProjectId,
-    schema: ToolSchema,
-}
-
-impl RuntimeTool for ListActiveWorkTool {
-    fn schema(&self) -> &ToolSchema {
-        &self.schema
-    }
-
-    fn project_scope(&self) -> Option<ProjectId> {
-        Some(self.project)
-    }
-
-    fn invoke(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
-        Box::pin(async move {
-            let outcome = if call.arguments().get("project_id").is_none() {
-                crate::team_composition::list_project_active_work(
-                    &context.runtime,
-                    self.project,
-                    (context.run.run, context.run.owner),
-                    &call,
-                    cancellation,
-                )
-                .await
-            } else {
-                crate::team_composition::list_active_work_of_project(
-                    &context.runtime,
-                    (context.run.run, context.attempt, context.run.owner),
-                    &call,
-                    cancellation,
-                )
-                .await
-            };
-            Ok(outcome)
-        })
-    }
-}
-
-struct RoutineListTool {
-    project: ProjectId,
-    schema: ToolSchema,
-}
-
-impl RuntimeTool for RoutineListTool {
-    fn schema(&self) -> &ToolSchema {
-        &self.schema
-    }
-
-    fn project_scope(&self) -> Option<ProjectId> {
-        Some(self.project)
-    }
-
-    fn invoke(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
-        Box::pin(async move {
-            let runtime = context.runtime.clone();
-            Ok(routine::list_own_routines(&runtime, context, &call, cancellation).await)
-        })
-    }
-}
-
-struct RoutineCreateTool {
-    project: ProjectId,
-    schema: ToolSchema,
-}
-
-struct RoutineStatusTool {
-    project: ProjectId,
-    schema: ToolSchema,
-}
-
-impl RuntimeTool for RoutineStatusTool {
-    fn schema(&self) -> &ToolSchema {
-        &self.schema
-    }
-
-    fn project_scope(&self) -> Option<ProjectId> {
-        Some(self.project)
-    }
-
-    fn invoke(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
-        Box::pin(async move {
-            let runtime = context.runtime.clone();
-            Ok(routine::read_routine_status(&runtime, context, &call, cancellation).await)
-        })
-    }
-}
-
-impl RuntimeTool for RoutineCreateTool {
-    fn schema(&self) -> &ToolSchema {
-        &self.schema
-    }
-
-    fn project_scope(&self) -> Option<ProjectId> {
-        Some(self.project)
-    }
-
-    fn invoke(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
-        Box::pin(async move {
-            let runtime = context.runtime.clone();
-            Ok(routine::create_routine(&runtime, context, &call, cancellation).await)
-        })
-    }
-}
-
-struct RoutineCancelTool {
-    project: ProjectId,
-    schema: ToolSchema,
-}
-
-impl RuntimeTool for RoutineCancelTool {
-    fn schema(&self) -> &ToolSchema {
-        &self.schema
-    }
-
-    fn project_scope(&self) -> Option<ProjectId> {
-        Some(self.project)
-    }
-
-    fn invoke(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
-        Box::pin(async move {
-            let runtime = context.runtime.clone();
-            Ok(routine::cancel_own_routine(&runtime, context, &call, cancellation).await)
-        })
-    }
 }
 
 struct SkillTool {
@@ -1192,6 +834,10 @@ impl ToolRegistration {
     #[must_use]
     pub fn skill(user_root: impl Into<PathBuf>) -> Self {
         Self::skill_with_scope(None, Some(user_root.into()))
+    }
+
+    fn project_tool(project: ProjectId, schema: ToolSchema) -> Self {
+        Self::new(Arc::new(ProjectTool { project, schema }))
     }
 
     pub(crate) fn skill_with_scope(project: Option<ProjectId>, user_root: Option<PathBuf>) -> Self {

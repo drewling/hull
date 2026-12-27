@@ -137,11 +137,7 @@ impl ToolRegistration {
     /// Registers `send_message`, which every seat uses to reach another seat in its project.
     #[must_use]
     pub fn project_send_message(project: ProjectId) -> Self {
-        let schema = tool_schema();
-        Self::new(std::sync::Arc::new(super::SendMessageTool {
-            project,
-            schema,
-        }))
+        Self::project_tool(project, tool_schema())
     }
 }
 

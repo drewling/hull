@@ -5,11 +5,7 @@ impl ToolRegistration {
     /// Registers a bounded, run-owner read of a task's canonical work outcome.
     #[must_use]
     pub fn project_read_work_outcome(project: ProjectId) -> Self {
-        let schema = project_read_work_outcome_schema();
-        Self::new(std::sync::Arc::new(super::super::ReadWorkOutcomeTool {
-            project,
-            schema,
-        }))
+        Self::project_tool(project, project_read_work_outcome_schema())
     }
 }
 

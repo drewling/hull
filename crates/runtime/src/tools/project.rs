@@ -198,146 +198,97 @@ impl ToolRegistration {
     /// Registers a read-only file tool for one project.
     #[must_use]
     pub fn project_file_read(project: ProjectId) -> Self {
-        let schema = project_file_read_schema();
-        Self::new(std::sync::Arc::new(super::FileReadTool { project, schema }))
+        Self::project_tool(project, project_file_read_schema())
     }
 
     /// Registers an atomic project-file write tool for one project.
     #[must_use]
     pub fn project_file_write(project: ProjectId) -> Self {
-        let schema = project_file_write_schema();
-        Self::new(std::sync::Arc::new(super::FileWriteTool {
-            project,
-            schema,
-        }))
+        Self::project_tool(project, project_file_write_schema())
     }
 
     /// Registers a read-before-edit project tool.
     #[must_use]
     pub fn project_edit(project: ProjectId) -> Self {
-        let schema = project_edit_schema();
-        Self::new(std::sync::Arc::new(super::FileEditTool { project, schema }))
+        Self::project_tool(project, project_edit_schema())
     }
 
     /// Registers ripgrep-backed project content search.
     #[must_use]
     pub fn project_grep(project: ProjectId) -> Self {
-        let schema = project_grep_schema();
-        Self::new(std::sync::Arc::new(super::SearchTool { project, schema }))
+        Self::project_tool(project, project_grep_schema())
     }
 
     /// Registers newest-first project path globbing.
     #[must_use]
     pub fn project_glob(project: ProjectId) -> Self {
-        let schema = project_glob_schema();
-        Self::new(std::sync::Arc::new(super::SearchTool { project, schema }))
+        Self::project_tool(project, project_glob_schema())
     }
 
     /// Registers a patch-application tool for one project.
     #[must_use]
     pub fn project_apply_patch(project: ProjectId) -> Self {
-        let schema = project_apply_patch_schema();
-        Self::new(std::sync::Arc::new(super::PatchTool { project, schema }))
+        Self::project_tool(project, project_apply_patch_schema())
     }
 
     /// Registers the project-scoped team command for assigning, moving, or unassigning a seat.
     #[must_use]
     pub fn project_set_seat_pod(project: ProjectId) -> Self {
-        let schema = project_set_seat_pod_schema();
-        Self::new(std::sync::Arc::new(super::SetSeatPodTool {
-            project,
-            schema,
-        }))
+        Self::project_tool(project, project_set_seat_pod_schema())
     }
 
     /// Registers the self-only project working-directory preference command.
     #[must_use]
     pub fn project_set_working_directory(project: ProjectId) -> Self {
-        let schema = project_set_working_directory_schema();
-        Self::new(std::sync::Arc::new(super::SetWorkingDirectoryTool {
-            project,
-            schema,
-        }))
+        Self::project_tool(project, project_set_working_directory_schema())
     }
 
     /// Registers the project-scoped team command for renaming a pod.
     #[must_use]
     pub fn project_rename_pod(project: ProjectId) -> Self {
-        let schema = project_rename_pod_schema();
-        Self::new(std::sync::Arc::new(super::RenamePodTool {
-            project,
-            schema,
-        }))
+        Self::project_tool(project, project_rename_pod_schema())
     }
 
     /// Registers project-scoped routine creation.
     #[must_use]
     pub fn project_create_routine(project: ProjectId) -> Self {
-        let schema = project_create_routine_schema();
-        Self::new(std::sync::Arc::new(super::RoutineCreateTool {
-            project,
-            schema,
-        }))
+        Self::project_tool(project, project_create_routine_schema())
     }
 
     /// Registers a bounded read-only listing of routines targeted to the calling seat.
     #[must_use]
     pub fn project_list_own_routines(project: ProjectId) -> Self {
-        let schema = project_list_own_routines_schema();
-        Self::new(std::sync::Arc::new(super::RoutineListTool {
-            project,
-            schema,
-        }))
+        Self::project_tool(project, project_list_own_routines_schema())
     }
 
     /// Registers a scoped status read for one known routine.
     #[must_use]
     pub fn project_read_routine_status(project: ProjectId) -> Self {
-        let schema = project_read_routine_status_schema();
-        Self::new(std::sync::Arc::new(super::RoutineStatusTool {
-            project,
-            schema,
-        }))
+        Self::project_tool(project, project_read_routine_status_schema())
     }
 
     /// Registers cancellation of a routine targeted to the calling seat.
     #[must_use]
     pub fn project_cancel_own_routine(project: ProjectId) -> Self {
-        let schema = project_cancel_own_routine_schema();
-        Self::new(std::sync::Arc::new(super::RoutineCancelTool {
-            project,
-            schema,
-        }))
+        Self::project_tool(project, project_cancel_own_routine_schema())
     }
 
     /// Registers a read-only, project-scoped seat roster.
     #[must_use]
     pub fn project_list_seats(project: ProjectId) -> Self {
-        let schema = seat_listing_schema();
-        Self::new(std::sync::Arc::new(super::ListSeatsTool {
-            project,
-            schema,
-        }))
+        Self::project_tool(project, seat_listing_schema())
     }
 
     /// Registers local active work and bounded explicit-project inspection.
     #[must_use]
     pub fn project_list_active_work(project: ProjectId) -> Self {
-        Self::new(std::sync::Arc::new(super::ListActiveWorkTool {
-            project,
-            schema: active_work_schema(),
-        }))
+        Self::project_tool(project, active_work_schema())
     }
 
     /// Registers the current project's mission list.
     #[must_use]
     pub fn project_list_missions(project: ProjectId) -> Self {
-        Self::new(std::sync::Arc::new(
-            crate::team_composition::MissionListTool {
-                project,
-                schema: project_list_missions_schema(),
-            },
-        ))
+        Self::project_tool(project, project_list_missions_schema())
     }
 }
 
