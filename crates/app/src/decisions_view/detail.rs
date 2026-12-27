@@ -208,7 +208,15 @@ impl DecisionsView {
             .flex_1()
             .overflow_y_scroll()
             .px(px(spacing::MD))
-            .pt(px(spacing::SM))
+            // Beside the list the question scrolls to the window's top edge; alone, the back row
+            // above it has already cleared the title strip.
+            .pt(px(
+                if window.bounds().size.width < px(super::INBOX_DETAIL_BREAKPOINT) {
+                    spacing::SM
+                } else {
+                    spacing::SM + crate::shell::TITLEBAR_HEIGHT
+                },
+            ))
             .pb(px(spacing::SM))
             .flex()
             .flex_col()
@@ -224,10 +232,7 @@ impl DecisionsView {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .relative()
             .child(body)
-            // The question scrolls up under the title bar.
-            .child(crate::components::scroll_fade(true, cx))
     }
 
     fn answer_entry_visible(&self) -> bool {

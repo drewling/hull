@@ -164,6 +164,8 @@ pub(crate) struct FilePreview {
     project_name: Option<String>,
     /// Whether the host is the visible destination; hidden hosts ignore stale clicks.
     active: bool,
+    /// Whether the panel reaches the window's top edge, under the title strip.
+    under_title_strip: bool,
     /// The host's main control, focused on close when the opener's focus is gone.
     host_focus: FocusHandle,
     /// The narrowest the host's own content may be beside the panel.
@@ -346,6 +348,7 @@ impl FilePreview {
             file_viewer_resize_owner: Rc::new(()),
             file_viewer_width: FILE_VIEWER_WIDTH,
             pane_width: std::cell::Cell::default(),
+            under_title_strip: false,
             file_tree_width: FILE_TREE_WIDTH,
         }
     }
@@ -1287,6 +1290,9 @@ impl FilePreview {
             .min_h_0()
             .flex()
             .flex_col()
+            .when(self.under_title_strip, |panel| {
+                panel.pt(px(crate::shell::TITLEBAR_HEIGHT))
+            })
             .when(narrow, |panel| panel.w_full().min_w_0())
             .when(!narrow, |panel| {
                 panel

@@ -14,7 +14,7 @@ When a state changes only timing, focus or a transition, describe it in [the int
 | Project home > Stop team and pods | [Light mode](previews/stop-team-pods-light.png) · [Dark mode](previews/stop-team-pods-dark.png) |
 | Composer > Effort menu | [Light mode](previews/effort-menu-levels-light.png) · [Dark mode](previews/effort-menu-levels-dark.png) |
 | Composer > Speed menu (only for a model the account offers a faster tier) | [Light mode](previews/speed-menu-light.png) · [Dark mode](previews/speed-menu-dark.png) |
-| Away is on (floating badge) | [Light mode](previews/away-on-light.png) · [Dark mode](previews/away-on-dark.png) · Narrow: [Light](previews/away-on-narrow-light.png) · [Dark](previews/away-on-narrow-dark.png) |
+| Away is on (floating badge, Settings only) | [Light mode](previews/away-on-light.png) · [Dark mode](previews/away-on-dark.png) · Narrow: [Light](previews/away-on-narrow-light.png) · [Dark](previews/away-on-narrow-dark.png) |
 | Several attached files | [Light mode](previews/several-attachments-light.png) · [Dark mode](previews/several-attachments-dark.png) · [Narrow, wrapping](previews/several-attachments-narrow.png) |
 | Settings > Web search | [Light mode](previews/settings-tools-light.png) · [Dark mode](previews/settings-tools-dark.png); one group, each service with its icon, what a key adds and Add key. |
 | Settings > Appearance | [Light mode](previews/settings-appearance-light.png) · [Dark mode](previews/settings-appearance-dark.png) |

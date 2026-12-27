@@ -330,6 +330,16 @@ impl SeatView {
     }
 }
 
+impl SeatView {
+    /// The Hull chat has no header bar, so once it has a transcript that scrolls to the window's
+    /// top edge. The shell leaves the title strip to it then.
+    pub(crate) fn reaches_window_top(&self, cx: &gpui::App) -> bool {
+        let transcript = self.transcript.read(cx);
+        self.target.project.is_none()
+            && (!transcript.is_empty_hull_chat() || transcript.is_find_open())
+    }
+}
+
 impl Render for SeatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let transcript = self.transcript.read(cx);
@@ -386,10 +396,11 @@ impl Render for SeatView {
                     .children(self.render_queued_messages(cx))
                     .child(self.render_composer_area(initial_history_pending, window, cx))
             });
+        let reaches_top = self.reaches_window_top(cx);
         let panes = self
             .file_preview
             .update(cx, |preview, cx| {
-                preview.render_split(chat.into_any_element(), true, window, cx)
+                preview.render_split(chat.into_any_element(), reaches_top, window, cx)
             })
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
                 // Before the focused composer sees Control-Return.

@@ -33,15 +33,17 @@ impl Render for FileResize {
 
 impl FilePreview {
     /// Lays out the host's content with the panel beside it. A pane too narrow for both shows
-    /// the open panel alone. Escape closes the panel before the host sees it. `titlebar` carries
-    /// the divider up to the window top, for a split that starts right under the title strip.
+    /// the open panel alone. Escape closes the panel before the host sees it. A split that
+    /// `reaches_top` of the window keeps the panel clear of the title strip; one that starts under
+    /// the strip carries the divider up through it.
     pub(crate) fn render_split(
         &mut self,
         host: gpui::AnyElement,
-        titlebar: bool,
+        reaches_top: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
+        self.under_title_strip = reaches_top;
         let viewer_open = self.file_viewer.is_some();
         let narrow = self.viewer_replaces_host();
         if viewer_open || narrow {
@@ -123,7 +125,7 @@ impl FilePreview {
                             }),
                     )
                     .when(viewer_open, |view| {
-                        view.when(titlebar, |view| {
+                        view.when(!reaches_top, |view| {
                             view.child(
                                 crate::components::titlebar_divider(cx)
                                     .right(px(width * progress - 1.)),

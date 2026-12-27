@@ -120,13 +120,14 @@ pub(super) fn render_titlebar(
         .items_center()
         .flex_shrink_0()
         .pl(px(leading))
+        // The main pane paints its own top; this covers what an icon rail leaves beside it.
         .child(
             div()
                 .absolute()
                 .top_0()
                 .bottom_0()
                 .left(px(surface_width))
-                .right_0()
+                .w(px(crate::sidebar::SIDEBAR_RAIL_WIDTH * (1. - progress)))
                 .bg(theme.bg),
         )
         .when(progress > 0., |row| {
