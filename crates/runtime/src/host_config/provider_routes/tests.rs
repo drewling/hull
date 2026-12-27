@@ -465,7 +465,7 @@ fn openrouter_route_rejects_untrusted_endpoint_and_oauth_auth() {
         ));
     }
     // An OAuth kind cannot be used with the other provider either.
-    fs::write(&path, r#"{"default_route":"main","routes":[{"id":"main","provider_id":"anthropic-main","provider":"anthropic","endpoint":"https://api.anthropic.com","model":"claude","auth":"openai_siwc"}]}"#).unwrap();
+    fs::write(&path, r#"{"routes":[{"id":"main","provider_id":"anthropic-main","provider":"anthropic","endpoint":"https://api.anthropic.com","model":"claude","auth":"openai_siwc"}]}"#).unwrap();
     assert!(matches!(
         super::configured_oauth_profiles(directory.path()),
         Err(HostProviderConfigError::Invalid)
@@ -487,7 +487,7 @@ fn unsafe_or_unreadable_route_config_is_rejected_without_exposing_its_contents()
         ),
         (
             "credentials in endpoint",
-            br#"{"default_route":"main","routes":[{"id":"main","provider_id":"p","provider":"openai","endpoint":"https://user:secret@example.test/v1","model":"m"}]}"#.to_vec(),
+            br#"{"routes":[{"id":"main","provider_id":"p","provider":"openai","endpoint":"https://user:secret@example.test/v1","model":"m"}]}"#.to_vec(),
             "Provider settings are invalid.",
             false,
         ),
@@ -524,7 +524,7 @@ fn loading_drops_copied_defaults_and_follows_sign_out() {
     let directory = tempfile::tempdir().unwrap();
     fs::write(
         host_provider_routes_path(directory.path()),
-        r#"{"default_route":"main","routes":[{"id":"other","provider_id":"openai-other","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6.1-sol","auth":"openai_siwc","max_output_tokens":32768,"connect_timeout_seconds":30,"stream_idle_timeout_seconds":null},{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","auth":"openai_siwc","max_output_tokens":8192,"connect_timeout_seconds":10,"stream_idle_timeout_seconds":600}]}"#,
+        r#"{"routes":[{"id":"other","provider_id":"openai-other","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6.1-sol","auth":"openai_siwc","max_output_tokens":32768,"connect_timeout_seconds":30,"stream_idle_timeout_seconds":null},{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","auth":"openai_siwc","max_output_tokens":8192,"connect_timeout_seconds":10,"stream_idle_timeout_seconds":600}]}"#,
     ).unwrap();
     let auth = directory.path().join("provider-auth.json");
     fs::write(
@@ -535,14 +535,13 @@ fn loading_drops_copied_defaults_and_follows_sign_out() {
     let routes = load_host_provider_routes(directory.path()).unwrap();
     assert_eq!(routes.route_summaries.len(), 2);
     // Loading drops the old seed's cap and copied default timeouts from the file; values the user
-    // chose stay. The route an older Hull called the default is read first; the file keeps its
-    // order.
+    // chose stay.
     let caps: Vec<_> = routes
         .request_defaults
         .iter()
         .map(|(_, defaults)| defaults.max_output_tokens)
         .collect();
-    assert_eq!(caps, [None, Some(32768)]);
+    assert_eq!(caps, [Some(32768), None]);
     let saved: serde_json::Value =
         serde_json::from_slice(&fs::read(host_provider_routes_path(directory.path())).unwrap())
             .unwrap();
@@ -574,7 +573,7 @@ fn loading_drops_copied_defaults_and_follows_sign_out() {
     let original = directory.path().join("routes-original.json");
     fs::write(
         &original,
-        r#"{"default_route":"main","routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","auth":"openai_siwc","max_output_tokens":8192}]}"#,
+        r#"{"routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","auth":"openai_siwc","max_output_tokens":8192}]}"#,
     )
     .unwrap();
     std::os::unix::fs::symlink(&original, host_provider_routes_path(linked.path())).unwrap();
@@ -588,7 +587,7 @@ fn loading_drops_copied_defaults_and_follows_sign_out() {
     assert!(matches!(
         signed_out.settings().provider_recovery_status(),
         crate::ProviderRecoveryStatus::CredentialsMissing { route_id, .. }
-            if route_id == hull_providers::RouteId::from("main")
+            if route_id == hull_providers::RouteId::from("other")
     ));
     assert!(
         signed_out
