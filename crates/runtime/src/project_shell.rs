@@ -267,7 +267,7 @@ impl Runtime {
                         ProcessRunConfig {
                             authority,
                             root,
-                            executable: PathBuf::from("/bin/sh"),
+                            executable: PathBuf::from("/bin/bash"),
                             fixed_args: vec!["-c".into(), command].into(),
                             stdin_data: None,
                             timeout,

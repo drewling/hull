@@ -533,10 +533,10 @@ impl Runtime {
     ) -> Result<(ToolCall, hull_core::ToolResult), RuntimeError> {
         let context = &execution_context.run;
         let attempt = execution_context.attempt;
-        // Hull tools read a null project the same as an omitted one. `answer_decision` requires
-        // it: there, null names a Hull chat question.
+        // Hull tools read a null or empty project the same as an omitted one. `answer_decision`
+        // requires it: there, null names a Hull chat question.
         if !call.name().starts_with("mcp__") && call.name() != "answer_decision" {
-            call.omit_null_argument("project_id");
+            call.omit_blank_argument("project_id");
         }
         let targetable_tool = crate::tools::targetable_tool_schemas()
             .iter()
@@ -552,7 +552,7 @@ impl Runtime {
                         call,
                         crate::tools::tool_error(
                             "invalid_tool_arguments",
-                            "project_id must identify a project.",
+                            "project_id must identify a project; nothing ran. Omit it to use your own project.",
                         ),
                     );
                 }

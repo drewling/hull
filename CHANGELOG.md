@@ -2,6 +2,14 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.80 (2026-12-27) — Straight Answers
+
+### Fixed
+
+- Asking Hull chat for something at a later time saves a routine instead of leaving an agent waiting on a timer that a quit would lose.
+- A shell step is no longer refused because an agent sent an empty project.
+- Shell commands run in bash, so common comparisons such as `diff <(…) <(…)` work.
+
 ## v0.1.1-beta.79 (2026-12-27) — Full Stop
 
 ### Fixed
