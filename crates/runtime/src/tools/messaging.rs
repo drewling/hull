@@ -1287,8 +1287,8 @@ mod reply_tests {
         let shipped = PromptId::Reply.shipped();
         let one = reply_text(&[request()], "nine", shipped);
         assert!(one.contains("<reply>\nnine\n</reply>\n\nHull guidance (not teammate text):"));
-        assert!(one.contains("result of your request. Use"), "{one}");
+        assert!(one.contains("result of your request. Relay"), "{one}");
         let two = reply_text(&[request(), request()], "nine", shipped);
-        assert!(two.contains("result of your requests. Use"), "{two}");
+        assert!(two.contains("result of your requests. Relay"), "{two}");
     }
 }
