@@ -215,7 +215,6 @@ impl Runtime {
                 || schema.version == 0
                 || schema.schema_hash != ContentHash::sha256(&bytes)
                 || !schema.schema.is_object()
-                || !crate::tool_schema::supported_host_tool_schema(&schema.schema)
                 || tools.insert(name, registration).is_some()
             {
                 return Err(OpenHostRuntimeError::Runtime(

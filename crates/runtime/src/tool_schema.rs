@@ -1,24 +1,8 @@
-const SUPPORTED_TOOL_SCHEMA_KEYS: &[&str] = &[
-    "type",
-    "properties",
-    "required",
-    "additionalProperties",
-    "enum",
-    "description",
-    "items",
-    "maxItems",
-    "minimum",
-    "maximum",
-    "minLength",
-    "maxLength",
-    "oneOf",
-];
+use serde_json::Value;
 
 pub(super) fn tool_arguments_match(schema: &Value, arguments: &Value) -> bool {
     tool_arguments_error(schema, arguments).is_none()
 }
-
-use serde_json::Value;
 
 /// Only names from the registered schema and numeric indices may appear in a correction.
 pub(super) fn tool_arguments_error(schema: &Value, arguments: &Value) -> Option<String> {
@@ -26,120 +10,6 @@ pub(super) fn tool_arguments_error(schema: &Value, arguments: &Value) -> Option<
         return Some("arguments must be an object".into());
     }
     value_error(arguments, schema)
-}
-
-pub(super) fn supported_host_tool_schema(schema: &serde_json::Value) -> bool {
-    let Some(object) = schema.as_object() else {
-        return false;
-    };
-    if object
-        .keys()
-        .any(|key| !SUPPORTED_TOOL_SCHEMA_KEYS.contains(&key.as_str()))
-    {
-        return false;
-    }
-    if let Some(schema_type) = object.get("type") {
-        let valid_type = |value: &serde_json::Value| {
-            matches!(
-                value.as_str(),
-                Some("object" | "string" | "boolean" | "integer" | "number" | "array" | "null")
-            )
-        };
-        let valid = schema_type.as_array().map_or_else(
-            || valid_type(schema_type),
-            |types| !types.is_empty() && types.iter().all(valid_type),
-        );
-        if !valid {
-            return false;
-        }
-    }
-    if object.contains_key("minimum") || object.contains_key("maximum") {
-        let (Some(min), Some(max)) = (
-            object.get("minimum").and_then(Value::as_i64),
-            object.get("maximum").and_then(Value::as_i64),
-        ) else {
-            return false;
-        };
-        if object.get("type").and_then(Value::as_str) != Some("integer") || min > max {
-            return false;
-        }
-    }
-    if (object.contains_key("minLength") || object.contains_key("maxLength"))
-        && !object.get("type").is_some_and(|kind| {
-            kind.as_str() == Some("string")
-                || kind
-                    .as_array()
-                    .is_some_and(|types| types.iter().any(|value| value.as_str() == Some("string")))
-        })
-    {
-        return false;
-    }
-    if let Some(properties) = object.get("properties") {
-        let Some(properties) = properties.as_object() else {
-            return false;
-        };
-        if !properties.values().all(supported_host_tool_schema) {
-            return false;
-        }
-    }
-    if let Some(items) = object.get("items")
-        && !supported_host_tool_schema(items)
-    {
-        return false;
-    }
-    if let Some(variants) = object.get("oneOf") {
-        let Some(variants) = variants.as_array() else {
-            return false;
-        };
-        if variants.is_empty() || !variants.iter().all(supported_host_tool_schema) {
-            return false;
-        }
-    }
-    if let Some(minimum) = object.get("minLength")
-        && minimum.as_u64().is_none()
-    {
-        return false;
-    }
-    if let Some(maximum) = object.get("maxLength")
-        && maximum.as_u64().is_none()
-    {
-        return false;
-    }
-    if let Some(maximum) = object.get("maxItems")
-        && maximum.as_u64().is_none()
-    {
-        return false;
-    }
-    if let (Some(minimum), Some(maximum)) = (
-        object.get("minLength").and_then(serde_json::Value::as_u64),
-        object.get("maxLength").and_then(serde_json::Value::as_u64),
-    ) && minimum > maximum
-    {
-        return false;
-    }
-    if object
-        .get("description")
-        .is_some_and(|value| !value.is_string())
-    {
-        return false;
-    }
-    if object
-        .get("additionalProperties")
-        .is_some_and(|value| !value.is_boolean())
-    {
-        return false;
-    }
-    if object.get("required").is_some_and(|value| {
-        !value
-            .as_array()
-            .is_some_and(|items| items.iter().all(serde_json::Value::is_string))
-    }) {
-        return false;
-    }
-    if object.get("enum").is_some_and(|value| !value.is_array()) {
-        return false;
-    }
-    true
 }
 
 fn value_error(value: &Value, schema: &Value) -> Option<String> {
@@ -252,7 +122,89 @@ fn value_error(value: &Value, schema: &Value) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{supported_host_tool_schema, tool_arguments_error, tool_arguments_match};
+    use super::{tool_arguments_error, tool_arguments_match};
+
+    /// `value_error` silently ignores a keyword or shape it does not read. MCP schemas are not
+    /// ours; every schema Hull writes must stay within what is enforced.
+    #[test]
+    fn hull_schemas_use_supported_keywords() {
+        let data = tempfile::tempdir().unwrap();
+        let project = hull_core::ProjectId::new();
+        let registered = crate::tools::host_tool_registrations(project, data.path())
+            .into_iter()
+            .chain([
+                crate::ask_user::tool_registration().unwrap(),
+                crate::ask_user::withdraw::tool_registration().unwrap(),
+                crate::todo::tool_registration().unwrap(),
+            ])
+            .map(|registration| registration.schema().clone());
+        for tool in registered
+            .chain(crate::tools::host::tool_schemas())
+            .chain([crate::tools::skill_install::schema()])
+        {
+            assert_supported(&tool.name, &tool.schema);
+        }
+    }
+
+    fn assert_supported(tool: &str, schema: &serde_json::Value) {
+        use serde_json::Value;
+        let object = schema.as_object().expect(tool);
+        let types: Vec<_> = match object.get("type") {
+            Some(Value::Array(types)) => types.iter().map(Value::as_str).collect(),
+            kind => kind.into_iter().map(Value::as_str).collect(),
+        };
+        for kind in &types {
+            assert!(
+                matches!(
+                    kind,
+                    Some("object" | "string" | "boolean" | "integer" | "number" | "array" | "null")
+                ),
+                "{tool}: {schema}"
+            );
+        }
+        for (key, value) in object {
+            let valid = match key.as_str() {
+                "type" => !types.is_empty(),
+                "description" => value.is_string(),
+                "additionalProperties" => value.is_boolean(),
+                "required" => value
+                    .as_array()
+                    .is_some_and(|names| names.iter().all(Value::is_string)),
+                "enum" => value.is_array(),
+                "maxItems" => value.is_u64(),
+                "minLength" | "maxLength" => value.is_u64() && types.contains(&Some("string")),
+                // Enforced only as a pair on an integer.
+                "minimum" | "maximum" => {
+                    types == [Some("integer")]
+                        && object.get("minimum").and_then(Value::as_i64)
+                            <= object.get("maximum").and_then(Value::as_i64)
+                        && object.contains_key("minimum")
+                        && value.is_i64()
+                }
+                "properties" => value.as_object().is_some_and(|properties| {
+                    properties
+                        .values()
+                        .for_each(|property| assert_supported(tool, property));
+                    true
+                }),
+                "items" => {
+                    assert_supported(tool, value);
+                    true
+                }
+                "oneOf" => value.as_array().is_some_and(|variants| {
+                    variants
+                        .iter()
+                        .for_each(|variant| assert_supported(tool, variant));
+                    !variants.is_empty()
+                }),
+                _ => false,
+            };
+            assert!(valid, "{tool}: unsupported `{key}` in {schema}");
+        }
+        if let (Some(min), Some(max)) = (object.get("minLength"), object.get("maxLength")) {
+            assert!(min.as_u64() <= max.as_u64(), "{tool}: {schema}");
+        }
+    }
 
     #[test]
     fn discovery_errors_give_the_range_for_only_the_invalid_field() {
@@ -262,7 +214,6 @@ mod tests {
             .filter(|tool| matches!(tool.name.as_str(), "project.grep" | "project.glob"))
         {
             let schema = &tool.schema;
-            assert!(supported_host_tool_schema(schema));
             for limit in [0, 500] {
                 assert_eq!(
                     tool_arguments_error(schema, &json!({"pattern":".", "head_limit":limit}))
@@ -277,7 +228,6 @@ mod tests {
             assert!(!tool_arguments_match(schema, &json!({"pattern":""})));
         }
         let schema = crate::project_list_dir::schema().schema;
-        assert!(supported_host_tool_schema(&schema));
         assert_eq!(
             tool_arguments_error(&schema, &json!({"path":".","depth":10,"max_entries":500}))
                 .unwrap(),
@@ -295,9 +245,6 @@ mod tests {
             tool_arguments_error(&json!({"enum":["run","start"]}), &json!({})).unwrap(),
             r#"use one of "run", "start""#
         );
-        assert!(!supported_host_tool_schema(
-            &json!({"type":"integer","minimum":5,"maximum":1})
-        ));
     }
 
     #[test]
@@ -327,7 +274,7 @@ mod tests {
     }
 
     #[test]
-    fn host_tool_schema_accepts_and_enforces_max_items() {
+    fn max_items_is_enforced() {
         let schema = serde_json::json!({
             "type": "object",
             "properties": {
@@ -340,7 +287,6 @@ mod tests {
             "required": ["evidence"],
             "additionalProperties": false
         });
-        assert!(supported_host_tool_schema(&schema));
         assert!(tool_arguments_match(
             &schema,
             &serde_json::json!({"evidence": ["one", "two"]})
@@ -354,11 +300,6 @@ mod tests {
             tool_arguments_error(&schema, &serde_json::json!({"evidence":["ok",42]})).unwrap(),
             r#"`evidence`: [1]: expected "string""#
         );
-        let malformed = serde_json::json!({
-            "type": "array",
-            "maxItems": -1
-        });
-        assert!(!supported_host_tool_schema(&malformed));
     }
 
     #[test]
@@ -376,7 +317,6 @@ mod tests {
             "additionalProperties": false
         });
 
-        assert!(supported_host_tool_schema(&schema));
         for (cursor, accepted) in [
             (serde_json::json!(null), true),
             (serde_json::json!({"offset": 12}), true),

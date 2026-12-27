@@ -3,8 +3,8 @@ use super::{
     ActiveRun, ContentHash, McpServerFailure, McpServerRegistration, McpSession,
     ProjectHostContext, ProjectId, ProjectTeamDefinitionIssueKind, ProviderRegistration,
     QueuedSeatMessages, Route, RouteRegistry, RunId, Runtime, RuntimeChange, RuntimeError, SeatId,
-    SeatKey, ShellEnvironmentState, Store, ToolBackend, ToolRegistration, ask_user, hooks,
-    project_edit, project_root, shell, todo, tool_activity,
+    SeatKey, ShellEnvironmentState, Store, ToolRegistration, ask_user, hooks, project_edit,
+    project_root, shell, todo, tool_activity,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -439,7 +439,6 @@ impl Runtime {
                 .map_err(|_| RuntimeError::InvalidToolRegistration)?;
             let name = schema.name.clone();
             let key = (tool.project_scope(), name.clone());
-            let mcp_tool = matches!(&tool.backend, ToolBackend::Mcp { .. });
             if name.trim().is_empty()
                 || matches!(
                     name.as_str(),
@@ -467,7 +466,6 @@ impl Runtime {
                 || schema.version == 0
                 || schema.schema_hash != ContentHash::sha256(&schema_bytes)
                 || !schema.schema.is_object()
-                || (!mcp_tool && !super::tool_schema::supported_host_tool_schema(&schema.schema))
                 || tool_map.insert(key, tool).is_some()
             {
                 return Err(RuntimeError::InvalidToolRegistration);
