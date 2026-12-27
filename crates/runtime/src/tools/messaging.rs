@@ -313,7 +313,7 @@ pub(crate) async fn send_message(
                     "project": recipient_project,
                     "task": work.map(|(_, task)| task),
                     "wait_for_reply": wait_for_reply,
-                    "message": format!("Message accepted for delivery to {recipient}. {reply}Do not resend while waiting for a reply."),
+                    "message": format!("Message accepted for delivery to {recipient}. Only this is confirmed: until a reply or a status check shows it, you do not know whether {recipient} or its team has read, started, finished or skipped the work. {reply}Do not resend while waiting for a reply."),
                 })
                 .to_string(),
             )
