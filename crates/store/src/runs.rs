@@ -226,12 +226,13 @@ pub(crate) fn close_ended_task(
     Ok(())
 }
 
-/// Drops the queued results of `run`'s commands, and the answers to its questions that have no
-/// task of their own to continue.
+/// Drops the queued results of `run`'s commands and of those it was reading, and the answers to its
+/// questions that have no task of their own to continue.
 fn drop_continuations(transaction: &Transaction<'_>, run: RunId) -> Result<(), StoreError> {
     const DROPPED: &str = "pending_messages WHERE continues_run=?1 AND (decision_id IS NULL
         OR EXISTS(SELECT 1 FROM decisions d WHERE d.decision_id=pending_messages.decision_id
-            AND d.origin_task_id IS NULL AND d.blocker_task_id IS NULL))";
+            AND d.origin_task_id IS NULL AND d.blocker_task_id IS NULL))
+        OR decision_id IS NULL AND continues_run=(SELECT continues_run FROM runs WHERE id=?1)";
     transaction.execute(
         &format!(
             "UPDATE decisions SET continuation_stop='source_interrupted'
@@ -309,6 +310,13 @@ pub(crate) fn end_run(
             [context.run.to_string()],
         )?;
     } else {
+        // A result of an earlier turn's command had this turn; one failure must not start a turn
+        // for each. A turn's own results get one more.
+        transaction.execute(
+            "DELETE FROM pending_messages WHERE claimed_run=?1 AND context IS NOT NULL
+                 AND continues_run IS NOT ?1",
+            [context.run.to_string()],
+        )?;
         transaction.execute(
             "UPDATE pending_messages SET claimed_run=NULL WHERE claimed_run=?1",
             [context.run.to_string()],

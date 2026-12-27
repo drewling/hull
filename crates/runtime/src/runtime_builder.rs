@@ -70,10 +70,10 @@ pub(super) struct RuntimeInner {
     /// Messages answered beside a turn, with their answers, that the seat has yet to read.
     pub(super) side_replies: Mutex<HashMap<SeatKey, crate::side_reply::UnreadReplies>>,
     pub(super) queued_seat_messages: Mutex<HashMap<SeatKey, QueuedSeatMessages>>,
+    /// When the scheduler last handed each saved result or answer to its seat.
+    pub(super) handed_over: Mutex<HashMap<hull_core::MessageId, tokio::time::Instant>>,
     /// Saved messages waiting for their seat's delivery worker, oldest first. A seat has an entry
     /// only while a worker is draining it.
-    /// The saved results and answers the scheduler has handed to their seats since launch.
-    pub(super) handed_over: Mutex<std::collections::HashSet<hull_core::MessageId>>,
     pub(super) seat_deliveries:
         Mutex<HashMap<SeatId, std::collections::VecDeque<hull_store::PendingMessage>>>,
     /// Serializes seat-message admission against a project stop snapshot.

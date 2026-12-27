@@ -413,6 +413,14 @@ impl Store {
             let unfinished = "SELECT id FROM tasks WHERE project_id=?1 AND mission_id=?2
                 AND state='pending'
                 AND NOT EXISTS(SELECT 1 FROM runs WHERE task_id=tasks.id AND state='running')";
+            // An answer the seat never read says so in the Inbox.
+            transaction.execute(
+                &format!(
+                    "UPDATE decisions SET continuation_stop='cancelled' WHERE decision_id IN (
+                    SELECT decision_id FROM pending_messages WHERE task_id IN ({unfinished}))"
+                ),
+                rusqlite::params_from_iter(&ids),
+            )?;
             transaction.execute(
                 &format!("DELETE FROM pending_messages WHERE is_notice=0 AND task_id IN ({unfinished})"),
                 rusqlite::params_from_iter(&ids),

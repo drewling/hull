@@ -12,15 +12,25 @@ fn blocked_decision(
     requester: SeatId,
     task: TaskId,
 ) -> (DecisionId, DecisionOptionId) {
+    blocked_decision_in(store, Scope::of_project(project), requester, task)
+}
+
+fn blocked_decision_in(
+    store: &Store,
+    scope: Scope,
+    requester: SeatId,
+    task: TaskId,
+) -> (DecisionId, DecisionOptionId) {
     store
         .set_task_blocked(task, requester, Some("Needs a decision".into()))
         .unwrap();
-    let mut request = request(project, requester, task);
+    let mut request = request(scope.project(), requester, task);
+    request.scope = DecisionScope::Project(scope);
     request.question_kind = DecisionQuestionKind::ResolveBlock;
     request.blocked = BlockedWorkContext {
         items: vec![BlockedWorkItem {
             task: Some(task),
-            scope: Scope::of_project(project),
+            scope,
             summary: "Resolve the blocked obligation".into(),
         }],
         summary: "One blocked obligation".into(),
@@ -90,5 +100,34 @@ fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
             .unwrap()
             .blocked_reason,
         None
+    );
+}
+
+#[test]
+fn deleting_a_mission_says_its_unread_answer_will_not_arrive() {
+    let (_directory, store, project, owner, _) = setup();
+    let mission = hull_core::MissionId::new();
+    store
+        .create_mission(hull_core::CreateMissionInput {
+            project,
+            mission,
+            name: "Mission".into(),
+            goal: None,
+            done_condition: None,
+        })
+        .unwrap();
+    let (task, scope) = (TaskId::new(), Scope::new(project, Some(mission)));
+    store
+        .create_work(hull_core::CreateWorkInput {
+            scope,
+            ..crate::work(project, task, owner)
+        })
+        .unwrap();
+    let (decision, option) = blocked_decision_in(&store, scope, owner, task);
+    store.answer_decision(answer(decision, option)).unwrap();
+    store.delete_mission(project, mission).unwrap();
+    assert_eq!(
+        decision_record(&store, project, decision).continuation_stop,
+        Some(hull_core::WakeStopReason::Cancelled)
     );
 }

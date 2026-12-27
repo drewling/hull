@@ -725,9 +725,10 @@ impl Store {
         let mut waiting =
             Self::read_pending(connection, context.project(), Some(context.owner), None)?;
         // A command's result joins only the turn that started the command, or one already reading
-        // that turn's results. Anything else gets a turn of its own.
+        // that turn's results. Anything else, a routine run included, gets a turn of its own.
         let mut statement = connection.prepare(
             "SELECT id FROM pending_messages WHERE context IS NOT NULL AND (decision_id IS NOT NULL
+                 OR continues_run IS NULL
                  OR continues_run IS NOT ?1
                      AND continues_run IS NOT (SELECT continues_run FROM runs WHERE id=?1))",
         )?;
@@ -857,7 +858,8 @@ impl Store {
         })
     }
 
-    /// Every queued result or answer whose source turn has ended, oldest first.
+    /// Every queued result, answer or routine run that can start, oldest first: its source turn has
+    /// ended and its task is not blocked.
     ///
     /// # Errors
     /// Returns an error if the read fails or a stored value is malformed.
@@ -870,6 +872,8 @@ impl Store {
                      WHERE queued.context IS NOT NULL AND queued.claimed_run IS NULL
                          AND NOT EXISTS(SELECT 1 FROM runs
                              WHERE id=queued.continues_run AND state='running')
+                         AND NOT EXISTS(SELECT 1 FROM tasks
+                             WHERE id=queued.task_id AND blocked_reason IS NOT NULL)
                      ORDER BY queued.created_at,queued.rowid",
                 )?;
                 let rows = statement.query_map([], |row| {

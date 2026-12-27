@@ -168,6 +168,48 @@ fn routine_list_keeps_an_active_run_now_visible_after_reopen() {
 }
 
 #[test]
+fn a_routine_run_waits_for_its_own_turn_and_for_unblocked_work() {
+    let fixture = fixture();
+    let seat = fixture.item().definition.target;
+    // A turn already running on the seat, with work of its own.
+    let task = TaskId::new();
+    fixture
+        .store
+        .create_task_with_input(crate::CreateTaskWithInput {
+            project: fixture.project,
+            task,
+            title: "Other".into(),
+            owner: seat,
+            input: vec![hull_core::Message::from_text(
+                hull_core::Role::User,
+                "Other",
+            )],
+        })
+        .unwrap();
+    let target = hull_core::RunTarget::Project {
+        project: fixture.project,
+        task,
+    };
+    let running = begin_run(&fixture.store, target, seat);
+    let queued = fixture
+        .run_now(fixture.input.clone())
+        .unwrap()
+        .task
+        .unwrap();
+    assert!(!fixture.store.has_waiting_messages(running).unwrap());
+
+    let ready = || fixture.store.ready_continuations().unwrap().len();
+    assert_eq!(ready(), 1);
+    fixture
+        .store
+        .set_task_blocked(queued, seat, Some("Waiting on access".into()))
+        .unwrap();
+    assert_eq!(ready(), 0);
+    fixture.store.set_task_blocked(queued, seat, None).unwrap();
+    assert_eq!(ready(), 1);
+}
+
+#[test]
 fn a_scheduled_run_does_not_block_run_now() {
     let fixture = fixture();
     fixture

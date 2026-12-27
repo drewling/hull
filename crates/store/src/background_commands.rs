@@ -338,4 +338,45 @@ mod tests {
             assert_eq!(told, notes, "{state:?}");
         }
     }
+
+    #[test]
+    fn a_turn_that_read_sibling_results_leaves_none_to_start_another() {
+        for state in [RunState::Failed, RunState::Cancelled, RunState::Interrupted] {
+            let (_directory, store, run) = host_run_with(&["a", "b", "c"]);
+            finish(&store, run, &["a", "b"]);
+            end(&store, run, RunState::Completed);
+            let first = store.ready_continuations().unwrap().remove(0);
+            let next = RunId::new();
+            store
+                .admit_generate(
+                    &crate::NewRun {
+                        id: next,
+                        target: RunTarget::Host,
+                        seat: SeatId::HULL_LEAD,
+                        route_id: "route".into(),
+                        model: "model".into(),
+                    },
+                    crate::GenerateAdmissionOptions {
+                        initial_user_turn: first.user_message.as_ref(),
+                        pending_message: Some(&first),
+                    },
+                )
+                .unwrap();
+            assert_eq!(
+                store
+                    .claim_waiting_messages(next, AttemptId::FIRST)
+                    .unwrap()
+                    .len(),
+                1
+            );
+            // `c` exits after the turn last looked: only a stop drops it unread.
+            finish(&store, run, &["c"]);
+            end(&store, next, state);
+            assert_eq!(
+                store.ready_continuations().unwrap().len(),
+                usize::from(state == RunState::Failed),
+                "{state:?}"
+            );
+        }
+    }
 }

@@ -368,6 +368,29 @@ async fn assert_reopened_task(
 }
 
 #[tokio::test]
+async fn a_routine_start_that_failed_is_tried_again_without_a_restart()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = context_ready_wake_fixture().await?;
+    let database = rusqlite::Connection::open(fixture.data_dir.join("hull.sqlite"))?;
+    database.execute_batch(
+        "CREATE TRIGGER refuse_runs BEFORE INSERT ON runs BEGIN SELECT RAISE(ABORT,'no'); END",
+    )?;
+    crate::deliver_saved(&fixture.data_dir, &fixture.runtime).await;
+    assert_eq!(queued_runs(&fixture.data_dir), 1);
+    database.execute_batch("DROP TRIGGER refuse_runs")?;
+
+    // The clock resync is the only thing left to try it.
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(61)).await;
+    tokio::time::resume();
+    tokio::time::timeout(Duration::from_secs(10), fixture.started.notified()).await?;
+    fixture.release.notify_one();
+    fixture.runtime.shutdown(ShutdownMode::Drain).await?;
+    assert_eq!(queued_runs(&fixture.data_dir), 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn routine_task_identity_and_queued_run_remain_through_runtime_reopen()
 -> Result<(), Box<dyn std::error::Error>> {
     let directory = TempDir::new()?;

@@ -87,7 +87,7 @@ started it is still running reaches that turn at its next model request; otherwi
 seat.
 Command results, Inbox answers and routine runs are saved messages in the same queue as a
 teammate's, so they start, wait and stop the same way. One that cannot start stays queued and is
-tried again after a restart or a change to the model or project, never in a loop.
+tried again about a minute later, or sooner after a restart or a change to the model or project.
 Stopping the run that was waiting for it still stops it.
 
 A turn that ends with a question to the user, work passed on or a command still running keeps only

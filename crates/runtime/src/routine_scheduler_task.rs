@@ -10,6 +10,7 @@ use tokio_util::sync::CancellationToken;
 const PROJECT_PAGE_SIZE: usize = 100;
 const ROUTINE_PAGE_SIZE: usize = 200;
 const CLOCK_RESYNC_SECONDS: i64 = 60;
+const RESYNC: Duration = Duration::from_secs(CLOCK_RESYNC_SECONDS.unsigned_abs());
 
 /// Wakes the scheduler, and remembers that a saved reply may be waiting for its next scan. Work
 /// is not finished until that scan has admitted the reply or found that it cannot run now.
@@ -321,9 +322,9 @@ async fn scan_and_fire(
         .min())
 }
 
-/// Hands each finished command's result and each answer to its seat. One that cannot start stays
-/// saved like any message and is tried again after a restart or a change to the model or project,
-/// so a persistent error never loops.
+/// Hands each finished command's result, answer and routine run to its seat. One that cannot start
+/// stays saved and is tried again no sooner than the next clock resync, so a persistent error never
+/// loops.
 async fn deliver_ready_continuations(
     runtime: &crate::Runtime,
     contexts: Option<&ProjectRuntimeContexts>,
@@ -353,14 +354,21 @@ async fn deliver_ready_continuations(
                 continue;
             }
         }
-        if !runtime
-            .inner
-            .handed_over
-            .lock()
-            .map_err(|_| crate::RuntimeError::StoreWorkerFailed)?
-            .insert(message.id)
+        // Each run's end scans again, so a start that keeps failing must wait out the resync.
         {
-            continue;
+            let mut handed_over = runtime
+                .inner
+                .handed_over
+                .lock()
+                .map_err(|_| crate::RuntimeError::StoreWorkerFailed)?;
+            let now = tokio::time::Instant::now();
+            if handed_over
+                .get(&message.id)
+                .is_some_and(|last| now.duration_since(*last) < RESYNC)
+            {
+                continue;
+            }
+            handed_over.insert(message.id, now);
         }
         match runtime.start_delivery(message).await {
             Ok(started) => runtime.observe_delivery(started),
