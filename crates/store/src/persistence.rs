@@ -885,10 +885,17 @@ DROP TABLE wake_intents;",
     // give it any reference only a row holds. `seats.max_rounds` had no reader. Triage rows an
     // earlier Hull superseded were only held back by a list on the decision, so they go with it.
     "UPDATE tasks SET evidence_json=(
-    SELECT json_group_array(json_object('task',tasks.id,'artifact',json(artifact_json),
-            'actor',json(COALESCE(tasks.outcome_actor_json,tasks.cancellation_actor_json)),
-            'attached_at',COALESCE(tasks.outcome_declared_at,tasks.cancellation_declared_at)))
-        FROM (SELECT artifact_json FROM task_outcome_evidence WHERE task_id=tasks.id ORDER BY ordinal))
+    SELECT json_group_array(json(entry)) FROM (
+        SELECT value AS entry, 0 AS source, key AS position FROM json_each(tasks.evidence_json)
+        UNION ALL
+        SELECT json_object('task',tasks.id,'artifact',json(held.artifact_json),
+                'actor',json(COALESCE(tasks.outcome_actor_json,tasks.cancellation_actor_json)),
+                'attached_at',COALESCE(tasks.outcome_declared_at,tasks.cancellation_declared_at)),
+            1, held.ordinal
+        FROM task_outcome_evidence held WHERE held.task_id=tasks.id
+            AND NOT EXISTS(SELECT 1 FROM json_each(tasks.evidence_json) kept
+                WHERE json_extract(kept.value,'$.artifact')=json(held.artifact_json))
+        ORDER BY 2,3))
     WHERE EXISTS(SELECT 1 FROM task_outcome_evidence held WHERE held.task_id=tasks.id
         AND NOT EXISTS(SELECT 1 FROM json_each(tasks.evidence_json) kept
             WHERE json_extract(kept.value,'$.artifact')=json(held.artifact_json)));

@@ -59,7 +59,7 @@ pub(super) fn active_work_schema() -> hull_core::ToolSchema {
             "properties": {
                 "project_id": {"type": "string"},
                 "limit": {"type": "integer", "description": "Page size 1 through 100; default 25."},
-                "cursor": {"type": ["object", "null"], "properties": {"project": {"type": "string"}, "after": {"type": "string"}, "running": {"type": "boolean"}}, "required": ["project", "after"], "additionalProperties": false, "description": "Pass next_cursor unchanged for the same project."}
+                "cursor": {"type": ["object", "null"], "properties": {"project": {"type": "string"}, "after": {"type": "string"}, "running": {"type": "boolean"}}, "required": ["project", "after", "running"], "additionalProperties": false, "description": "Pass next_cursor unchanged for the same project."}
             },
             "required": [],
             "additionalProperties": false

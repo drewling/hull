@@ -794,7 +794,7 @@ globalThis.tools = new Proxy(Object.create(null), {{
   get: (_, name) => {{
     if (known.has(name)) return async args => toolResult(await __tool(name, JSON.stringify(args ?? {{}})));
     // Returning or printing `tools` reads `then` and `toJSON`.
-    if (typeof name === 'string' && name !== 'then' && name !== 'toJSON') throw new Error(`no tool named ${{name.slice(0, 128)}}; call api(group)`);
+    if (typeof name === 'string' && name !== 'then' && name !== 'toJSON') throw new Error(`no tool named ${{name.slice(0, 128)}} in code; call api(group), or call the tool directly`);
   }},
   has: (_, name) => known.has(name),
   ownKeys: () => ALL_TOOLS,

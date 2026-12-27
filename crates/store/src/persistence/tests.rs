@@ -875,6 +875,12 @@ fn task_rebuild_migration_preserves_preexisting_task_fields() {
         .unwrap();
     connection
         .execute(
+            "UPDATE tasks SET evidence_json='[{\"artifact\":{\"path\":\"notes.md\"}}]' WHERE id='task'",
+            [],
+        )
+        .unwrap();
+    connection
+        .execute(
             "INSERT INTO seats(id,project_id,name,role,created_at,todo_source_task_id,todo_source_run_id)
              VALUES('worker','project','Worker','worker','now','task','run')",
             [],
@@ -909,12 +915,16 @@ fn task_rebuild_migration_preserves_preexisting_task_fields() {
     );
     let evidence: String = connection
         .query_row(
-            "SELECT json_extract(evidence_json,'$[0].artifact.path') FROM tasks WHERE id='task'",
+            "SELECT json_extract(evidence_json,'$[0].artifact.path')||','||
+                    json_extract(evidence_json,'$[1].artifact.path') FROM tasks WHERE id='task'",
             [],
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(evidence, "report.md", "a reference only a row held is kept");
+    assert_eq!(
+        evidence, "notes.md,report.md",
+        "neither copy loses a reference"
+    );
     let team_delivery_requested: bool = connection
         .query_row(
             "SELECT delivery_requested FROM tasks WHERE id='team'",

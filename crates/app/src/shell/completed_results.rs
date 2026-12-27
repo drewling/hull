@@ -154,7 +154,10 @@ impl CompletedResults {
             let item = page.items.iter().find(|item| item.task == open.item.task)?;
             (item.task_revision != open.item.task_revision
                 || item.outcome_revision != open.item.outcome_revision
-                || open.report.error == Some(ReportError::Changed))
+                || matches!(
+                    open.report.error,
+                    Some(ReportError::Changed | ReportError::Unlinked)
+                ))
             .then(|| item.clone())
         });
         self.items = CompletedResultsPage::Ready(page);
