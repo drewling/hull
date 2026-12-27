@@ -30,27 +30,6 @@ fn fixture_archive(files: &[(&str, &[u8])]) -> Vec<u8> {
 }
 
 #[test]
-fn checksum_failure_precedes_archive_extraction() {
-    let directory = tempfile::tempdir().expect("temp dir");
-    let archive_path = directory.path().join("model.tar.bz2");
-    fs::write(&archive_path, b"untrusted bytes").expect("write archive");
-    let staging = directory.path().join("staging");
-    fs::create_dir(&staging).expect("create staging");
-
-    assert!(matches!(
-        extract_archive(
-            &archive_path,
-            &staging,
-            MODEL_ARCHIVE_SHA256,
-            MODEL_DOWNLOAD_BYTES,
-            &CancellationToken::new(),
-        ),
-        Err(VoiceError::ChecksumMismatch)
-    ));
-    assert_eq!(fs::read_dir(staging).expect("read staging").count(), 0);
-}
-
-#[test]
 fn extracts_only_complete_allowlisted_model_files() {
     let directory = tempfile::tempdir().expect("temp dir");
     let archive_path = directory.path().join("model.tar.bz2");
@@ -62,21 +41,11 @@ fn extracts_only_complete_allowlisted_model_files() {
         ("extra.txt", b"ignored"),
     ]);
     fs::write(&archive_path, archive).expect("write archive");
-    let digest = digest_hex(Sha256::digest(
-        fs::read(&archive_path).expect("read archive"),
-    ));
-    let size = fs::metadata(&archive_path).expect("archive metadata").len();
     let staging = directory.path().join("staging");
     fs::create_dir(&staging).expect("create staging");
 
-    extract_archive(
-        &archive_path,
-        &staging,
-        &digest,
-        size,
-        &CancellationToken::new(),
-    )
-    .expect("extract model fixture");
+    extract_archive(&archive_path, &staging, &CancellationToken::new())
+        .expect("extract model fixture");
     assert!(model_files_are_complete(&staging));
     assert!(!staging.join("extra.txt").exists());
 }
@@ -139,318 +108,50 @@ fn write_model(directory: &Path, names: &[&str], content: &[u8]) {
 }
 
 #[test]
-fn linked_model_directory_or_required_file_is_not_installed_or_replaced() {
-    use std::os::unix::fs::symlink;
-
+fn a_verified_model_replaces_whatever_is_in_its_place_without_following_links() {
     let root = tempfile::tempdir().expect("temporary directory");
-    let target = root.path().join("target");
-    write_model(&target, &MODEL_FILES, b"keep");
-
-    let linked_root = root.path().join("linked-root");
-    let linked_directory = model_directory(&linked_root);
-    fs::create_dir_all(linked_directory.parent().expect("model parent")).expect("create parent");
-    symlink(&target, &linked_directory).expect("link model directory");
-    assert!(!model_installed(&linked_root));
-    assert_eq!(model_state(&linked_root), Some(ModelState::Foreign));
-    assert!(matches!(
-        model_already_installed(&linked_directory),
-        Err(VoiceError::IncompleteInstallation)
-    ));
-
-    let file_root = root.path().join("file-root");
-    let directory = model_directory(&file_root);
-    write_model(&directory, &MODEL_FILES[1..], b"keep");
-    symlink(target.join(MODEL_FILES[0]), directory.join(MODEL_FILES[0])).expect("link model file");
-    assert!(!model_installed(&file_root));
-    assert_eq!(model_state(&file_root), Some(ModelState::Foreign));
-    assert!(matches!(
-        model_already_installed(&directory),
-        Err(VoiceError::IncompleteInstallation)
-    ));
-    assert!(
-        fs::symlink_metadata(&linked_directory)
-            .expect("directory link retained")
-            .file_type()
-            .is_symlink()
-    );
-    assert!(
-        fs::symlink_metadata(directory.join(MODEL_FILES[0]))
-            .expect("file link retained")
-            .file_type()
-            .is_symlink()
-    );
-    assert_eq!(
-        fs::read(target.join(MODEL_FILES[0])).expect("target unchanged"),
-        b"keep"
-    );
-}
-
-#[test]
-fn verified_model_replaces_an_incomplete_managed_one() {
-    let root = tempfile::tempdir().expect("temporary directory");
-    let (staging, destination) = (root.path().join("staging"), root.path().join("model"));
-    write_model(&staging, &MODEL_FILES, b"new");
-    write_model(&destination, &MODEL_FILES[..1], b"old");
-    fs::write(destination.join("NOTICE.txt"), ATTRIBUTION).expect("Hull's own notice");
-    assert!(promote_verified_model(&staging, &destination, root.path()).expect("promote"));
-    assert_eq!(
-        fs::read(destination.join(MODEL_FILES[1])).expect("new file"),
-        b"new"
-    );
-    let leftovers = fs::read_dir(root.path()).expect("read root").count();
-    assert_eq!(leftovers, 1, "the old incomplete files are gone");
-}
-
-#[test]
-fn a_model_another_installer_completed_is_never_replaced() {
-    let root = tempfile::tempdir().expect("temporary directory");
-    let (staging, destination) = (root.path().join("staging"), root.path().join("model"));
-    write_model(&staging, &MODEL_FILES, b"new");
-    write_model(&destination, &MODEL_FILES, b"theirs");
-    // Straight into the aside-and-inspect step, as if the directory completed after our check.
-    assert!(!replace_incomplete_model(&staging, &destination, root.path()).expect("replace"));
-    assert_eq!(
-        fs::read(destination.join(MODEL_FILES[0])).expect("kept"),
-        b"theirs"
-    );
-    assert!(staging.exists(), "our verified copy is left for cleanup");
-}
-
-#[test]
-fn unmanaged_files_symlinks_and_plain_files_are_left_alone() {
-    let root = tempfile::tempdir().expect("temporary directory");
-    let (staging, destination) = (root.path().join("staging"), root.path().join("model"));
-    write_model(&staging, &MODEL_FILES, b"new");
-    write_model(&destination, &MODEL_FILES[..1], b"old");
-    fs::write(destination.join("mine.txt"), b"keep").expect("write extra file");
-    assert!(matches!(
-        promote_verified_model(&staging, &destination, root.path()),
-        Err(VoiceError::IncompleteInstallation)
-    ));
-    assert_eq!(
-        fs::read(destination.join("mine.txt")).expect("extra file"),
-        b"keep"
-    );
-    assert_eq!(
-        fs::read(destination.join(MODEL_FILES[0])).expect("old file"),
-        b"old"
-    );
-
     let elsewhere = root.path().join("elsewhere");
-    write_model(&elsewhere, &MODEL_FILES[..1], b"external");
-    let link = root.path().join("link");
-    std::os::unix::fs::symlink(&elsewhere, &link).expect("create symlink");
-    assert!(matches!(
-        promote_verified_model(&staging, &link, root.path()),
-        Err(VoiceError::IncompleteInstallation)
-    ));
-    assert_eq!(
-        fs::read(elsewhere.join(MODEL_FILES[0])).expect("external"),
-        b"external"
-    );
-
-    let file = root.path().join("file");
-    fs::write(&file, b"not a directory").expect("write plain file");
-    assert!(matches!(
-        promote_verified_model(&staging, &file, root.path()),
-        Err(VoiceError::IncompleteInstallation)
-    ));
-}
-
-#[test]
-fn an_unreadable_model_directory_is_an_error_and_loses_nothing() {
-    use std::os::unix::fs::PermissionsExt;
-    let root = tempfile::tempdir().expect("temporary directory");
-    let (staging, destination) = (root.path().join("staging"), root.path().join("model"));
-    write_model(&staging, &MODEL_FILES, b"new");
-    write_model(&destination, &MODEL_FILES[..2], b"old");
-    fs::set_permissions(&destination, fs::Permissions::from_mode(0o300))
-        .expect("make the directory unreadable");
-    let result = promote_verified_model(&staging, &destination, root.path());
-    fs::set_permissions(&destination, fs::Permissions::from_mode(0o755))
-        .expect("restore permissions");
-    assert!(matches!(result, Err(VoiceError::Io(_))), "{result:?}");
-    assert_eq!(
-        fs::read(destination.join(MODEL_FILES[0])).expect("old file"),
-        b"old"
-    );
-    assert_eq!(
-        fs::read(destination.join(MODEL_FILES[1])).expect("old file"),
-        b"old"
-    );
-    assert_eq!(fs::read_dir(root.path()).expect("read root").count(), 2);
-    assert!(
-        staging.exists(),
-        "the verified copy is not consumed on failure"
-    );
-}
-
-#[test]
-fn a_directory_that_turns_unreadable_after_the_move_is_put_back_untouched() {
-    use std::os::unix::fs::PermissionsExt;
-    let root = tempfile::tempdir().expect("temporary directory");
-    let (staging, destination) = (root.path().join("staging"), root.path().join("model"));
-    write_model(&staging, &MODEL_FILES, b"new");
-    write_model(&destination, &MODEL_FILES[..2], b"old");
-    fs::set_permissions(&destination, fs::Permissions::from_mode(0o300))
-        .expect("make the directory unreadable");
-    // Straight into the aside-and-inspect step: the pre-checks would have refused earlier.
-    let result = replace_incomplete_model(&staging, &destination, root.path());
-    fs::set_permissions(&destination, fs::Permissions::from_mode(0o755))
-        .expect("restore permissions");
-    assert!(matches!(result, Err(VoiceError::Io(_))), "{result:?}");
-    assert_eq!(
-        fs::read(destination.join(MODEL_FILES[0])).expect("old file"),
-        b"old"
-    );
-    assert_eq!(fs::read_dir(root.path()).expect("read root").count(), 2);
-    assert!(staging.exists());
-}
-
-#[test]
-fn a_link_swapped_in_after_the_checks_is_never_followed_or_replaced() {
-    let root = tempfile::tempdir().expect("temporary directory");
-    let (staging, destination) = (root.path().join("staging"), root.path().join("model"));
-    write_model(&staging, &MODEL_FILES, b"new");
-    let elsewhere = root.path().join("elsewhere");
-    write_model(&elsewhere, &MODEL_FILES[..2], b"external");
-    std::os::unix::fs::symlink(&elsewhere, &destination).expect("create symlink");
-    // Inspection never follows a link, so a link at the inspected path is foreign.
-    assert_eq!(
-        inspect_model(&destination).expect("inspect"),
-        ModelState::Foreign
-    );
-    // Straight into the aside-and-inspect step, as if a link took the place of a plain
-    // directory after the checks. Whatever stops it (the move onto our placeholder directory
-    // is refused for a link), the link stays where it was and its target is untouched.
-    assert!(replace_incomplete_model(&staging, &destination, root.path()).is_err());
-    assert!(
-        fs::symlink_metadata(&destination)
-            .expect("restored")
-            .file_type()
-            .is_symlink(),
-        "the link is back where it was"
-    );
-    assert_eq!(
-        fs::read(elsewhere.join(MODEL_FILES[0])).expect("external"),
-        b"external"
-    );
-    assert_eq!(
-        fs::read(elsewhere.join(MODEL_FILES[1])).expect("external"),
-        b"external"
-    );
-    assert!(staging.exists());
-    assert_eq!(fs::read_dir(root.path()).expect("read root").count(), 3);
-}
-
-#[test]
-fn a_failed_restore_keeps_the_data_and_names_where_it_is() {
-    let root = tempfile::tempdir().expect("temporary directory");
-    let (aside, destination) = (root.path().join("aside"), root.path().join("model"));
-    write_model(&aside, &MODEL_FILES[..1], b"mine");
-    fs::write(aside.join("notes.txt"), b"keep").expect("write extra file");
-    // Something new now occupies the place, so the folder cannot go back.
-    write_model(&destination, &MODEL_FILES, b"theirs");
-    match restore_aside(&aside, &destination) {
-        Err(VoiceError::FolderKept(kept)) => assert_eq!(kept, aside),
-        other => panic!("expected the kept location, got {other:?}"),
+    write_model(&elsewhere, &MODEL_FILES, b"external");
+    for (case, existing) in ["nothing", "partial", "file", "link"].iter().enumerate() {
+        let voice_root = root.path().join(existing);
+        let (staging, destination) = (voice_root.join("staging"), voice_root.join("model"));
+        write_model(&staging, &MODEL_FILES, b"new");
+        match case {
+            1 => write_model(&destination, &MODEL_FILES[..1], b"old"),
+            2 => fs::write(&destination, b"not a folder").expect("write plain file"),
+            3 => std::os::unix::fs::symlink(&elsewhere, &destination).expect("create symlink"),
+            _ => {}
+        }
+        assert!(!model_files_are_complete(&destination), "{existing}");
+        promote_verified_model(&staging, &destination, &voice_root).expect(existing);
+        assert!(model_files_are_complete(&destination), "{existing}");
+        assert_eq!(
+            fs::read_dir(&voice_root).expect("read root").count(),
+            1,
+            "the old one is gone: {existing}"
+        );
     }
     assert_eq!(
-        fs::read(aside.join("notes.txt")).expect("kept file"),
-        b"keep"
-    );
-    assert_eq!(
-        fs::read(destination.join(MODEL_FILES[0])).expect("theirs"),
-        b"theirs"
+        fs::read(elsewhere.join(MODEL_FILES[0])).expect("link target kept"),
+        b"external"
     );
 }
 
 #[test]
-fn a_competitor_that_completes_first_wins_and_only_the_verified_leftover_is_dropped() {
+fn a_failed_promotion_keeps_the_old_folder() {
     let root = tempfile::tempdir().expect("temporary directory");
-    let (aside, destination) = (root.path().join("aside"), root.path().join("model"));
+    let destination = root.path().join("model");
+    write_model(&destination, &MODEL_FILES[..1], b"old");
     let missing_staging = root.path().join("staging");
-    write_model(&aside, &MODEL_FILES[..2], b"old");
-    write_model(&destination, &MODEL_FILES, b"theirs");
-    assert!(!settle_replacement(&missing_staging, &destination, &aside).expect("settle"));
-    assert!(!aside.exists(), "the verified incomplete leftover is gone");
-    assert_eq!(
-        fs::read(destination.join(MODEL_FILES[3])).expect("theirs"),
-        b"theirs"
-    );
-}
-
-#[test]
-fn a_failed_promotion_puts_the_old_directory_back_or_says_where_it_is() {
-    let root = tempfile::tempdir().expect("temporary directory");
-    let (aside, destination) = (root.path().join("aside"), root.path().join("model"));
-    let missing_staging = root.path().join("staging");
-    write_model(&aside, &MODEL_FILES[..2], b"old");
-    // No competitor and no verified copy: the old directory returns and the failure is reported.
     assert!(matches!(
-        settle_replacement(&missing_staging, &destination, &aside),
+        promote_verified_model(&missing_staging, &destination, root.path()),
         Err(VoiceError::Io(_))
     ));
     assert_eq!(
         fs::read(destination.join(MODEL_FILES[0])).expect("restored"),
         b"old"
     );
-    assert!(!aside.exists());
-
-    // The place is taken by something that is not a complete model: nothing is deleted and
-    // the kept location is reported instead of a plain error.
-    let aside = root.path().join("aside2");
-    write_model(&aside, &MODEL_FILES[..2], b"old");
-    fs::write(destination.join("theirs.txt"), b"x").expect("occupy the place");
-    let result = settle_replacement(&missing_staging, &destination, &aside);
-    assert!(
-        matches!(result, Err(VoiceError::FolderKept(_))),
-        "{result:?}"
-    );
-    assert_eq!(fs::read(aside.join(MODEL_FILES[0])).expect("kept"), b"old");
-}
-
-#[test]
-fn foreign_model_directories_are_never_replaced_based_on_filenames_alone() {
-    for (missing, corrupt_first, notice, expected_file) in [
-        (false, false, true, b"mine".as_slice()),
-        (true, true, false, b"old".as_slice()),
-    ] {
-        let root = tempfile::tempdir().expect("temporary directory");
-        let (staging, destination) = (root.path().join("staging"), root.path().join("model"));
-        write_model(&staging, &MODEL_FILES, b"new");
-        let present = if missing {
-            &MODEL_FILES[1..]
-        } else {
-            &MODEL_FILES[..1]
-        };
-        write_model(&destination, present, expected_file);
-        if corrupt_first {
-            if !missing {
-                fs::remove_file(destination.join(MODEL_FILES[0])).expect("remove model file");
-            }
-            fs::create_dir(destination.join(MODEL_FILES[0])).expect("directory with a model name");
-        }
-        if notice {
-            fs::write(destination.join("NOTICE.txt"), b"someone else's notice")
-                .expect("write foreign notice");
-        }
-
-        assert_eq!(
-            inspect_model(&destination).expect("inspect"),
-            ModelState::Foreign
-        );
-        assert!(matches!(
-            promote_verified_model(&staging, &destination, root.path()),
-            Err(VoiceError::IncompleteInstallation)
-        ));
-        assert_eq!(
-            fs::read(destination.join(MODEL_FILES[usize::from(missing)]))
-                .expect("preserved model file"),
-            expected_file
-        );
-        assert!(destination.join(MODEL_FILES[0]).is_dir() == corrupt_first);
-    }
+    assert_eq!(fs::read_dir(root.path()).expect("read root").count(), 1);
 }
 
 #[tokio::test]
@@ -557,15 +258,26 @@ async fn canceled_staging_worker_drops_its_tempdir() {
     let cancellation = CancellationToken::new();
     cancellation.cancel();
 
-    let result = extract_to_staging(
-        archive_path,
-        staging,
-        cancellation,
-        MODEL_ARCHIVE_SHA256,
-        MODEL_DOWNLOAD_BYTES,
-    )
-    .await;
+    let result = extract_to_staging(archive_path, staging, cancellation).await;
 
     assert!(matches!(result, Err(VoiceError::Cancelled)));
     assert!(!staging_path.exists());
+}
+
+#[tokio::test]
+async fn a_download_that_does_not_match_the_pinned_hash_is_rejected() {
+    let directory = tempfile::tempdir().expect("artifact root");
+    let mut output = tokio::fs::File::create(directory.path().join("model.tar.bz2"))
+        .await
+        .expect("create archive");
+    let chunks = futures_util::stream::iter([Ok::<_, VoiceError>(b"untrusted".to_vec())]);
+    let result = write_archive_stream(
+        chunks,
+        &mut output,
+        &CancellationToken::new(),
+        9,
+        MODEL_ARCHIVE_SHA256,
+    )
+    .await;
+    assert!(matches!(result, Err(VoiceError::ChecksumMismatch)));
 }

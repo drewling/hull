@@ -30,10 +30,7 @@ pub(super) enum InstallState {
     /// A stop was requested; the install only counts as stopped once it has actually returned.
     Cancelling,
     Failed(Arc<()>, &'static str),
-    FolderKept(PathBuf),
     Incomplete,
-    /// The model location is a link, a plain file or a folder whose ownership Hull cannot confirm: left untouched.
-    Blocked,
     Installed,
 }
 
@@ -53,17 +50,15 @@ pub(super) struct VoiceInstall {
     pub(super) restore_focus: bool,
 }
 
-/// Where the row stands from what is on disk. Only a folder Hull can show it wrote is offered for
-/// replacement, and only when the person presses Download again, never on render; any other folder is
-/// shown as left untouched from the start.
+/// Where the row stands from what is on disk. Anything incomplete is replaced only when the person
+/// presses Download again, never on render.
 fn state_on_disk(artifact_root: &std::path::Path) -> InstallState {
     if hull_voice::model_installed(artifact_root) {
-        return InstallState::Installed;
-    }
-    match hull_voice::model_state(artifact_root) {
-        None => InstallState::NotInstalled,
-        Some(hull_voice::ModelState::IncompleteManaged) => InstallState::Incomplete,
-        Some(_) => InstallState::Blocked,
+        InstallState::Installed
+    } else if std::fs::symlink_metadata(hull_voice::model_directory(artifact_root)).is_ok() {
+        InstallState::Incomplete
+    } else {
+        InstallState::NotInstalled
     }
 }
 
@@ -204,8 +199,6 @@ impl VoiceInstall {
             // A stop is not an error: the row goes back to where it began, which is what is on disk
             // (a stopped replacement leaves the incomplete model exactly as it was).
             Ok(Err(VoiceError::Cancelled)) => state_on_disk(&self.artifact_root),
-            Ok(Err(VoiceError::IncompleteInstallation)) => InstallState::Blocked,
-            Ok(Err(VoiceError::FolderKept(path))) => InstallState::FolderKept(path.clone()),
             // Error values can carry local paths or request URLs, so do not log them.
             Ok(Err(_)) => {
                 tracing::warn!("voice model install failed");
@@ -227,16 +220,10 @@ impl VoiceInstall {
     }
 
     fn failed_state(&self) -> InstallState {
-        use hull_voice::ModelState;
-        let status = if hull_voice::model_installed(&self.artifact_root) {
-            "Downloaded"
-        } else {
-            match hull_voice::model_state(&self.artifact_root) {
-                None => "Not installed",
-                Some(ModelState::IncompleteManaged) => "Installation incomplete",
-                Some(ModelState::Foreign) => "Model folder unavailable",
-                Some(ModelState::Complete) => "Downloaded",
-            }
+        let status = match state_on_disk(&self.artifact_root) {
+            InstallState::Installed => "Downloaded",
+            InstallState::Incomplete => "Installation incomplete",
+            _ => "Not installed",
         };
         InstallState::Failed(Arc::new(()), status)
     }
@@ -338,29 +325,13 @@ impl VoiceInstall {
                 String::new(),
                 self.failure_dismissed.then_some("Retry voice install"),
             ),
-            InstallState::FolderKept(ref path) => (
-                "Model folder kept",
-                format!(
-                    "Hull could not restore the previous folder. It remains at {}. Check it before trying again.",
-                    super::safe_path_text(path)
-                ),
-                None,
-            ),
             InstallState::Incomplete => (
                 "Model incomplete",
-                "The voice model folder is empty or incomplete. Downloading again replaces it.".into(),
+                "The voice model folder is empty or incomplete. Downloading again replaces it."
+                    .into(),
                 Some("Download again"),
             ),
-            InstallState::Blocked => (
-                "Model folder left untouched",
-                "Hull could not confirm it can safely replace this folder. Move it away, then reopen this page.".into(),
-                None,
-            ),
-            InstallState::Installed => (
-                "Downloaded",
-                String::new(),
-                None,
-            ),
+            InstallState::Installed => ("Downloaded", String::new(), None),
         }
     }
 }

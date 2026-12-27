@@ -9,8 +9,7 @@ use std::io;
 use thiserror::Error;
 
 pub use install::{
-    InstallPhase, MODEL_DOWNLOAD_BYTES, ModelState, install_voice_model, model_directory,
-    model_installed, model_state,
+    InstallPhase, MODEL_DOWNLOAD_BYTES, install_voice_model, model_directory, model_installed,
 };
 #[cfg(feature = "transcribe")]
 pub use transcribe::{ParakeetTranscriber, transcribe};
@@ -74,14 +73,6 @@ pub enum VoiceError {
     ChecksumMismatch,
     #[error("the voice model archive is incomplete or has an unsupported layout")]
     InvalidArchive,
-    #[error(
-        "Hull could not confirm it can safely replace the voice model folder; move it away before reinstalling"
-    )]
-    IncompleteInstallation,
-    #[error(
-        "the voice model folder was moved to {0} and could not be put back; nothing was deleted"
-    )]
-    FolderKept(std::path::PathBuf),
     #[error("voice model installation was canceled")]
     Cancelled,
     #[error("voice model installer worker failed: {0}")]

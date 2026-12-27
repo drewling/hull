@@ -73,7 +73,6 @@ pub(crate) struct Dictation {
     message: Option<String>,
     model_root: Option<PathBuf>,
     model_missing: bool,
-    model_confirmed_missing: bool,
     _subscriptions: [Subscription; 3],
 }
 
@@ -144,7 +143,6 @@ impl Dictation {
             message: None,
             model_root: None,
             model_missing: false,
-            model_confirmed_missing: false,
             _subscriptions: [events, progress, blur],
         }
     }
@@ -159,27 +157,13 @@ impl Dictation {
             return;
         };
         cx.spawn(async move |this, cx| {
-            let (present, confirmed_missing) = cx
+            let present = cx
                 .background_executor()
-                .spawn(async move {
-                    let present = parakeet::model_installed(&root);
-                    #[cfg(feature = "voice")]
-                    let confirmed_missing = matches!(
-                        hull_voice::model_state(&root),
-                        None | Some(hull_voice::ModelState::IncompleteManaged)
-                    );
-                    #[cfg(not(feature = "voice"))]
-                    let confirmed_missing = false;
-                    (present, confirmed_missing)
-                })
+                .spawn(async move { parakeet::model_installed(&root) })
                 .await;
             this.update(cx, |this, cx| {
-                let missing = !present;
-                if (this.model_missing, this.model_confirmed_missing)
-                    != (missing, missing && confirmed_missing)
-                {
-                    this.model_missing = missing;
-                    this.model_confirmed_missing = missing && confirmed_missing;
+                if this.model_missing == present {
+                    this.model_missing = !present;
                     if present && this.message.as_deref() == Some(MODEL_MISSING_MESSAGE) {
                         this.message = None;
                     }
@@ -203,8 +187,9 @@ impl Dictation {
         self.model_missing
     }
 
+    /// Missing in a build that can install it, so the control leads to Voice settings.
     pub(crate) fn model_confirmed_missing(&self) -> bool {
-        self.model_confirmed_missing
+        cfg!(feature = "voice") && self.model_missing
     }
 
     pub(crate) fn clear_message(&mut self, cx: &mut Context<Self>) {

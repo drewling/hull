@@ -71,31 +71,3 @@ async fn an_incomplete_model_offers_download_again_and_is_left_alone_until_then(
         b"partial"
     );
 }
-
-#[gpui::test]
-async fn a_plain_file_where_the_model_belongs_is_left_alone_and_says_so(
-    test_cx: &mut gpui::TestAppContext,
-) {
-    let root = tempfile::tempdir().unwrap();
-    let directory = hull_voice::model_directory(root.path());
-    std::fs::create_dir_all(directory.parent().unwrap()).unwrap();
-    std::fs::write(&directory, b"not a folder").unwrap();
-    let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
-    // Hull cannot show it wrote a plain file, so the card says so on first render and offers no
-    // action; the installer's own refusal is covered in hull-voice.
-    window.update(|_, cx| assert_eq!(view.read(cx).state, InstallState::Blocked));
-    assert_eq!(std::fs::read(&directory).unwrap(), b"not a folder");
-    let shown = labels(window);
-    window.update(|_, cx| {
-        let (status, _, action) = view.read(cx).copy();
-        assert_eq!(status, "Model folder left untouched");
-        assert_eq!(
-            action, None,
-            "no action for a location Hull must not replace"
-        );
-    });
-    assert!(
-        !shown.iter().any(|label| label.contains("Download")),
-        "no action is offered for a location Hull must not replace"
-    );
-}
