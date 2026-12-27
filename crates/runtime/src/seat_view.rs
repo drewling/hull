@@ -306,8 +306,18 @@ impl Runtime {
         limit: usize,
         max_bytes: usize,
     ) -> Result<TranscriptPage, RuntimeError> {
-        self.store_call(move |store| store.transcript_page(project, run, after, limit, max_bytes))
-            .await
+        self.store_call(move |store| {
+            let mut page = store.transcript_page(project, run, after, limit, max_bytes)?;
+            // A continuation run opens with its answer, at sequence 1.
+            if let Some(block) = page.blocks.first_mut()
+                && block.sequence == 1
+                && let Some(context) = store.answer_context_for_run(run)?
+            {
+                crate::wake_runtime::restore_answer_display(&mut block.message, &context);
+            }
+            Ok(page)
+        })
+        .await
     }
 
     /// Reads the complete durable project seat view without waking seats.

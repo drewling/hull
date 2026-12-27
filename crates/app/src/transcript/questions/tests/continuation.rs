@@ -425,6 +425,24 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
             matches!(content, ContentBlock::Text { text } if text.contains("continued after answer"))
         })
     }));
+    // Reopen history as beta.73 saved it: the answer without its display text.
+    let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    let stripped = database
+        .execute(
+            "UPDATE transcripts SET message_json=json_remove(message_json,'$.display_text')
+             WHERE run_id=?1 AND sequence=1",
+            [continuation_run.to_string()],
+        )
+        .unwrap();
+    assert_eq!(stripped, 1);
+    let reopened = executor
+        .block_on(runtime.transcript_page(Some(project), continuation_run, None, 100, 64 * 1024))
+        .unwrap();
+    assert_eq!(
+        reopened.blocks[0].message.display_text(),
+        transcript.blocks[0].message.display_text()
+    );
+    assert!(reopened.blocks[0].message.display_text().is_some());
     assert!(
         executor
             .block_on(runtime.pending_wakes_due(project, Timestamp::now(), 8))

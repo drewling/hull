@@ -61,6 +61,30 @@ fn inbox_answer_display(context: &serde_json::Value) -> Option<String> {
     })
 }
 
+/// Answers saved before beta.74 carry no display text or sender. The context of the wake that
+/// started their run says what the person saw; the model input stays as saved.
+pub(crate) fn restore_answer_display(message: &mut Message, context: &str) {
+    let saved = message.role() == Role::User
+        && message.display_text().is_none()
+        && message.sender_label().is_none()
+        && matches!(message.content(), [ContentBlock::Text { text }]
+            if text.ends_with(&format!("\n{context}")));
+    if !saved {
+        return;
+    }
+    let data = serde_json::from_str(context).ok();
+    let shown = answer_context_message(context, data.as_ref());
+    // A cancelled question has nothing to display: it was never an answer.
+    let Some(display) = shown.display_text() else {
+        return;
+    };
+    let mut restored = message.clone().with_display_text(display.to_owned());
+    if let Some(label) = shown.sender_label() {
+        restored = restored.with_sender_label(label.to_owned());
+    }
+    *message = restored;
+}
+
 fn cancellation_context_messages(context: &str) -> [Message; 2] {
     let framing = Message::from_text(Role::System, CANCELLED_QUESTION);
     let data = Message::from_text(
@@ -840,6 +864,15 @@ mod handoff_message_tests {
             };
             assert_eq!(message.display_text(), Some("North\n\nShortest route"));
             assert_eq!(message.sender_label(), sender);
+
+            let [ContentBlock::Text { text }] = message.content() else {
+                panic!("expected text");
+            };
+            let mut earlier = Message::from_text(Role::User, text);
+            restore_answer_display(&mut earlier, &context);
+            assert_eq!(earlier.display_text(), message.display_text());
+            assert_eq!(earlier.sender_label(), sender);
+            assert_eq!(earlier.content(), message.content());
         }
     }
 
