@@ -15,7 +15,7 @@ use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    ToolBackend,
+    ToolBackend, ToolRegistration,
     tool_dispatch::{Record, TOOL_RESULT_LIMIT, TOOL_TIMED_OUT},
 };
 
@@ -58,7 +58,7 @@ pub(crate) fn is_declared(name: &str) -> bool {
     DECLARED.contains(&name)
 }
 
-const DESCRIPTION: &str = "Run async JavaScript that calls Hull tools with `await tools[name](args)`, then return a value or call text(value). Call here any tool your instructions name that is not declared to you. api(group) returns a group's tools and arguments; toolSchema(name) returns one tool's full schema. Batch independent reads in one script with Promise.all. Calls return {status, detail}, plus .text (an array of strings) and .json on success; check status. image(result) shows you a returned image. Output over 64 KB is saved to a file to read with project.read_file. At most 32 calls. Ask, answer decisions and send messages directly.";
+const DESCRIPTION: &str = "Run async JavaScript that calls Hull tools with `await tools[name](args)`, then return a value or call text(value). Call here any tool your instructions name that is not declared to you. api(group) returns a group's tools and arguments; toolSchema(name) returns one tool's full schema. Batch independent reads in one script with Promise.all. Calls return {status, detail}, plus .text (an array of strings) and .json on success; check status. image(result) shows you a returned image. Output over 64 KB is saved to a file to read with shell. At most 32 calls. Ask, answer decisions and send messages directly.";
 
 /// The group a tool is listed under, and what the group holds.
 fn group(name: &str) -> (&str, &'static str) {
@@ -178,18 +178,47 @@ fn api_listing(schemas: &[ToolSchema]) -> BTreeMap<String, String> {
         .collect()
 }
 
-pub(crate) fn schema_for_lookup(tool: &crate::ToolRegistration) -> ToolSchema {
-    let mut schema = tool.schema().clone();
-    if let crate::ToolBackend::Mcp { session, .. } = &tool.backend
-        && let Some(instructions) = session.instructions()
-    {
-        schema.schema["x-hull-server-instructions"] = instructions.into();
+/// What a script can reach, taken with the turn's declared tools. The live registry drops an idle
+/// server's tools, so nothing here is read from it again.
+pub(crate) struct ScriptTools {
+    names: Vec<String>,
+    schemas: Vec<ToolSchema>,
+    /// Calls that run in the order made: computer calls, which act through one worker, and file
+    /// changes, where a second edit needs the first one's result.
+    ordered: HashSet<String>,
+}
+
+impl ScriptTools {
+    pub(crate) fn new(tools: &BTreeMap<String, ToolRegistration>) -> Self {
+        let mut ordered: HashSet<String> =
+            ["project.write_file", "project.edit", "project.apply_patch"]
+                .map(String::from)
+                .into();
+        let schemas = tools
+            .iter()
+            .map(|(name, tool)| {
+                let mut schema = tool.schema().clone();
+                if let ToolBackend::Mcp { session, .. } = &tool.backend {
+                    if session.run_server().is_some() {
+                        ordered.insert(name.clone());
+                    }
+                    if let Some(instructions) = session.instructions() {
+                        schema.schema["x-hull-server-instructions"] = instructions.into();
+                    }
+                }
+                schema
+            })
+            .collect();
+        Self {
+            names: tools.keys().cloned().collect(),
+            schemas,
+            ordered,
+        }
     }
-    schema
 }
 
 pub(crate) struct CodeModeContext {
-    pub(crate) available_tools: Vec<String>,
+    pub(crate) tools: Arc<ScriptTools>,
     pub(crate) feedback:
         tokio::sync::mpsc::UnboundedSender<Result<Vec<hull_core::Message>, crate::RuntimeError>>,
 }
@@ -224,28 +253,7 @@ pub(super) async fn execute(
     };
     let code = code.to_owned();
     context.code_mode_scope = Some(call.id());
-    let names = state.available_tools.clone();
-    let tools = match context.runtime.scope_tools(context.run.project()) {
-        Ok(tools) => tools,
-        Err(error) => {
-            return tool_error(
-                "code_mode_unavailable",
-                format!("Code mode could not load this turn's tool guidance: {error}"),
-            );
-        }
-    };
-    let desktop = tools
-        .iter()
-        .filter(|(_, tool)| {
-            matches!(&tool.backend, ToolBackend::Mcp { session, .. } if session.run_server().is_some())
-        })
-        .map(|(name, _)| name.clone())
-        .collect();
-    let schemas = tools
-        .into_values()
-        .map(|tool| schema_for_lookup(&tool))
-        .filter(|schema| names.contains(&schema.name))
-        .collect();
+    let tools = state.tools.clone();
     let child = cancellation.child_token();
     let _cancel_on_drop = child.clone().drop_guard();
     let stopped = child.clone();
@@ -260,7 +268,7 @@ pub(super) async fn execute(
             handle.block_on(run_worker(
                 context,
                 provider_id,
-                (code, names, schemas, desktop),
+                (code, tools),
                 (child, calls),
                 native_search,
             ))
@@ -381,10 +389,10 @@ struct NestedCalls {
     provider_id: ProviderCallId,
     cancellation: CancellationToken,
     available: Vec<String>,
-    /// Desktop tools, which act through one worker, so their calls run in order.
-    desktop: HashSet<String>,
-    /// Closes when the latest desktop call has finished.
-    desktop_tail: RefCell<Option<oneshot::Receiver<()>>>,
+    /// See [`ScriptTools::ordered`].
+    ordered: HashSet<String>,
+    /// Closes when the latest ordered call has finished.
+    ordered_tail: RefCell<Option<oneshot::Receiver<()>>>,
     native_search: Option<NativeSearchContext>,
     calls: Arc<Mutex<CallLog>>,
     deadline: Rc<Cell<Instant>>,
@@ -422,18 +430,9 @@ impl NestedCalls {
                 .map(Err)
                 .map_err(|error| error.to_string())
         };
+        // A script can reach the bridge without `tools`, which offers only these names.
         if !self.available.iter().any(|tool| tool == name) {
-            return if DIRECT_ONLY.contains(&name) {
-                refusal(
-                    "tool_unavailable",
-                    "This tool must be called directly, not from code mode.".into(),
-                )
-            } else {
-                refusal(
-                    "unknown_tool",
-                    format!("No tool named {name}. Object.keys(tools) lists the names."),
-                )
-            };
+            return Err(format!("{name} cannot be called from a script"));
         }
         // Listed as unknown until it returns, so a stall still shows the call was started.
         let index = {
@@ -462,9 +461,9 @@ impl NestedCalls {
             self.cancellation.clone(),
             native_search,
         );
-        let turn = self.desktop.contains(name).then(|| {
+        let turn = self.ordered.contains(name).then(|| {
             let (done, next) = oneshot::channel::<()>();
-            (self.desktop_tail.replace(Some(next)), done)
+            (self.ordered_tail.replace(Some(next)), done)
         });
         let task = tokio::spawn(async move {
             let Some((previous, _done)) = turn else {
@@ -521,11 +520,12 @@ impl NestedCalls {
 async fn run_worker(
     context: ToolExecutionContext,
     provider_id: ProviderCallId,
-    input: (String, Vec<String>, Vec<ToolSchema>, HashSet<String>),
+    (code, tools): (String, Arc<ScriptTools>),
     (cancellation, calls): (CancellationToken, Arc<Mutex<CallLog>>),
     native_search: Option<NativeSearchContext>,
 ) -> (Result<String, RunFailure>, Vec<ContentBlock>) {
-    let (code, mut names, schemas, desktop) = input;
+    let mut names = tools.names.clone();
+    let schemas = tools.schemas.clone();
     names.retain(|name| !DIRECT_ONLY.contains(&name.as_str()));
     let summary_calls = calls.clone();
     let deadline = Rc::new(Cell::new(Instant::now() + TOOL_RESULT_LIMIT));
@@ -534,8 +534,8 @@ async fn run_worker(
         provider_id,
         cancellation: cancellation.clone(),
         available: names.clone(),
-        desktop,
-        desktop_tail: RefCell::default(),
+        ordered: tools.ordered.clone(),
+        ordered_tail: RefCell::default(),
         native_search,
         calls,
         deadline: deadline.clone(),
@@ -673,7 +673,7 @@ fn save_output(text: &str) -> std::io::Result<std::path::PathBuf> {
 fn saved_note(text: &str) -> String {
     match save_output(text) {
         Ok(path) => format!(
-            "The full output is in {}; read it with project.read_file.",
+            "The full output is in {}; search or read parts of it with shell.",
             path.display()
         ),
         Err(error) => format!("The full output could not be saved: {error}."),
@@ -824,7 +824,13 @@ const toolResult = value => {{
   if (result.status === 'success') result.text = result.detail.content
     .filter(block => block.type === 'text')
     .map(block => block.value.text);
-  if (result.text?.length === 1) {{ try {{ result.json = JSON.parse(result.text[0]); }} catch {{}} }}
+  if (result.text?.length === 1) Object.defineProperty(result, 'json', {{ enumerable: true, configurable: true, get() {{
+    let json;
+    // Not JSON leaves .json undefined. Running out of memory, which QuickJS throws as null, does not.
+    try {{ json = JSON.parse(result.text[0]); }} catch (error) {{ if (!(error instanceof SyntaxError)) throw new Error('out of memory reading .json; ask the tool for less'); }}
+    Object.defineProperty(result, 'json', {{ value: json, enumerable: true }});
+    return json;
+  }} }});
   return result;
 }};
 globalThis.tools = new Proxy(Object.create(null), {{
@@ -1054,6 +1060,34 @@ mod tests {
                 "Groups:\n- mcp__slack: MCP server\n- team: seats, pods and missions; rename the project\n- web: read a web page"
             ),
             "{description}"
+        );
+    }
+
+    #[tokio::test]
+    async fn json_the_script_has_no_memory_for_is_an_error_not_undefined() {
+        let parse = async |text: String| {
+            script(
+                "return (await tools.big()).json?.length ?? 'no json';",
+                &["big"],
+                Vec::new(),
+                move |_, _| {
+                    let text = text.clone();
+                    async move {
+                        serde_json::to_string(&tool_success(text))
+                            .map_err(|error| error.to_string())
+                    }
+                },
+            )
+            .await
+        };
+        assert_eq!(parse("plain".into()).await.as_deref(), Ok("no json"));
+        let objects = format!("[{}{{}}]", "{\"a\":1},".repeat(400_000));
+        let result = parse(objects).await;
+        assert!(
+            result
+                .as_ref()
+                .is_err_and(|error| error.contains("out of memory")),
+            "{result:?}"
         );
     }
 

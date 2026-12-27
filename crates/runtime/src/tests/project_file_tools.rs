@@ -405,6 +405,13 @@ async fn code_mode_can_edit_or_patch_a_file_after_reading_it() {
                 "code": r#"await tools["project.read_file"]({path:"notes.txt"}); return await tools["project.apply_patch"]({patch:"*** Begin Patch\n*** Update File: notes.txt\n@@\n-two\n+TWO\n*** End Patch"});"#
             }),
         ),
+        tool_turn(
+            "two-edits-at-once",
+            "code_mode",
+            serde_json::json!({
+                "code": r#"return await Promise.all([["ONE", "1"], ["TWO", "2"]].map(([old_string, new_string]) => tools["project.edit"]({path:"notes.txt", old_string, new_string})));"#
+            }),
+        ),
         text_turn("done"),
     ]));
     let files = Files::new(
@@ -414,7 +421,7 @@ async fn code_mode_can_edit_or_patch_a_file_after_reading_it() {
     )
     .await;
     files.run().await;
-    assert_file_contents(&files.path("notes.txt"), "ONE\nTWO\n");
+    assert_file_contents(&files.path("notes.txt"), "1\n2\n");
     files.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

@@ -38,10 +38,10 @@ pub(super) async fn prepare(
     Ok(None)
 }
 
-/// Model-facing schemas and tool names available to `code_mode`.
+/// The declared schemas, and every tool `code_mode` can reach.
 pub(super) struct PreparedTools {
     pub(super) schemas: std::sync::Arc<[ToolSchema]>,
-    pub(super) available_tool_names: Vec<String>,
+    pub(super) script_tools: std::sync::Arc<crate::tools::code_mode::ScriptTools>,
 }
 
 /// Watches mutations that may alter which tools are available to this run.
@@ -113,7 +113,7 @@ pub(super) async fn prepare_tool_schemas(
     if project.is_none() && runtime.list_projects(0, 1).await?.projects.is_empty() {
         tools.retain(|_, tool| !matches!(tool.backend, crate::ToolBackend::ProjectRequired));
     }
-    let available_tool_names = tools.keys().cloned().collect();
+    let script_tools = std::sync::Arc::new(crate::tools::code_mode::ScriptTools::new(&tools));
     let (mut declared, code_only): (Vec<_>, Vec<_>) = tools
         .into_values()
         .map(|tool| tool.schema().clone())
@@ -131,7 +131,7 @@ pub(super) async fn prepare_tool_schemas(
     );
     Ok(PreparedTools {
         schemas: declared.into(),
-        available_tool_names,
+        script_tools,
     })
 }
 

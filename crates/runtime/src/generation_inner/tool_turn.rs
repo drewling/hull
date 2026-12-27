@@ -18,7 +18,7 @@ pub(super) struct ToolTurnInput<'a> {
     pub(super) provider_adapter: &'a std::sync::Arc<dyn Provider>,
     pub(super) route: &'a Route,
     pub(super) request_tools: &'a [hull_core::ToolSchema],
-    pub(super) available_tool_names: &'a [String],
+    pub(super) script_tools: &'a std::sync::Arc<crate::tools::code_mode::ScriptTools>,
     pub(super) cancellation: &'a CancellationToken,
     /// The message this turn was started for, while nothing else has joined it.
     pub(super) sole_request: Option<MessageId>,
@@ -58,7 +58,7 @@ pub(super) async fn run(
         provider_adapter,
         route,
         request_tools,
-        available_tool_names,
+        script_tools,
         cancellation,
         sole_request,
     } = input;
@@ -99,7 +99,7 @@ pub(super) async fn run(
             (
                 Some(std::sync::Arc::new(
                     crate::tools::code_mode::CodeModeContext {
-                        available_tools: available_tool_names.to_vec(),
+                        tools: script_tools.clone(),
                         feedback: sender,
                     },
                 )),
