@@ -294,18 +294,11 @@ impl Store {
                 project,
                 task,
             };
-            let Some(record) = self.latest_task_result_record(&transaction, identity, &request)?
-            else {
+            let Some(record) = self.latest_task_result_record(&transaction, identity)? else {
                 transaction.commit()?;
                 return Ok(None);
             };
-            let page = task_result_page(
-                &transaction,
-                self.inner.cursor_key_file.as_ref(),
-                identity,
-                record,
-                request,
-            )?;
+            let page = task_result_page(&transaction, record, request)?;
             transaction.commit()?;
             Ok(Some(page))
         })
@@ -337,18 +330,11 @@ impl Store {
                 project,
                 task,
             };
-            let Some(record) = self.latest_task_result_record(&transaction, identity, &request)?
-            else {
+            let Some(record) = self.latest_task_result_record(&transaction, identity)? else {
                 transaction.commit()?;
                 return Ok(None);
             };
-            let page = task_result_page(
-                &transaction,
-                self.inner.cursor_key_file.as_ref(),
-                identity,
-                record,
-                request,
-            )?;
+            let page = task_result_page(&transaction, record, request)?;
             transaction.commit()?;
             Ok(Some(page))
         })
@@ -358,7 +344,6 @@ impl Store {
         &self,
         transaction: &Transaction<'_>,
         identity: TaskResultIdentity,
-        request: &TaskResultPageRequest,
     ) -> Result<Option<RunRecord>, StoreError> {
         if let Some(attempt) = identity.caller_attempt {
             let caller = crate::runs::load_run(transaction, identity.caller_run)?;
@@ -408,11 +393,7 @@ impl Store {
             .map(parse_run)
             .transpose()?;
         let Some(record) = record else {
-            return if matches!(request, TaskResultPageRequest::Start) {
-                Ok(None)
-            } else {
-                Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor))
-            };
+            return Ok(None);
         };
         super::validate_project_seat(transaction, identity.project, record.context.owner)?;
         if record.context.task() != Some(identity.task) {

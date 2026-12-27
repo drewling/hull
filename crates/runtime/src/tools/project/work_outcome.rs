@@ -37,7 +37,7 @@ pub(crate) fn project_read_work_outcome_schema() -> hull_core::ToolSchema {
                 },
                 "result_cursor": {
                     "type": ["string", "null"],
-                    "description": "Pass attempt.next_cursor unchanged to continue a long latest-attempt result."
+                    "description": "Pass attempt.next_cursor unchanged to continue a long latest-attempt result. A cursor from an earlier attempt returns the first page of the latest one."
                 }
             },
             "required": ["task_id"],

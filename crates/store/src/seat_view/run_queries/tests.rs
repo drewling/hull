@@ -41,7 +41,7 @@ fn task_result_page_authorization_and_transcript_use_one_snapshot() {
     let finish_write = commit_during_read(
         &store,
         directory.path().join("store.sqlite3"),
-        ("transcripts", "sequence"),
+        ("run_final_replies", "message_id"),
         move |transaction| {
             transaction
                 .execute(

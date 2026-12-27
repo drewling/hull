@@ -25,7 +25,6 @@ mod briefing;
 mod chat_history_search;
 mod chat_reset;
 mod composer_drafts;
-mod cursor_signing;
 mod decision;
 mod file_replace;
 mod generation_admission;
@@ -181,7 +180,6 @@ impl CommandErrorKind {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReadErrorKind {
     InvalidCursor,
-    CursorSigningUnavailable,
     TranscriptGap,
     LimitExceeded,
 }
@@ -190,7 +188,6 @@ impl ReadErrorKind {
     fn message(self) -> &'static str {
         match self {
             Self::InvalidCursor => "cursor is invalid for the requested read",
-            Self::CursorSigningUnavailable => "cursor signing is unavailable",
             Self::TranscriptGap => {
                 "transcript sequence contains a gap within the requested snapshot"
             }
@@ -613,7 +610,6 @@ pub struct Store {
 
 struct StoreInner {
     hull_seat: SeatId,
-    cursor_key_file: Option<cursor_signing::CursorKeyFile>,
     connection: Mutex<Connection>,
     moved_aside_as: Option<String>,
     _coordinator_lock: File,

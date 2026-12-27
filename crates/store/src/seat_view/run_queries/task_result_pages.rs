@@ -1,4 +1,4 @@
-use crate::{RunRecord, StoreError, cursor_signing::CursorKeyFile};
+use crate::{RunRecord, StoreError};
 use hull_core::{
     AttemptId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, RunState, SeatId, TaskId,
 };
@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 
 const TASK_RESULT_TEXT_PAGE_BYTES: usize = 8192;
 
-/// Opaque continuation token, `<byte offset>.<mac>`. The mac binds the offset to the caller,
-/// attempt, task, run, transcript high-water mark and the captured reply.
+/// Where the next page starts, `<run>:<byte offset>`. Access is checked again on every page, so
+/// the cursor grants nothing; one that does not point into the latest run restarts at page one.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct TaskResultCursor(String);
@@ -87,36 +87,13 @@ fn result_text(message: &Message) -> Option<String> {
     (!text.trim().is_empty()).then_some(text)
 }
 
-fn task_high_water(transaction: &Transaction<'_>, run: RunId) -> Result<Option<u64>, StoreError> {
-    let value: Option<i64> = transaction.query_row(
-        "SELECT MAX(sequence) FROM transcripts WHERE run_id=?1",
-        [run.to_string()],
-        |row| row.get(0),
-    )?;
-    value
-        .map(|sequence| {
-            u64::try_from(sequence)
-                .map_err(|_| StoreError::Persistence(crate::PersistenceError::MalformedRecord))
-        })
-        .transpose()
-}
-
 /// Returns the page of the run's captured reply at the request's offset.
 pub(super) fn task_result_page(
     transaction: &Transaction<'_>,
-    key_file: Option<&CursorKeyFile>,
-    identity: TaskResultIdentity,
     run: RunRecord,
     request: TaskResultPageRequest,
 ) -> Result<TaskResultPage, StoreError> {
-    let invalid = || StoreError::Read(crate::ReadErrorKind::InvalidCursor);
-    let continuing = matches!(request, TaskResultPageRequest::Continue(_));
-    let high_water = if run.state == RunState::Completed {
-        task_high_water(transaction, run.context.run)?
-    } else {
-        None
-    };
-    let reply: Option<(i64, String, i64)> = if high_water.is_some() {
+    let reply: Option<(i64, String, i64)> = if run.state == RunState::Completed {
         transaction
             .query_row(
                 "SELECT rowid,message_id,octet_length(text) FROM run_final_replies WHERE run_id=?1",
@@ -127,42 +104,21 @@ pub(super) fn task_result_page(
     } else {
         None
     };
-    let (Some(high_water), Some((row, message, length))) = (high_water, reply) else {
-        return if continuing {
-            Err(invalid())
-        } else {
-            Ok(TaskResultPage::NoResult { run })
-        };
+    let Some((row, message, length)) = reply else {
+        return Ok(TaskResultPage::NoResult { run });
     };
     let length = u64::try_from(length)
         .map_err(|_| StoreError::Persistence(crate::PersistenceError::MalformedRecord))?;
-    let payload = |offset: u64| {
-        format!(
-            "task-result|5|{}|{}|{}|{}|{}|{}|{}|{message}|{length}|{offset}",
-            identity.caller_run,
-            identity.caller_attempt.map_or(0, AttemptId::get),
-            identity.caller_owner,
-            identity.project,
-            identity.task,
-            run.context.run,
-            high_water,
-        )
-    };
     let offset = match request {
-        TaskResultPageRequest::Start => 0,
-        TaskResultPageRequest::Continue(TaskResultCursor(token)) => {
-            let key_file = key_file.ok_or(StoreError::Read(
-                crate::ReadErrorKind::CursorSigningUnavailable,
-            ))?;
-            let (offset, mac) = token.split_once('.').ok_or_else(invalid)?;
-            let offset: u64 = offset.parse().map_err(|_| invalid())?;
-            key_file.verify(payload(offset).as_bytes(), mac)?;
-            offset
-        }
-    };
-    if offset >= length {
-        return Err(invalid());
+        TaskResultPageRequest::Start => None,
+        TaskResultPageRequest::Continue(TaskResultCursor(cursor)) => cursor
+            .split_once(':')
+            .filter(|(named, _)| *named == run.context.run.to_string())
+            .and_then(|(_, offset)| offset.parse::<u64>().ok())
+            .filter(|offset| *offset < length),
     }
+    .unwrap_or(0);
+    let invalid = || StoreError::Read(crate::ReadErrorKind::InvalidCursor);
     let blob = transaction.blob_open(rusqlite::MAIN_DB, "run_final_replies", "text", row, true)?;
     let page_length = usize::try_from(length - offset)
         .map_or(TASK_RESULT_TEXT_PAGE_BYTES, |rest| {
@@ -170,18 +126,15 @@ pub(super) fn task_result_page(
         });
     let mut bytes = vec![0; page_length];
     blob.read_at_exact(&mut bytes, usize::try_from(offset).map_err(|_| invalid())?)?;
+    // A cursor Hull wrote never starts inside a character.
+    if bytes.first().is_some_and(|byte| byte & 0xC0 == 0x80) {
+        return Err(invalid());
+    }
     // A text page never splits a character; the next page starts where this one ended.
     let (text, consumed) = crate::work_outcome::decode_text_page(&bytes, offset, length)?;
     let end = offset + consumed;
-    let next_cursor = if end < length {
-        let key_file = key_file.ok_or(StoreError::Read(
-            crate::ReadErrorKind::CursorSigningUnavailable,
-        ))?;
-        let mac = key_file.sign(payload(end).as_bytes())?;
-        Some(TaskResultCursor(format!("{end}.{mac}")))
-    } else {
-        None
-    };
+    let next_cursor =
+        (end < length).then(|| TaskResultCursor(format!("{}:{end}", run.context.run)));
     Ok(TaskResultPage::Text {
         run,
         message: crate::parse_id(&message)?,
