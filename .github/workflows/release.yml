@@ -43,8 +43,8 @@ jobs:
       - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
         with:
           tool: cargo-deny@0.22.3,cargo-about@0.9.3
-      - name: Advisories
-        run: cargo deny check advisories
+      - name: macOS arm64 advisories
+        run: cargo deny --target aarch64-apple-darwin check advisories
 
       - name: Third-party notices
         run: |
