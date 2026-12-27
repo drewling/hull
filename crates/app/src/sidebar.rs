@@ -35,7 +35,6 @@ mod projects;
 mod rail;
 mod rows;
 
-pub(crate) use projects::PROJECT_PAGE_SIZE;
 pub(crate) use projects::load_consistent_project_window;
 
 use std::{cell::RefCell, rc::Rc};
@@ -166,13 +165,10 @@ pub(crate) struct SidebarProps {
 pub(crate) struct Sidebar {
     data: Option<RuntimeHostData>,
     projects: Vec<ProjectListItem>,
-    pub(crate) next_offset: Option<usize>,
     loading: bool,
     refreshing: bool,
     error: bool,
-    page_task: Option<Task<()>>,
-    loading_offset: Option<usize>,
-    failed_offset: Option<usize>,
+    load_task: Option<Task<()>>,
     event_task: Option<Task<()>>,
     menu_project: Option<ProjectId>,
     switcher_menu: Rc<RefCell<Option<Entity<SwitcherMenu>>>>,
@@ -198,13 +194,10 @@ impl Sidebar {
         Self {
             data: None,
             projects,
-            next_offset: None,
             loading: false,
             refreshing: false,
             error: false,
-            page_task: None,
-            loading_offset: None,
-            failed_offset: None,
+            load_task: None,
             event_task: None,
             menu_project: None,
             switcher_menu: Rc::new(RefCell::new(None)),

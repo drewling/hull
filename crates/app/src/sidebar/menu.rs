@@ -46,25 +46,17 @@ impl Sidebar {
         let data = SwitcherData {
             projects,
             selected: props.selected_project,
-            status: if self.loading_offset.is_some_and(|offset| offset > 0) {
-                ProjectStatus::LoadingMore
-            } else if self.loading || self.refreshing || self.data.is_none() {
+            status: if self.loading || self.refreshing || self.data.is_none() {
                 ProjectStatus::Loading
             } else if self.error {
-                ProjectStatus::Failed(
-                    if self.failed_offset.is_some_and(|offset| offset > 0)
-                        || self.projects.is_empty()
-                    {
-                        "Couldn't load projects."
-                    } else {
-                        "Couldn't refresh projects"
-                    },
-                )
+                ProjectStatus::Failed(if self.projects.is_empty() {
+                    "Couldn't load projects."
+                } else {
+                    "Couldn't refresh projects"
+                })
             } else {
                 ProjectStatus::Ready
             },
-            next_offset: self.next_offset,
-            failed_offset: self.failed_offset,
             host: self.data.clone(),
             add: if props.command_busy {
                 AddState::Busy
@@ -90,7 +82,7 @@ impl Sidebar {
             .open(menu_open)
             .content(move |_, window, cx| {
                 if let Some(menu) = content_menu.borrow().clone() {
-                    menu.update(cx, |menu, cx| menu.update_data(data.clone(), window, cx));
+                    menu.update(cx, |menu, cx| menu.update_data(data.clone(), cx));
                     return menu;
                 }
                 let menu = cx.new(|cx| {

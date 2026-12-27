@@ -306,12 +306,12 @@ impl QuickEntry {
         let data = self.data.clone();
         let window_handle = window.window_handle();
         cx.spawn(async move |entry, cx| {
-            let page = crate::sidebar::load_consistent_project_window(&data, None).await;
-            cx.update_window(window_handle, |_, _, cx| match page {
-                Ok(page) => {
+            let projects = crate::sidebar::load_consistent_project_window(&data).await;
+            cx.update_window(window_handle, |_, _, cx| match projects {
+                Ok(projects) => {
                     let items: Vec<Destination> = std::iter::once(Destination::hull_chat())
                         .chain(
-                            page.projects
+                            projects
                                 .into_iter()
                                 .filter(|project| project.archived_at.is_none())
                                 .map(|project| Destination {

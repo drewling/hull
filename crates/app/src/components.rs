@@ -336,26 +336,6 @@ pub(crate) fn popup_fallback_scroll(
     })
 }
 
-pub(crate) fn wheel_moved_scroll(
-    scroll: &gpui::ScrollHandle,
-    fallback: &(gpui::ScrollHandle, std::rc::Rc<std::cell::Cell<bool>>),
-    event: &gpui::ScrollEvent,
-    window: &gpui::Window,
-) -> bool {
-    let scroll = if fallback.1.get() {
-        &fallback.0
-    } else {
-        scroll
-    };
-    let offset = scroll.offset().y;
-    let max = scroll.max_offset().y;
-    let delta = event.delta.pixel_delta(window.line_height());
-    let delta = if delta.y == px(0.) { delta.x } else { delta.y };
-    // GPUI applies the wheel delta before clamping on the next layout.
-    scroll.bounds().contains(&event.position)
-        && offset.clamp(-max, px(0.)) != (offset - delta).clamp(-max, px(0.))
-}
-
 pub(crate) fn reveal_keyboard_highlight(
     scroll: gpui::ScrollHandle,
     active: std::rc::Rc<std::cell::Cell<bool>>,

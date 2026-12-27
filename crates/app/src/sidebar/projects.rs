@@ -1,16 +1,11 @@
 use gpui::Context;
-use hull_core::{ProjectListItem, ProjectListPage};
+use hull_core::ProjectListItem;
 
 use super::{Sidebar, SidebarEvent};
 use crate::runtime_data::{ProjectLoadError, RuntimeHostData};
 
 pub(crate) const PROJECT_PAGE_SIZE: usize = 500;
 const PROJECT_LIST_RELOAD_ATTEMPTS: usize = 4;
-
-pub(crate) struct ProjectListWindow {
-    pub(crate) projects: Vec<ProjectListItem>,
-    next_offset: Option<usize>,
-}
 
 enum Refresh {
     Applied,
@@ -19,79 +14,57 @@ enum Refresh {
 }
 
 impl Sidebar {
-    /// Reads the first page again and keeps following the project list from there.
+    /// Reads the project list again and keeps following it from there.
     pub(crate) fn reload(&mut self, data: RuntimeHostData, cx: &mut Context<Self>) {
-        // An earlier page or refresh may still be reading from the previous host.
-        drop(self.page_task.take());
+        // An earlier read or refresh may still be reading from the previous host.
+        drop(self.load_task.take());
         drop(self.event_task.take());
         self.refreshing = false;
         self.data = Some(data.clone());
         self.follow_changes(data, cx);
-        self.request_page(0, cx);
+        self.load(cx);
     }
 
-    pub(super) fn load_more(&mut self, cx: &mut Context<Self>) {
-        if let Some(offset) = self.next_offset {
-            self.request_page(offset, cx);
-        }
-    }
-
-    pub(super) fn retry(&mut self, cx: &mut Context<Self>) {
-        self.request_page(self.failed_offset.unwrap_or(0), cx);
-    }
-
-    fn request_page(&mut self, offset: usize, cx: &mut Context<Self>) {
-        if self.page_task.is_some() || self.refreshing {
+    pub(super) fn load(&mut self, cx: &mut Context<Self>) {
+        if self.load_task.is_some() || self.refreshing {
             return;
         }
         let Some(data) = self.data.clone() else {
             return;
         };
         self.loading = true;
-        self.loading_offset = Some(offset);
         self.error = false;
-        self.page_task = Some(cx.spawn(async move |this, cx| {
-            let result = data.load_projects(offset, PROJECT_PAGE_SIZE).await;
+        self.load_task = Some(cx.spawn(async move |this, cx| {
+            let result = load_consistent_project_window(&data).await;
             // The view or window may already be closed.
-            this.update(cx, |sidebar, cx| sidebar.finish_page(offset, result, cx))
+            this.update(cx, |sidebar, cx| sidebar.finish_load(result, true, cx))
                 .ok();
         }));
         cx.notify();
     }
 
-    fn finish_page(
+    fn finish_load(
         &mut self,
-        offset: usize,
-        result: Result<ProjectListPage, ProjectLoadError>,
+        result: Result<Vec<ProjectListItem>, ProjectLoadError>,
+        announce: bool,
         cx: &mut Context<Self>,
     ) {
         self.loading = false;
-        self.loading_offset = None;
-        drop(self.page_task.take());
+        self.refreshing = false;
+        drop(self.load_task.take());
+        self.error = result.is_err();
         match result {
-            Ok(page) => {
-                self.failed_offset = None;
-                let first_page = offset == 0;
-                if first_page {
-                    let changed = lifecycle_changes(&self.projects, &page.projects);
-                    if !changed.is_empty() {
-                        cx.emit(SidebarEvent::ProjectLifecycleChanged(changed));
-                    }
-                    self.projects = page.projects;
-                } else if offset == self.projects.len() {
-                    self.projects.extend(page.projects);
+            Ok(projects) => {
+                let changed = lifecycle_changes(&self.projects, &projects);
+                if !changed.is_empty() {
+                    cx.emit(SidebarEvent::ProjectLifecycleChanged(changed));
                 }
-                self.next_offset = page.next_offset;
-                self.error = false;
-                if first_page {
+                self.projects = projects;
+                if announce {
                     cx.emit(SidebarEvent::ProjectListLoaded);
                 }
             }
-            Err(_) => {
-                self.failed_offset = Some(offset);
-                self.error = true;
-                cx.emit(SidebarEvent::ProjectListFailed);
-            }
+            Err(_) => cx.emit(SidebarEvent::ProjectListFailed),
         }
         cx.notify();
     }
@@ -117,7 +90,6 @@ impl Sidebar {
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => None,
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => {
                         this.update(cx, |sidebar, cx| {
-                            sidebar.failed_offset = Some(0);
                             sidebar.error = true;
                             cx.emit(SidebarEvent::ProjectListFailed);
                             cx.notify();
@@ -156,48 +128,19 @@ async fn refresh_list(
     this: &gpui::WeakEntity<Sidebar>,
     cx: &mut gpui::AsyncApp,
 ) -> Refresh {
-    let Ok((target, first_page_in_flight)) = this.update(cx, |sidebar, cx| {
-        let first_page_in_flight = sidebar.loading_offset == Some(0);
-        let requested_count = sidebar
-            .loading_offset
-            .map_or(0, |offset| offset.saturating_add(PROJECT_PAGE_SIZE));
-        drop(sidebar.page_task.take());
-        sidebar.loading_offset = None;
+    let Ok(first_load_in_flight) = this.update(cx, |sidebar, cx| {
+        let first_load_in_flight = sidebar.load_task.take().is_some();
         sidebar.refreshing = true;
         sidebar.loading = true;
         cx.notify();
-        (
-            sidebar
-                .projects
-                .len()
-                .max(PROJECT_PAGE_SIZE)
-                .max(requested_count),
-            first_page_in_flight,
-        )
+        first_load_in_flight
     }) else {
         return Refresh::Stale;
     };
-    let window = load_consistent_project_window(data, Some(target)).await;
+    let window = load_consistent_project_window(data).await;
     let applied = this.update(cx, |sidebar, cx| {
-        sidebar.refreshing = false;
-        sidebar.loading = false;
         let applied = window.is_ok();
-        if let Ok(window) = window {
-            let lifecycle_changed = lifecycle_changes(&sidebar.projects, &window.projects);
-            if !lifecycle_changed.is_empty() {
-                cx.emit(SidebarEvent::ProjectLifecycleChanged(lifecycle_changed));
-            }
-            sidebar.projects = window.projects;
-            sidebar.next_offset = window.next_offset;
-            if first_page_in_flight {
-                cx.emit(SidebarEvent::ProjectListLoaded);
-            }
-        } else {
-            cx.emit(SidebarEvent::ProjectListFailed);
-        }
-        sidebar.failed_offset = (!applied).then_some(0);
-        sidebar.error = !applied;
-        cx.notify();
+        sidebar.finish_load(window, first_load_in_flight, cx);
         applied
     });
     match applied {
@@ -222,26 +165,18 @@ fn lifecycle_changes(
         .collect()
 }
 
+/// Every project, read again if the list changed while its pages were being read.
 pub(crate) async fn load_consistent_project_window(
     data: &RuntimeHostData,
-    target_count: Option<usize>,
-) -> Result<ProjectListWindow, ProjectLoadError> {
+) -> Result<Vec<ProjectListItem>, ProjectLoadError> {
     for _ in 0..PROJECT_LIST_RELOAD_ATTEMPTS {
         let mut changes = data.subscribe_changes();
-        let first = data.load_projects(0, PROJECT_PAGE_SIZE).await?;
-        let mut projects = first.projects;
-        let mut next_offset = first.next_offset;
-        while next_offset.is_some() && target_count.is_none_or(|target| projects.len() < target) {
-            let Some(offset) = next_offset else { break };
+        let mut projects = Vec::new();
+        let mut next_offset = Some(0);
+        while let Some(offset) = next_offset {
             let page = data.load_projects(offset, PROJECT_PAGE_SIZE).await?;
-            if offset != projects.len() {
-                break;
-            }
             projects.extend(page.projects);
             next_offset = page.next_offset;
-        }
-        if target_count.is_some_and(|target| projects.len() < target && next_offset.is_some()) {
-            continue;
         }
         let changed = loop {
             match changes.try_recv() {
@@ -260,10 +195,7 @@ pub(crate) async fn load_consistent_project_window(
             }
         };
         if !changed {
-            return Ok(ProjectListWindow {
-                projects,
-                next_offset,
-            });
+            return Ok(projects);
         }
     }
     Err(ProjectLoadError::Busy)

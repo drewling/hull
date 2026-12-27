@@ -47,8 +47,8 @@ impl WorkspaceInboxCount {
             self.state = InboxCountState::Loading;
         }
         self.task = Some(cx.spawn(async move |this, cx| {
-            let decisions = match load_consistent_project_window(&data, None).await {
-                Ok(window) => {
+            let decisions = match load_consistent_project_window(&data).await {
+                Ok(projects) => {
                     let mut after = None;
                     let mut decisions = HashSet::new();
                     loop {
@@ -56,11 +56,7 @@ impl WorkspaceInboxCount {
                             .load_inbox(
                                 CommandId::new(),
                                 InboxQuery {
-                                    projects: window
-                                        .projects
-                                        .iter()
-                                        .map(|project| project.id)
-                                        .collect(),
+                                    projects: projects.iter().map(|project| project.id).collect(),
                                     include_host: true,
                                 },
                                 DecisionInboxFilter::WaitingOnYou,
