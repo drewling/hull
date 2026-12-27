@@ -266,16 +266,6 @@ impl ToolRegistration {
         }))
     }
 
-    /// Registers an updater for the invoking seat's portable instruction source.
-    #[must_use]
-    pub fn project_update_lead_seat_instructions(project: ProjectId) -> Self {
-        let schema = project_update_lead_seat_instructions_schema();
-        Self::new(std::sync::Arc::new(super::UpdateInstructionsTool {
-            project,
-            schema,
-        }))
-    }
-
     /// Registers the self-only project working-directory preference command.
     #[must_use]
     pub fn project_set_working_directory(project: ProjectId) -> Self {
@@ -529,21 +519,6 @@ pub(crate) fn project_list_missions_schema() -> hull_core::ToolSchema {
             "description": "List a project's missions and their slices.",
             "properties": {"project_id": {"type": "string", "description": "Target project ID; omit to use the current project."}},
             "required": [],
-            "additionalProperties": false
-        }),
-    )
-}
-
-pub(crate) fn project_update_lead_seat_instructions_schema() -> hull_core::ToolSchema {
-    schema(
-        "project.update_lead_seat_instructions",
-        serde_json::json!({
-            "type": "object",
-            "description": "Replace your own portable seat instruction file.",
-            "properties": {
-                "instructions": {"type": "string", "description": "Replacement text for the invoking seat's existing portable instruction file."}
-            },
-            "required": ["instructions"],
             "additionalProperties": false
         }),
     )

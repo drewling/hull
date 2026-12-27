@@ -626,6 +626,8 @@ UPDATE seats SET model_route_current_json=(
 UPDATE runs SET route_id=(SELECT account FROM temp.saved_routes AS saved WHERE saved.id=runs.route_id)
  WHERE route_id IN (SELECT id FROM temp.saved_routes);
 DROP TABLE temp.saved_routes;",
+    // Hull no longer reads `.hull/project.json`, the only writer of this table.
+    "DROP TABLE portable_definition_sources",
 ];
 
 /// Creates the schema or upgrades it; `true` when an existing database was upgraded.

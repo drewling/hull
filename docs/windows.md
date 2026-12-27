@@ -44,9 +44,8 @@ compiler output:
   permissions and `/usr/bin/env`.
 - [Process launching](../crates/runtime/src/bounded_process.rs) uses Unix process
   groups and has Unix-only termination helpers.
-- [Project paths](../crates/store/src/project_paths.rs) and
-  [instruction writes](../crates/store/src/portable_instruction_update.rs) use
-  Unix identity and descriptor-relative filesystem operations.
+- [Project paths](../crates/store/src/project_paths.rs) use Unix identity
+  operations.
 
 These are independent of the optional app voice feature. Neither disabling voice
 nor building the CLI establishes that the shared Runtime is portable. Capture the

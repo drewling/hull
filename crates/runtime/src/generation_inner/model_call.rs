@@ -46,7 +46,7 @@ pub(super) async fn run(
         let (mut seat, mut files, mut index) = (0, 0, 0);
         for layer in input.layers {
             match layer.kind {
-                PromptLayerKind::Seat | PromptLayerKind::SeatRole => seat += layer.content.len(),
+                PromptLayerKind::SeatRole => seat += layer.content.len(),
                 PromptLayerKind::GlobalInstructions | PromptLayerKind::ProjectInstructions => {
                     files += layer.content.len()
                 }

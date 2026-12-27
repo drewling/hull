@@ -147,14 +147,13 @@ async fn imported_project_pins_root_before_its_first_tool_call() {
     let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path().join("project");
     fs::create_dir_all(root.join(".hull")).unwrap();
-    fs::write(root.join("lead.md"), "trusted lead instructions").unwrap();
     let project = ProjectId::new();
     let lead = SeatId::new();
     let task = TaskId::new();
-    let manifest = format!(
-        r#"{{"version":1,"project":{{"id":"{project}","name":"Portable"}},"project_lead_seat_id":"{lead}","seats":[{{"id":"{lead}","name":"Lead","role":"lead","instructions":"lead.md"}}]}}"#
+    let team = format!(
+        "version = 2\npods = []\nmissions = []\n\n[project]\nid = \"{project}\"\nname = \"Imported\"\nproject_lead_seat_id = \"{lead}\"\n\n[[seats]]\nid = \"{lead}\"\nname = \"Lead\"\nrole = \"lead\"\n"
     );
-    fs::write(root.join(".hull/project.json"), manifest).unwrap();
+    fs::write(root.join(".hull/team.toml"), team).unwrap();
     let provider = Arc::new(ScriptedProvider::new(vec![
         tool_turn(
             "read",
@@ -176,7 +175,6 @@ async fn imported_project_pins_root_before_its_first_tool_call() {
         .unwrap();
     fs::rename(&root, scratch.path().join("original-project")).unwrap();
     fs::create_dir(&root).unwrap();
-    fs::write(root.join("lead.md"), "trusted lead instructions").unwrap();
     fs::write(root.join("file.txt"), "outside secret").unwrap();
     generate(&runtime, project, lead, task, route, RunId::new())
         .await

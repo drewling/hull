@@ -329,10 +329,6 @@ impl Store {
                 params![project_id, seat_id],
             )?;
             transaction.execute("UPDATE activity SET seat_id=NULL WHERE seat_id=?1", [&seat_id])?;
-            transaction.execute(
-                "DELETE FROM portable_definition_sources WHERE project_id=?1 AND entity_kind='seat' AND entity_id=?2",
-                params![project_id, seat_id],
-            )?;
             transaction.execute("DELETE FROM seats WHERE id=?1", [&seat_id])?;
             transaction.commit()?;
             Ok(withdrawn)
@@ -641,10 +637,6 @@ fn remove_object(
             }
             drop(slices);
             for (slice, has_history) in finished_slices {
-                transaction.execute(
-                    "DELETE FROM portable_definition_sources WHERE project_id=?1 AND entity_kind='slice' AND entity_id=?2",
-                    params![project_id, slice],
-                )?;
                 if has_history {
                     transaction.execute("UPDATE slices SET retired=1 WHERE id=?1", [&slice])?;
                     history = true;
@@ -653,10 +645,6 @@ fn remove_object(
                 }
             }
         }
-        transaction.execute(
-            "DELETE FROM portable_definition_sources WHERE project_id=?1 AND entity_kind=?2 AND entity_id=?3",
-            params![project_id, kind, id],
-        )?;
     } else {
         transaction.execute(
             "UPDATE seats SET pod_id=NULL WHERE project_id=?1 AND pod_id=?2",

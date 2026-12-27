@@ -24,7 +24,7 @@ Binding calls that shape the build. Replace an entry when it changes.
 
 ## Runtime and store
 
-- **2026-10-29 Hull global instructions.** The canonical file is `AGENTS.md` under the effective Hull data directory, including an explicit data-dir override. Missing is normal. Do not automatically read other tools' global configs; portable seat instructions retain their pinned source path/hash as authority.
+- **2026-10-29 Hull global instructions.** The canonical file is `AGENTS.md` under the effective Hull data directory, including an explicit data-dir override. Missing is normal. Do not automatically read other tools' global configs.
 - **2026-10-21 One SQLite store.** Bundled rusqlite, WAL, one Hull process per data directory enforced by a file lock. Authored files stay readable. Store is synchronous; Runtime owns async. One Tokio runtime with CancellationToken.
 - **2026-11-14 No file undo in alpha.** File tools have no undo API, CLI command or snapshot behavior; use git or other user-chosen file history. Writes remain atomic and hash-checked. Schema resets preserve the old database through the existing backup and notice flow.
 - **2026-12-26 Background commands belong to the seat (#7801).** `shell` `start` outlives its turn; `wake_on_exit` only decides whether the seat hears the exit. Stopping a turn leaves commands running without a wake. They end when they exit, on cancel, on Stop in that chat once no turn runs, on Stop team, or when Hull quits. Only an owed wake counts as unfinished work; quitting also warns about a running command.

@@ -10,7 +10,7 @@ pub use hull_core::TranscriptRecord;
 use hull_core::{
     Actor, ArtifactRef, AttemptId, ContentHash, Message, MissionId, ProjectId, ProjectRelativePath,
     RunContext, RunId, RunState, Scope, SeatId, SeatModelRoute, SeatModelSelection, SliceId,
-    SourceRevision, TaskId, Timestamp, WakeId,
+    TaskId, Timestamp, WakeId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 pub use seat_context::ChatHistory;
@@ -31,10 +31,8 @@ mod file_replace;
 mod generation_admission;
 mod pending_messages;
 mod persistence;
-mod portable_instruction_update;
 mod project_active_work;
 mod project_completed_work;
-mod project_definition;
 mod project_folders;
 mod project_lead;
 mod project_paths;
@@ -83,12 +81,7 @@ pub use hull_core::{DueWakePage, DueWakeProjectPage, WakeIntent, WakeState};
 /// Complete project-scoped Active-work candidates and their durable read cursor.
 pub use pending_messages::{PendingMessage, RunOutcome, RunWorkCompletion, TurnRequest};
 pub use persistence::PersistenceError;
-pub use portable_instruction_update::ReplaceLeadSeatInstruction;
 pub use project_active_work::ProjectToolActiveWorkPage;
-pub use project_definition::{
-    ImportProjectDefinition, ImportProjectDefinitionMission, ImportProjectDefinitionPod,
-    ImportProjectDefinitionSeat, ImportProjectDefinitionSlice, ProjectDefinitionImportOutcome,
-};
 pub use project_paths::validate_project_root;
 use project_work::MAX_PROJECT_ROSTER_LIMIT;
 pub(crate) use runs::{
@@ -121,7 +114,7 @@ const MAX_PROJECT_LIST_LIMIT: usize = 500;
 const BASELINE_SCHEMA_VERSION: i64 = 113;
 /// Current SQLite schema version: the baseline plus one per migration. The release workflow
 /// reads this literal, and a test checks it against `persistence::MIGRATIONS`.
-pub const CURRENT_SCHEMA_VERSION: i64 = 137;
+pub const CURRENT_SCHEMA_VERSION: i64 = 138;
 /// SQLite `application_id` stamped on every Hull database ("HULL" in ASCII).
 const HULL_APPLICATION_ID: i64 = 0x4855_4C4C;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -392,7 +385,6 @@ pub enum ProjectErrorKind {
     InvalidDefinition,
     DefinitionConflict,
     InvalidSourcePath,
-    SourceRevisionChanged,
     NotFound,
     Archived,
     RootInUse,
@@ -407,13 +399,12 @@ impl ProjectErrorKind {
             }
             Self::InvalidRoot => "project root must be an absolute UTF-8 path",
             Self::InvalidDefinition => {
-                "portable project definition contains invalid or duplicate graph data"
+                "project definition contains invalid or duplicate graph data"
             }
             Self::DefinitionConflict => {
-                "portable project definition conflicts with the local project or existing IDs"
+                "project definition conflicts with the local project or existing IDs"
             }
             Self::InvalidSourcePath => "project file path or root is invalid",
-            Self::SourceRevisionChanged => "portable source reference changed since it was read",
             Self::NotFound => "project does not exist",
             Self::Archived => "project is archived",
             Self::RootInUse => "another project already uses this folder",

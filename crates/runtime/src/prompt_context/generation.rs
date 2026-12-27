@@ -8,7 +8,7 @@ const WARNING_PREFIX: &str = "Hull instruction warning: ";
 
 pub(super) fn truncation_warning(layer: &PromptContextLayer) -> String {
     let label = match layer.kind {
-        PromptLayerKind::Seat | PromptLayerKind::SeatRole => "seat instructions",
+        PromptLayerKind::SeatRole => "seat instructions",
         PromptLayerKind::GlobalInstructions => "global instructions",
         PromptLayerKind::ProjectInstructions => "project instructions",
         PromptLayerKind::Base | PromptLayerKind::ProjectLead => "base instructions",

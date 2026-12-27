@@ -661,6 +661,7 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
              ALTER TABLE usage DROP COLUMN reported_cache_read;
              DROP TABLE composer_drafts;
              DROP TABLE work_dismissals;
+             CREATE TABLE portable_definition_sources(project_id TEXT);
              UPDATE tasks SET state='pending'; PRAGMA user_version=114;
              INSERT INTO routines(project_id,routine_id,revision,definition_json,updated_at)
                  VALUES('{project}','r',1,'{{}}','2026-01-01T00:00:00Z');

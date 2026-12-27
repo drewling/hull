@@ -459,10 +459,18 @@ impl Runtime {
         .map_err(RuntimeError::StoreWorkerFailedCause)?
     }
 
-    pub(crate) async fn import_project_team_definition(
+    /// Imports a folder's team definition without opening host integrations. Returns `Ok(None)`
+    /// when there is none or it is invalid, so the folder can become an ordinary project.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the folder cannot be read or the definition conflicts with existing
+    /// local project data.
+    pub async fn import_project_folder(
         &self,
         selected_root: PathBuf,
     ) -> Result<Option<ProjectFolderImport>, ProjectFolderImportError> {
+        let _operation = self.begin_public_operation()?;
         let Some((root, bound, definition)) = self
             .read_project_team_definition_for_import(selected_root)
             .await?
@@ -518,10 +526,10 @@ impl Runtime {
     > {
         let (root, bound) = tokio::task::spawn_blocking(move || {
             let root =
-                fs::canonicalize(selected_root).map_err(|_| crate::ProjectDefinitionError::Read)?;
-            let bound = BoundProjectRoot::open(root.clone())
-                .map_err(|_| crate::ProjectDefinitionError::Read)?;
-            Ok::<_, crate::ProjectDefinitionError>((root, bound))
+                fs::canonicalize(selected_root).map_err(|_| ProjectFolderImportError::Read)?;
+            let bound =
+                BoundProjectRoot::open(root.clone()).map_err(|_| ProjectFolderImportError::Read)?;
+            Ok::<_, ProjectFolderImportError>((root, bound))
         })
         .await
         .map_err(RuntimeError::StoreWorkerFailedCause)??;
@@ -530,9 +538,7 @@ impl Runtime {
             .read_bound_team_file(bound.clone())
             .await
             .map_err(|error| match error {
-                RuntimeError::ProjectRootChanged => {
-                    ProjectFolderImportError::Definition(crate::ProjectDefinitionError::Read)
-                }
+                RuntimeError::ProjectRootChanged => ProjectFolderImportError::Read,
                 error => ProjectFolderImportError::Runtime(error),
             })?;
         let issue = file.issue();

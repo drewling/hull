@@ -481,7 +481,6 @@ impl Store {
                 "DELETE FROM missions WHERE project_id=?1".to_owned(),
                 "DELETE FROM routine_occurrences WHERE project_id=?1".to_owned(),
                 "DELETE FROM routines WHERE project_id=?1".to_owned(),
-                "DELETE FROM portable_definition_sources WHERE project_id=?1".to_owned(),
                 "DELETE FROM seats WHERE project_id=?1".to_owned(),
                 "DELETE FROM pods WHERE project_id=?1".to_owned(),
                 "DELETE FROM project_folders WHERE project_id=?1".to_owned(),

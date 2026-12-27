@@ -67,14 +67,6 @@ CREATE TABLE pods(
     created_at TEXT NOT NULL,
     UNIQUE(project_id,name)
 );
-CREATE TABLE portable_definition_sources(
-    project_id TEXT NOT NULL REFERENCES projects(id),
-    entity_kind TEXT NOT NULL CHECK(entity_kind IN ('seat','mission','slice')),
-    entity_id TEXT NOT NULL,
-    path TEXT NOT NULL,
-    content_hash TEXT NOT NULL,
-    PRIMARY KEY(project_id,entity_kind,entity_id)
-);
 CREATE TABLE projects(
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,

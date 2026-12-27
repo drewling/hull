@@ -28,16 +28,14 @@ pub use prompts::{Prompt, PromptId, Prompts, RetiredEdit};
 mod manual_compaction;
 mod message_helpers;
 mod network_path;
-mod portable_instruction_update;
 mod presence;
 mod project_active_work;
 mod project_apply_patch;
 mod project_contexts;
-mod project_definition;
-mod project_definition_runtime;
 mod project_edit;
 mod project_file_read;
 mod project_file_write;
+mod project_folder;
 mod project_git;
 mod project_home;
 mod project_instructions;
@@ -159,10 +157,7 @@ pub use project_active_work::{
 pub use project_contexts::{
     ProjectRecoveryIssue, ProjectRootRecoveryOutcome, ProjectRuntimeContexts,
 };
-pub use project_definition::{
-    ProjectDefinitionError, ProjectFolderImport, ProjectFolderImportError,
-};
-pub use project_definition_runtime::ProjectFolderAdded;
+pub use project_folder::{ProjectFolderAdded, ProjectFolderImport, ProjectFolderImportError};
 pub use project_home::ProjectHomeSnapshot;
 pub use project_root::{RootHealth, canonical_project_root};
 pub use prompt_context::{

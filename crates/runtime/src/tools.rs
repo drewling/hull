@@ -79,7 +79,6 @@ pub(crate) fn host_tool_registrations_with_user_root(
         ToolRegistration::project_rename_pod(project),
         ToolRegistration::project_set_seat_pod(project),
         ToolRegistration::project_set_working_directory(project),
-        ToolRegistration::project_update_lead_seat_instructions(project),
     ]);
     tools
 }
@@ -566,46 +565,6 @@ impl RuntimeTool for RenamePodTool {
                 context.run.owner,
                 context.run.run,
                 context.run.owner,
-                &call,
-                cancellation,
-            )
-            .await)
-        })
-    }
-}
-
-struct UpdateInstructionsTool {
-    project: ProjectId,
-    schema: ToolSchema,
-}
-
-impl RuntimeTool for UpdateInstructionsTool {
-    fn schema(&self) -> &ToolSchema {
-        &self.schema
-    }
-
-    fn project_scope(&self) -> Option<ProjectId> {
-        Some(self.project)
-    }
-
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
-    }
-
-    fn invoke(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
-        Box::pin(async move {
-            let root = context.project_root.clone().ok_or(ToolFailure)?;
-            Ok(crate::portable_instruction_update::update(
-                &context.runtime,
-                self.project,
-                root,
-                &context.run,
-                context.tool_round,
                 &call,
                 cancellation,
             )
