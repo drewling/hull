@@ -32,7 +32,7 @@ const BUILTIN_SKILLS: &[(&str, &str, PromptId)] = &[
     ),
     (
         "hull-internals",
-        "How Hull works inside: message delivery and queuing, runs and Interrupted, shared state and history, working folders and paths, file claims, Away triage, completion, tools. Load when asked why Hull behaved a certain way, or before relying on one of these mechanics.",
+        "How Hull works inside: message delivery and queuing, runs and Interrupted, shared state and history, working folders and paths, Away triage, completion, tools. Load when asked why Hull behaved a certain way, or before relying on one of these mechanics.",
         PromptId::InternalsGuide,
     ),
     (
