@@ -99,7 +99,7 @@ impl AutomaticCompactionHooks {
             self.contexts.insert(source_hash, None);
             return Ok(None);
         }
-        // The marker is display-only audit. It is not an authoritative prompt on later turns.
+        // The marker is audit only, never shown in chat. It is not an authoritative prompt on later turns.
         let marker = Message::new(
             MessageId::new(),
             Role::HookNote,

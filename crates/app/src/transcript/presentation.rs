@@ -1587,14 +1587,6 @@ pub(super) fn transcript_display_message(message: &Message) -> Option<(&'static 
         ));
     }
     let text = message_text(message);
-    if message.role() == Role::HookNote
-        && let Some(summary) = hook_diagnostic_summary(&text)
-    {
-        return Some(("Hook", summary));
-    }
-    if message.role() == Role::HookNote {
-        return Some(("Hook", text));
-    }
     if let Some(summary) = failed_hook_summary(message) {
         return Some(("Hook", summary.to_owned()));
     }
@@ -1604,16 +1596,6 @@ pub(super) fn transcript_display_message(message: &Message) -> Option<(&'static 
         return Some(("Tool", summary));
     }
     Some((role_label(message.role()), text))
-}
-
-pub(super) fn hook_diagnostic_summary(text: &str) -> Option<String> {
-    let detail = text
-        .strip_prefix("Hook diagnostic from ")?
-        .split_once(": ")?
-        .1;
-    (detail == "hook process output was not valid JSON"
-        || detail.ends_with("; hook process output was not valid JSON"))
-    .then(|| "Invalid JSON output".to_owned())
 }
 
 /// What a tool result says when a hook, not the tool, failed.

@@ -366,7 +366,7 @@ impl Runtime {
                             .with_provider_call_id(provider_call_id)
                             .with_provider_reasoning(call.provider_reasoning().to_vec());
                     }
-                    // As in Claude Code, only a block stops the call; a failing hook is shown.
+                    // As in Claude Code, only a block stops the call; a failing hook is recorded.
                     Err(_) => {}
                 }
             }

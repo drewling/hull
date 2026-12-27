@@ -628,26 +628,8 @@ fn transcript_message_for_display(message: &Message) -> Option<Cow<'_, Message>>
     {
         return None;
     }
-    if message.role() == Role::HookNote
-        && let [ContentBlock::Text { text }] = message.content()
-        && let Some((event, detail)) = text.split_once(": ")
-        && matches!(
-            event,
-            "SessionStart"
-                | "UserPromptSubmit"
-                | "PreToolUse"
-                | "PostToolUse"
-                | "PreCompact"
-                | "Stop"
-        )
-        && (detail == "completed"
-            || (detail.starts_with("started (") && detail.ends_with(')'))
-            || (event == "UserPromptSubmit" && detail == "accepted")
-            || (event == "SessionStart"
-                && detail
-                    .strip_circumfix("completed (", " handler(s))")
-                    .is_some_and(|count| count.parse::<usize>().is_ok())))
-    {
+    // Hook notes are the runtime's audit trail, not conversation.
+    if message.role() == Role::HookNote {
         return None;
     }
     Some(Cow::Borrowed(message))

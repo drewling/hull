@@ -1,21 +1,15 @@
 use super::*;
 
 #[test]
-fn lifecycle_hook_bookkeeping_is_hidden_but_failures_remain_visible() {
+fn hook_notes_stay_out_of_the_chat() {
     for text in [
-        "SessionStart: started (user #0)",
         "SessionStart: completed (0 handler(s))",
-        "UserPromptSubmit: accepted",
-        "UserPromptSubmit: completed",
+        "SessionStart: SessionStart hook failed (exit 127)",
+        "Hook diagnostic from user settings.json: hook process output was not valid JSON",
     ] {
         let note = Message::from_text(Role::HookNote, text.to_owned());
         assert!(transcript_message_for_display(&note).is_none());
     }
-    let failure = Message::from_text(
-        Role::HookNote,
-        "UserPromptSubmit: hook process did not exit successfully",
-    );
-    assert!(transcript_message_for_display(&failure).is_some());
 }
 
 #[test]
