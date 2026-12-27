@@ -8,6 +8,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 - Agents start each turn with far fewer tools and reach the rest from short scripts, so requests are smaller and several lookups can happen at once.
 - An answered question in chat now shows the same finished card as Inbox.
+- Each request between agents is now recorded once with its status, so answers are less likely to be lost or sent twice. Underway also shows work waiting on a question, a teammate or a command.
 - Pages now scroll to the top of the window, without the blank strip and fade under the title bar.
 - Project lists, routines and work plans load in one go.
 - Export setup and Import setup are gone from Settings. Setup files you already saved are left where they are.
