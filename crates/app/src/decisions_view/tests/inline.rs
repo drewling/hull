@@ -144,3 +144,17 @@ async fn answer_elsewhere_makes_inline_question_read_only_without_losing_the_dra
         1
     );
 }
+
+#[test]
+fn a_typed_answer_shows_for_a_question_asked_without_options() {
+    let (mut snapshot, input) = crate::decisions::test_support::fixture();
+    let mut answer = input.answer;
+    answer.payload = hull_core::DecisionResponsePayload::Choose {
+        value: hull_core::DecisionValue::Text("North".into()),
+    };
+    snapshot.request.response_options.clear();
+    assert_eq!(
+        super::super::correction::answer_text(&snapshot.request, &answer).as_deref(),
+        Some("North")
+    );
+}
