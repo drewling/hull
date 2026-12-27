@@ -2,12 +2,23 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
-## Unreleased
+## v0.1.1-beta.75 (2026-12-27) — Less Is More
 
 ### Improved
 
+- Agents start each turn with far fewer tools and reach the rest from short scripts, so requests are smaller and several lookups can happen at once.
+- An answered question in chat now shows the same finished card as Inbox.
+- Pages now scroll to the top of the window, without the blank strip and fade under the title bar.
+- Project lists, routines and work plans load in one go.
 - Export setup and Import setup are gone from Settings. Setup files you already saved are left where they are.
 - Seats no longer mark files as being edited. Hull still refuses to overwrite a file that changed since a seat read it, and asks the seat to read it again.
+- Hull no longer reads `.hull/project.json` or mission slices in team files.
+
+### Fixed
+
+- While you were away no longer cuts a table cell in half in a long report.
+- Older Inbox answers in chat history show what was answered instead of Hull's internal instructions.
+- Hull checks a delegated answer before saying it follows an exact format.
 
 ## v0.1.1-beta.74 (2026-12-27) — Welcome Back
 
