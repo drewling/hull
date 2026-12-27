@@ -2,6 +2,22 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.77 (2026-12-27) — Say When
+
+### Improved
+
+- Buttons in light mode now show a soft fill at rest, so you can see them on white pages and grey cards without hovering.
+
+### Fixed
+
+- A lead no longer takes a second turn for a teammate’s answer it has already used while it waits for a command.
+- An agent can no longer ask a teammate for the same work again while the answer is waiting to be read.
+- When you stop a request, its instructions, such as “reply only with…”, no longer steer later replies.
+- Hull no longer says work has started when it only knows the message was delivered.
+- Hull can tell where a teammate’s answer starts and ends when checking it against the format you asked for.
+- Asking Hull to do something later now saves a routine, and Hull says where the result will appear.
+- A lead that cannot give work to the teammates you named now says why and leaves the files alone.
+
 ## v0.1.1-beta.76 (2026-12-27) — Clean Edges
 
 ### Improved
