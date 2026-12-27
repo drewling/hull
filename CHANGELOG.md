@@ -10,13 +10,12 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### Fixed
 
-- A lead no longer takes a second turn for a teammate’s answer it has already used while it waits for a command.
-- An agent can no longer ask a teammate for the same work again while the answer is waiting to be read.
-- When you stop a request, its instructions, such as “reply only with…”, no longer steer later replies.
-- Hull no longer says work has started when it only knows the message was delivered.
-- Hull can tell where a teammate’s answer starts and ends when checking it against the format you asked for.
-- Asking Hull to do something later now saves a routine, and Hull says where the result will appear.
-- A lead that cannot give work to the teammates you named now says why and leaves the files alone.
+- When a lead answers a teammate’s result while waiting on a separate command, Hull avoids starting another turn for that same result.
+- If a teammate’s reply is waiting unread, Hull asks the sender to read it before assigning more work to that teammate.
+- After you stop a request, Hull marks its instructions as ended so they’re less likely to affect later replies.
+- Message receipts now distinguish delivery from work starting. Hull also separates a teammate’s full reply from its own guidance when checking a requested format.
+- Scheduling confirmations now explain where to find the result in the project’s Delivered view.
+- Leads get clearer instructions to respect your choice of teammates and report a blocked assignment before editing files. Hull also flags a seat ID used in place of a project ID.
 
 ## v0.1.1-beta.76 (2026-12-27) — Clean Edges
 
