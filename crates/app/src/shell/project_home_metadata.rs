@@ -57,30 +57,26 @@ pub(super) fn project_home_metadata(
             ProjectLoadError::ExecutorStopped => "Project data service stopped",
             Runtime(_) | TaskFailed(_) => "Couldn't load project data",
         };
-        let (selection, read, weak) = (model.selection, model.metadata_read, shell.clone());
+        let (selection, weak) = (model.selection, shell.clone());
         facts.push(failed_read(
             "retry-project-home-metadata",
             message,
             !root_recovery_visible,
             move |_, _, cx| {
-                weak.update(cx, |shell, cx| {
-                    shell.retry_project_metadata(selection, read, cx)
-                })
-                .ok();
+                weak.update(cx, |shell, cx| shell.retry_project_home(selection, cx))
+                    .ok();
             },
         ));
     }
     if matches!(model.seats, ProjectHomeSection::Failed(_)) {
-        let (selection, read, weak) = (model.selection, model.seats_read, shell.clone());
+        let (selection, weak) = (model.selection, shell.clone());
         facts.push(failed_read(
             "retry-project-home-seats",
             "Couldn't load seats",
             !root_recovery_visible,
             move |_, _, cx| {
-                weak.update(cx, |shell, cx| {
-                    shell.retry_project_seats(selection, read, cx)
-                })
-                .ok();
+                weak.update(cx, |shell, cx| shell.retry_project_home(selection, cx))
+                    .ok();
             },
         ));
     }

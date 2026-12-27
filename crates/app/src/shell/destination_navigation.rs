@@ -46,9 +46,6 @@ impl AppShell {
         {
             inbox.update(cx, |inbox, cx| inbox.set_detail_active(true, cx));
         }
-        if destination != AppDestination::ProjectHome {
-            drop(self.lead_read_retry_task.take());
-        }
         if !self.destination_restore_finished {
             self.destination_restore_overridden = true;
         }

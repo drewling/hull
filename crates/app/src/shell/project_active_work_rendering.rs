@@ -20,16 +20,9 @@ pub(super) fn project_home_active_work(
         ProjectHomeSection::Loading => {
             Some(super::widgets::loading_active_work(cx).into_any_element())
         }
-        ProjectHomeSection::Failed(_) => Some(
-            project_home_active_work_error(
-                model.selection,
-                model.active_work_read,
-                AppDestination::ProjectHome,
-                shell,
-                cx,
-            )
-            .into_any_element(),
-        ),
+        ProjectHomeSection::Failed(_) => {
+            Some(project_home_active_work_error(model.selection, shell, cx).into_any_element())
+        }
         ProjectHomeSection::Ready(snapshot) if snapshot.items.is_empty() => None,
         ProjectHomeSection::Ready(snapshot) => {
             let rows = project_home_active_work_rows(snapshot, model, scroll, shell, window, cx);
