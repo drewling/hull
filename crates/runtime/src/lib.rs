@@ -505,6 +505,19 @@ impl Runtime {
             .await
             .map_err(|_| RuntimeError::StoreWorkerFailed)?
     }
+
+    /// Runs a read of the user's folders, which can sit in `open` behind an unanswered macOS
+    /// permission prompt. Nothing interrupts that, so it is untracked: Stop never waits for it.
+    /// The closure must not write.
+    async fn read_call<T, F>(&self, operation: F) -> Result<T, RuntimeError>
+    where
+        T: Send + 'static,
+        F: FnOnce() -> Result<T, RuntimeError> + Send + 'static,
+    {
+        tokio::task::spawn_blocking(operation)
+            .await
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+    }
 }
 
 #[cfg(test)]

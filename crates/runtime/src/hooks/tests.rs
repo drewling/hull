@@ -266,26 +266,32 @@ fn cached_config_tracks_created_changed_invalid_and_removed_files() {
         },
     };
     let file = dir.path().join("hooks.json");
-    let mut cache = HookConfigCache::default();
-    assert!(cache.load(&paths).handlers.is_empty());
-    assert!(cache.load(&paths).handlers.is_empty());
+    let cache = std::sync::Mutex::new(HookConfigCache::default());
+    assert!(HookConfigCache::load(&cache, &paths).handlers.is_empty());
+    assert!(HookConfigCache::load(&cache, &paths).handlers.is_empty());
     std::fs::write(
         &file,
         r#"{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"true"}]}]}}"#,
     )
     .unwrap();
-    assert_eq!(cache.load(&paths).handlers[0].command, "true");
+    assert_eq!(
+        HookConfigCache::load(&cache, &paths).handlers[0].command,
+        "true"
+    );
     std::fs::write(
         &file,
         r#"{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"false"}]}]}}"#,
     )
     .unwrap();
-    assert_eq!(cache.load(&paths).handlers[0].command, "false");
+    assert_eq!(
+        HookConfigCache::load(&cache, &paths).handlers[0].command,
+        "false"
+    );
     std::fs::write(&file, "invalid").unwrap();
     assert_eq!(
-        cache.load(&paths).diagnostics[0].issue,
+        HookConfigCache::load(&cache, &paths).diagnostics[0].issue,
         HookIssue::InvalidJson
     );
     std::fs::remove_file(file).unwrap();
-    assert!(cache.load(&paths).diagnostics.is_empty());
+    assert!(HookConfigCache::load(&cache, &paths).diagnostics.is_empty());
 }

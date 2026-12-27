@@ -1138,3 +1138,54 @@ async fn claude_code_hooks_see_standard_tools_and_run_once_per_session() {
     });
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn stop_ends_a_turn_whose_setup_read_will_not_open() {
+    use std::os::unix::{ffi::OsStrExt, fs::OpenOptionsExt};
+
+    let (root, project_root, user_data) = hook_roots();
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("after")]));
+    let runtime = test_runtime_with_hooks(root.path(), &project_root, &user_data, provider).await;
+    let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
+    create_project_and_task(&runtime, project, seat, task).await;
+    let settings = project_root.join("hooks.json");
+    let name = std::ffi::CString::new(settings.as_os_str().as_bytes()).unwrap();
+    // SAFETY: name is a valid NUL-terminated path owned for the call.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    let run = RunId::new();
+    let generation = {
+        let runtime = runtime.clone();
+        tokio::spawn(async move { run_task(&runtime, run, project, task, seat, "first", 64).await })
+    };
+    // A writer can open only once setup is reading; holding it keeps that read from ending.
+    let mut writer = None;
+    eventually("setup should be reading the FIFO", || {
+        writer = fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&settings)
+            .ok();
+        std::future::ready(writer.is_some())
+    })
+    .await;
+
+    timeout(Duration::from_secs(10), runtime.stop_seat(project, seat))
+        .await
+        .expect("Stop must not wait for the read")
+        .unwrap();
+    assert!(generation.await.unwrap().is_err());
+    let record = runtime.run_record(Some(project), run).await.unwrap();
+    assert_eq!(record.unwrap().state, RunState::Cancelled);
+
+    fs::remove_file(&settings).unwrap();
+    timeout(
+        Duration::from_secs(10),
+        run_task(&runtime, RunId::new(), project, task, seat, "second", 64),
+    )
+    .await
+    .expect("the stuck read must not hold up the next turn")
+    .unwrap();
+    drop(writer);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}

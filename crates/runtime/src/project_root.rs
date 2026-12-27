@@ -208,7 +208,7 @@ impl Runtime {
         let root = self
             .store_call(move |store| store.project_root(project))
             .await?;
-        self.blocking_call(move || {
+        self.read_call(move || {
             hull_store::validate_project_root(&root)
                 .map_err(|_| RuntimeError::ProjectRootChanged)?;
             Ok(root)

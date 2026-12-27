@@ -483,6 +483,27 @@ fn identity_path(identity: &SkillDefinitionIdentity) -> PathBuf {
     }
 }
 
+/// [`configured_registry`] for turn preparation. The lock covers Hull's own settings only: a
+/// skill folder that will not open must not hold up every later turn.
+pub(crate) fn discovered_registry(
+    lock: &std::sync::Mutex<()>,
+    config_path: &Path,
+    project: Option<ProjectId>,
+    project_root: Option<&Path>,
+    user_root: Option<&Path>,
+) -> Result<SkillRegistry, RuntimeError> {
+    let configuration = {
+        let _guard = lock.lock().map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        read_configuration(config_path)?
+    };
+    Ok(discover_registry(
+        project,
+        project_root,
+        user_root,
+        &configuration,
+    ))
+}
+
 pub(crate) fn configured_registry(
     config_path: &Path,
     project: Option<ProjectId>,

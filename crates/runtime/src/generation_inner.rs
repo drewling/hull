@@ -68,8 +68,16 @@ impl Runtime {
                         )
                     });
             }
-            prompt_layers =
-                prompt_context::prepare_generation_instructions(self, &mut activation).await?;
+            // Stop must not wait for an instruction file that will not open.
+            prompt_layers = activation
+                .cancellation
+                .clone()
+                .run_until_cancelled(prompt_context::prepare_generation_instructions(
+                    self,
+                    &mut activation,
+                ))
+                .await
+                .unwrap_or(Err(RuntimeError::Provider(ProviderError::Cancelled)))?;
             setup::prepare(self, &mut activation).await
         }
         .await;
@@ -180,9 +188,10 @@ impl Runtime {
                 {
                     Some(content) if prepared.schemas.iter().any(|tool| tool.name == "skill") => {
                         match crate::message_helpers::typed_text_with_attachments(content) {
-                            Some((text, _)) => self
-                                .invoked_skills(project, text)
+                            Some((text, _)) => cancellation
+                                .run_until_cancelled(self.invoked_skills(project, text))
                                 .await
+                                .unwrap_or_default()
                                 .into_iter()
                                 .filter_map(|name| skill_load_call(name, text))
                                 .collect(),

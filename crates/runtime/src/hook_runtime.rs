@@ -198,11 +198,8 @@ impl Runtime {
             .hook_paths_for_project(project)
             .ok_or(RuntimeError::ProjectRootChanged)?;
         let cache = self.inner.hook_config_cache.clone();
-        self.blocking_call(move || {
-            let config = cache
-                .lock()
-                .map_err(|_| RuntimeError::StoreWorkerFailed)?
-                .load(&paths);
+        self.read_call(move || {
+            let config = hooks::HookConfigCache::load(&cache, &paths);
             Ok(hooks::project_hooks(&paths, config))
         })
         .await
@@ -218,11 +215,11 @@ impl Runtime {
         tokio::select! {
             biased;
             () = cancellation.cancelled() => Err(RuntimeError::Provider(ProviderError::Cancelled)),
-            config = self.blocking_call(move || {
+            config = self.read_call(move || {
                 if let hooks::HookScope::Project { root } = &paths.scope {
                     hull_store::validate_project_root(root).map_err(|_| RuntimeError::ProjectRootChanged)?;
                 }
-                let mut config = cache.lock().map_err(|_| RuntimeError::StoreWorkerFailed)?.load(&paths);
+                let mut config = hooks::HookConfigCache::load(&cache, &paths);
                 config.handlers.retain(|handler| handler.disabled_by.is_none());
                 Ok(config)
             }) => config,
