@@ -152,11 +152,11 @@ pub(super) fn keyboard_ring_visible(glow: ComposerGlow, keyboard_focus: bool) ->
 }
 
 /// Layers in paint order. The Hull chat composer gets the glow (largest first) and the 1px gradient
-/// outline. An unfocused plain composer gets a neutral outline, then the card fill.
+/// outline. A plain composer gets the focus ring only, then the card fill.
 pub(super) fn outline_layers(
     glow: ComposerGlow,
     ((blur, alpha), ring): ((f32, f32), f32),
-    (border, accent): (Rgba, Rgba),
+    accent: Rgba,
     (glass_id, fill): (String, Rgba),
 ) -> Vec<Div> {
     let slices = (0..GLOW_ROWS).flat_map(|row| (0..GLOW_COLUMNS).map(move |column| (row, column)));
@@ -185,11 +185,7 @@ pub(super) fn outline_layers(
         })
         .collect();
     if glow == ComposerGlow::Plain {
-        // The neutral edge fades out as the focus ring fades in over it.
-        layers.push(edge(Rgba {
-            a: border.a * (1.0 - ring),
-            ..border
-        }));
+        // At rest the glass is the only edge.
         if ring > 0.001 {
             layers.push(
                 edge(gpui::transparent_black())

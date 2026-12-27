@@ -146,29 +146,24 @@ impl TranscriptView {
         .text_size(px(META_SIZE))
         .font_weight(gpui::FontWeight::MEDIUM)
         .shadow(vec![crate::theme::follow_latest_shadow()]);
-        // Tinted native glass like toasts and the composer, in place of the Default tone's solid fill.
-        let button = crate::components::native_glass(
-            button,
-            "transcript-follow-latest-glass",
-            theme.bg.into(),
-        )
-        .on_click(cx.listener(move |this, event, window, cx| {
-            if this.target == target
-                && this.run == run
-                && this.navigator.selection == selection
-                && !this.rows.is_empty()
-                && !this.list.is_following_tail()
-            {
-                let keyboard_owned = matches!(event, gpui::ClickEvent::Keyboard(_))
-                    && this.follow_latest_focus.is_focused(window);
-                this.follow_latest(cx);
-                if keyboard_owned {
-                    this.reading_focus.focus(window, cx);
+        let button = button
+            .on_click(cx.listener(move |this, event, window, cx| {
+                if this.target == target
+                    && this.run == run
+                    && this.navigator.selection == selection
+                    && !this.rows.is_empty()
+                    && !this.list.is_following_tail()
+                {
+                    let keyboard_owned = matches!(event, gpui::ClickEvent::Keyboard(_))
+                        && this.follow_latest_focus.is_focused(window);
+                    this.follow_latest(cx);
+                    if keyboard_owned {
+                        this.reading_focus.focus(window, cx);
+                    }
                 }
-            }
-        }))
-        .icon(Icon::new(IconName::ArrowDown).text_color(theme.accent))
-        .label("Follow latest");
+            }))
+            .icon(Icon::new(IconName::ArrowDown).text_color(theme.accent))
+            .label("Follow latest");
         let mut focus_shadows = vec![crate::theme::follow_latest_shadow()];
         focus_shadows.push(crate::theme::outer_focus_shadow(theme.focus));
         let button = div()

@@ -1,5 +1,5 @@
 use gpui::{
-    Hsla, InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled,
+    InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled,
     transparent_black,
 };
 use gpui_component::{ActiveTheme as _, button::Button};
@@ -24,19 +24,8 @@ pub(crate) fn solid(button: Button, tone: SolidTone) -> Button {
         .underlay(SolidFill(tone))
 }
 
-/// A pill button drawn over native glass tinted with `tint`. The one glass implementation is
-/// `control_glass::underlay`, shared with the composer, toasts and menus.
-pub(crate) fn native_glass(button: Button, id: impl Into<String>, tint: Hsla) -> Button {
-    button
-        .bg(transparent_black())
-        .border_0()
-        // The radius is clamped to half the shorter side: every glass button is a pill or circle.
-        .underlay(control_glass::underlay(id.into(), 1000., tint, false))
-}
-
-/// The resting material of a standalone action: glass tinted with the raised surface, inside the
-/// button's own border, which is the only outline. The button keeps its own fill, which shows instead while it is disabled or
-/// fading, under Reduce transparency or Increase contrast, and when the caller sets a fill.
+/// The resting material of a standalone action: glass tinted with the raised surface, whose edge is
+/// the only outline. The button keeps its own fill, which shows instead when the caller sets one.
 pub(crate) fn glass(button: Button) -> Button {
     button.underlay(GlassFill)
 }

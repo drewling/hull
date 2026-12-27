@@ -8,7 +8,7 @@ use gpui::{
     Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     px,
 };
-use gpui_component::{ActiveTheme as _, button::Button};
+use gpui_component::{ActiveTheme as _, Colorize as _, button::Button};
 use gpui_kit::base::{
     Root, RootPlugin, Toast, ToastManager, ToastMotion, ToastOptions, ToastStack, ToastStackState,
     ToastTransitionStatus,
@@ -319,8 +319,13 @@ impl Render for Notice {
                 .child(buttons)
                 .into_any_element()
         });
-        #[cfg(target_os = "macos")]
-        let glass_tint = theme.bg;
+        // The glass is the pill's only edge, so an error says so in its tint.
+        let tint: gpui::Hsla = theme.bg.into();
+        let tint = if self.error {
+            tint.mix_oklab(theme.status_error.into(), 0.85)
+        } else {
+            tint
+        };
         let measured_message = self.message.clone().map(|message| {
             let text = gpui::StyledText::new(message.clone());
             let layout = text.layout().clone();
@@ -370,7 +375,7 @@ impl Render for Notice {
                     .items_center()
                     .max_w_full()
                     .min_h(px(TOAST_MIN_HEIGHT))
-                    .py(px(9.))
+                    .py(px(10.))
                     .relative()
                     .when_some(self.scope.clone(), |card, scope| {
                         let popover = scope.popover.clone();
@@ -390,17 +395,11 @@ impl Render for Notice {
                     })
                     .when(in_flow, |card| card.block_mouse_except_scroll())
                     .when(!in_flow, |card| card.occlude())
-                    .pl(px(19.))
-                    .pr(px(if has_actions { 9. } else { 19. }))
+                    .pl(px(20.))
+                    .pr(px(if has_actions { 10. } else { 20. }))
                     .gap(px(12.))
                     .rounded(px(TOAST_RADIUS))
-                    .border_1()
-                    .border_color(if self.error {
-                        theme.status_error.opacity(0.30)
-                    } else {
-                        theme.accent.opacity(0.22)
-                    })
-                    .bg(theme.bg)
+                    .bg(tint)
                     .font_family("Inter")
                     .text_color(theme.text)
                     .text_size(px(BODY_SIZE))
@@ -408,14 +407,23 @@ impl Render for Notice {
                     .text_center()
                     .when(true, |card| {
                         #[cfg(target_os = "macos")]
-                        let card = card.when_some(glass_id, |card, id| {
+                        let card = card.map(|card| match glass_id {
                             // Only the shared glass cutout may expose pixels behind the pill.
-                            card.child(crate::composer_pill::control_glass::underlay(
+                            Some(id) => card.child(crate::composer_pill::control_glass::underlay(
                                 id,
                                 TOAST_RADIUS,
-                                glass_tint.into(),
+                                tint,
                                 false,
-                            ))
+                            )),
+                            // A toast behind the front one has no glass, so it keeps a border.
+                            None => card.child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .rounded(px(TOAST_RADIUS))
+                                    .border_1()
+                                    .border_color(theme.border),
+                            ),
                         });
                         card
                     })

@@ -148,18 +148,14 @@ fn glass_clip(
     )
 }
 
-/// How far the material of an `over_fill` control reaches past its cutout, which hides the glass rim.
-const HIDDEN_RIM: f32 = 3.;
-
-/// Native glass under its parent's bounds. `over_fill` is for a control that keeps a fill and border
-/// of its own: that border is its one outline, so the glass rim stays hidden behind the page, and
-/// nothing is drawn, so the fill shows, while the control is disabled or fading (the cutout ignores
-/// element opacity) and under Reduce transparency or Increase contrast.
+/// The one glass surface, under its parent's bounds. Where native glass shows, it supplies the edge
+/// and the caller draws no border. Where it does not (Reduce transparency, Increase contrast, a
+/// disabled or fading `control`), the same shape is painted solid with a 1px border.
 pub(crate) fn underlay(
     id: String,
     radius: f32,
     tint: gpui::Hsla,
-    over_fill: bool,
+    control: bool,
 ) -> impl IntoElement {
     let tint: gpui::Rgba = tint.into();
     canvas(
@@ -167,73 +163,64 @@ pub(crate) fn underlay(
             let theme = crate::theme::ActiveHullTheme::hull_theme(&*cx);
             let diameter: f32 = bounds.size.width.min(bounds.size.height).into();
             let radius = radius.min(diameter / 2.);
-            if over_fill
-                && (window.element_opacity() < 1.
-                    || theme.reduce_transparency
-                    || theme.increase_contrast)
-            {
-                return (false, radius, None);
-            }
-            if theme.reduce_transparency {
-                // A glass view kept from before is dropped by not asking for it again.
+            // The cutout ignores element opacity, which a disabled or fading control needs.
+            let solid = theme.reduce_transparency
+                || theme.increase_contrast
+                || (control && window.element_opacity() < 1.);
+            // A glass view kept from before is dropped by not asking for it again.
+            let Some(view) = (!solid).then(|| native_view(window)).flatten() else {
                 return (false, radius, Some(theme));
-            }
-            let zoom = window.zoom();
-            let Some(view) = native_view(window) else {
-                return (false, radius, None);
             };
-            let rim = if over_fill { HIDDEN_RIM } else { 0. };
+            let zoom = window.zoom();
             let glass = window.use_keyed_state(id, cx, |_, _| {
                 // SAFETY: The NSView handle is live; the shim returns an owned reference.
                 Glass(NonNull::new(unsafe {
-                    hull_control_glass_create(view.as_ptr(), (radius + rim) * zoom)
+                    hull_control_glass_create(view.as_ptr(), radius * zoom)
                 }))
             });
-            if let Some(glass) = glass.read(cx).0 {
-                // The glass rim draws a couple of points outside the control, so the
-                // overlay mask is outset or it cuts the circle's left and right edges.
-                let dark = theme.dark;
-                let mask = native(window.content_mask().bounds, window);
-                let bounds = native(bounds.dilate(gpui::px(rim)), window);
-                let clip = bounds.intersect(&mask);
-                let visible = clip.size.width > gpui::px(0.) && clip.size.height > gpui::px(0.);
-                let clip = glass_clip(bounds, clip, mask);
-                // SAFETY: Both pointers refer to live AppKit views on the UI thread.
-                unsafe {
-                    hull_control_glass_tint(
-                        glass.as_ptr(),
-                        tint.r,
-                        tint.g,
-                        tint.b,
-                        tint.a * 0.65,
-                        dark,
-                    );
-                    hull_control_glass_frame(
-                        glass.as_ptr(),
-                        view.as_ptr(),
-                        bounds.origin.x.into(),
-                        bounds.origin.y.into(),
-                        bounds.size.width.into(),
-                        bounds.size.height.into(),
-                        clip.origin.x.into(),
-                        clip.origin.y.into(),
-                        clip.size.width.into(),
-                        clip.size.height.into(),
-                        visible,
-                        1.,
-                        (radius + rim) * zoom,
-                    );
-                }
-                (visible, radius, None)
-            } else {
-                (false, radius, None)
+            let Some(glass) = glass.read(cx).0 else {
+                return (false, radius, Some(theme));
+            };
+            // The glass rim draws a couple of points outside the control, so the
+            // overlay mask is outset or it cuts the circle's left and right edges.
+            let dark = theme.dark;
+            let mask = native(window.content_mask().bounds, window);
+            let bounds = native(bounds, window);
+            let clip = bounds.intersect(&mask);
+            let visible = clip.size.width > gpui::px(0.) && clip.size.height > gpui::px(0.);
+            let clip = glass_clip(bounds, clip, mask);
+            // SAFETY: Both pointers refer to live AppKit views on the UI thread.
+            unsafe {
+                hull_control_glass_tint(
+                    glass.as_ptr(),
+                    tint.r,
+                    tint.g,
+                    tint.b,
+                    tint.a * 0.65,
+                    dark,
+                );
+                hull_control_glass_frame(
+                    glass.as_ptr(),
+                    view.as_ptr(),
+                    bounds.origin.x.into(),
+                    bounds.origin.y.into(),
+                    bounds.size.width.into(),
+                    bounds.size.height.into(),
+                    clip.origin.x.into(),
+                    clip.origin.y.into(),
+                    clip.size.width.into(),
+                    clip.size.height.into(),
+                    visible,
+                    1.,
+                    radius * zoom,
+                );
             }
+            (visible, radius, None)
         },
         move |bounds, (visible, radius, solid), window, _| {
             if visible {
                 window.paint_glass_cutout(bounds, gpui::px(radius));
             }
-            // Reduce transparency: the same shape, filled with the tint over a solid surface.
             if let Some(theme) = solid {
                 let corners = gpui::Corners::all(gpui::px(radius));
                 let fill = |color| gpui::fill(bounds, color).corner_radii(corners);
