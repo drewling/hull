@@ -1,5 +1,6 @@
 use super::{ToolRegistration, schema, tool_error};
 use crate::PromptId;
+use crate::project_shell::Commands;
 use crate::runtime_error::{RuntimeStoreErrorKind, RuntimeStoreFailure};
 use crate::{
     ContentBlock, DeliverSeatMessageInput, Runtime, RuntimeError, SeatMessageExecution,
@@ -1026,6 +1027,76 @@ impl Runtime {
         }
         for reply in replies {
             self.send_final_reply(reply).await;
+        }
+    }
+
+    /// Tells each seat whose work a Stop ended, and whoever asked for it, that nothing more is
+    /// coming. The notices start no turn.
+    pub(crate) async fn tell_stopped(
+        &self,
+        project: Option<ProjectId>,
+        ended: Vec<hull_store::StoppedWork>,
+        commands: Commands,
+    ) {
+        let hull = self.hull_seat_id();
+        let mut owners = std::collections::BTreeMap::new();
+        for work in &ended {
+            let (asker, ran) = owners.entry(work.owner).or_insert((hull, false));
+            match &work.request {
+                Some((requester, ..)) => *asker = *requester,
+                None => *ran = true,
+            }
+        }
+        let mut notices = Vec::new();
+        for (owner, (asker, ran)) in &owners {
+            let commands = match commands {
+                _ if !ran => "",
+                Commands::Stop => " The commands you left running were stopped.",
+                Commands::Keep => " Commands you left running keep going but will not report back.",
+            };
+            notices.push((project, *owner, *asker, format!(
+                "The user pressed Stop, which ended your unfinished work.{commands} Nothing resumes or reports by itself, so do not say anything is still pending or that a report will follow."
+            )));
+        }
+        for work in ended {
+            if let Some((requester, asker_project, asked)) = work.request
+                && !owners.contains_key(&requester)
+            {
+                let asked = hull_core::work::work_title(&asked);
+                notices.push((asker_project, requester, work.owner, format!(
+                    "The user stopped me before I finished what you asked (\"{asked}\"). No result is coming. Do not ask again unless the user wants it."
+                )));
+            }
+        }
+        for (project, seat, from_seat, text) in notices {
+            let message = PendingMessage {
+                id: MessageId::new(),
+                seat,
+                work: None,
+                from_seat,
+                text,
+                display_text: Some("Stopped before it finished.".into()),
+                created_at: Timestamp::now(),
+                user_message: None,
+                context: None,
+            };
+            let changes = self.inner.changes.clone();
+            let saved = self
+                .store_change(project, None, move |store| {
+                    if let Some(run) = store.insert_notice(&message, project, None, &[])? {
+                        drop(changes.send(crate::RuntimeChange::Run(crate::RunChange {
+                            project,
+                            owner: seat,
+                            run,
+                            state: None,
+                        })));
+                    }
+                    Ok(())
+                })
+                .await;
+            if let Err(error) = saved {
+                tracing::warn!(%seat, %error, "a stopped-work notice was not saved");
+            }
         }
     }
 

@@ -3515,6 +3515,13 @@ async fn a_request_waits_for_the_command_its_turn_left_running() {
             runtime.stop_project(ids.project).await.unwrap();
             assert!(!runtime.has_running_commands());
             assert!(runtime.working_seats().is_empty());
+            // Whoever asked hears that nothing is coming, without a turn starting.
+            let told = runtime
+                .transcript_page(Some(ids.project), requester_run.unwrap(), None, 100, 65536)
+                .await
+                .unwrap();
+            let told = format!("{:?}", told.blocks);
+            assert!(told.contains("stopped me before I finished"), "{told}");
             std::fs::write(root.path().join("go"), "").unwrap();
             runtime
                 .queue_seat_message(
@@ -3533,6 +3540,10 @@ async fn a_request_waits_for_the_command_its_turn_left_running() {
             .await;
             runtime.shutdown(ShutdownMode::Drain).await.unwrap();
             assert_eq!(provider.request_count(), 3);
+            provider.requests(|requests| {
+                let next = format!("{:?}", requests[2].messages);
+                assert!(next.contains("The commands you left running were stopped"), "{next}");
+            });
             continue;
         }
         std::fs::write(root.path().join("go"), "").unwrap();
