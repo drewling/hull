@@ -18,6 +18,8 @@ else:
 target = target.absolute()
 target.mkdir(parents=True, exist_ok=True)
 env = dict(os.environ, CARGO_TARGET_DIR=str(target))
+# Otherwise a test that touches AppKit shows up in the Dock as another copy of the terminal.
+env.pop("__CFBundleIdentifier", None)
 
 
 def filtered_packages(arguments):

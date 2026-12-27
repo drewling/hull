@@ -9,6 +9,8 @@
 #
 # Example: scripts/ui-capture/dev.sh shot ~/.jcode/scratch/frames/settings scripts/ui-capture/workbench.scn dark
 set -euo pipefail
+# Terminals pass their app ID on, so Apple's icon compiler would leave copies of the terminal in the Dock.
+unset __CFBundleIdentifier
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 # Branch builds share one target so worktrees don't each grow their own; check the printed SHA.
