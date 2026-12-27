@@ -1,7 +1,7 @@
 use super::{
-    MissionId, ProjectId, Scope, SliceId, StoreError, TaskId, TaskState, Timestamp,
-    WorkCancellationRecord, WorkEvidenceRecord, WorkSnapshot, parse_id, parse_task_state,
-    parse_timestamp, to_sql_conversion_error,
+    MissionId, ProjectId, Scope, StoreError, TaskId, TaskState, Timestamp, WorkCancellationRecord,
+    WorkEvidenceRecord, WorkSnapshot, parse_id, parse_task_state, parse_timestamp,
+    to_sql_conversion_error,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 
@@ -11,7 +11,6 @@ pub(crate) const MAX_SNAPSHOT_OUTCOME_BYTES: usize = 64 * 1024;
 type SnapshotHeaderRow = (
     String,
     String,
-    Option<String>,
     Option<String>,
     Option<String>,
     Option<String>,
@@ -75,9 +74,9 @@ fn load_header(
 ) -> Result<SnapshotHeader, StoreError> {
     let row: Option<SnapshotHeaderRow> = transaction
             .query_row(
-                "SELECT project_id,title,accepted_at,mission_id,slice_id,outcome,done_condition,revision,owner,state,blocked_reason FROM tasks WHERE id=?1",
+                "SELECT project_id,title,accepted_at,mission_id,outcome,done_condition,revision,owner,state,blocked_reason FROM tasks WHERE id=?1",
                 [task.to_string()],
-                |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?,row.get(8)?,row.get(9)?,row.get(10)?)),
+                |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?,row.get(8)?,row.get(9)?)),
             )
             .optional()?;
     let Some((
@@ -85,7 +84,6 @@ fn load_header(
         title,
         accepted_at,
         mission_text,
-        slice_text,
         outcome,
         done_condition,
         revision,
@@ -102,15 +100,7 @@ fn load_header(
     let mission = mission_text
         .map(|value| parse_id::<MissionId>(&value))
         .transpose()?;
-    let slice = slice_text
-        .map(|value| parse_id::<SliceId>(&value))
-        .transpose()?;
-    let scope = Scope::new(project, mission, slice).map_err(|source| {
-        StoreError::caused(
-            StoreError::Persistence(crate::PersistenceError::MalformedRecord),
-            source,
-        )
-    })?;
+    let scope = Scope::new(project, mission);
 
     Ok(SnapshotHeader {
         title,

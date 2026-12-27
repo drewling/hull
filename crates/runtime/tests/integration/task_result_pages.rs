@@ -7,12 +7,11 @@ use hull_runtime::{
     ToolRegistration,
     testing::{ScriptedProvider, text_turn},
 };
-use std::{fs, os::unix::fs::PermissionsExt, sync::Arc};
+use std::sync::Arc;
 use tokio::sync::Notify;
 
-mod host;
 mod provider;
-use provider::{CursorTampering, TaskResultPageHarness};
+use provider::TaskResultPageHarness;
 
 #[derive(Clone, Copy)]
 struct Target {
@@ -156,12 +155,7 @@ fn assert_pages(provider: &TaskResultPageHarness, result: &str) {
             _ => None,
         })
         .collect();
-    assert_eq!(errors.len(), 4);
-    assert!(
-        errors
-            .iter()
-            .all(|code| *code == "invalid_cursor" || *code == "not_authorized")
-    );
+    assert!(errors.is_empty(), "{errors:?}");
     let mut actual_pages = Vec::new();
     for outcome in &outcomes {
         let ToolOutcome::Success { content } = outcome else {
@@ -194,13 +188,8 @@ async fn work_outcome_continuation_reports_archived_project_between_pages() {
     let (target, _worker, lead, lead_task) = setup(root.path(), &result).await;
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
-    let provider = TaskResultPageHarness::new(
-        target.task,
-        lead_task,
-        None,
-        CursorTampering::None,
-        Some((started.clone(), release.clone())),
-    );
+    let provider =
+        TaskResultPageHarness::new(target.task, None, Some((started.clone(), release.clone())));
     let runtime = runtime(root.path(), target.project, provider.provider()).await;
     runtime.pin_project_roots().await.unwrap();
     let running = runtime.clone();
@@ -247,8 +236,7 @@ async fn read_unicode_task_result_pages(
     ))
     .unwrap();
     assert!(serialized.len() > 1_048_576);
-    let provider =
-        TaskResultPageHarness::new(target.task, lead.1, None, CursorTampering::Text, None);
+    let provider = TaskResultPageHarness::new(target.task, None, None);
     let runtime = runtime(root, target.project, provider.provider()).await;
     runtime.pin_project_roots().await.unwrap();
     send(
@@ -281,20 +269,14 @@ async fn write_newer_task_result(root: &std::path::Path, target: Target, worker:
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-async fn assert_stale_task_result_cursor_rejected(
+async fn assert_stale_task_result_cursor_restarts(
     root: &std::path::Path,
     target: Target,
     lead: (SeatId, TaskId),
     caller_run: RunId,
     cursor: serde_json::Value,
 ) {
-    let provider = TaskResultPageHarness::new(
-        target.task,
-        lead.1,
-        Some(cursor),
-        CursorTampering::None,
-        None,
-    );
+    let provider = TaskResultPageHarness::new(target.task, Some(cursor), None);
     let runtime = runtime(root, target.project, provider.provider()).await;
     runtime.pin_project_roots().await.unwrap();
     send(
@@ -308,56 +290,21 @@ async fn assert_stale_task_result_cursor_rejected(
     assert!(
         matches!(
             outcomes.last(),
-            Some(ToolOutcome::Error { code, .. }) if code == "invalid_cursor"
+            Some(ToolOutcome::Success { content })
+                if matches!(content.as_slice(), [ContentBlock::Text { text }] if text.contains("newer result"))
         ),
-        "expected final tool outcome to be invalid_cursor, got {outcomes:?}"
+        "expected the newer result's first page, got {outcomes:?}"
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
-async fn task_result_pages_reconstruct_utf8_and_reject_forged_and_cross_run_cursors() {
+async fn task_result_pages_reconstruct_utf8_and_restart_an_earlier_runs_cursor() {
     let root = tempfile::tempdir().unwrap();
     let result = format!("RESULT-BEGIN:{}:RESULT-END", "é\\\"\n".repeat(140_000));
     let (target, worker, lead_seat, lead_task) = setup(root.path(), &result).await;
     let lead = (lead_seat, lead_task);
     let cursor = read_unicode_task_result_pages(root.path(), target, lead, &result).await;
     write_newer_task_result(root.path(), target, worker).await;
-    assert_stale_task_result_cursor_rejected(root.path(), target, lead, RunId::new(), cursor).await;
-}
-
-#[tokio::test]
-async fn malformed_cursor_key_only_disables_paged_work_outcome_reads() {
-    let root = tempfile::tempdir().unwrap();
-    let (target, _worker, lead, lead_task) = setup(root.path(), &"x".repeat(20_000)).await;
-    let database_path = fs::canonicalize(root.path()).unwrap().join("hull.sqlite");
-    let mut key_path = database_path.into_os_string();
-    key_path.push(".task-result-cursor-key");
-    let key_path = std::path::PathBuf::from(key_path);
-    fs::write(&key_path, b"not-a-valid-cursor-key").unwrap();
-    let mut permissions = fs::metadata(&key_path).unwrap().permissions();
-    permissions.set_mode(0o600);
-    fs::set_permissions(&key_path, permissions).unwrap();
-
-    let provider =
-        TaskResultPageHarness::new(target.task, lead_task, None, CursorTampering::None, None);
-    let runtime = runtime(root.path(), target.project, provider.provider()).await;
-    runtime.pin_project_roots().await.unwrap();
-    send(
-        &runtime,
-        target.project,
-        (lead, lead_task, RunId::new()),
-        "Read result",
-    )
-    .await;
-    let outcomes = provider.outcomes();
-    let [ToolOutcome::Error { code, message }] = outcomes.as_slice() else {
-        panic!("expected a sanitized cursor-signing failure");
-    };
-    assert_eq!(code, "work_outcome_read_failed");
-    assert!(!message.contains("cursor-key"));
-    assert!(!message.contains("not-a-valid-cursor-key"));
-    assert_eq!(fs::read(&key_path).unwrap(), b"not-a-valid-cursor-key");
-    assert!(runtime.project_roster(target.project, 1).await.is_ok());
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    assert_stale_task_result_cursor_restarts(root.path(), target, lead, RunId::new(), cursor).await;
 }

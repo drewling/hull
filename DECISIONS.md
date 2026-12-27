@@ -4,6 +4,7 @@ Binding calls that shape the build. Replace an entry when it changes.
 
 ## Product and UX
 
+- **2026-12-27 Code mode reaches everything beyond the core tools (#7858).** Declare only shell, read_file, apply_patch (the one edit tool, since it also creates and deletes), send_message, ask_user, answer_decision, todo, skill, web_search and code_mode; anything that waits on the user or a teammate, or ends a turn, stays direct. Every other tool is one group line in code_mode and `api(group)` gives its arguments. Script calls are real promises; only computer calls and file changes are ordered. Large output goes to a temporary file read with shell, not a paging API. Modelled on Pi’s code mode (`earendil-works/pi@295ba95`).
 - **2026-11-10 Agent coordination uses messaging.** One `send_message` tool is available to every seat and the Hull lead. Delegation, handoff and wakes are messages.
 - **2026-11-12 Work starts in lead chat.** Cmd-N opens the current project lead chat, or Hull chat without a project. Schedule is a choice in the project lead composer; the lead clarifies and creates one-off or recurring routines. Keep slash-command and skill discovery in the palette and composer; selection never sends. Preserve drafts and no-replay behavior; provider setup saves plainly and exposes one explicit Retry.
 - **2026-11-06 No take-control mode.** No take-control or hand-back mode, lease, typing guard or held queue. Seat chat sends normally; a mid-run message from anyone reaches the seat's next model call, unless the user queued it (updated 2026-12-23). Automatic messages never touch an unsent draft.
@@ -24,7 +25,7 @@ Binding calls that shape the build. Replace an entry when it changes.
 
 ## Runtime and store
 
-- **2026-10-29 Hull global instructions.** The canonical file is `AGENTS.md` under the effective Hull data directory, including an explicit data-dir override. Missing is normal. Do not automatically read other tools' global configs; portable seat instructions retain their pinned source path/hash as authority.
+- **2026-10-29 Hull global instructions.** The canonical file is `AGENTS.md` under the effective Hull data directory, including an explicit data-dir override. Missing is normal. Do not automatically read other tools' global configs.
 - **2026-10-21 One SQLite store.** Bundled rusqlite, WAL, one Hull process per data directory enforced by a file lock. Authored files stay readable. Store is synchronous; Runtime owns async. One Tokio runtime with CancellationToken.
 - **2026-11-14 No file undo in alpha.** File tools have no undo API, CLI command or snapshot behavior; use git or other user-chosen file history. Writes remain atomic and hash-checked. Schema resets preserve the old database through the existing backup and notice flow.
 - **2026-12-26 Background commands belong to the seat (#7801).** `shell` `start` outlives its turn; `wake_on_exit` only decides whether the seat hears the exit. Stopping a turn leaves commands running without a wake. They end when they exit, on cancel, on Stop in that chat once no turn runs, on Stop team, or when Hull quits. Only an owed wake counts as unfinished work; quitting also warns about a running command.

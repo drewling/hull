@@ -174,7 +174,7 @@ async fn invalid_provider_settings_preserve_saved_model_during_generation() {
         .generate_with_seat_model_selection(
             RunId::new(),
             task,
-            Scope::new(project, None, None).unwrap(),
+            Scope::of_project(project),
             seat,
             vec![Message::from_text(Role::User, "try saved")],
             Some(32),

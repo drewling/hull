@@ -264,7 +264,7 @@ async fn generate_todo_run(
             seat,
             crate::SeatMessageExecution {
                 run: RunId::new(),
-                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                work: Some((Scope::of_project(project), task)),
                 max_output_tokens: Some(32),
             },
             route,
@@ -310,7 +310,7 @@ async fn assert_host_read_is_project_scoped(
     runtime: &Runtime,
     project: ProjectId,
     seat: SeatId,
-    expected: &hull_core::TodoPlan,
+    expected: &hull_core::TodoPlanPage,
 ) {
     let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
     let page = runtime
@@ -322,7 +322,7 @@ async fn assert_host_read_is_project_scoped(
     assert_eq!(page.revision, expected.revision);
     assert_eq!(page.offset, 0);
     assert_eq!(page.items, expected.items);
-    assert_eq!(usize::try_from(page.total_items), Ok(expected.items.len()));
+    assert_eq!(page.total_items, expected.total_items);
     assert!(page.next_cursor.is_none());
     let unrelated = DecisionReadContext::for_local_user(vec![ProjectId::new()]).unwrap();
     assert!(matches!(

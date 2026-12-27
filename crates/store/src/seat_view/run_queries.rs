@@ -60,10 +60,10 @@ impl Store {
                 .ok_or(StoreError::Run(crate::RunErrorKind::NotFound))?;
             // Most prompts leave nothing behind. Use the indexes before walking any history.
             let unfinished: bool = connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM tasks WHERE requester_run=?1 AND needs_no_answer=0)
+                "SELECT EXISTS(SELECT 1 FROM tasks WHERE parent=?2 AND status IS NOT NULL)
                      OR EXISTS(SELECT 1 FROM wake_intents WHERE source_run_id=?1
                          AND shell_task_id IS NOT NULL AND stop_reason IS NULL)",
-                [run.to_string()],
+                [run.to_string(), task.to_string()],
                 |row| row.get(0),
             )?;
             if !unfinished && record.state != RunState::Running {
@@ -74,9 +74,8 @@ impl Store {
                     SELECT id FROM tasks WHERE id=?1 AND project_id=?2
                     UNION
                     SELECT sent.id FROM requests
-                    JOIN runs sender ON sender.task_id=requests.task
-                    JOIN tasks sent ON sent.requester_run=sender.id
-                    WHERE sent.needs_no_answer=0 AND (sent.reply_message_id IS NULL
+                    JOIN tasks sent ON sent.parent=requests.task
+                    WHERE sent.status IS NOT NULL AND (sent.reply_message_id IS NULL
                         OR EXISTS(SELECT 1 FROM pending_messages WHERE id=sent.reply_message_id))
                 )
                 SELECT requests.task=?1, tasks.state, r.id, r.state,
@@ -87,8 +86,7 @@ impl Store {
                     -- A result can come back in a turn on other work, which then answers this too.
                     OR (requests.task=?1 AND r.id IN (SELECT run_id FROM transcripts
                         JOIN tasks sent ON sent.reply_message_id=message_id
-                        JOIN runs sender ON sender.id=sent.requester_run
-                        WHERE sender.task_id=?1 AND sent.requester_seat=sender.seat_id AND NOT transcripts.rewound)) ORDER BY r.rowid",
+                        WHERE sent.parent=?1 AND NOT transcripts.rewound)) ORDER BY r.rowid",
             )?;
             let mut runs = Vec::new();
             let mut active = Vec::new();
@@ -294,18 +292,11 @@ impl Store {
                 project,
                 task,
             };
-            let Some(record) = self.latest_task_result_record(&transaction, identity, &request)?
-            else {
+            let Some(record) = self.latest_task_result_record(&transaction, identity)? else {
                 transaction.commit()?;
                 return Ok(None);
             };
-            let page = task_result_page(
-                &transaction,
-                self.inner.cursor_key_file.as_ref(),
-                identity,
-                record,
-                request,
-            )?;
+            let page = task_result_page(&transaction, record, request)?;
             transaction.commit()?;
             Ok(Some(page))
         })
@@ -337,18 +328,11 @@ impl Store {
                 project,
                 task,
             };
-            let Some(record) = self.latest_task_result_record(&transaction, identity, &request)?
-            else {
+            let Some(record) = self.latest_task_result_record(&transaction, identity)? else {
                 transaction.commit()?;
                 return Ok(None);
             };
-            let page = task_result_page(
-                &transaction,
-                self.inner.cursor_key_file.as_ref(),
-                identity,
-                record,
-                request,
-            )?;
+            let page = task_result_page(&transaction, record, request)?;
             transaction.commit()?;
             Ok(Some(page))
         })
@@ -358,7 +342,6 @@ impl Store {
         &self,
         transaction: &Transaction<'_>,
         identity: TaskResultIdentity,
-        request: &TaskResultPageRequest,
     ) -> Result<Option<RunRecord>, StoreError> {
         if let Some(attempt) = identity.caller_attempt {
             let caller = crate::runs::load_run(transaction, identity.caller_run)?;
@@ -408,11 +391,7 @@ impl Store {
             .map(parse_run)
             .transpose()?;
         let Some(record) = record else {
-            return if matches!(request, TaskResultPageRequest::Start) {
-                Ok(None)
-            } else {
-                Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor))
-            };
+            return Ok(None);
         };
         super::validate_project_seat(transaction, identity.project, record.context.owner)?;
         if record.context.task() != Some(identity.task) {

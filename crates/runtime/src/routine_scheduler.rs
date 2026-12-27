@@ -268,7 +268,7 @@ mod tests {
         RoutineDefinition {
             id: RoutineId::new(),
             revision: RoutineRevision::FIRST,
-            scope: hull_core::Scope::new(ProjectId::new(), None, None).unwrap(),
+            scope: hull_core::Scope::of_project(ProjectId::new()),
             target: hull_core::SeatId::new(),
             work: hull_core::PinnedRoutineWork {
                 outcome: "outcome".to_owned(),

@@ -54,6 +54,7 @@ use crate::{
     notices::Notices,
     runtime_data::{AnswerSubmissionError, ProjectLoadError, ProjectSelection, RuntimeHostData},
     seat_view::file_preview::FilePreview,
+    sidebar::load_consistent_project_window,
     theme::{BODY_SIZE, LIST_ROW_HEIGHT, META_SIZE, TITLE_SIZE, spacing},
 };
 
@@ -849,17 +850,7 @@ fn read_error(error: &ProjectLoadError) -> &'static str {
 async fn load_workspace_projects(
     data: &RuntimeHostData,
 ) -> Result<(Vec<ProjectId>, HashMap<ProjectId, String>), ProjectLoadError> {
-    const PAGE_SIZE: usize = 100;
-    let mut offset = 0;
-    let mut projects = Vec::new();
-    loop {
-        let page = data.load_projects(offset, PAGE_SIZE).await?;
-        projects.extend(page.projects);
-        let Some(next) = page.next_offset else {
-            break;
-        };
-        offset = next;
-    }
+    let projects = load_consistent_project_window(data).await?;
     let names = projects
         .iter()
         .map(|project| (project.id, project.name.clone()))

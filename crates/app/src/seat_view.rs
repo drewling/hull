@@ -13,7 +13,6 @@ mod terminal;
 pub(crate) use command_suggestions::command_footer_bindings;
 pub(crate) use terminal::{TerminalExited, TerminalTabs, terminal_bindings};
 mod header;
-pub(crate) mod instructions;
 mod presentation;
 mod provider_recovery;
 mod pull_request;
@@ -490,60 +489,6 @@ impl SeatView {
             .as_ref()
             .map_or("Hull", |(_, seat)| seat.display_name.as_str())
             .to_owned();
-        #[cfg(feature = "offscreen-capture")]
-        if target.project.is_some()
-            && seat_name == "Builder"
-            && cx
-                .try_global::<crate::offscreen_capture::CaptureScenario>()
-                .is_some_and(|scenario| scenario.failed_image)
-        {
-            data.composer_attachments().add(
-                target.project,
-                target.seat,
-                [std::sync::Arc::new(
-                    crate::runtime_data::PendingAttachment {
-                        display_name: if std::env::var("HULL_CAPTURE_FAILED_IMAGE_LONG_NAME")
-                            .is_ok_and(|value| value == "1")
-                        {
-                            "architecture-review-and-release-screenshot.png"
-                        } else {
-                            "capture-image.png"
-                        }
-                        .into(),
-                        contents: crate::runtime_data::AttachmentContent::Image {
-                            media_type: "image/png".into(),
-                            bytes: include_bytes!("../../../scripts/ui-capture/failed-image.png")
-                                .as_slice()
-                                .into(),
-                        },
-                    },
-                )],
-                false,
-            );
-            cx.update_global::<crate::offscreen_capture::CaptureScenario, _>(|scenario, _| {
-                scenario.failed_image = false
-            });
-        }
-        #[cfg(feature = "offscreen-capture")]
-        if target.project.is_none()
-            && let Some(basename) = cx
-                .try_global::<crate::offscreen_capture::CaptureScenario>()
-                .and_then(|scenario| scenario.attachment_basename)
-        {
-            data.composer_attachments().add(
-                target.project,
-                target.seat,
-                [std::sync::Arc::new(
-                    crate::runtime_data::PendingAttachment {
-                        display_name: basename.into(),
-                        contents: crate::runtime_data::AttachmentContent::File(
-                            b"Scratch notes".as_slice().into(),
-                        ),
-                    },
-                )],
-                false,
-            );
-        }
         let queued_messages = data.queued_seat_messages(target).unwrap_or_default();
         let current_run = project_seat
             .as_ref()
@@ -836,48 +781,6 @@ impl SeatView {
             uncommitted_task: None,
             active: true,
         };
-        #[cfg(feature = "offscreen-capture")]
-        if target.project.is_some()
-            && seat_name == "Builder"
-            && cx
-                .try_global::<crate::offscreen_capture::CaptureScenario>()
-                .is_some_and(|scenario| scenario.failed_image_edit_seeded)
-            && let Some(root) = view
-                .data
-                .data_dir()
-                .filter(|root| crate::offscreen_capture::is_marked_scratch(root))
-            && let Ok(run) = std::fs::read_to_string(root.join("failed-image-run-id"))
-            && let Ok(run) = uuid::Uuid::parse_str(run.trim())
-            && !view
-                .data
-                .composer_attachments()
-                .get(target.project, target.seat)
-                .is_empty()
-        {
-            let attachments = view
-                .data
-                .composer_attachments()
-                .get(target.project, target.seat);
-            let run = RunId::from_uuid(run);
-            view.record_pending_sent_draft(
-                target,
-                run,
-                "Review this image.".to_owned(),
-                attachments.clone(),
-                cx,
-            );
-            view.data
-                .composer_attachments()
-                .remove(target.project, target.seat, &attachments);
-            view.record_failed_sent_draft(
-                run,
-                "The selected model does not support this action. Choose a model that does, then try again.".to_owned(),
-                cx,
-            );
-            cx.update_global::<crate::offscreen_capture::CaptureScenario, _>(|scenario, _| {
-                scenario.failed_image_edit_seeded = false
-            });
-        }
         view.observe_run_changes(window, cx);
         view.refresh_run_state(cx);
         view.refresh_checkout(cx);

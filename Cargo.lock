@@ -4202,8 +4202,6 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "fs4",
- "getrandom 0.4.4",
- "hmac",
  "hull-core",
  "jiff 1.1.1",
  "libc",
@@ -7465,6 +7463,7 @@ version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e1d41096cc0f517c0549e590c4aeca7ddde905b5e8db4a30b184210378f5bc5"
 dependencies = [
+ "async-lock",
  "hashbrown 0.17.2",
  "relative-path",
  "rquickjs-sys",

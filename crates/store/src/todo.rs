@@ -6,38 +6,6 @@ use hull_core::{
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
 impl Store {
-    /// Reads the plan owned by a seat or reads any authorized project plan as a trusted user.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the actor is unauthorized, the seat is not in the project, or the
-    /// stored projection is malformed.
-    pub fn get_seat_todo_plan(
-        &self,
-        actor: Actor,
-        authorized_projects: &[ProjectId],
-        project: Option<ProjectId>,
-        seat: SeatId,
-    ) -> Result<TodoPlan, StoreError> {
-        let authorized = match actor {
-            Actor::Seat(actor_seat) => actor_seat == seat,
-            Actor::User => project.is_some_and(|id| authorized_projects.contains(&id)),
-            Actor::System => false,
-        };
-        if !authorized {
-            return Err(StoreError::Todo(crate::TodoErrorKind::NotAuthorized));
-        }
-        self.with_connection(|connection| {
-            let transaction = connection.unchecked_transaction()?;
-            if let Some(project) = project {
-                crate::validate_project_exists(&transaction, project)?;
-            }
-            let plan = load_plan(&transaction, project, seat)?;
-            transaction.commit()?;
-            Ok(plan)
-        })
-    }
-
     /// Reads the first or next bounded page of an authorized seat's todo plan.
     #[expect(
         clippy::too_many_arguments,

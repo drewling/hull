@@ -20,7 +20,8 @@ use objc2_foundation::{MainThreadMarker, NSData, NSSize, NSString, ns_string};
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::{
-    shell::RuntimeHostGlobal, sidebar::PROJECT_PAGE_SIZE, voice_preferences::VoicePreferences,
+    shell::RuntimeHostGlobal, sidebar::load_consistent_project_window,
+    voice_preferences::VoicePreferences,
 };
 
 const MAX_PROJECT_ROWS: usize = 5;
@@ -189,24 +190,12 @@ async fn project_names(
 ) -> Result<BTreeMap<ProjectId, String>, crate::runtime_data::ProjectLoadError> {
     let wanted: BTreeSet<_> = working.keys().flatten().copied().collect();
 
-    let mut names = BTreeMap::new();
-    let mut offset = 0;
-    loop {
-        let page = data.load_projects(offset, PROJECT_PAGE_SIZE).await?;
-        names.extend(
-            page.projects
-                .into_iter()
-                .filter(|project| wanted.contains(&project.id))
-                .map(|project| (project.id, project.name)),
-        );
-        if names.len() == wanted.len() {
-            return Ok(names);
-        }
-        let Some(next_offset) = page.next_offset else {
-            return Ok(names);
-        };
-        offset = next_offset;
-    }
+    Ok(load_consistent_project_window(data)
+        .await?
+        .into_iter()
+        .filter(|project| wanted.contains(&project.id))
+        .map(|project| (project.id, project.name))
+        .collect())
 }
 
 fn choose(choice: Choice, cx: &mut App) {
@@ -319,55 +308,4 @@ fn row(
     unsafe { item.setTarget(Some(target)) };
     item.setEnabled(enabled);
     item
-}
-
-#[cfg(test)]
-mod tests {
-    use super::project_names;
-    use crate::{runtime_data::RuntimeHostData, sidebar::PROJECT_PAGE_SIZE};
-    use hull_core::ProjectId;
-    use hull_runtime::{HostProviderRouteSettings, Runtime};
-    use std::collections::BTreeMap;
-
-    #[test]
-    fn project_names_finds_an_active_project_after_the_first_page() {
-        let root = tempfile::tempdir().unwrap();
-        let executor = tokio::runtime::Runtime::new().unwrap();
-        let active = ProjectId::new();
-        crate::runtime_data::test_support::seed_project_list(
-            &root,
-            // Newest first, so the oldest lands on the second page.
-            std::iter::once((active, "Active project".to_owned())).chain(
-                (0..PROJECT_PAGE_SIZE).map(|index| (ProjectId::new(), format!("Project {index}"))),
-            ),
-        );
-        let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
-        executor.block_on(async {
-            let first = runtime.list_projects(0, PROJECT_PAGE_SIZE).await.unwrap();
-            let next = first.next_offset.expect("a second project page");
-            let second = runtime
-                .list_projects(next, PROJECT_PAGE_SIZE)
-                .await
-                .unwrap()
-                .projects
-                .into_iter()
-                .next()
-                .expect("second page has a project");
-            assert_eq!(second.id, active);
-            assert!(!first.projects.iter().any(|project| project.id == active));
-        });
-        let data = RuntimeHostData::for_test(
-            runtime,
-            executor.handle().clone(),
-            HostProviderRouteSettings::default(),
-        );
-        let names = executor
-            .block_on(project_names(&data, &BTreeMap::from([(Some(active), 1)])))
-            .unwrap();
-
-        assert_eq!(
-            names.get(&active).map(String::as_str),
-            Some("Active project")
-        );
-    }
 }

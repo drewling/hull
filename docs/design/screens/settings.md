@@ -32,7 +32,6 @@ Job: find a setting and change it, with every page built the same way.
 | Messages | Send messages while a seat is working: "It reads them at its next step. Turn this off to wait until it finishes." The composer keeps the ⌘↩ hint. |
 | Dictation | Hold to talk, then Voice model with its name and "Downloaded" (or its state and action). The credit, "Audio stays on this Mac. Parakeet TDT 0.6B v3 int8 by NVIDIA · CC BY 4.0.", is 11pt muted at the end of the group. |
 | This Mac | Keep Mac awake while seats work ("Only while plugged in. The display can still sleep."). It stays in the menu bar too. |
-| Move your setup | Export setup and Import setup, each with its button. |
 
 ## Appearance
 [Light](../previews/settings-appearance-light.png), [dark](../previews/settings-appearance-dark.png). Every choice applies and saves at once. A failed save shows one error toast with Retry.

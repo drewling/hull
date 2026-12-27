@@ -1,8 +1,6 @@
 use crate::runtime_error::RuntimeStoreFailure;
 use crate::{PromptId, Runtime, RuntimeError};
-use hull_core::{
-    ContentHash, Message, ProjectId, ProjectRelativePath, Role, SeatId, SourceRevision,
-};
+use hull_core::{Message, ProjectId, ProjectRelativePath, Role, SeatId};
 use hull_core::{ProjectFolders, ProjectRecord};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -25,7 +23,6 @@ pub enum PromptLayerKind {
     Base,
     /// The seat's persistent role prompt, edited in Hull.
     SeatRole,
-    Seat,
     Skills,
     GlobalInstructions,
     ProjectInstructions,
@@ -157,7 +154,7 @@ impl Runtime {
             None => {
                 let data_dir = self.global_instructions_dir();
                 let mut instructions =
-                    load_prompt_instructions(None, None, data_dir.as_deref(), None).await?;
+                    load_prompt_instructions(None, None, data_dir.as_deref()).await?;
                 let skills = self.skill_layer(None).await;
                 instructions.layers = ordered_layers(instructions.layers, skills, None);
                 Ok(instructions)
@@ -182,7 +179,6 @@ impl Runtime {
         let project_root = project_root(self, &roster.project).await?;
         let (folders, working_directory) =
             self.resolved_seat_working_directory(project, seat).await?;
-        let seat_source = self.seat_instruction_source(project, seat).await?;
         let data_dir = self.global_instructions_dir();
         let mut instructions = load_prompt_instructions(
             Some(project_root.as_path()),
@@ -191,7 +187,6 @@ impl Runtime {
                 &working_directory,
             )),
             data_dir.as_deref(),
-            seat_source.as_ref(),
         )
         .await?;
         let environment = environment_layer(&folders, &working_directory, &project_root);
@@ -201,15 +196,6 @@ impl Runtime {
             Some(environment.await),
         );
         Ok(instructions)
-    }
-
-    async fn seat_instruction_source(
-        &self,
-        project: ProjectId,
-        seat: SeatId,
-    ) -> Result<Option<SourceRevision>, RuntimeError> {
-        self.store_call(move |store| store.portable_seat_source(project, seat))
-            .await
     }
 
     /// The project's folders and the folder a seat works in: its saved working directory, else
@@ -251,17 +237,13 @@ impl Runtime {
     }
 }
 
-/// The seat's own file first, then skills, the user's and project's files, and the environment.
+/// Skills, then the user's and project's files, then the environment.
 fn ordered_layers(
     instructions: Vec<PromptContextLayer>,
     skills: Option<PromptContextLayer>,
     environment: Option<String>,
 ) -> Vec<PromptContextLayer> {
-    let (mut ordered, mut rest): (Vec<_>, Vec<_>) = instructions
-        .into_iter()
-        .partition(|item| item.kind == PromptLayerKind::Seat);
-    ordered.extend(skills);
-    ordered.append(&mut rest);
+    let mut ordered = skills.into_iter().chain(instructions).collect::<Vec<_>>();
     if let Some(environment) = environment {
         ordered.push(layer(
             PromptLayerKind::Environment,
@@ -279,36 +261,10 @@ pub(crate) async fn load_prompt_instructions(
     project_root: Option<&Path>,
     working_directory: Option<(&Path, &Path)>,
     user_data_dir: Option<&Path>,
-    seat_source: Option<&SourceRevision>,
 ) -> Result<LoadedPromptInstructions, RuntimeError> {
-    let root = match project_root {
-        Some(root) => Some(root.to_path_buf()),
-        None if seat_source.is_some() => return Err(RuntimeError::ContextSourceUnavailable),
-        None => None,
-    };
     let mut layers = Vec::new();
     let mut diagnostics = Vec::new();
     let mut loading = InstructionLoading::default();
-
-    if let Some(source) = seat_source {
-        let loaded = load_project_instruction_source(
-            root.as_deref()
-                .ok_or(RuntimeError::ContextSourceUnavailable)?,
-            &source.path,
-            &source.content_hash,
-            &mut loading,
-        )
-        .await?;
-        if loaded.truncated {
-            diagnostics.push(truncation_diagnostic(&loaded.path));
-        }
-        layers.push(layer(
-            PromptLayerKind::Seat,
-            Some(loaded.path),
-            loaded.text,
-            loaded.truncated,
-        ));
-    }
 
     if let Some(data_dir) = user_data_dir {
         let path = data_dir.join("AGENTS.md");
@@ -502,7 +458,7 @@ async fn push_with_imports(
                     "more than four imports deep, so it was not loaded.",
                 ));
             } else if loading.first_load(&canonical).await? {
-                match read_instruction_file(canonical, None, &mut loading.bytes).await {
+                match read_instruction_file(canonical, &mut loading.bytes).await {
                     Ok(loaded) => {
                         next = Some((loaded, depth));
                         break;
@@ -659,26 +615,9 @@ async fn load_instruction_path(
     if !loading.first_load(&canonical).await? {
         return Ok(None);
     }
-    read_instruction_file(canonical, None, &mut loading.bytes)
+    read_instruction_file(canonical, &mut loading.bytes)
         .await
         .map(Some)
-}
-
-async fn load_project_instruction_source(
-    root: &Path,
-    relative: &hull_core::ProjectRelativePath,
-    expected_hash: &ContentHash,
-    loading: &mut InstructionLoading,
-) -> Result<LoadedText, RuntimeError> {
-    let candidate = root.join(relative.as_str());
-    let canonical = tokio::fs::canonicalize(candidate)
-        .await
-        .map_err(context_source_error)?;
-    if !canonical.starts_with(root) {
-        return Err(RuntimeError::ContextSourceUnavailable);
-    }
-    loading.first_load(&canonical).await?;
-    read_instruction_file(canonical, Some(expected_hash), &mut loading.bytes).await
 }
 
 async fn environment_layer(

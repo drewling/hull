@@ -66,11 +66,7 @@ impl BoundProjectRoot {
                 _ => return Err(RuntimeError::ProjectRootChanged),
             }
         }
-        Ok(Self::from_opened(path, directory))
-    }
-
-    pub(crate) fn from_opened(path: PathBuf, directory: File) -> Self {
-        Self { path, directory }
+        Ok(Self { path, directory })
     }
 
     pub(crate) fn path(&self) -> &Path {

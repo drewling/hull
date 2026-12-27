@@ -173,7 +173,7 @@ impl ComposerStartFixture {
         WorkStartPlan {
             create: CreateWorkInput {
                 task: self.task,
-                scope: Scope::new(self.project, None, None).unwrap(),
+                scope: Scope::of_project(self.project),
                 title: "Say only: Started reply".into(),
                 outcome: "A different outcome field that is not the prompt".into(),
                 done_condition: Some("The requested output is returned".into()),

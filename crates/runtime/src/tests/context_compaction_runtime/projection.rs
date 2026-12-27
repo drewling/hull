@@ -24,7 +24,7 @@ async fn runtime_falls_back_when_projection_target_is_filtered_from_prompt_histo
             seat,
             crate::SeatMessageExecution {
                 run: RunId::new(),
-                work: Some((hull_core::Scope::new(project, None, None).unwrap(), task)),
+                work: Some((hull_core::Scope::of_project(project), task)),
                 max_output_tokens: Some(32),
             },
             hull_providers::RouteId::from("scripted-route"),

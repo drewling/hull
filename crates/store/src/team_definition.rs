@@ -1,7 +1,7 @@
 use crate::valid_team_text;
 use crate::{
-    ContentHash, MissionId, ProjectId, SeatId, SeatModelRoute, SliceId, Store, StoreError,
-    Timestamp, normalize_project_name, parse_id, timestamp_text,
+    ContentHash, MissionId, ProjectId, SeatId, SeatModelRoute, Store, StoreError, Timestamp,
+    normalize_project_name, parse_id, timestamp_text,
 };
 use hull_core::PodId;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -41,13 +41,6 @@ pub struct ProjectTeamMission {
     pub name: String,
     pub goal: Option<String>,
     pub done_condition: Option<String>,
-    pub slices: Vec<ProjectTeamSlice>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProjectTeamSlice {
-    pub id: SliceId,
-    pub name: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -182,15 +175,9 @@ fn validate_definition(
         return Err(INVALID_DEFINITION);
     }
     let mut mission_ids = HashSet::new();
-    let mut slice_ids = HashSet::new();
     for mission in &definition.missions {
         if !mission_ids.insert(mission.id) || !valid_team_text(&mission.name) {
             return Err(INVALID_DEFINITION);
-        }
-        for slice in &mission.slices {
-            if !slice_ids.insert(slice.id) || !valid_team_text(&slice.name) {
-                return Err(INVALID_DEFINITION);
-            }
         }
     }
     Ok(name)
@@ -337,10 +324,6 @@ fn upsert_missions(
          ON CONFLICT(id) DO UPDATE SET retired=0,name=excluded.name,goal=excluded.goal,done_condition=excluded.done_condition
          WHERE missions.project_id=excluded.project_id",
     )?;
-    let mut write_slice = transaction.prepare(
-        "INSERT INTO slices(id,project_id,mission_id,name) VALUES(?1,?2,?3,?4)
-         ON CONFLICT(id) DO UPDATE SET retired=0,name=excluded.name WHERE slices.project_id=excluded.project_id AND slices.mission_id=excluded.mission_id",
-    )?;
     for mission in &definition.missions {
         let mission_id = mission.id.to_string();
         let changed = write_mission.execute(params![
@@ -354,19 +337,6 @@ fn upsert_missions(
             return Err(StoreError::Project(
                 crate::ProjectErrorKind::DefinitionConflict,
             ));
-        }
-        for slice in &mission.slices {
-            let changed = write_slice.execute(params![
-                slice.id.to_string(),
-                project,
-                mission_id,
-                slice.name
-            ])?;
-            if changed == 0 {
-                return Err(StoreError::Project(
-                    crate::ProjectErrorKind::DefinitionConflict,
-                ));
-            }
         }
     }
     Ok(())
@@ -483,32 +453,15 @@ pub(crate) fn load_active_missions(
             row.get::<_, Option<String>>(3)?,
         ))
     })?;
-    let mut slice_statement = connection.prepare(
-        "SELECT id,name FROM slices WHERE project_id=?1 AND retired=0 AND mission_id=?2 ORDER BY rowid",
-    )?;
     let mut missions = Vec::new();
     for row in rows {
         let (id, name, goal, done_condition) = row?;
         let id = parse_id::<MissionId>(&id)?;
-        let slice_rows = slice_statement
-            .query_map(params![project.to_string(), id.to_string()], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })?;
-        let slices = slice_rows
-            .map(|row| {
-                let (id, name) = row?;
-                Ok(ProjectTeamSlice {
-                    id: parse_id::<SliceId>(&id)?,
-                    name,
-                })
-            })
-            .collect::<Result<Vec<_>, StoreError>>()?;
         missions.push(ProjectTeamMission {
             id,
             name,
             goal,
             done_condition,
-            slices,
         });
     }
     Ok(missions)

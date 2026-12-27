@@ -10,19 +10,6 @@ use super::{
 };
 
 impl DecisionsView {
-    #[cfg(feature = "offscreen-capture")]
-    pub(super) fn capture_retained_refresh(&self) -> bool {
-        std::env::var("HULL_OFFSCREEN_SCENARIO").is_ok()
-            && std::env::var("HULL_CAPTURE_INBOX_REFRESH_FAILURE").as_deref() == Ok("1")
-            && self.data.data_dir().is_some_and(|path| {
-                crate::offscreen_capture::is_marked_scratch(path)
-                    && path.join(".hull-inbox-refresh-fail").is_file()
-            })
-            && !self.state.rows.is_empty()
-            && self.state.selected.is_some()
-            && !self.state.draft.is_empty()
-    }
-
     pub(super) fn retained_load_failure(&self) -> Option<CommandId> {
         let (request, _) = self.failed_load?;
         (!self.inline
@@ -140,24 +127,6 @@ impl DecisionsView {
         self.failed_load = None;
         let cursor = if append { self.state.next } else { None };
         let ready_page = append && self.state.status == InboxStatus::Ready && cursor.is_some();
-        #[cfg(feature = "offscreen-capture")]
-        static PAGE_FAILED_ONCE: std::sync::atomic::AtomicBool =
-            std::sync::atomic::AtomicBool::new(false);
-        #[cfg(feature = "offscreen-capture")]
-        let capture_page_failure = ready_page
-            && std::env::var("HULL_OFFSCREEN_SCENARIO").is_ok()
-            && std::env::var("HULL_CAPTURE_INBOX_PAGE_ERROR").as_deref() == Ok("once")
-            && self
-                .data
-                .data_dir()
-                .is_some_and(crate::offscreen_capture::is_marked_scratch)
-            && !PAGE_FAILED_ONCE.swap(true, std::sync::atomic::Ordering::Relaxed);
-        #[cfg(feature = "offscreen-capture")]
-        let capture_failure = !append
-            && self.capture_retained_refresh()
-            && self.data.data_dir().is_some_and(|path| {
-                std::fs::remove_file(path.join(".hull-inbox-refresh-fail")).is_ok()
-            });
         let request = self.state.begin_load(self.state.filter);
         self._skeleton_deadline = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
@@ -201,14 +170,6 @@ impl DecisionsView {
             let result = data
                 .load_inbox(request, query(), filter.runtime_filter(), cursor)
                 .await;
-            #[cfg(feature = "offscreen-capture")]
-            let result = if capture_failure || capture_page_failure {
-                let mut failed = result;
-                failed.result = Err(ProjectLoadError::Busy);
-                failed
-            } else {
-                result
-            };
             let seat_names = load_project_seat_names(
                 &data,
                 result

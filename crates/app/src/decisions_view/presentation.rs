@@ -159,18 +159,14 @@ impl Render for DecisionsView {
             .child(self.render_tabs(window, cx))
             .child(self.render_list(window, cx).w_full().flex_1().min_h_0());
         let narrow = window.bounds().size.width < px(INBOX_DETAIL_BREAKPOINT);
-        // A narrow list fills the window, so it has no divider to carry up.
-        let list = list.when(!narrow, |list| {
-            list.child(crate::components::titlebar_divider(cx).right(px(-1.)))
-        });
         let detail = self.render_detail(window, cx);
         // A question's project file opens beside it, or in its place when there is no room.
         let detail = self
             .file_preview
             .update(cx, |preview, cx| {
                 // The back row spans both panes, so the split starts below it.
-                let top = !(narrow && self.detail_open);
-                preview.render_split(detail.into_any_element(), top, window, cx)
+                let reaches_top = !(narrow && self.detail_open);
+                preview.render_split(detail.into_any_element(), reaches_top, window, cx)
             })
             // Beside the list, the pair shares what the list leaves.
             .min_w_0();
@@ -181,15 +177,21 @@ impl Render for DecisionsView {
                 .flex()
                 .flex_col()
                 .items_start()
-                .child(div().w_full().flex().justify_start().px_6().child(
-                    back_button("inbox-back", "questions").on_click(cx.listener(
-                        |this, _, window, cx| {
-                            this.close_detail(window, cx);
-                            this.focus_visible_row(window, cx);
-                            cx.notify();
-                        },
-                    )),
-                ))
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .justify_start()
+                        .px_6()
+                        .pt(px(crate::shell::TITLEBAR_HEIGHT))
+                        .child(back_button("inbox-back", "questions").on_click(cx.listener(
+                            |this, _, window, cx| {
+                                this.close_detail(window, cx);
+                                this.focus_visible_row(window, cx);
+                                cx.notify();
+                            },
+                        ))),
+                )
                 .child(detail.w_full())
         } else if narrow {
             div().flex_1().min_h_0().flex().child(list.w_full())

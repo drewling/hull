@@ -68,7 +68,7 @@ async fn seed_project_work(
     runtime
         .create_work(CreateWorkInput {
             task,
-            scope: Scope::new(project, None, None).unwrap(),
+            scope: Scope::of_project(project),
             title: "Continue a blocked task".into(),
             outcome: "Resume after a routine choice".into(),
             done_condition: Some("The continuation run is recorded".into()),
@@ -90,7 +90,7 @@ fn decision_request(
     decision: DecisionId,
     option: DecisionOptionId,
 ) -> DecisionRequest {
-    let scope = Scope::new(project, None, None).unwrap();
+    let scope = Scope::of_project(project);
     DecisionRequest {
         id: decision,
         revision: DecisionRevision::FIRST,

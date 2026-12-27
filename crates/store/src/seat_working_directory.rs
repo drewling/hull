@@ -128,7 +128,7 @@ mod tests {
         store
             .create_work(super::super::CreateWorkInput {
                 task,
-                scope: Scope::new(project, None, None).unwrap(),
+                scope: Scope::of_project(project),
                 title: "Set working directory".into(),
                 outcome: "The active seat sets its working directory".into(),
                 done_condition: Some("The preference is persisted".into()),

@@ -476,7 +476,7 @@ async fn add_project(runtime: &Runtime, call: &ToolCall) -> ToolOutcome {
                 "The folder's project definition conflicts with an existing project.",
             );
         }
-        Err(ProjectFolderImportError::Definition(_)) => {
+        Err(ProjectFolderImportError::Read) => {
             return tool_error(
                 "invalid_project_definition",
                 "The folder has an invalid project definition.",

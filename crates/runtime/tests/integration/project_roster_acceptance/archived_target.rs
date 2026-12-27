@@ -103,5 +103,4 @@ async fn every_seat_rejects_team_creation_in_an_archived_project() {
         .unwrap();
     assert_eq!(tree.missions.len(), 1);
     assert_eq!(tree.missions[0].id, mission);
-    assert!(tree.missions[0].slices.is_empty());
 }

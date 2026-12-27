@@ -25,20 +25,17 @@ mod hooks;
 pub mod host_config;
 mod prompts;
 pub use prompts::{Prompt, PromptId, Prompts, RetiredEdit};
-mod file_claims;
 mod manual_compaction;
 mod message_helpers;
 mod network_path;
-mod portable_instruction_update;
 mod presence;
 mod project_active_work;
 mod project_apply_patch;
 mod project_contexts;
-mod project_definition;
-mod project_definition_runtime;
 mod project_edit;
 mod project_file_read;
 mod project_file_write;
+mod project_folder;
 mod project_git;
 mod project_home;
 mod project_instructions;
@@ -96,15 +93,9 @@ mod seat_messages;
 pub mod seat_model;
 mod seat_view;
 mod seat_working_directory_tool;
-mod setup_transfer;
 mod shell;
 mod side_reply;
 pub use project_shell::ShellActivity;
-pub use setup_transfer::{
-    SetupChange, SetupExportSummary, SetupFolder, SetupFolderUse, SetupHook, SetupHookPreview,
-    SetupImportChoices, SetupImportPlan, SetupItem, SetupMcpNeed, SetupMcpPreview, SetupSignIn,
-    SetupValueKind,
-};
 pub use shell::LiveShellOutput;
 mod shell_environment;
 mod skill_management;
@@ -143,8 +134,8 @@ pub use host_config::{
     open_host_runtime, open_project_free_host_runtime,
 };
 pub use hull_core::{
-    AwayBriefing, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId, DecisionHistoryPage,
-    PodId, PresenceMode, ProjectCompletedWorkItem, ProjectCompletedWorkPage, SeatModelRoute,
+    AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId, DecisionHistoryPage, PodId,
+    PresenceMode, ProjectCompletedWorkItem, ProjectCompletedWorkPage, SeatModelRoute,
     SeatModelSelection, SetPresenceInput, WorkEvidenceArtifactSelection, WorkOutcomeCursor,
     WorkOutcomePage,
 };
@@ -157,8 +148,8 @@ pub use hooks::{
 };
 pub use hull_providers::{
     CredentialRef, FailureKind, Provider, ProviderEffort, ProviderError, ProviderEvent,
-    ProviderFuture, ProviderId, ProviderModel, ProviderModelPricing, ProviderRequest,
-    ProviderSpeed, ProviderStream, Route, RouteId,
+    ProviderFuture, ProviderId, ProviderModel, ProviderRequest, ProviderSpeed, ProviderStream,
+    Route, RouteId,
 };
 pub use project_active_work::{
     ActiveWorkSeatFreshness, ProjectActiveWorkItem, ProjectActiveWorkSnapshot,
@@ -166,10 +157,7 @@ pub use project_active_work::{
 pub use project_contexts::{
     ProjectRecoveryIssue, ProjectRootRecoveryOutcome, ProjectRuntimeContexts,
 };
-pub use project_definition::{
-    ProjectDefinitionError, ProjectFolderImport, ProjectFolderImportError,
-};
-pub use project_definition_runtime::ProjectFolderAdded;
+pub use project_folder::{ProjectFolderAdded, ProjectFolderImport, ProjectFolderImportError};
 pub use project_home::ProjectHomeSnapshot;
 pub use project_root::{RootHealth, canonical_project_root};
 pub use prompt_context::{
@@ -222,8 +210,8 @@ use hull_store::{Store, StoreError};
 pub use manual_compaction::{CompactContextInput, CompactionKind};
 pub use tools::{
     ChatHistoryMatch, ChatHistoryPage, McpServerFailure, McpServerRegistration, McpTransportConfig,
-    NativeSearchContext, ProcessLimits, RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture,
-    ToolRegistration, ToolRegistrationError,
+    NativeSearchContext, RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture,
+    ToolRegistration,
 };
 pub use wake_runtime::{
     WakeDispatchDelivery, WakeDispatchInput, WakeDispatchOutcome, WakeDispatchStart,

@@ -120,11 +120,12 @@ async fn discovery_preserves_a_rejected_call_until_an_authorized_call_succeeds()
         .to_string(),
     )
     .unwrap();
-    let list = sse_tool_call("mcp_servers", &serde_json::json!({"action":"list"}));
-    let test = sse_tool_call(
-        "mcp_servers",
-        &serde_json::json!({"action":"test","name":"fixture"}),
-    );
+    let servers = |arguments: &str| {
+        let code = format!("return (await tools.mcp_servers({arguments})).text[0]");
+        sse_tool_call("code_mode", &serde_json::json!({ "code": code }))
+    };
+    let list = servers("{action:'list'}");
+    let test = servers("{action:'test', name:'fixture'}");
     let call = sse_tool_call("code_mode", &serde_json::json!({"code":CALL_ECHO}));
     let (endpoint, server) = provider(vec![
         list.clone(), call.clone(), list.clone(), test, call, list,
@@ -146,7 +147,7 @@ async fn discovery_preserves_a_rejected_call_until_an_authorized_call_succeeds()
             let [ContentBlock::Text { text }] = content.as_slice() else {
                 return None;
             };
-            let value: serde_json::Value = serde_json::from_str(text).ok()?;
+            let value: serde_json::Value = serde_json::from_str(text.lines().next()?).ok()?;
             let row = value.get(0).unwrap_or(&value);
             let outcome = row.get("last_call")?.as_str()?;
             assert_eq!(row["status"], "tools_listed");
@@ -176,26 +177,10 @@ async fn code_mode_calls_a_host_mcp_server_saved_in_settings() {
     let (endpoint, server) = provider(vec![
         sse_tool_call("code_mode", &serde_json::json!({"code": CALL_ECHO})),
         sse_tool_call("code_mode", &serde_json::json!({"code":r#"
-            const results = [];
-            for (let i = 0; i < 12; i++) {
-                const result = await tools.mcp__fixture__echo({text: 'Window 123 ' + '🌱'.repeat(300000) + 'last-window'});
-                if (result.status !== 'success' || !result.output_id || result.output_bytes <= 1000000) throw new Error('missing metadata');
-                const preview = result.detail.content[0].value.text;
-                if (!/Window \d+/.test(preview) || preview.length > 32768) throw new Error('invalid preview');
-                results.push(result);
-            }
-            const result = results[results.length - 1];
-            let page = codeOutput(result.output_id, 0), bytes = 0, found = false;
-            do {
-                if (page.status !== 'success') throw new Error('page failed');
-                found ||= page.text[0].includes('last-window');
-                if (page.next_offset == null) break;
-                if (page.next_offset <= bytes) throw new Error('no progress');
-                bytes = page.next_offset;
-                page = codeOutput(result.output_id, bytes);
-            } while (true);
+            const result = await tools.mcp__fixture__echo({text: 'Window 123 ' + '🌱'.repeat(300000) + 'last-window'});
+            if (!result.text[0].includes('last-window')) throw new Error('the script did not get it whole');
             image(result);
-            return found && bytes > 1000000 ? 'paged all windows' : 'missing data';
+            return 'kept the whole result';
         "#})),
         "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".into(),
     ]);
@@ -203,8 +188,8 @@ async fn code_mode_calls_a_host_mcp_server_saved_in_settings() {
     let results = echo_results(&run_hull_chat(root.path()).await);
     server.join().unwrap();
     assert!(results.contains("via host"), "{results}");
-    assert!(results.contains("paged all windows"), "{results}");
-    // The model gets only the images a script asks for, also from a result too large to inline.
+    assert!(results.contains("kept the whole result"), "{results}");
+    // The model gets only the images a script asks for, also from a result too large to return.
     let [unasked, asked] = results.lines().collect::<Vec<_>>()[..] else {
         panic!("{results}");
     };
@@ -266,10 +251,13 @@ async fn code_mode_calls_a_server_the_agent_just_added_in_the_same_run() {
     let root = tempfile::tempdir().unwrap();
     let (endpoint, server) = provider(vec![
         sse_tool_call(
-            "mcp_servers",
-            &serde_json::json!({"action": "add", "name": "fixture", "transport": "stdio",
-                "command": "python3", "args": [fixture(), "stdio"],
-                "env": {"MCP_CALL_LOG": root.path().join("calls")}}),
+            "code_mode",
+            &serde_json::json!({"code": format!(
+                "return await tools.mcp_servers({})",
+                serde_json::json!({"action": "add", "name": "fixture", "transport": "stdio",
+                    "command": "python3", "args": [fixture(), "stdio"],
+                    "env": {"MCP_CALL_LOG": root.path().join("calls")}})
+            )}),
         ),
         sse_tool_call("code_mode", &serde_json::json!({"code": CALL_ECHO})),
         "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".into(),
@@ -278,8 +266,8 @@ async fn code_mode_calls_a_server_the_agent_just_added_in_the_same_run() {
     let results = echo_results(&run_hull_chat(root.path()).await);
     let requests = server.join().unwrap();
     assert!(
-        requests[2].contains("mcp__fixture__echo"),
-        "the request after the add must offer the new tool"
+        requests[1].contains("mcp__fixture: MCP server"),
+        "the request after the add must offer the new server"
     );
     assert!(results.contains("via host"), "{results}");
 }

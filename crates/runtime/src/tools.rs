@@ -12,7 +12,6 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -61,7 +60,6 @@ pub(crate) fn host_tool_registrations_with_user_root(
         ToolRegistration::project_grep(project),
         ToolRegistration::project_glob(project),
         ToolRegistration::project_apply_patch(project),
-        ToolRegistration::project_claim_file(project),
     ];
     tools.push(ToolRegistration::skill_with_scope(Some(project), user_root));
     tools.push(fetch.unwrap_or_else(crate::web_fetch::registration));
@@ -80,21 +78,19 @@ pub(crate) fn host_tool_registrations_with_user_root(
         ToolRegistration::project_rename_pod(project),
         ToolRegistration::project_set_seat_pod(project),
         ToolRegistration::project_set_working_directory(project),
-        ToolRegistration::project_update_lead_seat_instructions(project),
     ]);
     tools
 }
 
 /// Project tools a call can aim at another project by naming it with `project_id`. Hull chat
 /// offers them for any project; dispatch runs the target project's own registration.
-pub(crate) fn targetable_tool_schemas() -> [ToolSchema; 11] {
+pub(crate) fn targetable_tool_schemas() -> [ToolSchema; 10] {
     [
         project_shell_schema(),
         project::project_file_read_schema(),
         project::project_file_write_schema(),
         project::project_edit_schema(),
         project::project_apply_patch_schema(),
-        project::project_claim_file_schema(),
         project::project_grep_schema(),
         project::project_glob_schema(),
         project::project_list_missions_schema(),
@@ -149,11 +145,6 @@ pub(crate) fn no_project() -> ToolOutcome {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("tool execution failed")]
 pub struct ToolFailure;
-
-/// A host-supplied process registration was not safe to admit.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("bounded process registration is invalid")]
-pub struct ToolRegistrationError;
 
 /// Only direct tools can end or yield a turn. Their display text is independent of this result.
 pub(crate) enum TurnEffect {
@@ -294,10 +285,6 @@ pub trait RuntimeTool: Send + Sync {
         None
     }
 
-    fn validate(&self, _context: &RunContext, _call: &ToolCall) -> bool {
-        true
-    }
-
     fn invoke(
         &self,
         context: ToolExecutionContext,
@@ -334,9 +321,6 @@ impl RuntimeTool for ListRetainedWorktreesTool {
     fn project_scope(&self) -> Option<ProjectId> {
         Some(self.project)
     }
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
-    }
     fn invoke(
         &self,
         context: ToolExecutionContext,
@@ -359,10 +343,6 @@ impl RuntimeTool for ListSeatsTool {
 
     fn project_scope(&self) -> Option<ProjectId> {
         Some(self.project)
-    }
-
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
     }
 
     fn invoke(
@@ -408,10 +388,6 @@ impl RuntimeTool for ReadWorkOutcomeTool {
         Some(self.project)
     }
 
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
-    }
-
     fn invoke(
         &self,
         context: ToolExecutionContext,
@@ -442,10 +418,6 @@ impl RuntimeTool for SendMessageTool {
         Some(self.project)
     }
 
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
-    }
-
     fn invoke(
         &self,
         context: ToolExecutionContext,
@@ -473,10 +445,6 @@ impl RuntimeTool for CancelWorkTool {
         Some(self.project)
     }
 
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
-    }
-
     fn invoke(
         &self,
         context: ToolExecutionContext,
@@ -502,14 +470,6 @@ impl RuntimeTool for SetSeatPodTool {
 
     fn project_scope(&self) -> Option<ProjectId> {
         Some(self.project)
-    }
-
-    fn validate(&self, context: &RunContext, call: &ToolCall) -> bool {
-        let target = call
-            .arguments()
-            .get("project_id")
-            .and_then(|value| serde_json::from_value(value.clone()).ok());
-        context.project() == Some(self.project) || target == Some(self.project)
     }
 
     fn invoke(
@@ -547,14 +507,6 @@ impl RuntimeTool for RenamePodTool {
         Some(self.project)
     }
 
-    fn validate(&self, context: &RunContext, call: &ToolCall) -> bool {
-        let target = call
-            .arguments()
-            .get("project_id")
-            .and_then(|value| serde_json::from_value(value.clone()).ok());
-        context.project() == Some(self.project) || target == Some(self.project)
-    }
-
     fn invoke(
         &self,
         context: ToolExecutionContext,
@@ -568,46 +520,6 @@ impl RuntimeTool for RenamePodTool {
                 context.run.owner,
                 context.run.run,
                 context.run.owner,
-                &call,
-                cancellation,
-            )
-            .await)
-        })
-    }
-}
-
-struct UpdateInstructionsTool {
-    project: ProjectId,
-    schema: ToolSchema,
-}
-
-impl RuntimeTool for UpdateInstructionsTool {
-    fn schema(&self) -> &ToolSchema {
-        &self.schema
-    }
-
-    fn project_scope(&self) -> Option<ProjectId> {
-        Some(self.project)
-    }
-
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
-    }
-
-    fn invoke(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
-        Box::pin(async move {
-            let root = context.project_root.clone().ok_or(ToolFailure)?;
-            Ok(crate::portable_instruction_update::update(
-                &context.runtime,
-                self.project,
-                root,
-                &context.run,
-                context.tool_round,
                 &call,
                 cancellation,
             )
@@ -643,14 +555,6 @@ impl RuntimeTool for ShellTool {
 
     fn project_scope(&self) -> Option<ProjectId> {
         self.project
-    }
-
-    fn validate(&self, context: &RunContext, call: &ToolCall) -> bool {
-        let target = call
-            .arguments()
-            .get("project_id")
-            .and_then(|value| serde_json::from_value(value.clone()).ok());
-        context.project() == self.project || (target.is_some() && target == self.project)
     }
 
     fn invoke(
@@ -711,77 +615,6 @@ impl RuntimeTool for ShellTool {
     }
 }
 
-struct BoundedProcessTool {
-    project: ProjectId,
-    root: PathBuf,
-    executable: PathBuf,
-    fixed_args: Arc<[String]>,
-    limits: ProcessLimits,
-    schema: ToolSchema,
-}
-
-impl RuntimeTool for BoundedProcessTool {
-    fn schema(&self) -> &ToolSchema {
-        &self.schema
-    }
-
-    fn project_scope(&self) -> Option<ProjectId> {
-        Some(self.project)
-    }
-
-    fn validate(&self, context: &RunContext, call: &ToolCall) -> bool {
-        context.project() == Some(self.project)
-            && call.arguments()["input"]
-                .as_str()
-                .is_some_and(|value| value.len() <= self.limits.max_input_bytes)
-    }
-
-    fn invoke(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
-        Box::pin(async move {
-            let root = self.root.clone();
-            if !context
-                .runtime
-                .blocking_call(move || Ok(hull_store::validate_project_root(&root).is_ok()))
-                .await
-                .map_err(|_| ToolFailure)?
-            {
-                return Ok(tool_error(
-                    "invalid_project_root",
-                    "The registered process root has changed or is unavailable; no tool was run.",
-                ));
-            }
-            let environment = match context.runtime.shell_environment(&cancellation).await {
-                Ok(environment) => environment,
-                Err(_) if cancellation.is_cancelled() => return Ok(ToolOutcome::Cancelled),
-                Err(error) => return Ok(crate::project_shell::shell_not_started(&error)),
-            };
-            Ok(crate::bounded_process::run_bounded_process(
-                crate::bounded_process::ProcessRunConfig {
-                    authority: crate::bounded_process::ProcessAuthority::Project(self.project),
-                    root: self.root.clone(),
-                    executable: self.executable.clone(),
-                    fixed_args: self.fixed_args.clone(),
-                    stdin_data: call.arguments()["input"].as_str().map(str::to_owned),
-                    timeout: Some(self.limits.timeout),
-                    environment: environment.values.clone(),
-                    max_input_bytes: self.limits.max_input_bytes,
-                    max_output_bytes: self.limits.max_output_bytes,
-                },
-                &context.run,
-                cancellation,
-                None,
-            )
-            .await
-            .0)
-        })
-    }
-}
-
 struct FileReadTool {
     project: ProjectId,
     schema: ToolSchema,
@@ -794,19 +627,6 @@ impl RuntimeTool for FileReadTool {
 
     fn project_scope(&self) -> Option<ProjectId> {
         Some(self.project)
-    }
-
-    fn validate(&self, context: &RunContext, call: &ToolCall) -> bool {
-        let target = call
-            .arguments()
-            .get("project_id")
-            .and_then(|value| serde_json::from_value(value.clone()).ok());
-        (context.project() == Some(self.project) || target == Some(self.project))
-            && call
-                .arguments()
-                .get("path")
-                .and_then(serde_json::Value::as_str)
-                .is_some()
     }
 
     fn invoke(
@@ -882,25 +702,6 @@ impl RuntimeTool for FileEditTool {
         Some(self.project)
     }
 
-    fn validate(&self, context: &RunContext, call: &ToolCall) -> bool {
-        let args = call.arguments();
-        let target = args
-            .get("project_id")
-            .and_then(|value| serde_json::from_value(value.clone()).ok());
-        (context.project() == Some(self.project) || target == Some(self.project))
-            && args
-                .get("path")
-                .and_then(serde_json::Value::as_str)
-                .is_some()
-            && args["old_string"]
-                .as_str()
-                .is_some_and(|old| !old.is_empty())
-            && args["new_string"].as_str().is_some()
-            && args
-                .get("replace_all")
-                .is_none_or(serde_json::Value::is_boolean)
-    }
-
     fn invoke(
         &self,
         context: ToolExecutionContext,
@@ -927,88 +728,6 @@ impl RuntimeTool for FileEditTool {
     }
 }
 
-struct FileClaimTool {
-    project: ProjectId,
-    schema: ToolSchema,
-}
-
-impl RuntimeTool for FileClaimTool {
-    fn schema(&self) -> &ToolSchema {
-        &self.schema
-    }
-
-    fn project_scope(&self) -> Option<ProjectId> {
-        Some(self.project)
-    }
-
-    fn validate(&self, context: &RunContext, call: &ToolCall) -> bool {
-        let args = call.arguments();
-        let target = args
-            .get("project_id")
-            .and_then(|value| serde_json::from_value(value.clone()).ok());
-        (context.project() == Some(self.project) || target == Some(self.project))
-            && args.get("path").is_some_and(serde_json::Value::is_string)
-            && args
-                .get("release")
-                .is_none_or(serde_json::Value::is_boolean)
-    }
-
-    fn invoke(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
-        Box::pin(async move {
-            let root = match context.file_working_folder(self.project, &call).await? {
-                Ok(root) => root,
-                Err(outcome) => return Ok(outcome),
-            };
-            let path = call.arguments()["path"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned();
-            let release = call.arguments()["release"].as_bool().unwrap_or(false);
-            let target = tokio::task::spawn_blocking(move || {
-                crate::project_file_write::resolve_project_mutation_target(&root, &path, false)
-            })
-            .await
-            .map_err(|_| ToolFailure)?;
-            let Ok(target) = target else {
-                return Ok(tool_error(
-                    "invalid_path",
-                    "file path could not be resolved",
-                ));
-            };
-            let runtime = context.runtime.clone();
-            let identity = target.identity.clone();
-            let owner = context.run.owner;
-            let run = context.run.run;
-            let mutation_lock = runtime.inner.project_mutation_lock.clone();
-            let claimed = tokio::task::spawn_blocking(move || {
-                let _mutation = mutation_lock
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                runtime.set_file_claim_if_active(&identity, (owner, run), !release, &cancellation)
-            })
-            .await
-            .map_err(|_| ToolFailure)?;
-            let Ok(Some(())) = claimed else {
-                if let Err(holder) = claimed {
-                    let message = context.runtime.file_claim_message(holder).await;
-                    return Ok(tool_error("file_claimed", message));
-                }
-                return Ok(ToolOutcome::Cancelled);
-            };
-            Ok(if release {
-                tool_success(format!("released {}", target.display_path))
-            } else {
-                tool_success(format!("you are editing {}", target.display_path))
-            })
-        })
-    }
-}
-
 struct PatchTool {
     project: ProjectId,
     schema: ToolSchema,
@@ -1021,18 +740,6 @@ impl RuntimeTool for PatchTool {
 
     fn project_scope(&self) -> Option<ProjectId> {
         Some(self.project)
-    }
-
-    fn validate(&self, context: &RunContext, call: &ToolCall) -> bool {
-        let args = call.arguments();
-        let target = args
-            .get("project_id")
-            .and_then(|value| serde_json::from_value(value.clone()).ok());
-        (context.project() == Some(self.project) || target == Some(self.project))
-            && args
-                .get("patch")
-                .and_then(serde_json::Value::as_str)
-                .is_some()
     }
 
     fn invoke(
@@ -1079,22 +786,6 @@ impl RuntimeTool for FileWriteTool {
         Some(self.project)
     }
 
-    fn validate(&self, context: &RunContext, call: &ToolCall) -> bool {
-        let args = call.arguments();
-        let target = args
-            .get("project_id")
-            .and_then(|value| serde_json::from_value(value.clone()).ok());
-        (context.project() == Some(self.project) || target == Some(self.project))
-            && args
-                .get("path")
-                .and_then(serde_json::Value::as_str)
-                .is_some()
-            && args
-                .get("content")
-                .and_then(serde_json::Value::as_str)
-                .is_some()
-    }
-
     fn invoke(
         &self,
         context: ToolExecutionContext,
@@ -1126,23 +817,6 @@ impl RuntimeTool for SearchTool {
 
     fn project_scope(&self) -> Option<ProjectId> {
         Some(self.project)
-    }
-
-    fn validate(&self, context: &RunContext, call: &ToolCall) -> bool {
-        let args = call.arguments();
-        let target = args
-            .get("project_id")
-            .and_then(|value| serde_json::from_value(value.clone()).ok());
-        let valid_pattern = |field: &str| {
-            args.get(field)
-                .and_then(serde_json::Value::as_str)
-                .is_some_and(|pattern| !pattern.is_empty() && pattern.len() <= 1024)
-        };
-        (context.project() == Some(self.project) || target == Some(self.project))
-            && args.get("path").is_none_or(|path| path.as_str().is_some())
-            && valid_pattern("pattern")
-            && (self.schema.name != "project.grep"
-                || args.get("glob").is_none_or(|_| valid_pattern("glob")))
     }
 
     fn invoke(
@@ -1199,10 +873,6 @@ impl RuntimeTool for SetWorkingDirectoryTool {
         Some(self.project)
     }
 
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
-    }
-
     fn invoke(
         &self,
         context: ToolExecutionContext,
@@ -1234,10 +904,6 @@ impl RuntimeTool for ListActiveWorkTool {
 
     fn project_scope(&self) -> Option<ProjectId> {
         Some(self.project)
-    }
-
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
     }
 
     fn invoke(
@@ -1284,10 +950,6 @@ impl RuntimeTool for RoutineListTool {
         Some(self.project)
     }
 
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
-    }
-
     fn invoke(
         &self,
         context: ToolExecutionContext,
@@ -1320,10 +982,6 @@ impl RuntimeTool for RoutineStatusTool {
         Some(self.project)
     }
 
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
-    }
-
     fn invoke(
         &self,
         context: ToolExecutionContext,
@@ -1344,10 +1002,6 @@ impl RuntimeTool for RoutineCreateTool {
 
     fn project_scope(&self) -> Option<ProjectId> {
         Some(self.project)
-    }
-
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
     }
 
     fn invoke(
@@ -1377,10 +1031,6 @@ impl RuntimeTool for RoutineCancelTool {
         Some(self.project)
     }
 
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
-    }
-
     fn invoke(
         &self,
         context: ToolExecutionContext,
@@ -1407,11 +1057,6 @@ impl RuntimeTool for SkillTool {
 
     fn project_scope(&self) -> Option<ProjectId> {
         self.project
-    }
-
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        self.project
-            .is_none_or(|project| context.project() == Some(project))
     }
 
     fn invoke(
@@ -1478,20 +1123,6 @@ pub(crate) enum ToolBackend {
     Lead,
     /// A project tool offered in Hull chat that needs a project seat run.
     ProjectRequired,
-}
-
-const MAX_PROCESS_OUTPUT_BYTES: usize = 64 * 1024;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ProcessLimits {
-    pub timeout: Duration,
-    /// Maximum stdin bytes accepted for this registered process.
-    pub max_input_bytes: usize,
-    pub max_output_bytes: usize,
-    /// Maximum aggregate UTF-8 content bytes retained across the fixed arguments.
-    pub max_fixed_args_bytes: usize,
-    /// Maximum number of fixed arguments retained for this process, including empty arguments.
-    pub max_fixed_args_count: usize,
 }
 
 impl ToolRegistration {
@@ -1570,8 +1201,6 @@ impl ToolRegistration {
     /// `next_offset` while `has_more` is true.
     /// Output remains readable by byte cursor only during the owning run and uses temporary disk
     /// space. Storage failures are reported as incomplete; commands are never retried automatically.
-    /// The shell command is provided by the model and is not subject to the fixed-executable
-    /// argument restrictions of [`Self::bounded_process`].
     #[must_use]
     pub fn project_shell(project: ProjectId) -> Self {
         Self::shell(Some(project))
@@ -1629,99 +1258,10 @@ impl ToolRegistration {
         registration
     }
 
-    /// Registers one explicitly host-authorized command with fixed arguments.
-    ///
-    /// The model supplies only bounded stdin data. It cannot select an executable, add
-    /// arguments, alter environment variables, or choose a working directory. Runtime enforces
-    /// the selected stdin limit and fixed arguments, and enforces the registration's timeout and
-    /// output bound. On Unix, Runtime kills the owned process group and bounds the final output
-    /// drain. A descendant that calls `setsid` and escapes that group may outlive the timeout.
-    /// Runtime reports a timeout as an error rather than as success.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the executable, project root, tool name, arguments, or resource
-    /// limits do not satisfy the bounded-process registration policy.
-    pub fn bounded_process(
-        project: ProjectId,
-        root: impl Into<PathBuf>,
-        tool_name: &str,
-        executable: impl Into<PathBuf>,
-        fixed_args: Vec<String>,
-        limits: ProcessLimits,
-    ) -> Result<Self, ToolRegistrationError> {
-        let fixed_args_bytes = fixed_args
-            .iter()
-            .try_fold(0usize, |total, arg| total.checked_add(arg.len()));
-        let root = std::fs::canonicalize(root.into()).map_err(|_| ToolRegistrationError)?;
-        if !root.is_dir()
-            || !valid_tool_name(tool_name)
-            || limits.timeout.is_zero()
-            || tokio::time::Instant::now()
-                .checked_add(limits.timeout)
-                .is_none()
-            || limits.max_input_bytes == 0
-            || limits.max_output_bytes == 0
-            || limits.max_output_bytes > MAX_PROCESS_OUTPUT_BYTES
-            || fixed_args.len() > limits.max_fixed_args_count
-            || fixed_args_bytes.is_none_or(|bytes| bytes > limits.max_fixed_args_bytes)
-            || fixed_args.iter().any(|arg| arg.contains('\0'))
-        {
-            return Err(ToolRegistrationError);
-        }
-        let executable =
-            std::fs::canonicalize(executable.into()).map_err(|_| ToolRegistrationError)?;
-        if !executable.is_file() {
-            return Err(ToolRegistrationError);
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            if std::fs::metadata(&executable)
-                .map_err(|_| ToolRegistrationError)?
-                .permissions()
-                .mode()
-                & 0o111
-                == 0
-            {
-                return Err(ToolRegistrationError);
-            }
-        }
-        let schema = schema(
-            tool_name,
-            serde_json::json!({
-                "type": "object",
-                "properties": {"input": {"type": "string"}},
-                "required": ["input"],
-                "additionalProperties": false
-            }),
-        );
-        Ok(Self::new(Arc::new(BoundedProcessTool {
-            project,
-            root,
-            executable,
-            fixed_args: fixed_args
-                .into_iter()
-                .map(|arg| String::from(arg.into_boxed_str()))
-                .collect::<Vec<_>>()
-                .into(),
-            limits,
-            schema,
-        })))
-    }
-
     #[must_use]
     pub fn schema(&self) -> &ToolSchema {
         &self.schema
     }
-}
-
-fn valid_tool_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 64
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
 }
 
 fn schema(name: &str, schema: serde_json::Value) -> ToolSchema {

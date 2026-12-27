@@ -214,7 +214,6 @@ fn retained_shell(
         stdin_data: None,
         timeout: None,
         environment: Vec::new(),
-        max_input_bytes: 0,
         max_output_bytes: MAX_READ_BYTES,
     };
     (config, context)

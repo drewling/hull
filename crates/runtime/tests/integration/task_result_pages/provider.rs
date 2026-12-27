@@ -1,17 +1,8 @@
 use super::{ContentBlock, Message, TaskId, ToolOutcome};
 use hull_providers::{ProviderError, ProviderEvent};
-use hull_runtime::testing::{ScriptedProvider, text_turn, tool_calls_turn, tool_turn};
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
-};
+use hull_runtime::testing::{ScriptedProvider, text_turn, tool_turn};
+use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
-
-#[derive(Clone, Copy)]
-pub(super) enum CursorTampering {
-    None,
-    Text,
-}
 
 pub(super) struct TaskResultPageHarness {
     provider: Arc<ScriptedProvider>,
@@ -21,14 +12,11 @@ pub(super) struct TaskResultPageHarness {
 impl TaskResultPageHarness {
     pub(super) fn new(
         task: TaskId,
-        other_task: TaskId,
         initial_cursor: Option<serde_json::Value>,
-        cursor_tampering: CursorTampering,
         gate: Option<(Arc<Notify>, Arc<Notify>)>,
     ) -> Self {
         let first_cursor = Arc::new(Mutex::new(None));
         let observed_cursor = first_cursor.clone();
-        let tampering_sent = AtomicBool::new(false);
         let responder = move |call_number: usize, messages: &[Message]| {
             let response = latest_task_result_response(messages);
             let next_cursor = response
@@ -45,12 +33,6 @@ impl TaskResultPageHarness {
             }
             if call_number == 0 {
                 return initial_turn(task, initial_cursor.clone());
-            }
-            if let Some(cursor) = next_cursor.as_ref().and_then(serde_json::Value::as_str)
-                && matches!(cursor_tampering, CursorTampering::Text)
-                && !tampering_sent.swap(true, Ordering::SeqCst)
-            {
-                return invalid_cursor_turn(task, other_task, cursor);
             }
             cursor_turn(task, call_number, next_cursor)
         };
@@ -138,43 +120,4 @@ fn latest_task_result_response(messages: &[Message]) -> Option<Option<serde_json
             };
             Some(response)
         })
-}
-
-fn invalid_cursor_turn(
-    task: TaskId,
-    other_task: TaskId,
-    cursor: &str,
-) -> Vec<Result<ProviderEvent, ProviderError>> {
-    let (offset, mac) = cursor.split_once('.').unwrap();
-    let flipped_mac = format!(
-        "{}{}",
-        &mac[..mac.len() - 1],
-        if mac.ends_with('A') { 'B' } else { 'A' }
-    );
-    let attempts = [
-        ("wrong-task", other_task, cursor.to_owned()),
-        (
-            "wrong-offset",
-            task,
-            format!("{}.{mac}", offset.parse::<u64>().unwrap() + 1),
-        ),
-        ("wrong-mac", task, format!("{offset}.{flipped_mac}")),
-        ("malformed", task, "not-a-token".to_owned()),
-    ];
-    let mut calls: Vec<_> = attempts
-        .into_iter()
-        .map(|(call_id, task, cursor)| {
-            (
-                call_id,
-                "project.read_work_outcome",
-                serde_json::json!({"task_id": task, "result_cursor": cursor}),
-            )
-        })
-        .collect();
-    calls.push((
-        "page-1",
-        "project.read_work_outcome",
-        serde_json::json!({"task_id": task, "result_cursor": cursor}),
-    ));
-    tool_calls_turn(&calls)
 }

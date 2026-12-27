@@ -164,13 +164,10 @@ impl Store {
     ) -> Result<bool, StoreError> {
         self.with_connection(|connection| {
             Ok(connection.query_row(
-                concat!(
-                    "SELECT EXISTS(SELECT 1 FROM wake_intents wake
+                "SELECT EXISTS(SELECT 1 FROM wake_intents wake
                      JOIN tasks request ON request.id=wake.task_id
-                     WHERE wake.shell_task_id=?1 AND wake.source_run_id<>?2 AND ",
-                    crate::pending_messages::still_owed!("request"),
-                    ")"
-                ),
+                     WHERE wake.shell_task_id=?1 AND wake.source_run_id<>?2
+                         AND request.status IN ('waiting','working'))",
                 params![shell_task, run.to_string()],
                 |row| row.get(0),
             )?)

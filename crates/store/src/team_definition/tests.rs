@@ -9,19 +9,11 @@ fn folder_definitions_update_authored_fields_without_touching_runtime_state() {
     let mut definition = team_definition();
     // Older team files can have duplicate icons. Import their identities unchanged.
     definition.seats[0].icon = definition.seats[1].icon.clone();
-    definition.missions[0].slices.push(ProjectTeamSlice {
-        id: SliceId::new(),
-        name: "Second slice".into(),
-    });
     definition.missions.push(ProjectTeamMission {
         id: MissionId::new(),
         name: "Second mission".into(),
         goal: None,
         done_condition: None,
-        slices: vec![ProjectTeamSlice {
-            id: SliceId::new(),
-            name: "Second mission slice".into(),
-        }],
     });
     assert_eq!(
         store
@@ -50,7 +42,6 @@ fn folder_definitions_update_authored_fields_without_touching_runtime_state() {
     definition.seats[0].name = "Edited seat name".to_owned();
     definition.seats[0].model = Some(SeatModelRoute::new("route-b").expect("valid model route"));
     definition.missions[0].goal = Some("Edited goal".to_owned());
-    definition.missions[0].slices[1].name = "Edited slice name".into();
     assert_eq!(
         store
             .sync_project_team_definition(project_root.path(), &definition)
@@ -192,26 +183,6 @@ fn folder_definitions_preserve_omitted_rows_and_reject_roots_owned_by_another_pr
             .any(|seat| seat.id == extra_seat.id)
     );
 
-    let before = store.project_team_definition(definition.project).unwrap();
-    let mut moved = definition.clone();
-    let slice = moved.missions[0].slices.remove(0);
-    let mut other = moved.missions[0].clone();
-    other.id = MissionId::new();
-    other.name = "Other mission".into();
-    other.slices.push(slice);
-    moved.missions[0].goal = Some("Must roll back".into());
-    moved.missions.push(other);
-    assert!(matches!(
-        store.sync_project_team_definition(project_root.path(), &moved),
-        Err(StoreError::Project(
-            crate::ProjectErrorKind::DefinitionConflict
-        ))
-    ));
-    assert_eq!(
-        store.project_team_definition(definition.project).unwrap(),
-        before
-    );
-
     let mut another = definition;
     another.project = ProjectId::new();
     assert!(matches!(
@@ -319,10 +290,6 @@ fn team_definition() -> ProjectTeamDefinition {
             name: "First mission".to_owned(),
             goal: Some("Ship a feature".to_owned()),
             done_condition: Some("Acceptance passes".to_owned()),
-            slices: vec![ProjectTeamSlice {
-                id: SliceId::new(),
-                name: "First slice".to_owned(),
-            }],
         }],
     }
 }

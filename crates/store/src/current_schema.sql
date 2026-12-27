@@ -11,7 +11,6 @@ CREATE TABLE decisions(
     state TEXT NOT NULL CHECK(state IN ('open','answered','cancelled')),
     revision INTEGER NOT NULL CHECK(revision > 0),
     mission_id TEXT,
-    slice_id TEXT,
     origin_task_id TEXT,
     blocked_json TEXT NOT NULL CHECK(json_valid(blocked_json)),
     question_kind TEXT NOT NULL,
@@ -27,8 +26,7 @@ CREATE TABLE decisions(
     answer_command_json TEXT CHECK(answer_command_json IS NULL OR json_valid(answer_command_json)),
     about_seat_id TEXT,
     CHECK((blocker_task_id IS NULL)=(blocker_owner_id IS NULL)),
-    CHECK(project_id IS NOT NULL OR (mission_id IS NULL AND slice_id IS NULL)),
-    CHECK(slice_id IS NULL OR mission_id IS NOT NULL),
+    CHECK(project_id IS NOT NULL OR mission_id IS NULL),
     FOREIGN KEY(source_run_id,source_message_id) REFERENCES transcripts(run_id,message_id),
     CHECK((source_run_id IS NULL AND source_attempt IS NULL AND source_message_id IS NULL AND source_call_id IS NULL)
        OR (source_run_id IS NOT NULL AND source_attempt IS NOT NULL AND ((source_message_id IS NULL AND source_call_id IS NULL) OR (source_message_id IS NOT NULL AND source_call_id IS NOT NULL))))
@@ -66,14 +64,6 @@ CREATE TABLE pods(
     name TEXT NOT NULL,
     created_at TEXT NOT NULL,
     UNIQUE(project_id,name)
-);
-CREATE TABLE portable_definition_sources(
-    project_id TEXT NOT NULL REFERENCES projects(id),
-    entity_kind TEXT NOT NULL CHECK(entity_kind IN ('seat','mission','slice')),
-    entity_id TEXT NOT NULL,
-    path TEXT NOT NULL,
-    content_hash TEXT NOT NULL,
-    PRIMARY KEY(project_id,entity_kind,entity_id)
 );
 CREATE TABLE projects(
     id TEXT PRIMARY KEY,
@@ -212,15 +202,6 @@ CREATE TABLE chat_resets(
     shown_from INTEGER
 );
 CREATE INDEX chat_resets_by_seat ON chat_resets(seat_id,id);
-CREATE TABLE slices(
-    retired INTEGER NOT NULL DEFAULT 0 CHECK(retired IN (0,1)),
-    id TEXT PRIMARY KEY,
-    project_id TEXT NOT NULL REFERENCES projects(id),
-    mission_id TEXT NOT NULL,
-    name TEXT NOT NULL,
-    UNIQUE(project_id,mission_id,id),
-    FOREIGN KEY(project_id,mission_id) REFERENCES missions(project_id,id)
-);
 CREATE TABLE tasks(
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id),
@@ -230,21 +211,20 @@ CREATE TABLE tasks(
     owner TEXT,
     -- The seat whose message created this task; its final answer goes back to it.
     requester_seat TEXT,
-    -- The sender's run, so an active Hull request can claim only its own replies.
+    -- The sender's run, whose work the answer resumes when the request holds none.
     requester_run TEXT REFERENCES runs(id),
-    -- The request this task serves for its requester: an answer coming back to that request's
-    -- owner continues it, so a delegated request stays open until its result returns.
-    origin_task TEXT,
+    -- The requester's work this request was sent for, which stays open until the answer is back.
+    parent TEXT,
+    -- A request's one status, NULL when nobody is owed an answer.
+    status TEXT CHECK(status IN ('waiting','working','answered','failed','stopped')),
+    -- The request's answer; a message delivers it once, naming itself in reply_message_id.
+    reply TEXT,
     -- The first assignment of the chain this one revises; Delivered shows only a chain's latest.
     revision_root TEXT REFERENCES tasks(id),
-    -- The one automatic reply that settled this request, if it has returned.
     reply_message_id TEXT,
-    -- One-way work whose sender wants no answer back.
-    needs_no_answer INTEGER NOT NULL DEFAULT 0 CHECK(needs_no_answer IN (0,1)),
     state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','completed','cancelled')),
     blocked_reason TEXT,
     mission_id TEXT,
-    slice_id TEXT,
     outcome TEXT,
     done_condition TEXT,
     revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0),
@@ -264,7 +244,6 @@ CREATE TABLE tasks(
     cancellation_actor_json TEXT,
     cancellation_declared_at TEXT,
     FOREIGN KEY(project_id,mission_id) REFERENCES missions(project_id,id),
-    FOREIGN KEY(project_id,mission_id,slice_id) REFERENCES slices(project_id,mission_id,id),
     CHECK(json_valid(evidence_json)),
     CHECK(outcome IS NULL OR input_json IS NOT NULL),
     CHECK((outcome_revision IS NULL AND outcome_source_task_id IS NULL AND outcome_result IS NULL AND outcome_actor_json IS NULL AND outcome_declared_at IS NULL ) OR (outcome_revision IS NOT NULL AND outcome_source_task_id IS NOT NULL AND outcome_result IS NOT NULL AND outcome_actor_json IS NOT NULL AND outcome_declared_at IS NOT NULL )),
@@ -357,7 +336,14 @@ CREATE TABLE wake_intents(
 CREATE UNIQUE INDEX wake_by_decision ON wake_intents(decision_id) WHERE decision_id IS NOT NULL;
 CREATE INDEX decisions_by_inbox ON decisions(project_id,state,urgency,created_at,decision_id);
 CREATE INDEX decisions_by_project_state ON decisions(project_id,state,created_at,decision_id);
-CREATE INDEX tasks_by_requester_run ON tasks(requester_run,reply_message_id) WHERE requester_run IS NOT NULL;
+CREATE INDEX tasks_by_parent ON tasks(parent) WHERE parent IS NOT NULL;
+CREATE INDEX tasks_by_owner_working ON tasks(owner) WHERE status='working';
+CREATE INDEX tasks_by_owed_reply ON tasks(status) WHERE reply IS NOT NULL AND reply_message_id IS NULL;
+CREATE TRIGGER waiting_request_stops_with_its_work AFTER UPDATE OF state ON tasks
+    WHEN NEW.state='cancelled' AND NEW.status='waiting'
+BEGIN
+    UPDATE tasks SET status='stopped' WHERE id=NEW.id;
+END;
 CREATE INDEX tasks_by_project_owner_state ON tasks(project_id,owner,state,id);
 CREATE INDEX tasks_by_project_id ON tasks(project_id,id);
 CREATE INDEX pods_by_project_created ON pods(project_id,created_at,id);

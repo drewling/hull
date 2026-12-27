@@ -9,8 +9,7 @@ use crate::{
     RuntimeError,
     runtime_error::RuntimeStoreFailure,
     tools::{
-        RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration,
-        messaging::FinalAnswer, tool_error,
+        RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration, tool_error,
     },
 };
 
@@ -91,7 +90,7 @@ impl RuntimeTool for WithdrawQuestionTool {
                 Ok(question) => {
                     context
                         .runtime
-                        .settle_withdrawn_questions(context.run.run, vec![question])
+                        .settle_withdrawn_questions(vec![question])
                         .await;
                     Ok(crate::tools::tool_success(
                         serde_json::to_string(
@@ -115,7 +114,6 @@ impl crate::Runtime {
     /// for the work that stopped on one.
     pub(crate) async fn settle_withdrawn_questions(
         &self,
-        withdrawing: hull_core::RunId,
         questions: Vec<hull_store::WithdrawnQuestion>,
     ) {
         for question in questions {
@@ -123,19 +121,8 @@ impl crate::Runtime {
                 project: question.project,
                 decision: Some(question.decision),
             }));
-            if let (Some((run, task)), Some(project)) = (question.asked, question.project) {
-                self.answer_withdrawn_work(
-                    withdrawing,
-                    FinalAnswer {
-                        run,
-                        project,
-                        tasks: vec![task],
-                        seat: question.requester,
-                    },
-                )
-                .await;
-            }
         }
+        self.send_owed_replies(None).await;
     }
 }
 

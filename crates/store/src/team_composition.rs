@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{ObjectUse, TeamObjectRemoval};
 use hull_core::{
-    CreatePodInput, Message, MissionId, RenamePodInput, RenameSeatInput, SetSeatPodInput, TaskId,
+    CreatePodInput, Message, MissionId, RenamePodInput, RenameSeatInput, SetSeatPodInput,
     TeamObject,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
@@ -324,16 +324,15 @@ impl Store {
             )?;
             transaction.execute("DELETE FROM decisions WHERE requester_seat_id=?1", [&seat_id])?;
             let withdrawn = self.withdraw_about_seat(&transaction, seat, Actor::Seat(owner))?;
-            transaction.execute(
-                "UPDATE tasks SET state='cancelled',revision=revision+1 WHERE project_id=?1 AND owner=?2 AND state='pending'",
-                params![project_id, seat_id],
-            )?;
+            let cancelled = transaction
+                .prepare("UPDATE tasks SET state='cancelled',revision=revision+1 WHERE project_id=?1 AND owner=?2 AND state='pending' RETURNING id")?
+                .query_map(params![project_id, seat_id], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
             transaction.execute("UPDATE activity SET seat_id=NULL WHERE seat_id=?1", [&seat_id])?;
-            transaction.execute(
-                "DELETE FROM portable_definition_sources WHERE project_id=?1 AND entity_kind='seat' AND entity_id=?2",
-                params![project_id, seat_id],
-            )?;
             transaction.execute("DELETE FROM seats WHERE id=?1", [&seat_id])?;
+            for task in cancelled {
+                crate::runs::close_ended_task(&transaction, crate::parse_id(&task)?)?;
+            }
             transaction.commit()?;
             Ok(withdrawn)
         })
@@ -365,35 +364,25 @@ impl Store {
         })
     }
 
-    /// The mission's unfinished tasks that a seat asked for from outside it, each with its owner.
+    /// Answers each request made into the mission from outside it with why it ends. Call before
+    /// stopping the mission's runs, so no request waiting on one answers with less.
     ///
     /// # Errors
-    /// Returns an error if the read fails or a stored ID is malformed.
-    pub fn mission_requests_from_outside(
+    /// Returns an error if the write fails.
+    pub fn answer_requests_into_mission(
         &self,
         project: ProjectId,
         mission: MissionId,
-    ) -> Result<Vec<(TaskId, SeatId)>, StoreError> {
+    ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
-            let mut statement = connection.prepare(
-                "SELECT task.id,task.owner FROM tasks task
-                 LEFT JOIN tasks origin ON origin.id=task.origin_task
-                 LEFT JOIN runs source ON source.id=task.requester_run
-                 LEFT JOIN tasks sending ON sending.id=source.task_id
-                 WHERE task.project_id=?1 AND task.mission_id=?2 AND task.state='pending'
-                   AND task.requester_seat<>task.owner AND task.reply_message_id IS NULL
-                   AND task.needs_no_answer=0 AND task.outcome IS NOT NULL
-                   AND CASE WHEN origin.id IS NULL THEN sending.mission_id
-                       ELSE origin.mission_id END IS NOT ?2",
+            connection.execute(
+                "UPDATE tasks SET status='answered',
+                     reply='The user deleted the mission, so this work was cancelled before it finished.'
+                 WHERE project_id=?1 AND mission_id=?2 AND status IN ('waiting','working')
+                     AND (SELECT mission_id FROM tasks parent WHERE parent.id=tasks.parent) IS NOT ?2",
+                [project.to_string(), mission.to_string()],
             )?;
-            let rows = statement.query_map([project.to_string(), mission.to_string()], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })?;
-            rows.map(|row| {
-                let (task, owner) = row?;
-                Ok((crate::parse_id(&task)?, crate::parse_id(&owner)?))
-            })
-            .collect()
+            Ok(())
         })
     }
 
@@ -569,12 +558,6 @@ fn remove_object(
             Some("mission"),
             StoreError::Work(crate::WorkErrorKind::MissionNotFound),
         ),
-        TeamObject::Slice(id) => (
-            id.to_string(),
-            "slices",
-            Some("slice"),
-            StoreError::Work(crate::WorkErrorKind::SliceNotFound),
-        ),
     };
     let active = if kind.is_some() { " AND retired=0" } else { "" };
     if count(
@@ -587,12 +570,6 @@ fn remove_object(
     let mut usage = ObjectUse::default();
     let mut history = false;
     if let Some(kind) = kind {
-        if kind == "mission" {
-            history = count(
-                "SELECT COUNT(*) FROM slices WHERE project_id=?1 AND mission_id=?2 AND retired=1",
-                &id,
-            )? > 0;
-        }
         let scope = format!("project_id=?1 AND {kind}_id=?2");
         usage.tasks = count(
             &format!(
@@ -604,7 +581,7 @@ fn remove_object(
             &format!("SELECT COUNT(*) FROM decisions WHERE {scope} AND state='open'"),
             &id,
         )?;
-        history |= count(
+        history = count(
             &format!(
                 "SELECT EXISTS(SELECT 1 FROM tasks WHERE {scope} UNION ALL SELECT 1 FROM decisions WHERE {scope})"
             ),
@@ -617,7 +594,6 @@ fn remove_object(
             let routine: hull_core::RoutineDefinition = serde_json::from_str(&row?)?;
             if match object {
                 TeamObject::Mission(id) => routine.scope.mission() == Some(id),
-                TeamObject::Slice(id) => routine.scope.slice() == Some(id),
                 TeamObject::Pod(_) => false,
             } {
                 usage.routines += 1;
@@ -627,37 +603,7 @@ fn remove_object(
     if usage != ObjectUse::default() {
         return Err(StoreError::Team(crate::TeamErrorKind::ObjectInUse(usage)));
     }
-    if let Some(kind) = kind {
-        if kind == "mission" {
-            let mut slices = transaction.prepare(
-                "SELECT id,EXISTS(SELECT 1 FROM tasks WHERE project_id=?1 AND slice_id=slices.id UNION ALL SELECT 1 FROM decisions WHERE project_id=?1 AND slice_id=slices.id) FROM slices WHERE project_id=?1 AND mission_id=?2 AND retired=0",
-            )?;
-            let rows = slices.query_map(params![project_id, id], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
-            })?;
-            let mut finished_slices = Vec::new();
-            for row in rows {
-                finished_slices.push(row?);
-            }
-            drop(slices);
-            for (slice, has_history) in finished_slices {
-                transaction.execute(
-                    "DELETE FROM portable_definition_sources WHERE project_id=?1 AND entity_kind='slice' AND entity_id=?2",
-                    params![project_id, slice],
-                )?;
-                if has_history {
-                    transaction.execute("UPDATE slices SET retired=1 WHERE id=?1", [&slice])?;
-                    history = true;
-                } else {
-                    transaction.execute("DELETE FROM slices WHERE id=?1", [&slice])?;
-                }
-            }
-        }
-        transaction.execute(
-            "DELETE FROM portable_definition_sources WHERE project_id=?1 AND entity_kind=?2 AND entity_id=?3",
-            params![project_id, kind, id],
-        )?;
-    } else {
+    if kind.is_none() {
         transaction.execute(
             "UPDATE seats SET pod_id=NULL WHERE project_id=?1 AND pod_id=?2",
             params![project_id, id],

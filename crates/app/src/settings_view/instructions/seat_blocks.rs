@@ -98,7 +98,7 @@ impl InstructionsView {
         let Some(project) = choice.project else {
             return;
         };
-        let dialog = crate::seat_view::instructions::open(
+        let dialog = crate::instructions_dialog::open_seat(
             data,
             (project, choice.seat, &choice.name),
             window,

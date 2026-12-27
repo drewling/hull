@@ -42,15 +42,12 @@ enum CandidateInstallState {
 #[cfg(test)]
 mod tests;
 
-#[cfg(feature = "offscreen-capture")]
-mod capture;
 mod install;
 mod render;
 mod scan_feedback;
 mod source;
 
 pub(super) use install::install_issue_message;
-use scan_feedback::scan_source;
 
 pub(super) struct DiscoverSkillsView {
     data: Option<RuntimeHostData>,
@@ -219,11 +216,6 @@ impl DiscoverSkillsView {
         self.loading = true;
         self.read_error = None;
         self.sync_read_toast(cx);
-        #[cfg(feature = "offscreen-capture")]
-        if capture::source(&data, cx).is_some() {
-            capture::refresh(self, data, cx);
-            return;
-        }
         let project = self.project;
         let task = cx.spawn(async move |this, cx| {
             let repositories = data
@@ -280,7 +272,6 @@ impl DiscoverSkillsView {
         };
         self.busy = true;
         self.error = None;
-        let scan = scan_source(&data, cx);
         let task = cx.spawn_in(window, async move |this, cx| {
             let result = data
                 .submit_project_command(move |runtime| async move {
@@ -291,7 +282,7 @@ impl DiscoverSkillsView {
                 Ok(GitHubSkillRepositoryAddOutcome::Added(repository))
                 | Ok(GitHubSkillRepositoryAddOutcome::AlreadyAdded(repository)) => {
                     let id = repository.id.clone();
-                    let scan = scan.run(&data, id).await;
+                    let scan = scan_feedback::scan(&data, id).await;
                     (Some(repository), Some(scan), None)
                 }
                 Ok(GitHubSkillRepositoryAddOutcome::InvalidInput) => (
@@ -389,9 +380,8 @@ impl DiscoverSkillsView {
         };
         self.busy = true;
         self.error = None;
-        let scan = scan_source(&data, cx);
         let task = cx.spawn_in(window, async move |this, cx| {
-            let result = scan.run(&data, repository).await;
+            let result = scan_feedback::scan(&data, repository).await;
             this.update_in(cx, |view, window, cx| {
                 view.busy = false;
                 view.task = None;
@@ -470,21 +460,6 @@ impl DiscoverSkillsView {
             .iter()
             .any(|source| source.id == destination.id)
         {
-            return;
-        }
-        #[cfg(feature = "offscreen-capture")]
-        if capture::source(&data, cx).is_some()
-            && candidate.repository.owner.as_str() == "capture"
-            && candidate.repository.repo.as_str() == "skills"
-            && candidate.skill_path == "available"
-            && let Some(path) = destination.path.as_ref()
-        {
-            self.install = Some(CandidateInstall {
-                state: CandidateInstallState::Conflict(path.join("available")),
-                candidate,
-                destination,
-            });
-            cx.notify();
             return;
         }
         let request_candidate = candidate.clone();

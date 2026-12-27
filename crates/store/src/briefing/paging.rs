@@ -40,6 +40,10 @@ impl Store {
     /// blocker snapshot and activity membership/order stay fixed across continuation; mutable
     /// decision and task values are read in each page's own SQLite transaction.
     ///
+    /// Evidence values identify durable references linked to the represented work or decision.
+    /// They do not prove that the referenced file is still available or unchanged. Artifact
+    /// consumers must perform their normal authorization and content-hash checks when opening it.
+    ///
     /// # Errors
     /// Returns an error when scope, interval, cursor, stored records, or page bounds are invalid.
     pub fn away_briefing_page(

@@ -34,7 +34,6 @@ fn write_hook_config(directory: &std::path::Path, config: &serde_json::Value) {
 
 mod context_compaction_runtime;
 mod dismissals;
-mod file_claims;
 mod generation_routes;
 mod hooks_acceptance;
 mod host_delayed_triage;
@@ -42,7 +41,6 @@ mod host_run_owner;
 mod instructions;
 mod mcp_executor;
 mod messaging;
-mod portable_project_generation;
 mod project_file_tools;
 mod relative_paths;
 mod routine_cancellation;

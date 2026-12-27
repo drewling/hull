@@ -46,12 +46,8 @@ impl RuntimeHostData {
         if let Some(draft) = self.queued_composer_draft(seat) {
             return Ok(Some(draft).filter(|draft| !draft.text.is_empty()));
         }
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move { runtime.composer_draft(seat).await })
+        self.call(|runtime| async move { runtime.composer_draft(seat).await })
             .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())
     }
 
     /// Saves every queued draft, including ones queued while it runs. A failed draft stays queued
@@ -72,13 +68,9 @@ impl RuntimeHostData {
             let Some((seat, draft)) = next else {
                 return Ok(());
             };
-            let runtime = self.runtime.clone();
             let saved = draft.clone();
-            self.executor
-                .spawn(async move { runtime.save_composer_draft(seat, saved).await })
-                .await
-                .map_err(|error| error.to_string())?
-                .map_err(|error| error.to_string())?;
+            self.call(|runtime| async move { runtime.save_composer_draft(seat, saved).await })
+                .await?;
             let mut pending = self.composer_drafts.pending();
             if pending.get(&seat) == Some(&draft) {
                 pending.remove(&seat);
@@ -94,16 +86,12 @@ impl RuntimeHostData {
     ) -> Result<bool, String> {
         let _saving = self.composer_drafts.saving.lock().await;
         self.save_queued_composer_drafts_locked().await?;
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                runtime
-                    .clear_composer_draft_if_matches(seat, expected)
-                    .await
-            })
-            .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())
+        self.call(|runtime| async move {
+            runtime
+                .clear_composer_draft_if_matches(seat, expected)
+                .await
+        })
+        .await
     }
 
     /// Takes back a message still waiting for its busy seat into that seat's saved draft and

@@ -349,6 +349,17 @@ fn task_bound_interrupt_notice_is_not_consumed_by_another_task() {
     assert_eq!(bound_task, first_task.to_string());
 }
 
+/// Gives `request` the answer its run would have left for delivery.
+fn answer(directory: &TempDir, request: TaskId) {
+    rusqlite::Connection::open(directory.path().join("hull.sqlite3"))
+        .unwrap()
+        .execute(
+            "UPDATE tasks SET status='answered',reply='Same' WHERE id=?1",
+            [request.to_string()],
+        )
+        .unwrap();
+}
+
 #[test]
 fn concurrent_final_replies_settle_a_request_once() {
     let (directory, store, project, requester, owner) = pair(["Requester", "Owner"]);
@@ -364,6 +375,7 @@ fn concurrent_final_replies_settle_a_request_once() {
     store
         .insert_pending_message(&request_message, Some((&work, None)))
         .unwrap();
+    answer(&directory, request);
     let replies = ["first", "second"].map(|text| pending_message(SeatId::HULL_LEAD, owner, text));
     let barrier = Arc::new(Barrier::new(3));
     let results = std::thread::scope(|scope| {
@@ -374,7 +386,7 @@ fn concurrent_final_replies_settle_a_request_once() {
                 let barrier = barrier.clone();
                 scope.spawn(move || {
                     barrier.wait();
-                    store.insert_final_reply_message(reply, None, &[request])
+                    store.insert_final_reply_message(reply, &[request])
                 })
             })
             .collect::<Vec<_>>();
@@ -433,7 +445,7 @@ fn waiting_hull_admits_each_final_answer_after_reopen() {
             ..work(project, task, owner)
         };
         store
-            .insert_pending_message_for_run(&request, Some((&work, None)), (run_id, None), false)
+            .insert_pending_message_for_run(&request, Some((&work, None)), (run_id, None))
             .unwrap();
         (task, pending_message(hull, owner, "Same"))
     };
@@ -447,9 +459,8 @@ fn waiting_hull_admits_each_final_answer_after_reopen() {
         ..run.clone()
     };
     store.begin_run(&edit).unwrap();
-    store
-        .insert_final_reply_message(&quick, None, &[a])
-        .unwrap();
+    answer(&dir, a);
+    store.insert_final_reply_message(&quick, &[a]).unwrap();
     let (b, slow) = assign(edit.id, "Slow");
     store
         .finish_run(edit.id, RunState::Completed, hull, None)
@@ -464,7 +475,8 @@ fn waiting_hull_admits_each_final_answer_after_reopen() {
     let sender = RunId::new();
     let target = RunTarget::Project { project, task: b };
     crate::begin_run(&store, sender, target, slow.from_seat);
-    store.insert_final_reply_message(&slow, None, &[b]).unwrap();
+    answer(&dir, b);
+    store.insert_final_reply_message(&slow, &[b]).unwrap();
     let reply = framed(&store, &slow);
     let next = NewRun {
         id: RunId::new(),
@@ -526,8 +538,7 @@ fn a_sender_is_named_by_its_own_project_and_pod() {
 #[test]
 fn ended_work_stays_pending_only_while_something_can_continue_it() {
     let (directory, store, project, asker, worker) = pair(["Asker", "Worker"]);
-    let mut historical_reply_markers = Vec::new();
-    let mut send = |from: Option<SeatId>, to: SeatId, settles: Option<TaskId>| {
+    let send = |from: Option<SeatId>, to: SeatId| {
         let task = TaskId::new();
         let pending = PendingMessage {
             work: Some((project, task)),
@@ -538,22 +549,12 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
             input: vec![input.clone()],
             ..work(project, task, to)
         };
-        match (from, settles) {
+        match from {
             // The user's own message has no requester.
-            (None, _) => store.create_work(work).unwrap(),
-            (_, Some(request)) => assert!(
-                store
-                    .insert_final_reply_message(&pending, Some((&work, None)), &[request])
-                    .unwrap()
-            ),
-            (_, None) => store
+            None => store.create_work(work).unwrap(),
+            Some(_) => store
                 .insert_pending_message(&pending, Some((&work, None)))
                 .unwrap(),
-        }
-        if settles.is_some() {
-            // Before `needs_no_answer`, reply work used its own input message as the settled
-            // marker. Preserve that old persisted shape for this v114 migration fixture.
-            historical_reply_markers.push((task, pending.id));
         }
         (task, to, from.map(|_| pending), input)
     };
@@ -583,32 +584,25 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
         (RunState::Failed, TaskState::Cancelled),
         (RunState::Completed, TaskState::Completed),
     ] {
-        let request = send(Some(asker), worker, None);
+        let request = send(Some(asker), worker);
         run(&request, ended);
-        if ended == RunState::Failed {
-            assert_eq!(
-                state(request.0),
-                TaskState::Pending,
-                "the failure can still be delivered"
-            );
-        } else if ended == RunState::Completed {
-            assert_eq!(state(request.0), expected, "no answer or handoff exists");
-        }
-        if ended == RunState::Cancelled {
-            assert_eq!(state(request.0), expected, "a stopped request is over");
-            continue;
-        }
-        let reply = send(Some(worker), asker, Some(request.0));
-        assert_eq!(state(request.0), expected, "{ended:?} and answered");
-        assert_eq!(state(reply.0), TaskState::Pending, "the reply is unread");
-        run(&reply, ended);
-        assert_eq!(state(reply.0), expected, "a read reply leaves nothing");
+        assert_eq!(
+            state(request.0),
+            expected,
+            "{ended:?} and nothing left to do"
+        );
+        let owed = store.owed_replies().unwrap();
+        assert_eq!(
+            owed.iter().any(|owed| owed.request == request.0),
+            ended == RunState::Failed,
+            "only a failure is still to be delivered"
+        );
     }
     // Neither a self-request nor a direct user message owes another seat an answer.
     let mut routine_task = None;
     for from in [None, Some(worker)] {
         for ended in [RunState::Completed, RunState::Failed, RunState::Interrupted] {
-            let own = send(from, worker, None);
+            let own = send(from, worker);
             run(&own, ended);
             let expected = match ended {
                 RunState::Completed => TaskState::Completed,
@@ -620,10 +614,10 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
             }
         }
     }
-    let interrupted = send(Some(asker), worker, None);
+    let interrupted = send(Some(asker), worker);
     run(&interrupted, RunState::Interrupted);
     assert_eq!(state(interrupted.0), TaskState::Cancelled);
-    let queued = send(Some(asker), worker, None);
+    let queued = send(Some(asker), worker);
     let page = store.project_work_page(project, None, 100).unwrap();
     assert_eq!(page.pending_count, 1, "only the unread request is pending");
     assert_eq!(state(queued.0), TaskState::Pending);
@@ -634,19 +628,14 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
     let routine_task = routine_task.unwrap();
     let database = directory.path().join("hull.sqlite3");
     let connection = rusqlite::Connection::open(&database).unwrap();
-    for (task, message) in historical_reply_markers {
-        connection
-            .execute(
-                "UPDATE tasks SET reply_message_id=?1 WHERE id=?2",
-                rusqlite::params![message.to_string(), task.to_string()],
-            )
-            .unwrap();
-    }
     connection
         .execute_batch(&format!(
             "PRAGMA foreign_keys=OFF; DROP TABLE chat_resets; ALTER TABLE tasks ADD COLUMN source_revision_json TEXT;
              ALTER TABLE tasks DROP COLUMN revision_root; ALTER TABLE tasks DROP COLUMN outcome_path_context; ALTER TABLE runs DROP COLUMN user_joined; ALTER TABLE seats DROP COLUMN unread_reply; ALTER TABLE decisions DROP COLUMN about_seat_id;
-             ALTER TABLE tasks DROP COLUMN needs_no_answer;
+             DROP TRIGGER waiting_request_stops_with_its_work;
+             DROP INDEX tasks_by_parent; DROP INDEX tasks_by_owner_working; DROP INDEX tasks_by_owed_reply;
+             ALTER TABLE tasks DROP COLUMN parent; ALTER TABLE tasks DROP COLUMN status; ALTER TABLE tasks DROP COLUMN reply;
+             ALTER TABLE tasks ADD COLUMN origin_task TEXT;
              ALTER TABLE tasks DROP COLUMN delivery_requested;
              ALTER TABLE seats DROP COLUMN todo_source_run_id;
              ALTER TABLE seats DROP COLUMN todo_source_task_id;
@@ -661,6 +650,10 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
              ALTER TABLE usage DROP COLUMN reported_cache_read;
              DROP TABLE composer_drafts;
              DROP TABLE work_dismissals;
+             CREATE TABLE portable_definition_sources(project_id TEXT);
+             CREATE TABLE slices(id TEXT PRIMARY KEY,project_id TEXT,mission_id TEXT,UNIQUE(project_id,mission_id,id));
+             ALTER TABLE tasks ADD COLUMN slice_id TEXT;
+             ALTER TABLE decisions ADD COLUMN slice_id TEXT;
              UPDATE tasks SET state='pending'; PRAGMA user_version=114;
              INSERT INTO routines(project_id,routine_id,revision,definition_json,updated_at)
                  VALUES('{project}','r',1,'{{}}','2026-01-01T00:00:00Z');

@@ -1,4 +1,4 @@
-# 1280x1000. Pair with HULL_AWAY_CAPTURE=rows|long|empty|partial|loading|failed.
+# 1280x1000. Pair with HULL_AWAY_CAPTURE=rows|long|empty.
 click-button Open latest Away briefing
 wait-for-button Done
 shot briefing

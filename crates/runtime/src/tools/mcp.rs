@@ -147,7 +147,12 @@ impl crate::Runtime {
         let seat = if active.owner == self.hull_seat_id() {
             "Hull".to_owned()
         } else {
-            self.seat_display_name(active.owner).await
+            let owner = active.owner;
+            self.store_call(move |store| store.seat_label(owner))
+                .await
+                .ok()
+                .flatten()
+                .map_or_else(|| "Another seat".to_owned(), |(name, _)| name)
         };
         server
             .environment

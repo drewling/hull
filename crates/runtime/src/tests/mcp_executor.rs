@@ -329,7 +329,10 @@ async fn a_silent_server_delays_no_turn_and_reads_as_connecting() {
                 .find(|tool| tool.name == "code_mode")
                 .unwrap();
             let description = code_mode.schema["description"].as_str().unwrap();
-            assert!(description.contains(ECHO), "{description}");
+            assert!(
+                description.contains("\n- mcp__fixture: MCP server"),
+                "{description}"
+            );
         }
         let listed = format!("{:?}", listed.messages);
         assert!(listed.contains("connecting"), "{listed}");
@@ -344,72 +347,49 @@ async fn a_silent_server_delays_no_turn_and_reads_as_connecting() {
 }
 
 #[tokio::test]
-async fn code_mode_overlaps_only_read_only_mcp_calls() {
-    // The script reads one result without awaiting it, and awaits the rest together.
-    let script = "const slow = ['slow a', 'slow b', 'slow c']; const calls = slow.map(text => tools.mcp__fixture__echo({text})); const first = calls[0].text[0]; const chained = calls[1].then ? await calls[1].then(result => result.text[0]).catch(String).finally(() => {}) : calls[1].text[0]; if (chained !== 'slow b') throw new Error(`chained ${chained}`); const results = await Promise.all(calls); return [first, ...results.map(result => result.text[0])].join()";
-    for read_only in [true, false] {
-        let root = tempfile::tempdir().unwrap();
-        let (mut config, log) = server(root.path());
-        // A whole 1x1 PNG, so Hull keeps it for the model.
-        config.environment.push((
-            "MCP_IMAGE".into(),
-            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC"
-                .into(),
-        ));
-        if read_only {
-            config
-                .environment
-                .push(("MCP_READ_ONLY".into(), "1".into()));
-        }
-        // An image reaches the model only when its result, overlapped or not, is passed on.
-        let script = if read_only {
-            script.replace("return [", "image(calls[2]); return [")
-        } else {
-            script.to_owned()
-        };
-        let provider = tool_then_done("code_mode", serde_json::json!({"code": script}));
-        let (route, registration) = test_route_and_provider(provider.clone());
-        let runtime = Runtime::new_with_mcp_servers_and_hooks(
-            Store::open(root.path().join("store.sqlite")).unwrap(),
-            root.path().join("artifacts"),
-            None,
-            vec![route],
-            vec![registration],
-            Vec::new(),
-            vec![crate::McpServerRegistration::host_stdio(
-                "fixture",
-                ContentHash::sha256(b"overlap"),
-                config,
-            )],
-            None,
-            Some(login_environment(root.path()).await),
-        )
+async fn promises_in_a_script_run_at_the_same_time() {
+    let script = "const calls = ['slow a', 'slow b', 'slow c'].map(text => tools.mcp__fixture__echo({text})); const results = await Promise.all(calls); image(results[2]); return results.map(result => result.text[0]).join()";
+    let root = tempfile::tempdir().unwrap();
+    let (mut config, log) = server(root.path());
+    // A whole 1x1 PNG, so Hull keeps it for the model.
+    config.environment.push((
+        "MCP_IMAGE".into(),
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC"
+            .into(),
+    ));
+    let provider = tool_then_done("code_mode", serde_json::json!({"code": script}));
+    let (route, registration) = test_route_and_provider(provider.clone());
+    let runtime = Runtime::new_with_mcp_servers_and_hooks(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        None,
+        vec![route],
+        vec![registration],
+        Vec::new(),
+        vec![crate::McpServerRegistration::host_stdio(
+            "fixture",
+            ContentHash::sha256(b"overlap"),
+            config,
+        )],
+        None,
+        Some(login_environment(root.path()).await),
+    )
+    .await
+    .unwrap();
+    let started = std::time::Instant::now();
+    hull_turn(&runtime, RunId::new(), "read three things")
         .await
         .unwrap();
-        let started = std::time::Instant::now();
-        hull_turn(&runtime, RunId::new(), "read three things")
-            .await
-            .unwrap();
-        let elapsed = started.elapsed();
-        eprintln!("three 1s calls, read_only={read_only}: {elapsed:?}");
-        assert_eq!(
-            elapsed < Duration::from_millis(2500),
-            read_only,
-            "{elapsed:?}"
-        );
-        assert_eq!(logged_texts(&log).len(), 3);
-        provider.requests(|requests| {
-            let result = format!("{:?}", requests[1].messages);
-            assert!(result.contains("slow a,slow a,slow b,slow c"), "{result}");
-            assert_eq!(result.contains("Image {"), read_only, "{result}");
-            let unsent = if read_only { 2 } else { 3 };
-            assert!(
-                result.contains(&format!("{unsent} returned image(s) not sent")),
-                "{result}"
-            );
-        });
-        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    }
+    let elapsed = started.elapsed();
+    assert!(elapsed < Duration::from_millis(2500), "{elapsed:?}");
+    assert_eq!(logged_texts(&log).len(), 3);
+    provider.requests(|requests| {
+        let result = format!("{:?}", requests[1].messages);
+        assert!(result.contains("slow a,slow b,slow c"), "{result}");
+        assert!(result.contains("Image {"), "{result}");
+        assert!(result.contains("2 returned image(s) not sent"), "{result}");
+    });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 /// A call that times out stops its worker. The next one gets a fresh worker and nothing is resent.

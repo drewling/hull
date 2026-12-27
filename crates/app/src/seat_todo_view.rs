@@ -1,7 +1,7 @@
 //! Compact presentation of the persisted plan shared by a seat and its project lead.
 
 mod feedback;
-mod paging;
+mod loading;
 mod presentation;
 
 use crate::components::MenuStyle as _;
@@ -12,14 +12,14 @@ use gpui::{
 };
 use gpui_component::{ElementExt as _, Icon, h_flex, scroll::ScrollableElement as _, v_flex};
 use gpui_kit::{TestSupportExt, assets::IconName};
-use hull_core::{AttentionReason, SeatAttention, TodoItem, TodoStatus};
+use hull_core::{AttentionReason, SeatAttention, TodoItem, TodoPlanPage, TodoStatus};
 
 use crate::{
     runtime_data::{RuntimeHostData, RuntimeProjectData},
     seat_view::SeatViewTarget,
     theme::{BODY_SIZE, ICON_SIZE, ICON_SIZE_SM, LABEL_SIZE, META_SIZE, spacing},
 };
-use paging::{TodoPlanLoadState, TodoPlanPages};
+use loading::TodoPlanLoadState;
 use std::rc::Rc;
 
 const TODO_PLAN_ITEM_ROW_HEIGHT: f32 = 19.0;
@@ -193,9 +193,7 @@ impl SeatTodoView {
                     )
                     .when_some(
                         match &self.state {
-                            TodoPlanLoadState::Ready(plan)
-                                if !plan.items.is_empty() && plan.next_cursor.is_none() =>
-                            {
+                            TodoPlanLoadState::Ready(plan) if !plan.items.is_empty() => {
                                 Some(plan_summary(plan))
                             }
                             _ => None,
@@ -376,7 +374,7 @@ fn plan_item_copy(item: &TodoItem, needs_restart: bool) -> (&str, Option<&str>) 
     }
 }
 
-fn plan_summary(plan: &TodoPlanPages) -> String {
+fn plan_summary(plan: &TodoPlanPage) -> String {
     let completed = plan
         .items
         .iter()

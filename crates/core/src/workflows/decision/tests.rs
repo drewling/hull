@@ -2,7 +2,7 @@ use super::*;
 
 fn request(constraints: Vec<DecisionConstraint>) -> DecisionRequest {
     let project = crate::ProjectId::new();
-    let scope = Scope::new(project, None, None).unwrap();
+    let scope = Scope::of_project(project);
     DecisionRequest {
         id: DecisionId::new(),
         revision: DecisionRevision::FIRST,

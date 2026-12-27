@@ -1,7 +1,5 @@
 use super::{LoadedText, MAX_INSTRUCTION_BYTES, context_source_error};
 use crate::RuntimeError;
-use hull_core::ContentHash;
-use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use tokio::io::AsyncReadExt;
 
@@ -38,14 +36,12 @@ fn validate_source(path: &Path, metadata: &std::fs::Metadata) -> Result<(), Runt
 
 pub(super) async fn read_instruction_file(
     canonical: PathBuf,
-    expected_hash: Option<&ContentHash>,
     budget: &mut usize,
 ) -> Result<LoadedText, RuntimeError> {
     let remaining = MAX_INSTRUCTION_BYTES.saturating_sub(*budget);
     let mut file = open_regular_source(&canonical).await?;
     let mut visible = Vec::with_capacity(remaining.min(READ_CHUNK_BYTES));
     let mut buffer = vec![0u8; READ_CHUNK_BYTES];
-    let mut hasher = Sha256::new();
     let mut total_read = 0u64;
     let mut truncated = false;
     loop {
@@ -65,20 +61,12 @@ pub(super) async fn read_instruction_file(
         if total_read > (crate::MAX_PROJECT_FILE_BYTES as u64) {
             return Err(RuntimeError::PromptInstructionSourceTooLarge(canonical));
         }
-        if expected_hash.is_some() {
-            hasher.update(&buffer[..read]);
-        }
         let copied = read.min(remaining.saturating_sub(visible.len()));
         visible.extend_from_slice(&buffer[..copied]);
         if copied < read {
             truncated = true;
-            if expected_hash.is_none() {
-                break;
-            }
+            break;
         }
-    }
-    if let Some(expected) = expected_hash {
-        verify_hash(hasher, expected)?;
     }
     let text = decode_visible(visible, truncated)?;
     *budget = budget.saturating_add(text.len());
@@ -87,14 +75,6 @@ pub(super) async fn read_instruction_file(
         text,
         truncated,
     })
-}
-
-fn verify_hash(hasher: Sha256, expected: &ContentHash) -> Result<(), RuntimeError> {
-    let actual = ContentHash::from_sha256_digest(hasher.finalize().into());
-    if &actual != expected {
-        return Err(RuntimeError::ContextSourceUnavailable);
-    }
-    Ok(())
 }
 
 fn decode_visible(visible: Vec<u8>, truncated: bool) -> Result<String, RuntimeError> {
@@ -114,16 +94,15 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn pinned_source_over_full_hash_limit_is_rejected_before_reading() {
+    async fn oversized_source_is_rejected_before_reading() {
         let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("seat.md");
+        let path = root.path().join("AGENTS.md");
         let file = tokio::fs::File::create(&path).await.unwrap();
         file.set_len((crate::MAX_PROJECT_FILE_BYTES as u64) + 1)
             .await
             .unwrap();
-        let expected = ContentHash::sha256(b"not consulted");
         assert!(matches!(
-            read_instruction_file(path, Some(&expected), &mut 0).await,
+            read_instruction_file(path, &mut 0).await,
             Err(RuntimeError::PromptInstructionSourceTooLarge(_))
         ));
     }
@@ -140,7 +119,7 @@ mod tests {
         assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(1),
-            read_instruction_file(path, None, &mut 0),
+            read_instruction_file(path, &mut 0),
         )
         .await
         .unwrap();

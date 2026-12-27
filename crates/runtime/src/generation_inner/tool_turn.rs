@@ -1,4 +1,5 @@
 use super::{NativeSearchContext, Runtime, RuntimeError, ToolOutcome, ToolResult};
+use crate::tool_dispatch::{Record, ToolRun};
 use crate::{Provider, Route};
 use hull_core::{
     AttemptId, ContentBlock, Message, MessageId, Role, RunContext, ToolCall, ToolCallId,
@@ -17,7 +18,7 @@ pub(super) struct ToolTurnInput<'a> {
     pub(super) provider_adapter: &'a std::sync::Arc<dyn Provider>,
     pub(super) route: &'a Route,
     pub(super) request_tools: &'a [hull_core::ToolSchema],
-    pub(super) available_tool_names: &'a [String],
+    pub(super) script_tools: &'a std::sync::Arc<crate::tools::code_mode::ScriptTools>,
     pub(super) cancellation: &'a CancellationToken,
     /// The message this turn was started for, while nothing else has joined it.
     pub(super) sole_request: Option<MessageId>,
@@ -57,7 +58,7 @@ pub(super) async fn run(
         provider_adapter,
         route,
         request_tools,
-        available_tool_names,
+        script_tools,
         cancellation,
         sole_request,
     } = input;
@@ -98,7 +99,7 @@ pub(super) async fn run(
             (
                 Some(std::sync::Arc::new(
                     crate::tools::code_mode::CodeModeContext {
-                        available_tools: available_tool_names.to_vec(),
+                        tools: script_tools.clone(),
                         feedback: sender,
                     },
                 )),
@@ -107,7 +108,7 @@ pub(super) async fn run(
         } else {
             (None, None)
         };
-        let (effective_call, tool_result) = if *awaiting_user_answer || *triaged {
+        let skipped = if *awaiting_user_answer || *triaged {
             let (code, message) = if *triaged {
                 (
                     "turn_ended",
@@ -119,23 +120,17 @@ pub(super) async fn run(
                     "Not run: this turn is already waiting for the user's answer. Make this call again after the answer if it is still needed.",
                 )
             };
-            (
-                call,
-                ToolResult::new(
-                    call_id,
-                    ToolOutcome::Error {
-                        code: code.to_owned(),
-                        message: message.to_owned(),
-                    },
-                ),
-            )
+            Some(ToolOutcome::Error {
+                code: code.to_owned(),
+                message: message.to_owned(),
+            })
         } else if unrequested_tool_calls.contains(&call_id) {
             let message = if request_tools.is_empty() {
                 "This tool name is unavailable for the current request. No tools were available."
                     .to_owned()
             } else {
                 format!(
-                    "This tool name is unavailable for the current request. Available tools: {}.",
+                    "This tool name is unavailable for the current request. Available tools: {}. Call any other tool from code_mode.",
                     request_tools
                         .iter()
                         .map(|tool| tool.name.as_str())
@@ -143,62 +138,81 @@ pub(super) async fn run(
                         .join(", ")
                 )
             };
-            (
-                call,
-                ToolResult::new(
-                    call_id,
-                    ToolOutcome::Error {
-                        code: "tool_unavailable".to_owned(),
-                        message,
-                    },
-                ),
-            )
+            Some(ToolOutcome::Error {
+                code: "tool_unavailable".to_owned(),
+                message,
+            })
         } else {
-            let native_search = if matches!(call.name(), "web_search" | "code_mode") {
-                NativeSearchContext::new(provider_adapter.clone(), route.clone())
-            } else {
-                None
-            };
-            match runtime
-                .dispatch_tool(
-                    crate::ToolExecutionContext {
-                        runtime: runtime.clone(),
-                        project_root: None,
-                        tool_round,
-                        effect: effect.clone(),
-                        code_mode,
-                        code_mode_scope: None,
-                        run: context.clone(),
-                        attempt,
-                        assistant_message: assistant_message_id,
-                    },
+            None
+        };
+        let ran = match skipped {
+            Some(outcome) => {
+                let message = Message::new(
+                    MessageId::new(),
+                    Role::Tool,
+                    vec![ContentBlock::ToolResult(ToolResult::new(call_id, outcome))],
+                );
+                runtime
+                    .persist_transcript(run, attempt, message.clone())
+                    .await?;
+                ToolRun {
                     call,
-                    cancellation.clone(),
-                    native_search,
-                )
-                .await
-            {
-                Ok(result) => result,
-                Err(error) => {
-                    *provider_error = Some(error);
-                    break;
+                    message,
+                    feedback: Vec::new(),
+                    hooks_succeeded: true,
+                }
+            }
+            None => {
+                let native_search = if matches!(call.name(), "web_search" | "code_mode") {
+                    NativeSearchContext::new(provider_adapter.clone(), route.clone())
+                } else {
+                    None
+                };
+                let dispatched = runtime
+                    .run_tool_call(
+                        crate::ToolExecutionContext {
+                            runtime: runtime.clone(),
+                            project_root: None,
+                            tool_round,
+                            effect: effect.clone(),
+                            code_mode,
+                            code_mode_scope: None,
+                            run: context.clone(),
+                            attempt,
+                            assistant_message: assistant_message_id,
+                        },
+                        call,
+                        cancellation.clone(),
+                        native_search,
+                        Record::Transcript,
+                    )
+                    .await;
+                match dispatched {
+                    Ok(ran) => ran,
+                    Err(error) => {
+                        *provider_error = Some(error);
+                        break;
+                    }
                 }
             }
         };
-        let succeeded = matches!(tool_result.outcome(), ToolOutcome::Success { .. });
-        let cancelled = matches!(tool_result.outcome(), ToolOutcome::Cancelled);
+        let ToolRun {
+            call: effective_call,
+            message: result_message,
+            feedback,
+            hooks_succeeded: post_hooks_succeeded,
+        } = ran;
+        let [ContentBlock::ToolResult(result)] = result_message.content() else {
+            return Err(RuntimeError::HookFailed(
+                "tool result message invariant violated".into(),
+            ));
+        };
+        let succeeded = matches!(result.outcome(), ToolOutcome::Success { .. });
+        let cancelled = matches!(result.outcome(), ToolOutcome::Cancelled);
         let invalid_project_root = matches!(
-            tool_result.outcome(),
+            result.outcome(),
             ToolOutcome::Error { code, .. } if code == "invalid_project_root"
         );
-        let result_message = Message::new(
-            MessageId::new(),
-            Role::Tool,
-            vec![ContentBlock::ToolResult(tool_result)],
-        );
-        runtime
-            .persist_transcript(run, attempt, result_message.clone())
-            .await?;
         *last_anchor = Some(result_message.id());
         compaction_history.push(result_message.clone());
         current_transcript_ids.insert(result_message.id());
@@ -228,26 +242,6 @@ pub(super) async fn run(
             ));
             break;
         }
-        // Hooks borrow the outcome from the shared message instead of copying a large result.
-        let [ContentBlock::ToolResult(result)] = result_message.content() else {
-            return Err(RuntimeError::HookFailed(
-                "tool result message invariant violated".into(),
-            ));
-        };
-        // As in Claude Code, `PostToolUse` follows a call that worked.
-        let (feedback, post_hooks_succeeded) = if succeeded {
-            runtime
-                .run_post_tool_use_hooks(
-                    context,
-                    attempt,
-                    &effective_call,
-                    result.outcome(),
-                    cancellation.clone(),
-                )
-                .await?
-        } else {
-            (Vec::new(), true)
-        };
         if let Some(message) = feedback.last() {
             *last_anchor = Some(message.id());
         }

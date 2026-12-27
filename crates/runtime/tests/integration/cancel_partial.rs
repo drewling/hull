@@ -339,19 +339,6 @@ async fn submitted_message_receipt_precedes_completion_and_keeps_its_first_delta
     assert_eq!(provider.request_count(), 1);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
-fn portable_project(root: &std::path::Path) -> (hull_core::ProjectId, SeatId, std::path::PathBuf) {
-    let project_root = root.join("project");
-    std::fs::create_dir_all(project_root.join(".hull")).unwrap();
-    std::fs::write(project_root.join("lead.md"), "Portable lead instructions").unwrap();
-    let project = hull_core::ProjectId::new();
-    let lead = SeatId::new();
-    std::fs::write(
-        project_root.join(".hull/project.json"),
-        format!(r#"{{"version":1,"project":{{"id":"{project}","name":"Portable"}},"project_lead_seat_id":"{lead}","seats":[{{"id":"{lead}","name":"Lead","role":"lead","instructions":"lead.md"}}]}}"#),
-    ).unwrap();
-    (project, lead, project_root)
-}
-
 /// Stop and a cancelling shutdown both report a terminal state that could not be saved.
 #[tokio::test]
 async fn cancellation_reports_terminal_persistence_failure() {
@@ -380,14 +367,19 @@ async fn cancellation_reports_terminal_persistence_failure() {
 async fn cancel_active_shutdown_catches_a_run_registered_after_its_initial_snapshot()
 -> Result<(), Box<dyn std::error::Error>> {
     let root = tempfile::tempdir().unwrap();
-    let (project, lead, project_root) = portable_project(root.path());
+    let (project, lead) = (hull_core::ProjectId::new(), SeatId::new());
+    let project_root = root.path().join("project");
+    std::fs::create_dir(&project_root).unwrap();
     let started = Arc::new(Notify::new());
     let (runtime, provider) =
         runtime_with_gate(root.path(), started.clone(), Arc::new(Notify::new())).await;
     runtime
-        .import_project_folder(project_root)
+        .create_project(project, "Work".into(), project_root)
         .await
-        .unwrap()
+        .unwrap();
+    runtime
+        .create_seat(project, lead, "Lead".into(), "lead".into())
+        .await
         .unwrap();
     let task = hull_core::TaskId::new();
     runtime

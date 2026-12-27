@@ -324,6 +324,7 @@ impl Runtime {
             // Completion wakes are admitted only after this run releases the seat. Dropping the
             // guard before announcing them makes the existing scheduler notification deterministic.
             drop(active_guard);
+            runtime.send_owed_replies(None).await;
             runtime
                 .announce_shell_completions(notification.change.project, notification.change.owner)
                 .await;
@@ -332,14 +333,7 @@ impl Runtime {
             if had_wakes {
                 runtime.start_shell_completion_scheduler();
             }
-            runtime.release_file_claims(run);
             runtime.forget_displayed_todo_revisions(run);
-            runtime
-                .inner
-                .code_outputs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .finish_run(run);
             notification.finalized = true;
             result
         })

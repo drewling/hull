@@ -272,7 +272,6 @@ impl Runtime {
                             stdin_data: None,
                             timeout,
                             environment,
-                            max_input_bytes: 0,
                             max_output_bytes: 64 * 1024,
                         },
                         &worker_context,

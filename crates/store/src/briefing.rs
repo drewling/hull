@@ -1,6 +1,6 @@
 use hull_core::{
-    ArtifactRef, AwayBriefing, AwayBriefingInput, AwayBriefingPageInput, BriefingItem,
-    BriefingKind, BriefingSeat, DecisionId, DecisionSnapshot, ProjectId, TaskId,
+    ArtifactRef, AwayBriefingInput, AwayBriefingPageInput, BriefingItem, BriefingKind,
+    BriefingSeat, DecisionId, DecisionSnapshot, ProjectId, TaskId,
 };
 use rusqlite::Transaction;
 
@@ -61,6 +61,26 @@ pub(super) fn blocker_reason(preview: String, truncated: bool) -> String {
     }
 }
 
+/// A Markdown report bounded like other briefing text, but cut between lines so a value or
+/// table cell is never shown half written.
+pub(super) fn report_preview(value: &str) -> String {
+    let Some((end, next)) = value.char_indices().nth(MAX_BRIEFING_TEXT_CHARS) else {
+        return value.to_owned();
+    };
+    let lines = value.get(..end).and_then(|head| {
+        if next == '\n' {
+            Some(head)
+        } else {
+            head.rsplit_once('\n').map(|(lines, _)| lines)
+        }
+    });
+    match lines.map(str::trim_end) {
+        // A blank line first, or the ellipsis would become another table row.
+        Some(lines) if !lines.is_empty() => format!("{lines}\n\n…"),
+        _ => briefing_text(value),
+    }
+}
+
 pub(super) fn briefing_text(value: &str) -> String {
     let mut chars = value.chars();
     let mut bounded = chars
@@ -74,17 +94,6 @@ pub(super) fn briefing_text(value: &str) -> String {
 }
 
 impl Store {
-    /// Reads the local user's briefing, including Hull chat and every recorded project.
-    ///
-    /// # Errors
-    /// Returns an error when the project scope or briefing cannot be read.
-    pub fn local_user_away_briefing(
-        &self,
-        interval: hull_core::AwayIntervalId,
-    ) -> Result<AwayBriefing, StoreError> {
-        self.away_briefing(self.local_user_briefing_input(interval)?)
-    }
-
     /// Reads one page for the local user, reauthorizing the project scope on every request.
     ///
     /// # Errors
@@ -116,40 +125,6 @@ impl Store {
             include_host: true,
         })
     }
-
-    /// Reads an activity-derived briefing for the caller-authorized projects.
-    ///
-    /// Evidence values identify durable references linked to the represented work or decision.
-    /// They do not prove that the referenced file is still available or unchanged. Artifact
-    /// consumers must perform their normal authorization and content-hash checks when opening it.
-    ///
-    /// # Errors
-    /// Returns an error when authorization, record integrity, or bounds fail.
-    pub fn away_briefing(&self, input: AwayBriefingInput) -> Result<AwayBriefing, StoreError> {
-        let AwayBriefingInput {
-            interval,
-            authorized_projects,
-            include_host,
-        } = input;
-        let mut cursor = None;
-        let mut items = Vec::new();
-        loop {
-            let page = self.away_briefing_page(AwayBriefingPageInput {
-                briefing: AwayBriefingInput {
-                    interval,
-                    authorized_projects: authorized_projects.clone(),
-                    include_host,
-                },
-                cursor,
-            })?;
-            items.extend(page.items);
-            cursor = page.next_cursor;
-            if cursor.is_none() {
-                break;
-            }
-        }
-        Ok(AwayBriefing { interval, items })
-    }
 }
 
 pub(super) fn work_briefing_item(
@@ -175,7 +150,7 @@ pub(super) fn work_briefing_item(
         seat: fact.seat.clone(),
         summary: title.as_deref().map(briefing_text),
         detail: if completed {
-            outcome.as_deref().map(briefing_text)
+            outcome.as_deref().map(report_preview)
         } else {
             None
         },

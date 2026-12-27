@@ -53,13 +53,12 @@ impl Store {
             }
             let rows = {
                 let mut statement = transaction.prepare(
-                    "WITH candidates AS (
+                    concat!("WITH candidates AS (
                         SELECT t.rowid AS row_id,t.id,octet_length(t.title) AS title_bytes,
                             EXISTS(SELECT 1 FROM runs r WHERE r.project_id=t.project_id AND r.task_id=t.id AND r.state='running') AS running,
                             (octet_length(t.id) > 64
                              OR COALESCE(octet_length(t.owner),0) > 64
                              OR COALESCE(octet_length(t.mission_id),0) > 64
-                             OR COALESCE(octet_length(t.slice_id),0) > 64
                              OR (t.cancellation_revision IS NOT NULL AND (
                                  COALESCE(octet_length(t.cancellation_reason),0) > ?5
                                  OR COALESCE(octet_length(t.cancellation_actor_json),0) > 1024
@@ -69,12 +68,11 @@ impl Store {
                              ))) AS oversized
                         FROM tasks t WHERE t.project_id=?1
                           AND (EXISTS(SELECT 1 FROM pending_messages p WHERE p.task_id=t.id AND p.claimed_run IS NULL)
-                               OR (t.owner IS NOT NULL AND t.state='pending'
-                                   AND NOT EXISTS(SELECT 1 FROM runs r WHERE r.task_id=t.id))
+                               OR t.status='working' OR ", crate::requests::unstarted!("t"), "
                                OR EXISTS(SELECT 1 FROM runs r WHERE r.project_id=t.project_id AND r.task_id=t.id AND r.state='running'))
                     ) SELECT row_id,CASE WHEN octet_length(id) <= 64 THEN id END,title_bytes,running,oversized FROM candidates
                     WHERE ?2 IS NULL OR running<?2 OR (running=?2 AND id>?3)
-                    ORDER BY running DESC,id ASC LIMIT ?4"
+                    ORDER BY running DESC,id ASC LIMIT ?4")
                 )?;
                 statement.query_map(params![project.to_string(), after.map(|value| value.0), after.map(|value| value.1.to_string()), i64::try_from(limit + 1).map_err(|source| StoreError::caused(StoreError::Read(crate::ReadErrorKind::LimitExceeded), source))?, i64::try_from(crate::work_snapshot::MAX_SNAPSHOT_OUTCOME_BYTES).map_err(|source| StoreError::caused(StoreError::Read(crate::ReadErrorKind::LimitExceeded), source))?], |row| {
                     Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, i64>(2)?, row.get::<_, bool>(3)?, row.get::<_, bool>(4)?))
@@ -119,20 +117,19 @@ impl Store {
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             validate_project_exists(&transaction, project)?;
             let task_rows = {
-                let mut statement = transaction.prepare(
+                let mut statement = transaction.prepare(concat!(
                     "SELECT t.id,t.title
                      FROM tasks t
                      WHERE t.project_id=?1
                        AND (
                          EXISTS(SELECT 1 FROM pending_messages p WHERE p.task_id=t.id AND p.claimed_run IS NULL)
-                         OR (t.owner IS NOT NULL AND t.state='pending'
-                             AND NOT EXISTS(SELECT 1 FROM runs r WHERE r.task_id=t.id))
+                         OR t.status='working' OR ", crate::requests::unstarted!("t"), "
                          OR EXISTS(SELECT 1 FROM runs r WHERE r.project_id=t.project_id AND r.task_id=t.id AND r.state='running')
                        )
                      ORDER BY
                        EXISTS(SELECT 1 FROM runs r WHERE r.project_id=t.project_id AND r.task_id=t.id AND r.state='running') DESC,
-                       t.id ASC",
-                )?;
+                       t.id ASC"
+                ))?;
                 statement
                     .query_map([project.to_string()], |row| {
                         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
@@ -168,42 +165,35 @@ fn load_scope(
     project: ProjectId,
     task: TaskId,
 ) -> Result<Option<Scope>, StoreError> {
-    let row: Option<(Option<String>, Option<String>)> = transaction
+    let row: Option<Option<String>> = transaction
         .query_row(
-            "SELECT mission_id,slice_id FROM tasks WHERE project_id=?1 AND id=?2 AND outcome IS NOT NULL",
+            "SELECT mission_id FROM tasks WHERE project_id=?1 AND id=?2 AND outcome IS NOT NULL",
             params![project.to_string(), task.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.get(0),
         )
         .optional()?;
-    let Some((mission_text, slice_text)) = row else {
+    let Some(mission_text) = row else {
         return Ok(None);
     };
     let mission = mission_text.map(|value| parse_id(&value)).transpose()?;
-    let slice = slice_text.map(|value| parse_id(&value)).transpose()?;
-    let scope = Scope::new(project, mission, slice).map_err(|source| {
-        StoreError::caused(
-            StoreError::Persistence(crate::PersistenceError::MalformedRecord),
-            source,
-        )
-    })?;
-    Ok(Some(scope))
+    Ok(Some(Scope::new(project, mission)))
 }
 
 fn load_pending_obligations(
     transaction: &rusqlite::Transaction<'_>,
     task: TaskId,
 ) -> Result<PendingWorkObligations, StoreError> {
-    // A new assignment may have a scheduled wake instead of a message. Once started,
-    // only undelivered messages count, and a reply belongs to its recipient.
-    let mut statement = transaction.prepare(
+    // A waiting request or a new assignment may have no message of its own. Otherwise only
+    // undelivered messages count, and a reply belongs to its recipient.
+    let mut statement = transaction.prepare(concat!(
         "SELECT seat_id, COUNT(*) FROM pending_messages
          WHERE task_id=?1 AND claimed_run IS NULL GROUP BY seat_id
          UNION ALL
-         SELECT owner, 1 FROM tasks WHERE id=?1 AND owner IS NOT NULL AND state='pending'
-           AND NOT EXISTS(SELECT 1 FROM runs WHERE task_id=?1)
-           AND NOT EXISTS(SELECT 1 FROM pending_messages WHERE task_id=?1)
-         ORDER BY 1",
-    )?;
+         SELECT owner, 1 FROM tasks WHERE id=?1 AND ",
+        crate::requests::unstarted!("tasks"),
+        " AND NOT EXISTS(SELECT 1 FROM pending_messages WHERE task_id=?1)
+         ORDER BY 1"
+    ))?;
     let mut rows = statement.query([task.to_string()])?;
     let mut count = 0;
     let mut owner_seat_ids = Vec::new();

@@ -103,9 +103,8 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
             second.id = hull_core::DecisionOptionId::new();
             second.label = "Other".to_owned();
             snapshot.request.response_options.push(second);
-            snapshot.request.scope = hull_core::DecisionScope::Project(
-                hull_core::Scope::new(project, None, None).expect("project scope"),
-            );
+            snapshot.request.scope =
+                hull_core::DecisionScope::Project(hull_core::Scope::of_project(project));
             let decision = snapshot.request.id;
             let option = snapshot.request.response_options[0].id;
             view.state.rows = vec![snapshot];
@@ -341,9 +340,8 @@ async fn multi_paragraph_question_shows_both_paragraphs_in_inbox(
             view.load_task = None;
             let (mut snapshot, _) = crate::decisions::test_support::fixture();
             snapshot.request.question = question.to_owned();
-            snapshot.request.scope = hull_core::DecisionScope::Project(
-                hull_core::Scope::new(project, None, None).expect("project scope"),
-            );
+            snapshot.request.scope =
+                hull_core::DecisionScope::Project(hull_core::Scope::of_project(project));
             let decision = snapshot.request.id;
             view.state.rows = vec![snapshot];
             view.state.authorized_projects = vec![project];

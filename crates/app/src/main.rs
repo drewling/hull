@@ -16,6 +16,7 @@ mod format;
 mod hull_row;
 mod hull_spinner;
 mod hull_spinner_motion;
+mod instructions_dialog;
 mod interaction_motion;
 #[cfg(target_os = "macos")]
 mod keep_awake;
@@ -265,18 +266,6 @@ fn main() {
             std::process::exit(2);
         }
     };
-    #[cfg(feature = "offscreen-capture")]
-    if offscreen
-        .as_ref()
-        .is_some_and(|capture| capture.scenario.attachment_basename.is_some())
-        && !launch
-            .data_dir
-            .as_deref()
-            .is_some_and(offscreen_capture::is_marked_scratch)
-    {
-        eprintln!("attachment capture requires marked scratch data");
-        std::process::exit(2);
-    }
     #[cfg(feature = "offscreen-capture")]
     let mut startup_trace = offscreen
         .is_none()

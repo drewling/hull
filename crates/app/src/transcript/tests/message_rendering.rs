@@ -394,7 +394,7 @@ fn a_selection_copies_the_same_text_whether_or_not_it_scrolled_off_screen(
     resize(window, height + 400.);
     let top = view.read_with(window, |view, _| view.list.viewport_bounds().top());
     let on_text = |window: &mut gpui::VisualTestContext, x: f32, y: f32| {
-        (0..10)
+        (0..20)
             .map(|step| y + step as f32 * 6.)
             .find(|y| {
                 let at = point(px(x), top + px(*y));

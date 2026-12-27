@@ -246,7 +246,12 @@ fn briefing_keeps_pre_interval_waiting_in_the_interval_snapshot() {
         authorized_projects: vec![project],
         include_host: false,
     };
-    let briefing = store.away_briefing(input.clone()).unwrap();
+    let briefing = store
+        .away_briefing_page(hull_core::AwayBriefingPageInput {
+            briefing: input.clone(),
+            cursor: None,
+        })
+        .unwrap();
     let waiting = briefing
         .items
         .iter()
@@ -261,7 +266,12 @@ fn briefing_keeps_pre_interval_waiting_in_the_interval_snapshot() {
     store
         .answer_decision(manual_answer(decision, option, Some(WakeId::new())))
         .unwrap();
-    let after_unblock = store.away_briefing(input).unwrap();
+    let after_unblock = store
+        .away_briefing_page(hull_core::AwayBriefingPageInput {
+            briefing: input,
+            cursor: None,
+        })
+        .unwrap();
     assert!(
         after_unblock
             .items

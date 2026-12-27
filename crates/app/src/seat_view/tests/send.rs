@@ -1543,7 +1543,7 @@ async fn stop_button_cancels_an_externally_started_run_in_an_open_seat(
                     seat_id,
                     hull_runtime::SeatMessageExecution {
                         run,
-                        work: Some((Scope::new(project, None, None).unwrap(), task)),
+                        work: Some((Scope::of_project(project), task)),
                         max_output_tokens: Some(8),
                     },
                     RouteId::from("seat-stop-test-route"),

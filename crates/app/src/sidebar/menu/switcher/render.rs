@@ -25,7 +25,7 @@ fn navigation(
         .on_action(move |_: &Activate, window, cx| {
             menu.update(cx, |menu, cx| {
                 if let Some(choice) = menu.highlighted {
-                    menu.activate(choice, true, window, cx);
+                    menu.activate(choice, window, cx);
                 }
             })
         })
@@ -38,7 +38,7 @@ impl SwitcherMenu {
         let selected = matches!(choice, Choice::Project(id) if self.data.selected == Some(id));
         let enabled = choice != Choice::Add || self.data.add == AddState::Ready;
         let is_project = matches!(choice, Choice::Project(_));
-        let host = matches!(choice, Choice::Project(_) | Choice::Retry(_))
+        let host = matches!(choice, Choice::Project(_) | Choice::Retry)
             .then(|| self.data.host.clone())
             .flatten();
         let hover_host = host.clone();
@@ -46,15 +46,15 @@ impl SwitcherMenu {
             format!("project-switcher-{choice:?}"),
             is_project.then_some(selected),
             match choice {
-                Choice::Retry(_) => "Retry loading projects".to_owned(),
+                Choice::Retry => "Retry loading projects".to_owned(),
                 _ => label.clone(),
             },
         )
         .disabled(!enabled)
-        .when(matches!(choice, Choice::Retry(_)), |row| {
+        .when(matches!(choice, Choice::Retry), |row| {
             row.min_h(px(ROW_HEIGHT))
         })
-        .when(!matches!(choice, Choice::Retry(_)), |row| {
+        .when(!matches!(choice, Choice::Retry), |row| {
             row.h(px(ROW_HEIGHT))
         })
         .menu_row_style()
@@ -79,7 +79,6 @@ impl SwitcherMenu {
                 && enabled
                 && this.current_row(choice, hover_host.as_ref(), cx)
             {
-                this.pending_page = None;
                 this.highlighted = Some(choice);
                 cx.notify();
             }
@@ -88,7 +87,7 @@ impl SwitcherMenu {
             if !this.current_row(choice, host.as_ref(), cx) {
                 return;
             }
-            this.activate(choice, false, window, cx);
+            this.activate(choice, window, cx);
         }));
         let (scroll, active) = self.fallback_scroll.clone();
         let pending = self.fallback_reveal_pending.clone();
@@ -113,7 +112,7 @@ impl SwitcherMenu {
     ) -> gpui_kit::base::Button {
         let theme = cx.hull_theme();
         let selected = matches!(choice, Choice::Project(id) if self.data.selected == Some(id));
-        if let (Choice::Retry(_), ProjectStatus::Failed(message)) = (choice, self.data.status) {
+        if let (Choice::Retry, ProjectStatus::Failed(message)) = (choice, self.data.status) {
             return row
                 .child(
                     div()
@@ -168,80 +167,8 @@ impl SwitcherMenu {
         let theme = cx.hull_theme();
         let status = div().flex().flex_col();
         match self.data.status {
-            ProjectStatus::Loading | ProjectStatus::LoadingMore => {
-                status.child(self.loading_status(cx))
-            }
-            ProjectStatus::Failed(label) if self.data.failed_offset.is_none() => status.child(
-                div()
-                    .id("project-switcher-error")
-                    .role(gpui::Role::Label)
-                    .aria_label(label)
-                    .px(px(spacing::XS))
-                    .h(px(ROW_HEIGHT))
-                    .flex()
-                    .items_center()
-                    .text_size(px(BODY_SIZE))
-                    .text_color(theme.text_muted)
-                    .child(label)
-                    .test_support(),
-            ),
-            ProjectStatus::Failed(_) => status.children(
-                self.data
-                    .failed_offset
-                    .map(|offset| self.row(Choice::Retry(offset), "Retry".into(), cx)),
-            ),
-            ProjectStatus::Ready if self.data.next_offset.is_some() => {
-                let offset = self.data.next_offset;
-                let rendered_host = self.data.host.clone();
-                let scroll = if self.fallback_scroll.1.get() {
-                    self.fallback_scroll.0.clone()
-                } else {
-                    self.scroll.clone()
-                };
-                let menu = cx.weak_entity();
-                status.child(div().h(px(spacing::XS)).on_prepaint(move |bounds, _, cx| {
-                    let viewport = scroll.bounds();
-                    if viewport.size.height <= px(0.)
-                        || bounds.top() > viewport.bottom() + px(spacing::LG)
-                    {
-                        return;
-                    }
-                    let Some(offset) = offset else { return };
-                    let menu = menu.clone();
-                    let rendered_host = rendered_host.clone();
-                    cx.defer(move |cx| {
-                        // The menu, host or cursor may have changed since prepaint.
-                        menu.update(cx, |menu, cx| {
-                            if menu.data.status != ProjectStatus::Ready
-                                || menu.data.next_offset != Some(offset)
-                                || !menu.host_matches(rendered_host.as_ref(), cx)
-                            {
-                                return;
-                            }
-                            let count = menu.data.projects.len();
-                            let started = menu
-                                .sidebar
-                                .update(cx, |sidebar, cx| {
-                                    if sidebar.error
-                                        || sidebar.next_offset != Some(offset)
-                                        || sidebar.loading
-                                        || sidebar.refreshing
-                                        || sidebar.loading_offset.is_some()
-                                    {
-                                        return false;
-                                    }
-                                    sidebar.load_more(cx);
-                                    sidebar.loading_offset == Some(offset)
-                                })
-                                .unwrap_or(false);
-                            if started {
-                                menu.pending_page = Some((count, false, offset));
-                            }
-                        })
-                        .ok();
-                    });
-                }))
-            }
+            ProjectStatus::Loading => status.child(self.loading_status(cx)),
+            ProjectStatus::Failed(_) => status.child(self.row(Choice::Retry, "Retry".into(), cx)),
             ProjectStatus::Ready if self.data.projects.is_empty() => status.child(
                 div()
                     .px(px(spacing::XS))
@@ -258,13 +185,7 @@ impl SwitcherMenu {
     }
 
     fn loading_status(&self, cx: &Context<Self>) -> gpui::AnyElement {
-        let theme = cx.hull_theme();
-        let more = self.data.status == ProjectStatus::LoadingMore;
-        let label = if more {
-            "Loading more…"
-        } else {
-            "Loading projects…"
-        };
+        let label = "Loading projects…";
         div()
             .id("project-switcher-loading")
             .role(gpui::Role::Status)
@@ -274,17 +195,9 @@ impl SwitcherMenu {
             .h(px(ROW_HEIGHT))
             .flex()
             .items_center()
-            .text_size(px(if more { BODY_SIZE } else { META_SIZE }))
-            .text_color(if more { theme.text } else { theme.text_muted })
+            .text_size(px(META_SIZE))
+            .text_color(cx.hull_theme().text_muted)
             .child(label)
-            .when(more, |row| {
-                row.justify_between()
-                    .child(crate::hull_spinner::hull_spinner(
-                        crate::hull_spinner::HULL_SPINNER_INLINE_SIZE,
-                        true,
-                        cx,
-                    ))
-            })
             .into_any_element()
     }
 
@@ -298,16 +211,6 @@ impl SwitcherMenu {
             .max_w_full()
             .map(|panel| crate::components::popup_fallback_scroll(panel, &self.fallback_scroll))
             .map(|panel| navigation(panel, cx.entity()))
-            .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, window, _| {
-                if crate::components::wheel_moved_scroll(
-                    &this.scroll,
-                    &this.fallback_scroll,
-                    event,
-                    window,
-                ) {
-                    this.pending_page = None;
-                }
-            }))
             .on_action(
                 cx.listener(|this, _: &gpui_kit::base::actions::Cancel, window, cx| {
                     this.return_focus.focus(window, cx);

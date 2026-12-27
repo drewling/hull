@@ -166,7 +166,7 @@ async fn incomplete_provider_event_preserves_reported_usage_without_transcript()
             seat,
             crate::SeatMessageExecution {
                 run,
-                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                work: Some((Scope::of_project(project), task)),
                 max_output_tokens: Some(16),
             },
             RouteId::from("scripted-route"),
@@ -219,7 +219,7 @@ async fn unconfigured_route_is_rejected_before_provider_dispatch_or_run_creation
             seat,
             crate::SeatMessageExecution {
                 run,
-                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                work: Some((Scope::of_project(project), task)),
                 max_output_tokens: Some(16),
             },
             RouteId::from("not-configured"),
@@ -265,7 +265,7 @@ async fn usage_rows_store_the_uncached_input_the_provider_reported_whatever_the_
                 seat,
                 crate::SeatMessageExecution {
                     run: RunId::new(),
-                    work: Some((Scope::new(project, None, None).unwrap(), task)),
+                    work: Some((Scope::of_project(project), task)),
                     max_output_tokens: Some(16),
                 },
                 RouteId::from("scripted-route"),

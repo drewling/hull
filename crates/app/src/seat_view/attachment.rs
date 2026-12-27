@@ -183,38 +183,10 @@ impl SeatView {
         window.remove_toast1::<Self>(("attachment", cx.entity_id()), cx);
         let window_handle = window.window_handle();
         let options = attachment_prompt_options();
-        #[cfg(feature = "offscreen-capture")]
-        let capture_path = self
-            .data
-            .data_dir()
-            .filter(|root| crate::offscreen_capture::is_marked_scratch(root))
-            .map(|root| root.join(format!("hull-missing-{}", uuid::Uuid::now_v7())));
-        #[cfg(feature = "offscreen-capture")]
-        let response = if cx
-            .try_global::<crate::offscreen_capture::CaptureScenario>()
-            .is_some_and(|scenario| scenario.attachment_read_error)
-        {
-            None
-        } else {
-            Some(cx.prompt_for_paths(options))
-        };
-        #[cfg(not(feature = "offscreen-capture"))]
         let response = cx.prompt_for_paths(options);
         let background = cx.background_executor().clone();
         let target = self.target;
         self.attachment_task = Some(cx.spawn(async move |this, cx| {
-            #[cfg(feature = "offscreen-capture")]
-            let response = match response {
-                Some(response) => response.await,
-                None => {
-                    let path = capture_path.filter(|path| {
-                        std::fs::symlink_metadata(path)
-                            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
-                    });
-                    Ok(Ok(path.map(|path| vec![path])))
-                }
-            };
-            #[cfg(not(feature = "offscreen-capture"))]
             let response = response.await;
             let paths = match response {
                 Ok(Ok(Some(paths))) => paths,

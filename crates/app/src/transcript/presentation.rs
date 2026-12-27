@@ -2,6 +2,7 @@ use super::*;
 use crate::components::focus_reveal_region;
 use crate::components::{BOTTOM_FADE_HEIGHT, scroll_fade};
 use crate::hull_spinner::LoaderMode;
+use crate::shell::TITLEBAR_HEIGHT;
 use crate::theme::ActiveHullTheme as _;
 use gpui_component::IconName;
 use gpui_kit::TestSupportExt;
@@ -545,6 +546,7 @@ impl TranscriptView {
             })
             .collect();
         let question_answers = self.question_answers.clone();
+        let top_inset = self.title_strip_inset();
         let rewind_boundary = self.rewind_boundary();
         let visibility_owner = weak.clone();
         let find_results = self.find.as_ref().map(|find| find.results.clone());
@@ -688,7 +690,8 @@ impl TranscriptView {
                                         // FigCraft leaves a clear band between the header and the first row.
                                         .when(index == 0, |row| {
                                             row.pt(px(crate::theme::spacing::XL
-                                                + crate::theme::spacing::XXS))
+                                                + crate::theme::spacing::XXS
+                                                + top_inset))
                                         })
                                         .when(rewind_boundary == Some(index), |row| {
                                             row.child(render_rewind_divider(render_context.cx))
@@ -913,7 +916,8 @@ impl Render for TranscriptView {
         let (toolbar, floating_toolbar) = if self.rows.is_empty() {
             (Some(toolbar), None)
         } else {
-            (None, Some(toolbar.absolute().top_0().left_0().bg(theme.bg)))
+            let toolbar = toolbar.absolute().left_0().bg(theme.bg);
+            (None, Some(toolbar.top(px(self.title_strip_inset()))))
         };
         div()
             .id("transcript-view")
@@ -924,8 +928,10 @@ impl Render for TranscriptView {
             .flex()
             .flex_col()
             .bg(theme.bg)
-            .child(self.render_find(cx))
-            .children(toolbar)
+            .child(self.render_find(cx).when(self.find.is_some(), |find| {
+                find.pt(px(self.headerless_inset()))
+            }))
+            .children(toolbar.map(|toolbar| div().pt(px(self.title_strip_inset())).child(toolbar)))
             .child(
                 div()
                     .relative()
@@ -942,13 +948,32 @@ impl Render for TranscriptView {
                             .track_focus(&self.reading_focus)
                             .tab_stop(false),
                     )
-                    .child(scroll_fade(true, cx))
-                    .child(scroll_fade(false, cx))
+                    .child(scroll_fade(cx))
                     .children(navigator)
                     .children(follow_latest)
                     .children(floating_toolbar),
             )
             .children(self.render_rewind_confirmation(cx))
+    }
+}
+
+impl TranscriptView {
+    /// The Hull chat has no header bar, so its transcript runs to the window's top edge.
+    fn headerless_inset(&self) -> f32 {
+        if self.target.project.is_none() {
+            TITLEBAR_HEIGHT
+        } else {
+            0.
+        }
+    }
+
+    /// Room for the title strip at the top of the list, unless the find bar above it has it.
+    fn title_strip_inset(&self) -> f32 {
+        if self.find.is_some() {
+            0.
+        } else {
+            self.headerless_inset()
+        }
     }
 }
 

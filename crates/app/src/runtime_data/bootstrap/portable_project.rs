@@ -34,7 +34,7 @@ fn map_import_error(error: &ProjectFolderImportError) -> PortableProjectFolderOu
         return PortableProjectFolderOutcome::Conflict;
     }
     match error {
-        ProjectFolderImportError::Definition(_) => PortableProjectFolderOutcome::InvalidDefinition,
+        ProjectFolderImportError::Read => PortableProjectFolderOutcome::InvalidDefinition,
         ProjectFolderImportError::Runtime(_) => PortableProjectFolderOutcome::Unavailable,
     }
 }

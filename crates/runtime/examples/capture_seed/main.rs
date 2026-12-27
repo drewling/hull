@@ -12,11 +12,11 @@ mod routine;
 use hull_core::CreateWorkInput;
 use hull_core::{
     Actor, AttemptId, AwayIntervalId, BlockedWorkContext, ContentBlock, CreateMissionInput,
-    CreateSliceInput, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
-    DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision, DecisionState,
-    DecisionUrgency, Message, MessageId, MissionId, PodId, PresenceMode, ProjectId, Role, RunId,
-    RunState, Scope, SeatId, SetPresenceInput, SliceId, TaskId, Timestamp, TodoItem, TodoItemId,
-    TodoPlanContent, TodoStatus, ToolCall, ToolCallId, ToolOutcome, ToolResult,
+    DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind,
+    DecisionRequest, DecisionResponseKind, DecisionRevision, DecisionState, DecisionUrgency,
+    Message, MessageId, MissionId, PodId, PresenceMode, ProjectId, Role, RunId, RunState, Scope,
+    SeatId, SetPresenceInput, TaskId, Timestamp, TodoItem, TodoItemId, TodoPlanContent, TodoStatus,
+    ToolCall, ToolCallId, ToolOutcome, ToolResult,
 };
 use hull_runtime::{Runtime, ShutdownMode};
 use hull_store::{CreateDecisionInput, ReplaceSeatTodoPlanInput, Store};
@@ -33,15 +33,11 @@ enum CaptureFixture {
     MarkdownQuote,
     ToolRows,
     SkillActivity,
-    FailedImageEdit,
     QueuedMessage,
     InboxHandling,
-    InboxAnswered,
-    UnavailableModel,
     ProjectHome,
     CompletedResults,
     CompletedResultMarkdown,
-    RoutinePageFailure,
     RoutineResult,
     SkillFolders,
     BusySeatSend,
@@ -239,17 +235,8 @@ const FIXTURE_FLAGS: &[(&str, CaptureFixture)] = &[
     ("--markdown-quote-fixture", CaptureFixture::MarkdownQuote),
     ("--tool-row-fixture", CaptureFixture::ToolRows),
     ("--skill-activity-fixture", CaptureFixture::SkillActivity),
-    (
-        "--failed-image-edit-fixture",
-        CaptureFixture::FailedImageEdit,
-    ),
     ("--queued-message-fixture", CaptureFixture::QueuedMessage),
     ("--inbox-handling-fixture", CaptureFixture::InboxHandling),
-    ("--inbox-answered-fixture", CaptureFixture::InboxAnswered),
-    (
-        "--unavailable-model-fixture",
-        CaptureFixture::UnavailableModel,
-    ),
     ("--project-home-fixture", CaptureFixture::ProjectHome),
     (
         "--completed-results-fixture",
@@ -258,10 +245,6 @@ const FIXTURE_FLAGS: &[(&str, CaptureFixture)] = &[
     (
         "--completed-result-markdown-fixture",
         CaptureFixture::CompletedResultMarkdown,
-    ),
-    (
-        "--routine-page-failure-fixture",
-        CaptureFixture::RoutinePageFailure,
     ),
     ("--routine-result-fixture", CaptureFixture::RoutineResult),
     ("--skill-folders-fixture", CaptureFixture::SkillFolders),
@@ -296,7 +279,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--older-runs-fixture|--long-run-fixture|--empty-hull-fixture|--code-block-fixture|--large-code-block-fixture|--markdown-quote-fixture|--tool-row-fixture|--skill-activity-fixture|--failed-image-edit-fixture|--queued-message-fixture|--inbox-handling-fixture|--inbox-answered-fixture|--unavailable-model-fixture|--project-home-fixture|--completed-results-fixture|--completed-result-markdown-fixture|--routine-page-failure-fixture|--routine-result-fixture|--skill-folders-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--demo-fixture|--demo-away-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--older-runs-fixture|--long-run-fixture|--empty-hull-fixture|--code-block-fixture|--large-code-block-fixture|--markdown-quote-fixture|--tool-row-fixture|--skill-activity-fixture|--queued-message-fixture|--inbox-handling-fixture|--project-home-fixture|--completed-results-fixture|--completed-result-markdown-fixture|--routine-result-fixture|--skill-folders-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--demo-fixture|--demo-away-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -387,16 +370,6 @@ async fn seed(
         return Ok(format!("seeded a routine result in {}", root.display()));
     }
 
-    if fixture == CaptureFixture::RoutinePageFailure {
-        routine::seed_page_failure(&runtime, root, project).await?;
-        runtime.shutdown(ShutdownMode::Drain).await?;
-        routine::corrupt_second_page(root, project)?;
-        return Ok(format!(
-            "seeded a routine page failure in {}",
-            root.display()
-        ));
-    }
-
     let seat_ids = create_capture_seats(&runtime, project).await?;
     if fixture == CaptureFixture::SkillFolders {
         for index in 1..=5 {
@@ -423,31 +396,8 @@ async fn seed(
     } else {
         None
     };
-    let failed_image = if fixture == CaptureFixture::FailedImageEdit {
-        Some(
-            runtime
-                .write_image_attachment(
-                    include_bytes!("../../../../scripts/ui-capture/failed-image.png").to_vec(),
-                    "image/png".into(),
-                )
-                .await?,
-        )
-    } else {
-        None
-    };
     runtime.shutdown(ShutdownMode::Drain).await?;
     let store = Store::open(root.join("hull.sqlite"))?;
-    if fixture == CaptureFixture::UnavailableModel {
-        let seat = seat_ids
-            .iter()
-            .find_map(|(name, seat)| (*name == "Builder").then_some(*seat))
-            .ok_or("missing synthetic Builder seat")?;
-        store.set_seat_model(
-            project,
-            seat,
-            hull_core::SeatModelRoute::new("capture-missing-route")?,
-        )?;
-    }
     let mut transcript_seat = None;
     for ((_, _, task_title), (_, seat)) in SEATS.iter().zip(&seat_ids) {
         if let Some(title) = task_title {
@@ -469,32 +419,6 @@ async fn seed(
     };
     let (seat, task) = transcript_seat.ok_or("no seat with a task")?;
     seed_transcript(&store, project, seat, task, fixture)?;
-    if let Some(artifact) = failed_image {
-        let run = RunId::new();
-        store.begin_run(&hull_store::NewRun {
-            id: run,
-            target: hull_core::RunTarget::Project { project, task },
-            seat,
-            route_id: "capture-image-route".to_owned(),
-            model: "scripted-model".to_owned(),
-        })?;
-        store.append_transcript(
-            run,
-            AttemptId::FIRST,
-            &Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![
-                    ContentBlock::Text {
-                        text: "Review this image.".into(),
-                    },
-                    ContentBlock::Image { artifact },
-                ],
-            ),
-        )?;
-        store.finish_run(run, RunState::Failed, seat, None)?;
-        fs::write(root.join("failed-image-run-id"), run.as_uuid().to_string())?;
-    }
     if let Some(lead) = lead {
         let lead_task = TaskId::new();
         store.create_task(project, lead_task, "Review release notes", lead)?;
@@ -512,33 +436,10 @@ async fn seed(
     } else {
         seed_questions(&store, project, &seat_ids, None)?
     };
-    if fixture == CaptureFixture::InboxAnswered {
-        let (request, _) = questions.first().ok_or("missing synthetic question")?;
-        let option = request
-            .response_options
-            .first()
-            .ok_or("missing synthetic option")?;
-        store.answer_decision(hull_store::AnswerDecisionInput {
-            answer: hull_core::DecisionAnswer {
-                decision: request.id,
-                command: hull_core::CommandId::new(),
-                actor: Actor::User,
-                origin: hull_core::AnswerOrigin::Manual,
-                selected_option: option.id,
-                payload: hull_core::DecisionResponsePayload::Choose {
-                    value: hull_core::DecisionValue::Text(option.label.clone()),
-                },
-                proposal: None,
-                note: None,
-            },
-            owner: None,
-            continuation_wake: None,
-        })?;
-    }
     if fixture == CaptureFixture::InboxHandling {
         seed_question(
             &store,
-            Scope::new(project, None, None)?,
+            Scope::of_project(project),
             seat,
             "Which audit item should the team handle next?",
             &["Review the current work", "Choose another item"],
@@ -574,7 +475,7 @@ async fn seed(
             )],
         })?;
         seed_failed_project_run(&store, designer, failed_task, scope)?;
-        // One question inside the mission so its row, page and slice show a waiting count.
+        // One question inside the mission so its row and page show a waiting count.
         seed_question(
             &store,
             scope,
@@ -604,7 +505,7 @@ async fn seed_completed_result(
     runtime
         .create_work(CreateWorkInput {
             task,
-            scope: Scope::new(project, None, None)?,
+            scope: Scope::of_project(project),
             title: "Review release evidence".into(),
             outcome: "Record notes and archive".into(),
             done_condition: Some("Both evidence references are present".into()),
@@ -798,18 +699,6 @@ fn seed_sidebar_fixture(
         goal: None,
         done_condition: None,
     })?;
-    let mut project_home_scope = None;
-    for name in ["Project tree", "Needs You and seats"] {
-        let slice = SliceId::new();
-        store.create_slice(CreateSliceInput {
-            parent: Scope::new(project, Some(mission), None)?,
-            slice,
-            name: name.into(),
-        })?;
-        if name == "Project tree" {
-            project_home_scope = Some(Scope::new(project, Some(mission), Some(slice))?);
-        }
-    }
     let second_mission = MissionId::new();
     store.create_mission(CreateMissionInput {
         project,
@@ -818,12 +707,7 @@ fn seed_sidebar_fixture(
         goal: None,
         done_condition: None,
     })?;
-    store.create_slice(CreateSliceInput {
-        parent: Scope::new(project, Some(second_mission), None)?,
-        slice: SliceId::new(),
-        name: "Review evidence".into(),
-    })?;
-    project_home_scope.ok_or_else(|| "project-home mission slice was not created".into())
+    Ok(Scope::new(project, Some(mission)))
 }
 
 fn seed_failed_project_run(
@@ -871,7 +755,7 @@ fn seed_transcript(
             store.begin_run(&hull_store::NewRun {
                 id: earlier,
                 target: hull_core::RunTarget::Project {
-                    project: Scope::new(project, None, None)?.project(),
+                    project: Scope::of_project(project).project(),
                     task,
                 },
                 seat,
@@ -890,7 +774,7 @@ fn seed_transcript(
     store.begin_run(&hull_store::NewRun {
         id: run,
         target: hull_core::RunTarget::Project {
-            project: Scope::new(project, None, None)?.project(),
+            project: Scope::of_project(project).project(),
             task,
         },
         seat,
@@ -1060,9 +944,7 @@ fn seed_transcript(
         new_item_ids: items.iter().map(|item| item.id).collect(),
         content: TodoPlanContent { items },
     })?;
-    if fixture == CaptureFixture::FailedImageEdit {
-        store.finish_run(run, RunState::Interrupted, seat, None)?;
-    } else if matches!(
+    if matches!(
         fixture,
         CaptureFixture::ToolRows | CaptureFixture::SkillActivity | CaptureFixture::QueuedMessage
     ) {
@@ -1274,13 +1156,7 @@ fn seed_questions(
             || (*question).to_owned(),
             |batch| format!("{question} (batch {batch})"),
         );
-        let request = seed_question(
-            store,
-            Scope::new(project, None, None)?,
-            seat,
-            &question,
-            options,
-        )?;
+        let request = seed_question(store, Scope::of_project(project), seat, &question, options)?;
         requests.push((request, seat));
     }
     Ok(requests)

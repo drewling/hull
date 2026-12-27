@@ -8,8 +8,6 @@ license.workspace = true
 [dependencies]
 base64 = { workspace = true }
 fs4 = { workspace = true }
-getrandom = { workspace = true }
-hmac = { workspace = true }
 hull-core = { path = "../core" }
 jiff.workspace = true
 libc.workspace = true

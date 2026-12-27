@@ -58,7 +58,7 @@ async fn reloading_projects_replaces_an_in_flight_page_from_the_previous_host(
 }
 
 #[gpui::test]
-async fn projects_created_and_renamed_elsewhere_refresh_the_paged_list(
+async fn projects_created_and_renamed_elsewhere_refresh_every_page_of_the_list(
     test_cx: &mut gpui::TestAppContext,
 ) {
     test_cx.executor().allow_parking();
@@ -71,7 +71,7 @@ async fn projects_created_and_renamed_elsewhere_refresh_the_paged_list(
     std::fs::create_dir(root.path().join(selected.to_string())).unwrap();
     crate::runtime_data::test_support::seed_project_list(
         &root,
-        // Newest first, so the last one seeded stays on the first page.
+        // One more than a page, so the list takes two reads.
         (0..PROJECT_PAGE_SIZE)
             .map(|index| (ProjectId::new(), format!("Other project {index:03}")))
             .chain(std::iter::once((selected, "Selected project".to_owned()))),
@@ -93,7 +93,7 @@ async fn projects_created_and_renamed_elsewhere_refresh_the_paged_list(
     sidebar.update(test_cx, |sidebar, cx| sidebar.reload(data.host_data(), cx));
     test_cx
         .condition(&sidebar, |sidebar, _| {
-            sidebar.projects().len() == PROJECT_PAGE_SIZE
+            sidebar.projects().len() == PROJECT_PAGE_SIZE + 1
         })
         .await;
     executor
@@ -115,8 +115,7 @@ async fn projects_created_and_renamed_elsewhere_refresh_the_paged_list(
         })
         .await;
     sidebar.read_with(test_cx, |sidebar, _| {
-        assert_eq!(sidebar.projects().len(), PROJECT_PAGE_SIZE);
-        assert_eq!(sidebar.next_offset, Some(PROJECT_PAGE_SIZE));
+        assert_eq!(sidebar.projects().len(), PROJECT_PAGE_SIZE + 2);
     });
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))

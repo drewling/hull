@@ -31,7 +31,7 @@ impl AppShell {
                     let open = if matches!(event, SidebarEvent::OpenProjectSecrets(_)) {
                         super::project_secrets::open
                     } else {
-                        super::project_instructions::open
+                        crate::instructions_dialog::open_project
                     };
                     open(data, *id, self.project_name(*id, cx), window, cx);
                 }

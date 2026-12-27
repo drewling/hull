@@ -26,9 +26,9 @@ pub(crate) fn mark_reply(
     }
     transaction.execute(
         "WITH RECURSIVE served(requester,origin) AS (
-             SELECT requester_seat,origin_task FROM tasks WHERE id=?4
+             SELECT requester_seat,parent FROM tasks WHERE id=?4
              UNION
-             SELECT tasks.requester_seat,tasks.origin_task FROM served
+             SELECT tasks.requester_seat,tasks.parent FROM served
                  JOIN tasks ON tasks.id=served.origin AND tasks.owner=?1)
          UPDATE seats SET unread_reply=?2 WHERE id=?1 AND (project_id IS NULL
              OR EXISTS(SELECT 1 FROM served WHERE requester IS NULL)
@@ -60,8 +60,7 @@ impl Store {
                     AND (s.unread_reply='failed' OR (
                         NOT EXISTS(SELECT 1 FROM pending_messages WHERE seat_id=s.id AND is_notice=0)
                         AND NOT EXISTS(SELECT 1 FROM tasks WHERE requester_seat=s.id AND owner<>s.id
-                            AND state='pending' AND needs_no_answer=0 AND reply_message_id IS NULL
-                            AND blocked_reason IS NULL)
+                            AND status IN ('waiting','working') AND blocked_reason IS NULL)
                         AND NOT EXISTS(SELECT 1 FROM decisions
                             WHERE requester_seat_id=s.id AND state='open')))
                  FROM seats s WHERE s.unread_reply IS NOT NULL",

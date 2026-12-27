@@ -125,18 +125,13 @@ impl RuntimeModelData {
             .tracker
             .begin_operation()
             .ok_or_else(|| "Hull stopped. Reopen the project and try again.".to_owned())?;
-        let runtime = self.runtime.clone();
         let project = self.project;
-        let result = self
-            .executor
-            .spawn(async move {
-                let _guard = guard;
-                runtime
-                    .request_seat_model_change(project, seat, target)
-                    .await
-            })
-            .await
-            .map_err(|error| error.to_string())?;
-        result.map_err(|error| error.to_string())
+        self.call(|runtime| async move {
+            let _guard = guard;
+            runtime
+                .request_seat_model_change(project, seat, target)
+                .await
+        })
+        .await
     }
 }

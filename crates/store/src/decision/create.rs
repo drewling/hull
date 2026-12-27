@@ -20,7 +20,7 @@ impl Store {
     }
 
     /// Persists a decision only while the exact asking attempt is still active for its owner.
-    /// A project run's decision takes its source task's mission or slice scope.
+    /// A project run's decision takes its source task's mission scope.
     ///
     /// # Errors
     ///

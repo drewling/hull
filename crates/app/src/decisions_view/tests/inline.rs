@@ -124,6 +124,12 @@ async fn answer_elsewhere_makes_inline_question_read_only_without_losing_the_dra
         let focus = view.focus_handle.clone();
         focus.focus(window, cx);
     });
+    // The finished card is Inbox's: the answer in its own panel.
+    window
+        .condition(&view, |view, _| view.recorded_answer.is_some())
+        .await;
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(window.debug_bounds("inbox-given-answer").is_some());
     window.simulate_keystrokes("secondary-enter");
     window.update(|_, cx| assert!(view.read(cx).state.pending_answer.is_none()));
     let history = executor
@@ -136,5 +142,19 @@ async fn answer_elsewhere_makes_inline_question_read_only_without_losing_the_dra
             .filter(|item| item.kind == DecisionActivityKind::Answered)
             .count(),
         1
+    );
+}
+
+#[test]
+fn a_typed_answer_shows_for_a_question_asked_without_options() {
+    let (mut snapshot, input) = crate::decisions::test_support::fixture();
+    let mut answer = input.answer;
+    answer.payload = hull_core::DecisionResponsePayload::Choose {
+        value: hull_core::DecisionValue::Text("North".into()),
+    };
+    snapshot.request.response_options.clear();
+    assert_eq!(
+        super::super::correction::answer_text(&snapshot.request, &answer).as_deref(),
+        Some("North")
     );
 }

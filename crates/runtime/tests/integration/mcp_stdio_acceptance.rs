@@ -125,13 +125,13 @@ fn idle_mcp_provider() -> Arc<ScriptedProvider> {
     ]))
 }
 
-/// MCP tools are listed in the `code_mode` description, not as direct tools.
+/// `code_mode` names each MCP server as a group; its tools are not declared.
 fn offers_in_code_mode(request: &RecordedRequest, tool: &str) -> bool {
     request.tools.iter().any(|schema| {
         schema.name == "code_mode"
             && schema.schema["description"].as_str().is_some_and(|text| {
-                // The name is followed by its arguments, or by the summary when none fit.
-                text.contains(&format!("\n- {tool}(")) || text.contains(&format!("\n- {tool}:"))
+                let (server, _) = tool.rsplit_once("__").unwrap();
+                text.contains(&format!("\n- {server}: MCP server"))
             })
     })
 }
@@ -282,7 +282,7 @@ async fn generate_command(
             owner,
             hull_runtime::SeatMessageExecution {
                 run: RunId::new(),
-                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                work: Some((Scope::of_project(project), task)),
                 max_output_tokens: Some(64),
             },
             RouteId::from(ROUTE),

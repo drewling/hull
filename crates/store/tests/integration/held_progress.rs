@@ -50,7 +50,10 @@ fn held_hull_progress_survives_migration_and_two_reopens_once() {
          ALTER TABLE runs DROP COLUMN user_joined;
          ALTER TABLE seats DROP COLUMN unread_reply;
          ALTER TABLE decisions DROP COLUMN about_seat_id;
-         ALTER TABLE tasks DROP COLUMN needs_no_answer;
+         DROP TRIGGER waiting_request_stops_with_its_work;
+         DROP INDEX tasks_by_parent; DROP INDEX tasks_by_owner_working; DROP INDEX tasks_by_owed_reply;
+         ALTER TABLE tasks DROP COLUMN parent; ALTER TABLE tasks DROP COLUMN status; ALTER TABLE tasks DROP COLUMN reply;
+         ALTER TABLE tasks ADD COLUMN origin_task TEXT;
          ALTER TABLE tasks DROP COLUMN delivery_requested;
          ALTER TABLE seats DROP COLUMN todo_source_run_id;
          ALTER TABLE seats DROP COLUMN todo_source_task_id;
@@ -63,7 +66,11 @@ fn held_hull_progress_survives_migration_and_two_reopens_once() {
          ALTER TABLE usage DROP COLUMN reported_cache_write;
          ALTER TABLE usage DROP COLUMN reported_cache_read;
          DROP TABLE composer_drafts;
-         DROP TABLE work_dismissals;",
+         DROP TABLE work_dismissals;
+         CREATE TABLE portable_definition_sources(project_id TEXT);
+         CREATE TABLE slices(id TEXT PRIMARY KEY,project_id TEXT,mission_id TEXT,UNIQUE(project_id,mission_id,id));
+         ALTER TABLE tasks ADD COLUMN slice_id TEXT;
+         ALTER TABLE decisions ADD COLUMN slice_id TEXT;",
     )
     .unwrap();
     db.pragma_update(None, "user_version", 120).unwrap();

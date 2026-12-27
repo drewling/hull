@@ -46,7 +46,6 @@ mod mcp;
 mod navigation;
 mod pages;
 mod providers;
-mod setup_transfer;
 mod shortcuts_input;
 mod shortcuts_render;
 mod skills;
@@ -111,9 +110,6 @@ pub(crate) struct SettingsView {
     hooks_choice: Option<hull_core::ProjectId>,
     hooks: Option<Result<hull_runtime::ProjectHooks, String>>,
     hooks_task: Option<gpui::Task<()>>,
-    /// An export or import in progress; the sidebar's setup actions wait for it.
-    setup_task: Option<gpui::Task<()>>,
-    setup_review: Option<setup_transfer::SetupReview>,
     web_search_keys: Vec<tools::WebSearchRow>,
     web_search_task: Option<gpui::Task<()>>,
     web_search_loaded: bool,
@@ -205,8 +201,6 @@ impl SettingsView {
             hooks_choice: None,
             hooks: None,
             hooks_task: None,
-            setup_task: None,
-            setup_review: None,
             web_search_keys: tools::web_search_rows(window, cx),
             web_search_task: None,
             web_search_loaded: false,
@@ -539,13 +533,7 @@ impl SettingsView {
         let page = settings_page("General", "Messages, dictation and this Mac.", None, cx)
             .child(settings_section("Messages", None, messages, cx))
             .child(settings_section("Dictation", None, dictation, cx))
-            .child(settings_section("This Mac", None, this_mac, cx))
-            .child(settings_section(
-                "Move your setup",
-                None,
-                self.render_setup_actions(cx),
-                cx,
-            ));
+            .child(settings_section("This Mac", None, this_mac, cx));
         page.when_some(self.notice.clone(), |page, (id, text)| {
             page.child(shortcuts_render::render_shortcut_notice(id, text, cx))
         })

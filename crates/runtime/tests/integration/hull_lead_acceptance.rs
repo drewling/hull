@@ -1060,9 +1060,7 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
     hull_provider.requests(|requests| {
         assert_eq!(requests.len(), 4);
         for request in requests {
-            for name in ["list_projects", "send_message"] {
-                assert!(request.tools.iter().any(|tool| tool.name == name));
-            }
+            assert!(request.tools.iter().any(|tool| tool.name == "send_message"));
         }
         let listed = format!("{:?}", requests[1].messages);
         assert!(listed.contains("Garden"), "{listed}");
@@ -1183,7 +1181,7 @@ fn notice(id: &str, to: &str, text: &str) -> hull_runtime::testing::Turn {
     tool_turn(
         id,
         "send_message",
-        serde_json::json!({"to": to, "text": text, "no_reply": true, "requires_work": false}),
+        serde_json::json!({"to": to, "text": text, "no_reply": true}),
     )
 }
 
@@ -2038,7 +2036,7 @@ async fn urgent_notice_continues_existing_work_once_without_a_delivery_task() {
             "send_message",
             serde_json::json!({
                 "to": "Garden lead", "text": "Stop the old edit immediately",
-                "no_reply": true, "requires_work": false, "interrupt": true
+                "no_reply": true, "interrupt": true
             }),
         ),
         text_turn("Update sent"),

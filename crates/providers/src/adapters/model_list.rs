@@ -10,9 +10,7 @@ use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use super::{Secret, shared};
-use crate::{
-    ModelListCompleteness, ProviderError, ProviderModel, ProviderModelList, ProviderModelPricing,
-};
+use crate::{ModelListCompleteness, ProviderError, ProviderModel, ProviderModelList};
 
 pub(super) const MAX_CATALOG_PAGES: usize = 10_000;
 pub(super) const MAX_CATALOG_BYTES: usize = 16 * 1024 * 1024;
@@ -154,32 +152,6 @@ pub(super) fn parse_model(value: &Value) -> Result<ProviderModel, ProviderError>
                 .collect::<String>()
         })
         .filter(|name| !name.trim().is_empty());
-    let price = |key: &str| {
-        value
-            .get("pricing")
-            .and_then(|pricing| pricing.get(key))
-            .and_then(|value| match value {
-                Value::String(text) => Some(text.clone()),
-                Value::Number(number) if number.is_i64() || number.is_u64() => {
-                    Some(number.to_string())
-                }
-                _ => None,
-            })
-            .filter(|text| {
-                text.len() <= 64
-                    && !text.starts_with('-')
-                    && text.parse::<f64>().is_ok_and(|n| n.is_finite() && n >= 0.)
-            })
-    };
-    let pricing = value
-        .get("pricing")
-        .filter(|value| value.is_object())
-        .map(|_| ProviderModelPricing {
-            input: price("prompt"),
-            output: price("completion"),
-            cache_read: price("input_cache_read"),
-            cache_write: price("input_cache_write"),
-        });
     Ok(ProviderModel {
         id: id.to_owned(),
         display_name,
@@ -189,7 +161,6 @@ pub(super) fn parse_model(value: &Value) -> Result<ProviderModel, ProviderError>
             .or_else(|| positive_limit(value, "/context_window")),
         max_output_tokens: positive_limit(value, "/max_tokens")
             .or_else(|| positive_limit(value, "/top_provider/max_completion_tokens")),
-        pricing,
         accepts_images: ["/architecture/input_modalities", "/input_modalities"]
             .iter()
             .find_map(|pointer| value.pointer(pointer)?.as_array())

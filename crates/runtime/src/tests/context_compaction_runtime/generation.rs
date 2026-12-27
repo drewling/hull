@@ -90,7 +90,7 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
             seat,
             crate::SeatMessageExecution {
                 run,
-                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                work: Some((Scope::of_project(project), task)),
                 max_output_tokens: Some(1024),
             },
             RouteId::from("scripted-route"),
@@ -157,7 +157,7 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
             seat,
             crate::SeatMessageExecution {
                 run: RunId::new(),
-                work: Some((Scope::new(project, None, None).unwrap(), followup_task)),
+                work: Some((Scope::of_project(project), followup_task)),
                 max_output_tokens: Some(1024),
             },
             RouteId::from("scripted-route"),

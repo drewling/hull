@@ -9,7 +9,7 @@ pub(crate) fn fixture() -> (DecisionSnapshot, AnswerDecisionInput) {
         request: DecisionRequest {
             id,
             revision: DecisionRevision::FIRST,
-            scope: DecisionScope::Project(Scope::new(ProjectId::new(), None, None).unwrap()),
+            scope: DecisionScope::Project(Scope::of_project(ProjectId::new())),
             created_at: now,
             origin: DecisionOrigin {
                 task: None,

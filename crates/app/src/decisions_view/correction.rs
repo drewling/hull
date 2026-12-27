@@ -15,21 +15,21 @@ pub(super) fn answer_text(
     let option = request
         .response_options
         .iter()
-        .find(|option| option.id == answer.selected_option)?;
-    // What the user typed or picked, in their words.
+        .find(|option| option.id == answer.selected_option);
+    // What the user typed or picked, in their words. A question asked without options still
+    // records a typed answer.
     Some(match &answer.payload {
         DecisionResponsePayload::Choose {
             value: DecisionValue::Text(value),
         } => {
-            let picked = option.constraints.iter().any(|constraint| {
-                matches!(constraint, DecisionConstraint::AllowedValues(values)
-                    if values.iter().any(|allowed| matches!(allowed, DecisionValue::Text(text) if text == value)))
-            });
-            if picked {
-                option.label.clone()
-            } else {
-                value.clone()
-            }
+            option
+                .filter(|option| {
+                    option.constraints.iter().any(|constraint| {
+                        matches!(constraint, DecisionConstraint::AllowedValues(values)
+                            if values.iter().any(|allowed| matches!(allowed, DecisionValue::Text(text) if text == value)))
+                    })
+                })
+                .map_or_else(|| value.clone(), |option| option.label.clone())
         }
         DecisionResponsePayload::Approve => "Approved".to_owned(),
         DecisionResponsePayload::Reject { reason } => reason.as_ref().map_or_else(

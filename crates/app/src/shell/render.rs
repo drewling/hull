@@ -114,8 +114,9 @@ impl Render for AppShell {
             .flex()
             .flex_col()
             .when(!theme.sidebar_material(), |root| root.bg(theme.bg))
-            .child(titlebar)
-            .child(body);
+            .child(body)
+            // After the body, so its controls stay on top of content scrolled under them.
+            .child(div().absolute().top_0().left_0().w_full().child(titlebar));
         if let Some(palette) = self
             .palette
             .as_ref()
@@ -303,9 +304,8 @@ impl AppShell {
             .w_full()
             .flex()
             .flex_row()
-            // The body runs to the window's top edge under the title strip, so a pane's divider
-            // can reach it. Its content still starts below the strip.
-            .mt(px(-TITLEBAR_HEIGHT))
+            // The body runs the window's full height, under the title strip. The sidebar starts
+            // below the strip; the main pane reaches the top.
             .pt(px(TITLEBAR_HEIGHT))
             .text_color(theme.text)
             .text_size(px(BODY_SIZE))
@@ -400,11 +400,10 @@ impl AppShell {
         let mut main_panel = div()
             .debug_selector(|| "shell-main-content".to_owned())
             .relative()
-            .on_prepaint(crate::content_region::ContentRegion::set)
+            .mt(px(-TITLEBAR_HEIGHT))
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .h_full()
             .bg(theme.bg)
             .flex()
             .flex_col()
@@ -519,15 +518,51 @@ impl AppShell {
                 cx,
             ));
         }
+        // Views that scroll to the window's top edge leave room for the title strip themselves.
+        let under_strip = match self.destination {
+            AppDestination::ProjectHome
+            | AppDestination::AwayBriefing
+            | AppDestination::Routines
+            | AppDestination::Settings => true,
+            AppDestination::Seats => {
+                self.active_seat_view(cx).is_none()
+                    && (self.runtime_data.is_some() || self.selected_index.is_none())
+            }
+            AppDestination::HullConversation => self
+                .hull_conversation
+                .as_ref()
+                .is_some_and(|view| view.read(cx).reaches_window_top(cx)),
+            _ => self.destination.is_inbox(),
+        };
+        let has_notice = self.destination_read_error.is_some()
+            || self.destination_restore_error.is_some()
+            || self.destination_write_failed.is_some()
+            || !notices.is_empty();
+        if !under_strip || has_notice {
+            content_panel = content_panel.pt(px(TITLEBAR_HEIGHT));
+        }
         content_panel = content_panel.child(content);
         let toasts = crate::toast_stack::ToastLayer::overlay(window, cx);
-        // Away floats over the top of the content so toggling it never moves what is underneath.
-        // A toast takes the same place; the sidebar's Away switch still shows the mode meanwhile.
+        // What floats over the content, and what places itself inside the content region, sits
+        // below the title strip.
+        let mut region = div()
+            .absolute()
+            .top(px(TITLEBAR_HEIGHT))
+            .bottom_0()
+            .left_0()
+            .right_0()
+            .on_prepaint(crate::content_region::ContentRegion::set);
+        // The sidebar's Away switch shows the mode; Settings replaces that sidebar, so there the
+        // badge floats over the content so toggling it never moves what is underneath. A toast
+        // takes the same place.
         let away_on = self.away.read(cx).is_away();
-        if (away_on || self.away_badge_leaving.is_some()) && toasts.is_none() {
+        if self.destination == AppDestination::Settings
+            && (away_on || self.away_badge_leaving.is_some())
+            && toasts.is_none()
+        {
             // Deferred, so it paints after the deferred header actions it can overlap; native glass
             // under those controls would otherwise show through the badge. Menus keep a higher priority.
-            content_panel = content_panel.relative().child(gpui::deferred(
+            region = region.child(gpui::deferred(
                 div()
                     .absolute()
                     .top(px(spacing::XS))
@@ -540,19 +575,7 @@ impl AppShell {
         }
         main_panel = main_panel
             .child(content_panel)
-            // Pages scroll up under the title bar. The seat view has its header's edge, and the
-            // Inbox and transcripts fade their own scroll regions.
-            .when(
-                matches!(
-                    self.destination,
-                    AppDestination::ProjectHome
-                        | AppDestination::AwayBriefing
-                        | AppDestination::Routines
-                        | AppDestination::Settings
-                ),
-                |panel| panel.child(crate::components::scroll_fade(true, cx)),
-            )
-            .children(toasts);
+            .child(region.children(toasts));
         body = body.child(main_panel);
         if layout.narrow && self.ui.roster.sidebar_overlay {
             let sidebar = if self.destination == AppDestination::Settings {

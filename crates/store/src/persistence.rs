@@ -6,12 +6,8 @@ use super::{
 use fs4::{FileExt, TryLockError};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use std::{
-    ffi::CString,
     fs::{File, OpenOptions},
-    os::unix::{
-        ffi::OsStrExt,
-        fs::{MetadataExt, OpenOptionsExt},
-    },
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -82,37 +78,6 @@ impl From<std::io::Error> for StoreError {
 impl From<serde_json::Error> for StoreError {
     fn from(source: serde_json::Error) -> Self {
         Self::Persistence(PersistenceError::Serialization(source))
-    }
-}
-
-impl crate::cursor_signing::CursorKeyFile {
-    /// Opens the database directory without following any path-component symlinks.
-    pub(crate) fn open_for_database(database_path: &Path) -> std::io::Result<Self> {
-        let database_path = std::fs::canonicalize(database_path)?;
-        let parent = database_path.parent().ok_or_else(|| {
-            std::io::Error::new(std::io::ErrorKind::InvalidInput, "database has no parent")
-        })?;
-        let expected = std::fs::metadata(parent)?;
-        let directory = crate::cursor_signing::open_directory(parent)?;
-        let actual = directory.metadata()?;
-        if expected.dev() != actual.dev() || expected.ino() != actual.ino() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "database directory changed while opening cursor key location",
-            ));
-        }
-        let mut name = database_path
-            .file_name()
-            .ok_or_else(|| {
-                std::io::Error::new(std::io::ErrorKind::InvalidInput, "database has no name")
-            })?
-            .as_bytes()
-            .to_vec();
-        name.extend_from_slice(crate::cursor_signing::KEY_SUFFIX.as_bytes());
-        let name = CString::new(name).map_err(|_| {
-            std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid database name")
-        })?;
-        Ok(Self { directory, name })
     }
 }
 
@@ -200,11 +165,9 @@ impl Store {
             }),
             None => source,
         })?;
-        let cursor_key_file = crate::cursor_signing::CursorKeyFile::open_for_database(path).ok();
         Ok(Self {
             inner: Arc::new(StoreInner {
                 hull_seat,
-                cursor_key_file,
                 connection: Mutex::new(connection),
                 moved_aside_as,
                 _coordinator_lock: lock,
@@ -626,6 +589,236 @@ UPDATE seats SET model_route_current_json=(
 UPDATE runs SET route_id=(SELECT account FROM temp.saved_routes AS saved WHERE saved.id=runs.route_id)
  WHERE route_id IN (SELECT id FROM temp.saved_routes);
 DROP TABLE temp.saved_routes;",
+    // Hull no longer reads `.hull/project.json`, the only writer of this table.
+    "DROP TABLE portable_definition_sources",
+    // Nothing but a hand-written team file could create a slice. A column named in a constraint
+    // cannot be dropped, so both tables are rebuilt.
+    "CREATE TABLE decisions_rebuilt(
+    project_id TEXT REFERENCES projects(id),
+    decision_id TEXT PRIMARY KEY,
+    requester_seat_id TEXT NOT NULL REFERENCES seats(id),
+    source_run_id TEXT REFERENCES runs(id),
+    source_attempt INTEGER CHECK(source_attempt IS NULL OR source_attempt > 0),
+    source_message_id TEXT,
+    source_call_id TEXT,
+    urgency TEXT NOT NULL CHECK(urgency IN ('urgent','normal')),
+    created_at TEXT NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('open','answered','cancelled')),
+    revision INTEGER NOT NULL CHECK(revision > 0),
+    mission_id TEXT,
+    origin_task_id TEXT,
+    blocked_json TEXT NOT NULL CHECK(json_valid(blocked_json)),
+    question_kind TEXT NOT NULL,
+    question TEXT NOT NULL,
+    response_options_json TEXT NOT NULL CHECK(json_valid(response_options_json)),
+    evidence_json TEXT NOT NULL CHECK(json_valid(evidence_json)),
+    proposal_json TEXT CHECK(proposal_json IS NULL OR json_valid(proposal_json)),
+    review_links_json TEXT NOT NULL CHECK(json_valid(review_links_json)),
+    blocker_task_id TEXT,
+    blocker_owner_id TEXT,
+    away_triage_json TEXT CHECK(away_triage_json IS NULL OR json_valid(away_triage_json)),
+    ambiguous_triage_json TEXT NOT NULL CHECK(json_valid(ambiguous_triage_json)),
+    answer_command_json TEXT CHECK(answer_command_json IS NULL OR json_valid(answer_command_json)),
+    about_seat_id TEXT,
+    CHECK((blocker_task_id IS NULL)=(blocker_owner_id IS NULL)),
+    CHECK(project_id IS NOT NULL OR mission_id IS NULL),
+    FOREIGN KEY(source_run_id,source_message_id) REFERENCES transcripts(run_id,message_id),
+    CHECK((source_run_id IS NULL AND source_attempt IS NULL AND source_message_id IS NULL AND source_call_id IS NULL)
+       OR (source_run_id IS NOT NULL AND source_attempt IS NOT NULL AND ((source_message_id IS NULL AND source_call_id IS NULL) OR (source_message_id IS NOT NULL AND source_call_id IS NOT NULL))))
+);
+INSERT INTO decisions_rebuilt(project_id,decision_id,requester_seat_id,source_run_id,source_attempt,source_message_id,source_call_id,urgency,created_at,state,revision,mission_id,origin_task_id,blocked_json,question_kind,question,response_options_json,evidence_json,proposal_json,review_links_json,blocker_task_id,blocker_owner_id,away_triage_json,ambiguous_triage_json,answer_command_json,about_seat_id)
+ SELECT project_id,decision_id,requester_seat_id,source_run_id,source_attempt,source_message_id,source_call_id,urgency,created_at,state,revision,mission_id,origin_task_id,blocked_json,question_kind,question,response_options_json,evidence_json,proposal_json,review_links_json,blocker_task_id,blocker_owner_id,away_triage_json,ambiguous_triage_json,answer_command_json,about_seat_id FROM decisions;
+DROP TABLE decisions;
+ALTER TABLE decisions_rebuilt RENAME TO decisions;
+CREATE UNIQUE INDEX decisions_by_source_call ON decisions(source_run_id,source_call_id) WHERE source_call_id IS NOT NULL;
+CREATE INDEX decisions_by_inbox ON decisions(project_id,state,urgency,created_at,decision_id);
+CREATE INDEX decisions_by_project_state ON decisions(project_id,state,created_at,decision_id);
+CREATE TABLE tasks_rebuilt(
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    title TEXT NOT NULL,
+    accepted_at TEXT,
+    delivery_requested INTEGER NOT NULL DEFAULT 0 CHECK(delivery_requested IN (0,1)),
+    owner TEXT,
+    requester_seat TEXT,
+    requester_run TEXT REFERENCES runs(id),
+    origin_task TEXT,
+    revision_root TEXT REFERENCES tasks_rebuilt(id),
+    reply_message_id TEXT,
+    needs_no_answer INTEGER NOT NULL DEFAULT 0 CHECK(needs_no_answer IN (0,1)),
+    state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','completed','cancelled')),
+    blocked_reason TEXT,
+    mission_id TEXT,
+    outcome TEXT,
+    done_condition TEXT,
+    revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0),
+    input_json TEXT,
+    evidence_json TEXT NOT NULL DEFAULT '[]',
+    outcome_revision INTEGER CHECK(outcome_revision IS NULL OR outcome_revision > 0),
+    outcome_source_task_id TEXT REFERENCES tasks_rebuilt(id),
+    outcome_result TEXT,
+    outcome_path_context TEXT,
+    outcome_actor_json TEXT,
+    outcome_declared_at TEXT,
+    cancellation_source_task_id TEXT REFERENCES tasks_rebuilt(id),
+    cancellation_source_run_id TEXT REFERENCES runs(id),
+    cancellation_source_attempt INTEGER CHECK(cancellation_source_attempt IS NULL OR cancellation_source_attempt > 0),
+    cancellation_revision INTEGER CHECK(cancellation_revision IS NULL OR cancellation_revision > 0),
+    cancellation_reason TEXT,
+    cancellation_actor_json TEXT,
+    cancellation_declared_at TEXT,
+    FOREIGN KEY(project_id,mission_id) REFERENCES missions(project_id,id),
+    CHECK(json_valid(evidence_json)),
+    CHECK(outcome IS NULL OR input_json IS NOT NULL),
+    CHECK((outcome_revision IS NULL AND outcome_source_task_id IS NULL AND outcome_result IS NULL AND outcome_actor_json IS NULL AND outcome_declared_at IS NULL ) OR (outcome_revision IS NOT NULL AND outcome_source_task_id IS NOT NULL AND outcome_result IS NOT NULL AND outcome_actor_json IS NOT NULL AND outcome_declared_at IS NOT NULL )),
+    CHECK((cancellation_revision IS NULL AND cancellation_source_task_id IS NULL AND cancellation_source_run_id IS NULL AND cancellation_source_attempt IS NULL AND cancellation_reason IS NULL AND cancellation_actor_json IS NULL AND cancellation_declared_at IS NULL ) OR (cancellation_revision IS NOT NULL AND cancellation_source_task_id IS NOT NULL AND cancellation_source_run_id IS NOT NULL AND cancellation_source_attempt IS NOT NULL AND cancellation_reason IS NOT NULL AND cancellation_actor_json IS NOT NULL AND cancellation_declared_at IS NOT NULL ))
+);
+INSERT INTO tasks_rebuilt(id,project_id,title,accepted_at,delivery_requested,owner,requester_seat,requester_run,origin_task,revision_root,reply_message_id,needs_no_answer,state,blocked_reason,mission_id,outcome,done_condition,revision,input_json,evidence_json,outcome_revision,outcome_source_task_id,outcome_result,outcome_path_context,outcome_actor_json,outcome_declared_at,cancellation_source_task_id,cancellation_source_run_id,cancellation_source_attempt,cancellation_revision,cancellation_reason,cancellation_actor_json,cancellation_declared_at)
+ SELECT id,project_id,title,accepted_at,delivery_requested,owner,requester_seat,requester_run,origin_task,revision_root,reply_message_id,needs_no_answer,state,blocked_reason,mission_id,outcome,done_condition,revision,input_json,evidence_json,outcome_revision,outcome_source_task_id,outcome_result,outcome_path_context,outcome_actor_json,outcome_declared_at,cancellation_source_task_id,cancellation_source_run_id,cancellation_source_attempt,cancellation_revision,cancellation_reason,cancellation_actor_json,cancellation_declared_at FROM tasks;
+DROP TABLE tasks;
+ALTER TABLE tasks_rebuilt RENAME TO tasks;
+CREATE INDEX tasks_by_requester_run ON tasks(requester_run,reply_message_id) WHERE requester_run IS NOT NULL;
+CREATE INDEX tasks_by_project_owner_state ON tasks(project_id,owner,state,id);
+CREATE INDEX tasks_by_project_id ON tasks(project_id,id);
+DROP TABLE slices;",
+    // Each request between seats is one record: its parent work, status and answer. Only an answer
+    // the previous build would still send at launch is kept as owed, so the upgrade neither loses
+    // one nor sends or wakes anything that build would not have.
+    "ALTER TABLE tasks ADD COLUMN parent TEXT;
+ALTER TABLE tasks ADD COLUMN status TEXT CHECK(status IN ('waiting','working','answered','failed','stopped'));
+ALTER TABLE tasks ADD COLUMN reply TEXT;
+CREATE TEMP TABLE owing AS SELECT id FROM tasks WHERE requester_seat IS NOT NULL AND requester_seat<>owner
+    AND needs_no_answer=0 AND outcome IS NOT NULL;
+UPDATE tasks SET parent=COALESCE(
+    (SELECT origin.id FROM tasks origin WHERE origin.id=tasks.origin_task AND origin.owner=tasks.requester_seat),
+    (SELECT sending.id FROM runs source JOIN tasks sending ON sending.id=source.task_id
+        WHERE source.id=tasks.requester_run AND source.seat_id=tasks.requester_seat
+            AND NOT (sending.reply_message_id IS NULL AND sending.id IN (SELECT id FROM owing))))
+    WHERE requester_seat IS NOT NULL;
+UPDATE tasks SET parent=NULL WHERE parent IN (SELECT sent_to.id FROM tasks sent_to WHERE sent_to.requester_seat=tasks.owner);
+UPDATE tasks SET status=CASE WHEN reply_message_id IS NOT NULL THEN 'answered'
+        WHEN state='pending' THEN 'waiting' WHEN state='cancelled' THEN 'stopped' ELSE 'answered' END
+    WHERE id IN (SELECT id FROM owing);
+CREATE INDEX tasks_by_parent ON tasks(parent) WHERE parent IS NOT NULL;
+CREATE INDEX tasks_by_owner_working ON tasks(owner) WHERE status='working';
+CREATE INDEX tasks_by_owed_reply ON tasks(status) WHERE reply IS NOT NULL AND reply_message_id IS NULL;
+CREATE TEMP TABLE unsent AS
+    SELECT request.id AS request, run.id AS run, run.state AS state, run.error AS error,
+        run.task_id AS task
+    FROM runs run JOIN tasks task ON task.id=run.task_id
+    LEFT JOIN tasks origin ON origin.id=task.origin_task
+    JOIN tasks request ON request.id=CASE
+        WHEN origin.owner=run.seat_id THEN origin.id WHEN task.owner=run.seat_id THEN task.id END
+    WHERE run.state IN ('completed','failed') AND run.rewound=0
+        AND run.rowid=(SELECT latest.rowid FROM runs latest WHERE latest.task_id=run.task_id
+            AND latest.seat_id=run.seat_id ORDER BY latest.started_at DESC, latest.rowid DESC LIMIT 1)
+        AND request.id IN (SELECT id FROM owing) AND request.reply_message_id IS NULL
+    UNION ALL
+    SELECT request.id, run.id, run.state, run.error, joined.id
+    FROM runs run
+    CROSS JOIN tasks joined ON joined.project_id=run.project_id AND joined.owner=run.seat_id
+    LEFT JOIN tasks origin ON origin.id=joined.origin_task
+    CROSS JOIN tasks request ON request.id=CASE
+        WHEN origin.owner=run.seat_id THEN origin.id ELSE joined.id END
+    CROSS JOIN transcripts ON transcripts.run_id=run.id AND message_id IN (
+        SELECT json_extract(joined.input_json,'$[0].id')
+        UNION ALL SELECT sent.reply_message_id FROM tasks sent JOIN runs source ON source.id=sent.requester_run
+            LEFT JOIN tasks passed ON passed.id=sent.origin_task
+            WHERE sent.requester_seat=run.seat_id
+                AND joined.id=CASE WHEN passed.owner=run.seat_id THEN passed.id ELSE source.task_id END)
+    WHERE run.rowid IN (SELECT MAX(rowid) FROM runs GROUP BY seat_id
+            UNION SELECT read.rowid FROM tasks held
+                JOIN transcripts input ON input.message_id=json_extract(held.input_json,'$[0].id')
+                JOIN runs read ON read.id=input.run_id
+                WHERE held.state='pending')
+        AND run.state='completed' AND run.rewound=0
+        AND CASE joined.state
+            WHEN 'completed' THEN run.rowid=(SELECT MAX(rowid) FROM runs WHERE seat_id=run.seat_id)
+            WHEN 'pending' THEN NOT EXISTS(SELECT 1 FROM runs WHERE task_id=joined.id)
+                AND NOT EXISTS(SELECT 1 FROM pending_messages WHERE task_id=joined.id)
+                AND run.rowid=(SELECT MAX(held.rowid) FROM transcripts read
+                    JOIN runs held ON held.id=read.run_id
+                    WHERE read.message_id=json_extract(joined.input_json,'$[0].id')
+                        AND held.seat_id=run.seat_id)
+        END
+        AND request.id IN (SELECT id FROM owing) AND request.reply_message_id IS NULL
+        AND joined.id<>run.task_id;
+-- A failed turn's change that no turn has read yet is answered by the turn that reads it.
+DELETE FROM unsent WHERE state='failed' AND EXISTS(
+    SELECT 1 FROM tasks JOIN pending_messages held ON held.task_id=tasks.id
+    WHERE tasks.id=unsent.task AND held.claimed_run IS NULL AND held.from_seat=tasks.requester_seat
+        AND held.id IS NOT json_extract(tasks.input_json,'$[0].id'));
+-- A finished turn that asked the user, or whose work passed on or command was still out, sends
+-- nothing.
+DELETE FROM unsent WHERE state='completed' AND (
+    EXISTS(SELECT 1 FROM decisions WHERE source_run_id=unsent.run AND state<>'cancelled')
+    OR EXISTS(SELECT 1 FROM runs run JOIN tasks task ON task.id=unsent.task
+        LEFT JOIN tasks origin ON origin.id=task.origin_task AND origin.owner=run.seat_id
+        JOIN tasks request ON request.id=COALESCE(origin.id,task.id)
+        JOIN tasks sent ON sent.requester_seat=run.seat_id
+        LEFT JOIN runs source ON source.id=sent.requester_run
+        LEFT JOIN tasks sending ON sending.id=source.task_id
+            AND NOT (sending.reply_message_id IS NULL AND sending.id IN (SELECT id FROM owing))
+        WHERE run.id=unsent.run AND COALESCE(sent.origin_task,sending.id)=request.id
+            AND sent.needs_no_answer=0 AND sent.owner IS NOT request.requester_seat
+            AND (sent.owner<>run.seat_id OR (sent.state='pending' AND sent.id<>run.task_id))
+            AND (sent.state<>'cancelled' OR sent.reply_message_id IS NOT NULL)
+            AND (sent.reply_message_id IS NULL
+                OR EXISTS(SELECT 1 FROM pending_messages
+                    WHERE id=sent.reply_message_id AND claimed_run IS NOT unsent.run)
+                OR EXISTS(SELECT 1 FROM transcripts JOIN runs later ON later.id=run_id
+                    WHERE message_id=sent.reply_message_id AND later.rowid>run.rowid)))
+    OR EXISTS(SELECT 1 FROM wake_intents wake JOIN runs run ON run.id=wake.source_run_id
+        WHERE wake.source_run_id=unsent.run AND wake.shell_task_id IS NOT NULL
+            AND wake.stop_reason IS NULL
+            AND NOT (run.state<>'failed' AND EXISTS(SELECT 1 FROM transcripts
+                WHERE message_id=wake.id AND run_id=wake.source_run_id))
+            AND (wake.task_id=unsent.task OR wake.task_id IS NULL
+                AND run.source_task_id IS NULL AND run.task_id=unsent.task))
+    OR EXISTS(SELECT 1 FROM wake_intents WHERE task_id=unsent.task AND source_run_id<>unsent.run
+        AND shell_task_id IS NOT NULL AND state='pending' AND stop_reason IS NULL)
+    OR EXISTS(SELECT 1 FROM tasks JOIN pending_messages held ON held.task_id=tasks.id
+        WHERE tasks.id=unsent.task AND held.claimed_run IS NULL
+            AND held.from_seat=tasks.requester_seat
+            AND held.id IS NOT json_extract(tasks.input_json,'$[0].id')));
+UPDATE tasks SET reply=(SELECT CASE unsent.state
+        WHEN 'failed' THEN 'The work failed before it finished: ' || rtrim(COALESCE(unsent.error,'no reason was recorded'),'.')
+            || '. Its completed actions are kept and it will not retry by itself.'
+        ELSE COALESCE(
+            (SELECT 'I withdrew the question this work was waiting on: '
+                    || json_extract(summary_json,'$.reason')
+                FROM activity JOIN decisions ON decision_id=ref_id JOIN runs ON runs.id=source_run_id
+                WHERE runs.id=unsent.run AND kind='decision_cancelled' AND at>=ended_at
+                ORDER BY activity.id DESC LIMIT 1),
+            (SELECT text FROM run_final_replies WHERE run_id=unsent.run),
+            (SELECT outcome_result FROM tasks own WHERE own.id=unsent.task)) END
+        FROM unsent WHERE unsent.request=tasks.id LIMIT 1)
+    WHERE id IN (SELECT request FROM unsent);
+UPDATE tasks SET status=CASE (SELECT state FROM unsent WHERE unsent.request=tasks.id LIMIT 1)
+        WHEN 'failed' THEN 'failed' ELSE 'answered' END
+    WHERE reply IS NOT NULL;
+-- Nothing will continue the other waiting requests, and the previous build left them unanswered.
+WITH RECURSIVE live(id) AS (
+    SELECT id FROM tasks WHERE status='waiting' AND (
+        EXISTS(SELECT 1 FROM pending_messages WHERE task_id=tasks.id)
+        OR EXISTS(SELECT 1 FROM runs WHERE task_id=tasks.id AND state='running')
+        OR EXISTS(SELECT 1 FROM wake_intents WHERE task_id=tasks.id AND state='pending' AND stop_reason IS NULL)
+        OR EXISTS(SELECT 1 FROM decisions JOIN runs ON runs.id=source_run_id
+            WHERE runs.task_id=tasks.id AND decisions.state='open'))
+    UNION SELECT parent FROM tasks
+        WHERE parent IS NOT NULL AND reply IS NOT NULL AND reply_message_id IS NULL
+    UNION SELECT tasks.parent FROM tasks JOIN live ON live.id=tasks.id WHERE tasks.parent IS NOT NULL)
+UPDATE tasks SET status='stopped' WHERE status='waiting' AND id NOT IN (SELECT id FROM live);
+DROP TABLE unsent;
+DROP TABLE owing;
+DROP INDEX tasks_by_requester_run;
+ALTER TABLE tasks DROP COLUMN origin_task;
+ALTER TABLE tasks DROP COLUMN needs_no_answer;
+CREATE TRIGGER waiting_request_stops_with_its_work AFTER UPDATE OF state ON tasks
+    WHEN NEW.state='cancelled' AND NEW.status='waiting'
+BEGIN
+    UPDATE tasks SET status='stopped' WHERE id=NEW.id;
+END;",
 ];
 
 /// Creates the schema or upgrades it; `true` when an existing database was upgraded.

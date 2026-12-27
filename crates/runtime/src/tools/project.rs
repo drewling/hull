@@ -155,7 +155,7 @@ pub(super) fn remove_team_object_schema() -> hull_core::ToolSchema {
         "project.remove_team_object",
         serde_json::json!({
             "type": "object",
-            "description": "Remove a pod or mission by ID. Removing a pod ungroups its seats. A finished mission retires its finished slices and keeps their history; active work, questions and routines block removal.",
+            "description": "Remove a pod or mission by ID. Removing a pod ungroups its seats. A finished mission that has history is retired and keeps it; active work, questions and routines block removal.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project; omit to use the current project."},
                 "kind": {"type": "string", "enum": ["pod", "mission"]},
@@ -202,7 +202,7 @@ pub(super) fn create_seat_schema() -> hull_core::ToolSchema {
                 "model": {"type": "string", "description": "Model suited to the new seat's role, from seat_models in project.list_seats with include_models: true. Weigh known image support, output and context limits with the role and seat_preference; do not default to your own. Refresh one source when current choices matter. Required when more than one model is available."},
                 "source": {"type": "string", "description": "The matching source from seat_models when that model appears more than once. Omit when the model has one source."},
                 "effort": {"type": "string", "description": "Reasoning effort for the new seat, one of the efforts listed for that model in seat_models of project.list_seats (include_models: true). Set it only for an explicit user choice; otherwise omit it so Hull uses default_effort from Settings or seat_preference."},
-                "checkout": {"type": "string", "enum": ["shared", "worktree"], "description": "Where the seat works. shared (default): the project folder, with the user and other shared seats; mark files with project.claim_file before editing. worktree: its own Git worktree on a detached HEAD at the project's current commit, so it can edit the same files and run tests apart from everyone else. No branch is created: decide with the team when a seat needs one. Its messages name the folder and any branch. Use worktree when seats change the same code in parallel. A project outside Git always uses shared."}
+                "checkout": {"type": "string", "enum": ["shared", "worktree"], "description": "Where the seat works. shared (default): the project folder, with the user and other shared seats. worktree: its own Git worktree on a detached HEAD at the project's current commit, so it can edit the same files and run tests apart from everyone else. No branch is created: decide with the team when a seat needs one. Its messages name the folder and any branch. Use worktree when seats change the same code in parallel. A project outside Git always uses shared."}
             },
             "required": ["name"],
             "additionalProperties": false
@@ -235,16 +235,6 @@ impl ToolRegistration {
         Self::new(std::sync::Arc::new(super::FileEditTool { project, schema }))
     }
 
-    /// Registers the tool that marks a shared file as being edited, or releases it.
-    #[must_use]
-    pub fn project_claim_file(project: ProjectId) -> Self {
-        let schema = project_claim_file_schema();
-        Self::new(std::sync::Arc::new(super::FileClaimTool {
-            project,
-            schema,
-        }))
-    }
-
     /// Registers ripgrep-backed project content search.
     #[must_use]
     pub fn project_grep(project: ProjectId) -> Self {
@@ -271,16 +261,6 @@ impl ToolRegistration {
     pub fn project_set_seat_pod(project: ProjectId) -> Self {
         let schema = project_set_seat_pod_schema();
         Self::new(std::sync::Arc::new(super::SetSeatPodTool {
-            project,
-            schema,
-        }))
-    }
-
-    /// Registers an updater for the invoking seat's portable instruction source.
-    #[must_use]
-    pub fn project_update_lead_seat_instructions(project: ProjectId) -> Self {
-        let schema = project_update_lead_seat_instructions_schema();
-        Self::new(std::sync::Arc::new(super::UpdateInstructionsTool {
             project,
             schema,
         }))
@@ -374,7 +354,7 @@ impl ToolRegistration {
         }))
     }
 
-    /// Registers the current project's mission and slice tree.
+    /// Registers the current project's mission list.
     #[must_use]
     pub fn project_list_missions(project: ProjectId) -> Self {
         Self::new(std::sync::Arc::new(
@@ -444,23 +424,6 @@ pub(crate) fn project_edit_schema() -> hull_core::ToolSchema {
     )
 }
 
-pub(crate) fn project_claim_file_schema() -> hull_core::ToolSchema {
-    schema(
-        "project.claim_file",
-        serde_json::json!({
-            "type": "object",
-            "description": "Mark a file as being edited by you before you prepare a change, so other seats see who is editing it and cannot edit it through project file tools. Other seats can still read it. The claim clears when your edit is saved, when you release it, or when your run ends. Paths are relative to your working folder unless absolute.",
-            "properties": {
-                "path": {"type": "string"},
-                "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
-                "release": {"type": "boolean", "description": "Release your claim without saving a change."}
-            },
-            "required": ["path"],
-            "additionalProperties": false
-        }),
-    )
-}
-
 pub(crate) fn project_grep_schema() -> hull_core::ToolSchema {
     schema(
         "project.grep",
@@ -469,9 +432,9 @@ pub(crate) fn project_grep_schema() -> hull_core::ToolSchema {
             "description": "Search files relative to your working folder by default; absolute paths, parent components, and symlinks are followed. If a scan is incomplete, narrow the path or pattern and retry.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
-                "pattern": {"type": "string"},
+                "pattern": {"type": "string", "minLength": 1, "maxLength": 1024},
                 "path": {"type": "string", "description": "Directory or file to search, relative to your working folder unless absolute."},
-                "glob": {"type": "string"},
+                "glob": {"type": "string", "minLength": 1, "maxLength": 1024},
                 "case_insensitive": {"type": "boolean"},
                 "context": {"type": "integer", "minimum": 0, "maximum": 10, "description": "Context lines per match, from 0 to 10."},
                 "output_mode": {"type": "string", "enum": ["files_with_matches", "content", "count"]},
@@ -491,7 +454,7 @@ pub(crate) fn project_glob_schema() -> hull_core::ToolSchema {
             "description": "Match paths relative to your working folder by default; absolute paths, parent components, and symlinks are followed. If a scan is incomplete, narrow the path or pattern and retry.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
-                "pattern": {"type": "string"},
+                "pattern": {"type": "string", "minLength": 1, "maxLength": 1024},
                 "path": {"type": "string", "description": "Directory or file to search, relative to your working folder unless absolute."},
                 "head_limit": {"type": "integer", "minimum": 1, "maximum": 250, "description": "Return 1 to 250 results (default 250)."}
             },
@@ -553,24 +516,9 @@ pub(crate) fn project_list_missions_schema() -> hull_core::ToolSchema {
         "project.list_missions",
         serde_json::json!({
             "type": "object",
-            "description": "List a project's missions and their slices.",
+            "description": "List a project's missions.",
             "properties": {"project_id": {"type": "string", "description": "Target project ID; omit to use the current project."}},
             "required": [],
-            "additionalProperties": false
-        }),
-    )
-}
-
-pub(crate) fn project_update_lead_seat_instructions_schema() -> hull_core::ToolSchema {
-    schema(
-        "project.update_lead_seat_instructions",
-        serde_json::json!({
-            "type": "object",
-            "description": "Replace your own portable seat instruction file.",
-            "properties": {
-                "instructions": {"type": "string", "description": "Replacement text for the invoking seat's existing portable instruction file."}
-            },
-            "required": ["instructions"],
             "additionalProperties": false
         }),
     )

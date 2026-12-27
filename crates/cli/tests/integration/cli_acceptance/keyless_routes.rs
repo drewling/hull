@@ -275,7 +275,7 @@ async fn finished_commands_keep_their_output_when_an_mcp_server_is_slow_to_close
                 "{args:?}: {stderr}"
             );
             let request = received.try_recv().unwrap().to_string();
-            assert!(request.contains("mcp__fixture__echo"), "{request}");
+            assert!(request.contains("mcp__fixture: MCP server"), "{request}");
             assert!(received.try_recv().is_err(), "{args:?} was sent again");
         }
     }
@@ -364,7 +364,7 @@ async fn create_due_routine(data: &Path, project: ProjectId, seat: SeatId) -> hu
             definition: RoutineDefinition {
                 id: routine,
                 revision: RoutineRevision::FIRST,
-                scope: Scope::new(project, None, None).unwrap(),
+                scope: Scope::of_project(project),
                 target: seat,
                 work: PinnedRoutineWork {
                     outcome: "Local routine verified".into(),

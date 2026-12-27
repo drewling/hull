@@ -22,7 +22,6 @@ pub(crate) fn bindings() -> [gpui::KeyBinding; 6] {
 pub(super) enum ProjectStatus {
     Ready,
     Loading,
-    LoadingMore,
     Failed(&'static str),
 }
 
@@ -41,8 +40,6 @@ pub(super) struct SwitcherData {
     pub projects: Vec<(ProjectId, String)>,
     pub selected: Option<ProjectId>,
     pub status: ProjectStatus,
-    pub next_offset: Option<usize>,
-    pub failed_offset: Option<usize>,
     pub host: Option<crate::runtime_data::RuntimeHostData>,
     pub add: AddState,
 }
@@ -52,8 +49,6 @@ impl PartialEq for SwitcherData {
         self.projects == other.projects
             && self.selected == other.selected
             && self.status == other.status
-            && self.next_offset == other.next_offset
-            && self.failed_offset == other.failed_offset
             && self.add == other.add
             && match (&self.host, &other.host) {
                 (Some(left), Some(right)) => left.same_host(right),
@@ -66,7 +61,7 @@ impl PartialEq for SwitcherData {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Choice {
     Project(ProjectId),
-    Retry(usize),
+    Retry,
     Add,
     About,
     Quit,
@@ -78,7 +73,6 @@ pub(in crate::sidebar) struct SwitcherMenu {
     focus: FocusHandle,
     return_focus: FocusHandle,
     highlighted: Option<Choice>,
-    pending_page: Option<(usize, bool, usize)>,
     scroll: gpui::ScrollHandle,
     pub(super) fallback_scroll: (gpui::ScrollHandle, std::rc::Rc<std::cell::Cell<bool>>),
     fallback_reveal_pending: std::rc::Rc<std::cell::Cell<bool>>,
@@ -111,7 +105,6 @@ impl SwitcherMenu {
             focus: cx.focus_handle(),
             return_focus,
             highlighted,
-            pending_page: None,
             scroll,
             fallback_scroll,
             fallback_reveal_pending: std::rc::Rc::new(std::cell::Cell::new(false)),
@@ -119,59 +112,11 @@ impl SwitcherMenu {
         }
     }
 
-    pub(super) fn update_data(
-        &mut self,
-        data: SwitcherData,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn update_data(&mut self, data: SwitcherData, cx: &mut Context<Self>) {
         if self.data == data {
             return;
         }
-        if let Some((_, keyboard, _)) = self.pending_page
-            && (!self.host_matches(data.host.as_ref(), cx)
-                || (keyboard && !self.focus.contains_focused(window, cx)))
-        {
-            self.pending_page = None;
-        }
         self.data = data;
-        if let Some((previous_count, keyboard, requested_offset)) = self.pending_page {
-            match self.data.status {
-                ProjectStatus::LoadingMore => {
-                    cx.notify();
-                    return;
-                }
-                ProjectStatus::Ready => {
-                    self.pending_page = None;
-                    if keyboard {
-                        let index = if previous_count < self.data.projects.len() {
-                            Some(previous_count)
-                        } else if self.data.next_offset.is_some() {
-                            None
-                        } else {
-                            self.data.projects.len().checked_sub(1)
-                        };
-                        self.highlighted = index
-                            .and_then(|index| self.data.projects.get(index))
-                            .map(|(id, _)| Choice::Project(*id));
-                        if let Some(index) = index {
-                            self.scroll.scroll_to_item(index + LIST_PREFIX_CHILDREN);
-                        }
-                        self.fallback_reveal_pending.set(true);
-                    }
-                }
-                ProjectStatus::Failed(_) => {
-                    self.pending_page = None;
-                    if self.data.failed_offset == Some(requested_offset) {
-                        self.highlighted = self.data.failed_offset.map(Choice::Retry);
-                        self.scroll
-                            .scroll_to_item(self.data.projects.len() + LIST_PREFIX_CHILDREN);
-                        self.fallback_reveal_pending.set(true);
-                    }
-                }
-                ProjectStatus::Loading => self.pending_page = None,
-            }
-        }
         if self
             .highlighted
             .is_some_and(|choice| !self.choices().contains(&choice))
@@ -214,7 +159,7 @@ impl SwitcherMenu {
             return false;
         }
         match choice {
-            Choice::Project(_) | Choice::Retry(_) => {
+            Choice::Project(_) | Choice::Retry => {
                 self.host_matches(rendered, cx)
                     && self.sidebar.upgrade().is_some_and(|sidebar| {
                         let sidebar = sidebar.read(cx);
@@ -223,12 +168,8 @@ impl SwitcherMenu {
                                 .projects
                                 .iter()
                                 .any(|project| project.id == id && project.archived_at.is_none()),
-                            Choice::Retry(offset) => {
-                                sidebar.error
-                                    && sidebar.failed_offset == Some(offset)
-                                    && !sidebar.loading
-                                    && !sidebar.refreshing
-                                    && sidebar.loading_offset.is_none()
+                            Choice::Retry => {
+                                sidebar.error && !sidebar.loading && !sidebar.refreshing
                             }
                             _ => false,
                         }
@@ -246,7 +187,7 @@ impl SwitcherMenu {
             .map(|(id, _)| Choice::Project(*id))
             .collect::<Vec<_>>();
         if matches!(self.data.status, ProjectStatus::Failed(_)) {
-            choices.extend(self.data.failed_offset.map(Choice::Retry));
+            choices.push(Choice::Retry);
         }
         if self.data.add == AddState::Ready {
             choices.push(Choice::Add);
@@ -256,7 +197,6 @@ impl SwitcherMenu {
     }
 
     fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
-        self.pending_page = None;
         let choices = self.choices();
         let current = self
             .highlighted
@@ -273,7 +213,7 @@ impl SwitcherMenu {
                     .iter()
                     .position(|(project, _)| *project == id)
                     .map(|index| LIST_PREFIX_CHILDREN + index),
-                Choice::Retry(_) => Some(LIST_PREFIX_CHILDREN + projects),
+                Choice::Retry => Some(LIST_PREFIX_CHILDREN + projects),
                 Choice::Add | Choice::About | Choice::Quit => None,
             };
             if let Some(index) = index {
@@ -283,39 +223,23 @@ impl SwitcherMenu {
         cx.notify();
     }
 
-    fn activate(
-        &mut self,
-        choice: Choice,
-        keyboard: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn activate(&mut self, choice: Choice, window: &mut Window, cx: &mut Context<Self>) {
         if !self.choices().contains(&choice) {
             return;
         }
         match choice {
-            Choice::Retry(offset) => {
+            Choice::Retry => {
                 if !self.host_matches(self.data.host.as_ref(), cx) {
                     return;
                 }
-                let keyboard_owned = keyboard && self.focus.contains_focused(window, cx);
-                let count = self.data.projects.len();
-                let started = self
-                    .sidebar
+                // The view or window may already be closed.
+                self.sidebar
                     .update(cx, |sidebar, cx| {
-                        let was_loading = sidebar.loading_offset.is_some();
-                        if !sidebar.error || sidebar.failed_offset != Some(offset) {
-                            return false;
+                        if sidebar.error {
+                            sidebar.load(cx);
                         }
-                        sidebar.retry(cx);
-                        !was_loading && sidebar.loading_offset.is_some_and(|offset| offset > 0)
                     })
-                    .unwrap_or(false);
-                if started {
-                    self.pending_page = Some((count, keyboard_owned, offset));
-                } else if !keyboard_owned {
-                    self.pending_page = None;
-                }
+                    .ok();
             }
             Choice::Project(id) => self.open_project(id, cx),
             Choice::Add => {
@@ -420,8 +344,6 @@ mod tests {
                 projects: vec![(id, "Current project".into())],
                 selected: None,
                 status: ProjectStatus::Ready,
-                next_offset: None,
-                failed_offset: None,
                 host: Some(initial_host),
                 add: AddState::Ready,
             };
@@ -477,7 +399,7 @@ mod tests {
             menu.update(cx, |menu, cx| {
                 let mut data = menu.data.clone();
                 data.host = Some(host_b.clone());
-                menu.update_data(data, window, cx);
+                menu.update_data(data, cx);
             });
             window.dispatch_event(
                 MouseUpEvent {
@@ -512,7 +434,7 @@ mod tests {
             menu.update(cx, |menu, cx| {
                 let mut data = menu.data.clone();
                 data.host = Some(host_a.clone());
-                menu.update_data(data, window, cx);
+                menu.update_data(data, cx);
                 menu.focus.focus(window, cx);
             });
             window.draw(cx).clear(cx);
@@ -543,7 +465,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn stale_switcher_page_rows_do_not_target_a_new_offset_or_host(cx: &mut TestAppContext) {
+    fn retained_switcher_retry_does_not_target_a_new_host(cx: &mut TestAppContext) {
         cx.update(crate::theme::init_test_app);
         let (_root_a, _runtime_a, _executor_a, data_a) =
             crate::runtime_data::test_support::local_project_fixture();
@@ -559,7 +481,6 @@ mod tests {
                 let mut sidebar = Sidebar::new(Vec::new());
                 sidebar.data = Some(initial_host.clone());
                 sidebar.error = true;
-                sidebar.failed_offset = Some(4);
                 sidebar
             });
             *capture.borrow_mut() = Some(sidebar.clone());
@@ -567,8 +488,6 @@ mod tests {
                 projects: Vec::new(),
                 selected: None,
                 status: ProjectStatus::Failed("Failed"),
-                next_offset: None,
-                failed_offset: Some(4),
                 host: Some(initial_host),
                 add: AddState::Ready,
             };
@@ -604,79 +523,24 @@ mod tests {
                 click_count: 1,
             };
             window.dispatch_event(down.to_platform_input(), cx);
-            sidebar.update(cx, |sidebar, _| sidebar.failed_offset = Some(8));
-            window.dispatch_event(up.to_platform_input(), cx);
-            assert!(
-                sidebar.read(cx).loading_offset.is_none(),
-                "stale Retry must not request a newer failed offset"
-            );
-        });
-        window.update(|window, cx| {
-            sidebar.update(cx, |sidebar, _| sidebar.failed_offset = Some(4));
-            window.draw(cx).clear(cx);
-            let down = MouseDownEvent {
-                position: retry.center(),
-                button: MouseButton::Left,
-                modifiers: Modifiers::default(),
-                click_count: 1,
-                first_mouse: false,
-            };
-            let up = MouseUpEvent {
-                position: retry.center(),
-                button: MouseButton::Left,
-                modifiers: Modifiers::default(),
-                click_count: 1,
-            };
-            window.dispatch_event(down.to_platform_input(), cx);
             sidebar.update(cx, |sidebar, _| sidebar.data = Some(host_b.clone()));
             menu.update(cx, |menu, cx| {
                 let mut data = menu.data.clone();
                 data.host = Some(host_b.clone());
-                menu.update_data(data, window, cx);
+                menu.update_data(data, cx);
             });
             window.dispatch_event(up.to_platform_input(), cx);
             assert!(
-                sidebar.read(cx).loading_offset.is_none(),
+                sidebar.read(cx).load_task.is_none(),
                 "retained Retry must not target a replacement host"
             );
         });
         window.update(|window, cx| {
-            sidebar.update(cx, |sidebar, _| {
-                sidebar.data = Some(host_a.clone());
-                sidebar.error = false;
-                sidebar.failed_offset = None;
-                sidebar.next_offset = Some(4);
-            });
+            sidebar.update(cx, |sidebar, _| sidebar.data = Some(host_a.clone()));
             menu.update(cx, |menu, cx| {
                 let mut data = menu.data.clone();
                 data.host = Some(host_a.clone());
-                data.status = ProjectStatus::Ready;
-                data.failed_offset = None;
-                data.next_offset = Some(4);
-                menu.update_data(data, window, cx);
-            });
-            window.draw(cx).clear(cx);
-            sidebar.update(cx, |sidebar, _| sidebar.next_offset = Some(8));
-        });
-        window.run_until_parked();
-        window.update(|_, cx| {
-            assert!(
-                sidebar.read(cx).loading_offset.is_none(),
-                "stale visible sentinel must not request a newer offset"
-            );
-        });
-        window.update(|window, cx| {
-            sidebar.update(cx, |sidebar, _| {
-                sidebar.error = true;
-                sidebar.failed_offset = Some(0);
-                sidebar.next_offset = None;
-            });
-            menu.update(cx, |menu, cx| {
-                let mut data = menu.data.clone();
-                data.status = ProjectStatus::Failed("Failed");
-                data.failed_offset = Some(0);
-                data.next_offset = None;
-                menu.update_data(data, window, cx);
+                menu.update_data(data, cx);
             });
             window.draw(cx).clear(cx);
         });
@@ -703,10 +567,9 @@ mod tests {
             };
             window.dispatch_event(down.to_platform_input(), cx);
             window.dispatch_event(up.to_platform_input(), cx);
-            assert_eq!(
-                sidebar.read(cx).loading_offset,
-                Some(0),
-                "fresh Retry starts its displayed page"
+            assert!(
+                sidebar.read(cx).load_task.is_some(),
+                "fresh Retry reads the list"
             );
         });
     }

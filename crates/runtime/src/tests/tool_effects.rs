@@ -111,7 +111,7 @@ async fn unknown_tool_call_returns_error_and_continues() {
                 matches!(block, ContentBlock::ToolResult(result)
                 if matches!(result.outcome(), ToolOutcome::Error { code, message }
                     if code == "tool_unavailable"
-                        && message.contains("echo")
+                        && message.contains("code_mode")
                         && !message.contains("unregistered_tool")))
             })
     }));

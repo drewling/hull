@@ -336,26 +336,6 @@ pub(crate) fn popup_fallback_scroll(
     })
 }
 
-pub(crate) fn wheel_moved_scroll(
-    scroll: &gpui::ScrollHandle,
-    fallback: &(gpui::ScrollHandle, std::rc::Rc<std::cell::Cell<bool>>),
-    event: &gpui::ScrollEvent,
-    window: &gpui::Window,
-) -> bool {
-    let scroll = if fallback.1.get() {
-        &fallback.0
-    } else {
-        scroll
-    };
-    let offset = scroll.offset().y;
-    let max = scroll.max_offset().y;
-    let delta = event.delta.pixel_delta(window.line_height());
-    let delta = if delta.y == px(0.) { delta.x } else { delta.y };
-    // GPUI applies the wheel delta before clamping on the next layout.
-    scroll.bounds().contains(&event.position)
-        && offset.clamp(-max, px(0.)) != (offset - delta).clamp(-max, px(0.))
-}
-
 pub(crate) fn reveal_keyboard_highlight(
     scroll: gpui::ScrollHandle,
     active: std::rc::Rc<std::cell::Cell<bool>>,
@@ -832,24 +812,18 @@ pub(crate) fn composer_menu_shell(
 /// Height of the fade over a transcript's bottom edge, and the rest its last row leaves under it.
 pub(crate) const BOTTOM_FADE_HEIGHT: f32 = crate::theme::spacing::LG;
 
-/// Softens the cut where scrolling content leaves through a viewport edge; it passes pointer
-/// events through. The top one is short, so it stays clear of the controls below it.
-pub(crate) fn scroll_fade(top: bool, cx: &gpui::App) -> gpui::Div {
+/// Softens the cut where scrolling content leaves through a viewport's bottom edge; it passes
+/// pointer events through.
+pub(crate) fn scroll_fade(cx: &gpui::App) -> gpui::Div {
     let background: gpui::Hsla = cx.hull_theme().bg.into();
-    let (angle, height) = if top {
-        (0., crate::theme::spacing::XS)
-    } else {
-        (180., BOTTOM_FADE_HEIGHT)
-    };
     div()
         .absolute()
-        .when(top, |fade| fade.top_0())
-        .when(!top, |fade| fade.bottom_0())
+        .bottom_0()
         .left_0()
         .right_0()
-        .h(px(height))
+        .h(px(BOTTOM_FADE_HEIGHT))
         .bg(gpui::linear_gradient(
-            angle,
+            180.,
             gpui::linear_color_stop(background.opacity(0.), 0.),
             gpui::linear_color_stop(background, 1.),
         ))
@@ -876,12 +850,13 @@ pub(crate) fn page_title(text: impl IntoElement) -> gpui::Div {
 
 /// Widest a page's column gets; Chat and Inbox keep their own layouts.
 const PAGE_COLUMN_WIDTH: f32 = 700.0;
-/// Every page title starts 84 pt down the window, at every width.
-pub(crate) const PAGE_TITLE_TOP: f32 = 84.0 - crate::shell::TITLEBAR_HEIGHT;
+/// Every page title starts 84 pt down the window, at every width. Pages scroll to the window's top
+/// edge, so this includes the title strip.
+pub(crate) const PAGE_TITLE_TOP: f32 = 84.0;
 /// The back button sits above the title, 46 pt down the window, so it never moves the title.
-const PAGE_BACK_TOP: f32 = 46.0 - crate::shell::TITLEBAR_HEIGHT;
+const PAGE_BACK_TOP: f32 = 46.0;
 
-/// The one page frame: a centred column under the titlebar. The caller owns the scroll region.
+/// The one page frame: a centred column that starts below the title strip. The caller owns the scroll region.
 pub(crate) fn page_column(back: Option<Button>, content: impl IntoElement) -> gpui::Div {
     div().w_full().flex().justify_center().child(
         div()

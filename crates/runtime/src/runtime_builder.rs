@@ -44,7 +44,6 @@ pub(super) struct RuntimeInner {
     pub(super) compactions: Mutex<HashMap<SeatId, Arc<crate::manual_compaction::CompactionEntry>>>,
     /// The revision of a plan this run was actually shown, keyed by target seat.
     pub(super) displayed_todo_revisions: Mutex<HashMap<(RunId, SeatId), u64>>,
-    pub(super) code_outputs: Mutex<crate::tools::code_mode::OutputCache>,
     pub(super) tools: HashMap<(Option<ProjectId>, String), ToolRegistration>,
     pub(super) host_mcp: RwLock<crate::HostMcpContext>,
     pub(super) host_mcp_mutation_gate: tokio::sync::Semaphore,
@@ -59,7 +58,6 @@ pub(super) struct RuntimeInner {
     /// Team-file bytes Hull last read in sync with the store or wrote itself; a file with other
     /// bytes was hand-edited.
     pub(super) project_file_reads: Mutex<project_edit::ReadLedger>,
-    pub(super) file_claims: Mutex<crate::file_claims::FileClaims>,
     pub(super) mcp_sessions: Vec<Arc<McpSession>>,
     pub(super) store_workers: tokio_util::task::TaskTracker,
     pub(super) pending_summaries: Mutex<
@@ -502,7 +500,6 @@ impl Runtime {
                 context_usage: Mutex::new(HashMap::new()),
                 compactions: Mutex::new(HashMap::new()),
                 displayed_todo_revisions: Mutex::new(HashMap::new()),
-                code_outputs: Mutex::default(),
                 tools: tool_map,
                 host_mcp: RwLock::new(crate::HostMcpContext {
                     tools: HashMap::new(),
@@ -523,7 +520,6 @@ impl Runtime {
                 project_roots: Mutex::new(HashMap::new()),
                 project_team_definition_issues: Mutex::new(HashMap::new()),
                 project_file_reads: Mutex::new(project_edit::ReadLedger::default()),
-                file_claims: Mutex::default(),
                 mcp_sessions,
                 store_workers,
                 pending_summaries: Mutex::default(),

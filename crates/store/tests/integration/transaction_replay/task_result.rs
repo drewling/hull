@@ -5,7 +5,6 @@ use hull_core::{
     SeatId,
 };
 use hull_store::{Store, StoreError};
-use std::os::unix::fs::PermissionsExt;
 use tempfile::TempDir;
 
 struct Fixture {
@@ -17,7 +16,6 @@ struct Fixture {
     target: SeatId,
     target_run: RunId,
     target_task: TaskId,
-    first: MessageId,
 }
 
 impl Fixture {
@@ -38,7 +36,6 @@ impl Fixture {
                 .map(|text| ContentBlock::Text { text })
                 .collect(),
         );
-        let first = message.id();
         store
             .append_transcript(target_run, AttemptId::FIRST, &message)
             .unwrap();
@@ -54,7 +51,6 @@ impl Fixture {
             target,
             target_run,
             target_task,
-            first,
         }
     }
 
@@ -71,13 +67,6 @@ impl Fixture {
             task,
             request,
         )
-    }
-
-    fn append_summary(&self, text: String) {
-        let message = Message::from_text(Role::User, text).with_covered_up_to(self.first);
-        self.store
-            .append_transcript(self.target_run, AttemptId::FIRST, &message)
-            .unwrap();
     }
 
     fn read(&self) -> Result<Option<String>, StoreError> {
@@ -115,35 +104,11 @@ fn task_result_pages_return_the_exact_multi_block_reply() {
     let blocks = vec!["é".repeat(5000), "ü\n\"".repeat(3000), "end".into()];
     let fixture = Fixture::with_blocks(blocks.clone());
     assert_eq!(fixture.read().unwrap(), Some(blocks.concat()));
-}
-
-#[test]
-fn task_result_tokens_are_bound_to_the_page_and_the_transcript() {
-    let fixture = Fixture::with_blocks(vec!["x".repeat(20_000)]);
-    let read = |request| fixture.page(fixture.target_task, request);
-    let hull_store::TaskResultPage::Text {
-        next_cursor: Some(cursor),
-        ..
-    } = read(hull_store::TaskResultPageRequest::Start)
-        .unwrap()
-        .unwrap()
-    else {
-        panic!("a long reply continues")
-    };
-    let token = serde_json::to_string(&cursor).unwrap();
-    let token = token.trim_matches('"');
-    let (offset, mac) = token.split_once('.').unwrap();
-    let forged: hull_store::TaskResultCursor =
-        serde_json::from_value(format!("{}.{mac}", offset.parse::<u64>().unwrap() + 1).into())
-            .unwrap();
+    // A cursor that does not point into this run, such as one an older Hull signed, restarts.
+    let old = serde_json::from_value("8192.signature".into()).unwrap();
     assert!(matches!(
-        read(hull_store::TaskResultPageRequest::Continue(forged)),
-        Err(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor))
-    ));
-    fixture.append_summary("A later summary".into());
-    assert!(matches!(
-        read(hull_store::TaskResultPageRequest::Continue(cursor)),
-        Err(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor))
+        fixture.page(fixture.target_task, hull_store::TaskResultPageRequest::Continue(old)),
+        Ok(Some(hull_store::TaskResultPage::Text { text, .. })) if blocks.concat().starts_with(&text)
     ));
 }
 
@@ -186,36 +151,6 @@ fn task_result_accepts_an_admitted_transcript_starting_at_sequence_one() {
         page,
         hull_store::TaskResultPage::NoResult { run: record } if record.context.run == run.id
     ));
-}
-
-#[test]
-fn malformed_cursor_key_does_not_block_store_reopen_or_get_replaced() {
-    let fixture = Fixture::with_blocks(vec!["x".repeat(20_000)]);
-    let database = fixture.directory.path().join("hull.sqlite3");
-    let key_path = fixture
-        .directory
-        .path()
-        .join("hull.sqlite3.task-result-cursor-key");
-    let hull_seat = fixture.store.hull_seat_id();
-    let original = b"preserve the malformed key";
-    std::fs::write(&key_path, original).unwrap();
-    std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600)).unwrap();
-
-    assert!(matches!(
-        fixture.page(
-            fixture.target_task,
-            hull_store::TaskResultPageRequest::Start
-        ),
-        Err(StoreError::Read(
-            hull_store::ReadErrorKind::CursorSigningUnavailable
-        ))
-    ));
-    assert_eq!(std::fs::read(&key_path).unwrap(), original);
-    drop(fixture.store);
-
-    let reopened = Store::open(database).unwrap();
-    assert_eq!(reopened.hull_seat_id(), hull_seat);
-    assert_eq!(std::fs::read(key_path).unwrap(), original);
 }
 
 #[test]

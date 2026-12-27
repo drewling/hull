@@ -63,7 +63,12 @@ fn away_briefing_bounds_run_activity_to_the_interval_after_reopen() {
         authorized_projects: vec![project],
         include_host: false,
     };
-    let first = store.away_briefing(input.clone()).unwrap();
+    let first = store
+        .away_briefing_page(hull_core::AwayBriefingPageInput {
+            briefing: input.clone(),
+            cursor: None,
+        })
+        .unwrap();
     let failures: Vec<_> = first
         .items
         .iter()
@@ -76,5 +81,13 @@ fn away_briefing_bounds_run_activity_to_the_interval_after_reopen() {
     assert_eq!(source.id, owner);
     assert!(!source.assigned);
     drop(store);
-    assert_eq!(open_store(&directory).away_briefing(input).unwrap(), first);
+    assert_eq!(
+        open_store(&directory)
+            .away_briefing_page(hull_core::AwayBriefingPageInput {
+                briefing: input,
+                cursor: None
+            })
+            .unwrap(),
+        first
+    );
 }

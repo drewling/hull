@@ -659,7 +659,7 @@ async fn a_delivered_result_opens_clears_and_comes_back(test_cx: &mut gpui::Test
     let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
     let route = RouteId::from("primary");
     let mission = hull_core::MissionId::new();
-    let scope = Scope::new(project, Some(mission), None).unwrap();
+    let scope = Scope::new(project, Some(mission));
     let runtime = executor.block_on(async {
         // Only agents create missions, so the Store seeds one before Runtime owns it.
         let store = hull_store::Store::open(root.path().join("hull.sqlite")).unwrap();

@@ -64,7 +64,6 @@ mod project_events;
 mod project_home_metadata;
 mod project_home_rendering;
 mod project_home_view;
-mod project_instructions;
 mod project_management;
 mod project_missions_rendering;
 mod project_rename;
@@ -300,20 +299,6 @@ impl AppShell {
             self.pending_data_reset_notice = Some("Previous data saved as backup.".to_owned());
         }
         self.runtime_host = Some(host);
-        #[cfg(feature = "offscreen-capture")]
-        if std::env::var("HULL_OFFSCREEN_SCENARIO").is_ok()
-            && matches!(
-                std::env::var("HULL_CAPTURE_STARTUP_FAILURE").as_deref(),
-                Ok("1" | "long")
-            )
-            && provider_data
-                .data_dir()
-                .is_some_and(crate::offscreen_capture::is_marked_scratch)
-        {
-            let message =
-                "Hull couldn’t prepare your environment. Check your account settings, then retry.";
-            self.runtime_startup_error = Some(message.into());
-        }
         self.start_run_change_consumer(&provider_data, cx);
         if let Some(view) = &self.settings_view {
             view.update(cx, |view, cx| {
@@ -679,14 +664,6 @@ impl AppShell {
             palette: None,
             palette_return_focus: None,
         };
-        #[cfg(feature = "offscreen-capture")]
-        if cx
-            .try_global::<crate::offscreen_capture::CaptureScenario>()
-            .is_some_and(|scenario| scenario.away.is_some())
-        {
-            shell.destination = AppDestination::AwayBriefing;
-            shell.away_return_destination = Some(AppDestination::ProjectHome);
-        }
         shell.start_runtime_host(cx);
         cx.observe_in(&cx.entity(), window, |shell, _, window, cx| {
             // Runs after every shell state change and before render, so `render` only reads.

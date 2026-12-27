@@ -91,7 +91,7 @@ async fn unfinished_todo_plan_is_nudged_as_harness_context_before_generation_fin
         .unwrap()
         .as_ref()
         .unwrap()
-        .get_seat_todo_plan(Actor::Seat(seat), &[], Some(project), seat)
+        .get_seat_todo_plan_page(Actor::Seat(seat), &[], Some(project), seat, None)
         .unwrap();
     assert_eq!(plan.revision, 1);
     let titles = |items: &[TodoItem]| {
@@ -254,7 +254,7 @@ async fn cancellation_stops_open_todo_continuation_without_a_later_provider_call
                     seat,
                     crate::SeatMessageExecution {
                         run,
-                        work: Some((Scope::new(project, None, None).unwrap(), task)),
+                        work: Some((Scope::of_project(project), task)),
                         max_output_tokens: Some(32),
                     },
                     route,

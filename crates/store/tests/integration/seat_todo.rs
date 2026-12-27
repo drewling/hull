@@ -115,7 +115,7 @@ fn concurrent_seat_edits_conflict_without_losing_the_winner() {
         )
     );
     let saved = store
-        .get_seat_todo_plan(Actor::Seat(first), &[], Some(project), first)
+        .get_seat_todo_plan_page(Actor::Seat(first), &[], Some(project), first, None)
         .unwrap();
     assert_eq!(saved.revision, 1);
     assert_eq!(saved.items.len(), 1);
@@ -141,7 +141,7 @@ fn stale_attempt_and_missing_target_leave_the_todo_plan_unchanged() {
         })
         .unwrap();
     let saved = store
-        .get_seat_todo_plan(Actor::Seat(first), &[], Some(project), first)
+        .get_seat_todo_plan_page(Actor::Seat(first), &[], Some(project), first, None)
         .unwrap();
     let stale = AttemptId::FIRST.next().unwrap();
     assert!(matches!(
@@ -173,7 +173,7 @@ fn stale_attempt_and_missing_target_leave_the_todo_plan_unchanged() {
     ));
     assert_eq!(
         store
-            .get_seat_todo_plan(Actor::Seat(first), &[], Some(project), first)
+            .get_seat_todo_plan_page(Actor::Seat(first), &[], Some(project), first, None)
             .unwrap(),
         saved
     );
@@ -335,12 +335,15 @@ fn partial_todo_update_keeps_unmentioned_items_and_rejects_stale_or_unknown_ids(
         Err(StoreError::Caused { context, .. })
             if matches!(context.as_ref(), StoreError::Todo(hull_store::TodoErrorKind::InvalidPlan))
     ));
-    assert_eq!(
+    let read = |cursor| {
         store
-            .get_seat_todo_plan(Actor::Seat(seat), &[], None, seat)
-            .unwrap(),
-        updated
-    );
+            .get_seat_todo_plan_page(Actor::Seat(seat), &[], None, seat, cursor)
+            .unwrap()
+    };
+    let first = read(None);
+    let rest = read(first.next_cursor);
+    assert_eq!(first.revision, updated.revision);
+    assert_eq!([first.items, rest.items].concat(), updated.items);
 }
 
 #[test]

@@ -262,7 +262,7 @@ async fn project_task_long_rate_limit_fails_on_its_selected_route() {
     let run = RunId::new();
     let mut input = message(run, runtime.hull_seat_id());
     input.seat = seat;
-    input.execution.work = Some((Scope::new(project, None, None).unwrap(), task));
+    input.execution.work = Some((Scope::of_project(project), task));
     assert!(
         runtime
             .send_to_seat(input)

@@ -4,7 +4,6 @@ use super::{
     WakeStopReason, wake_scan::decide_wake_retry, workflows,
 };
 use crate::runtime_error::RuntimeStoreFailure;
-use crate::tools::messaging::FinalAnswer;
 use hull_core::TaskState;
 use hull_core::{
     COMMAND_FINISHED, COMMAND_SENDER, ContentBlock, DecisionResponsePayload, DecisionValue,
@@ -59,6 +58,30 @@ fn inbox_answer_display(context: &serde_json::Value) -> Option<String> {
         Some(note) => format!("{answer}\n\n{note}"),
         None => answer,
     })
+}
+
+/// Answers saved before beta.74 carry no display text or sender. The context of the wake that
+/// started their run says what the person saw; the model input stays as saved.
+pub(crate) fn restore_answer_display(message: &mut Message, context: &str) {
+    let saved = message.role() == Role::User
+        && message.display_text().is_none()
+        && message.sender_label().is_none()
+        && matches!(message.content(), [ContentBlock::Text { text }]
+            if text.ends_with(&format!("\n{context}")));
+    if !saved {
+        return;
+    }
+    let data = serde_json::from_str(context).ok();
+    let shown = answer_context_message(context, data.as_ref());
+    // A cancelled question has nothing to display: it was never an answer.
+    let Some(display) = shown.display_text() else {
+        return;
+    };
+    let mut restored = message.clone().with_display_text(display.to_owned());
+    if let Some(label) = shown.sender_label() {
+        restored = restored.with_sender_label(label.to_owned());
+    }
+    *message = restored;
 }
 
 fn cancellation_context_messages(context: &str) -> [Message; 2] {
@@ -458,12 +481,7 @@ impl Runtime {
                     }
                     Err(error) => return Err(error),
                 };
-                let scope = hull_core::Scope::new(project, None, None).map_err(|source| {
-                    RuntimeError::from_store(StoreError::caused(
-                        StoreError::Persistence(hull_store::PersistenceError::MalformedRecord),
-                        source,
-                    ))
-                })?;
+                let scope = hull_core::Scope::of_project(project);
                 (scope, messages)
             }
             Err(error) => return Err(error),
@@ -472,14 +490,7 @@ impl Runtime {
             apply_continuation_context(&mut messages, context);
         }
 
-        // The requester is remembered across the Inbox pause, so the resumed run answers it.
         let run = RunId::new();
-        let reply = Some(FinalAnswer {
-            run,
-            project,
-            tasks: vec![task],
-            seat,
-        });
         let request = crate::generation_payload::GenerateInnerInput {
             run,
             work: Some((scope, task)),
@@ -497,7 +508,7 @@ impl Runtime {
             admission_receipt: None,
             submission_receipt: None,
         };
-        self.generate_wake_dispatch(request, wake_id, wait_for_completion, operation, reply)
+        self.generate_wake_dispatch(request, wake_id, wait_for_completion, operation)
             .await
     }
 
@@ -507,15 +518,10 @@ impl Runtime {
         wake: WakeId,
         wait_for_completion: bool,
         operation: TaskTrackerToken,
-        reply: Option<FinalAnswer>,
     ) -> Result<WakeDispatchExecution, RuntimeError> {
         if wait_for_completion {
             let _operation = operation;
-            let result = self.generate_operation(request).await;
-            if let Some(reply) = reply {
-                self.send_final_answer(reply).await;
-            }
-            result?;
+            self.generate_operation(request).await?;
             return Ok(WakeDispatchExecution::Finished(
                 WakeDispatchOutcome::Dispatched { wake },
             ));
@@ -528,9 +534,6 @@ impl Runtime {
         drop(tokio::spawn(async move {
             let _operation = operation;
             let result = runtime.generate_operation(request).await;
-            if let Some(reply) = reply {
-                runtime.send_final_answer(reply).await;
-            }
             drop(completion_sender.send(result));
         }));
         let admitted = crate::confirm_run_admission(admitted, &mut completion)
@@ -704,7 +707,7 @@ impl Runtime {
             registry,
             Some((hull_core::Scope::of_project(project), task)),
         )?;
-        self.generate_wake_dispatch(request, wake, wait_for_completion, operation, None)
+        self.generate_wake_dispatch(request, wake, wait_for_completion, operation)
             .await
     }
 
@@ -745,7 +748,7 @@ impl Runtime {
             Err(reason) => return Ok(WakeDispatchExecution::Finished(unavailable(reason))),
         };
         let request = chat_generation_input(input, registry, None)?;
-        self.generate_wake_dispatch(request, wake, wait_for_completion, operation, None)
+        self.generate_wake_dispatch(request, wake, wait_for_completion, operation)
             .await
     }
 
@@ -840,6 +843,15 @@ mod handoff_message_tests {
             };
             assert_eq!(message.display_text(), Some("North\n\nShortest route"));
             assert_eq!(message.sender_label(), sender);
+
+            let [ContentBlock::Text { text }] = message.content() else {
+                panic!("expected text");
+            };
+            let mut earlier = Message::from_text(Role::User, text);
+            restore_answer_display(&mut earlier, &context);
+            assert_eq!(earlier.display_text(), message.display_text());
+            assert_eq!(earlier.sender_label(), sender);
+            assert_eq!(earlier.content(), message.content());
         }
     }
 

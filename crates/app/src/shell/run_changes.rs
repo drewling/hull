@@ -112,10 +112,6 @@ impl AppShell {
         }) {
             drop(self.lead_read_retry_task.take());
         }
-        #[cfg(feature = "offscreen-capture")]
-        if crate::offscreen_capture::CaptureScenario::hold_project_home_loading(cx) {
-            return;
-        }
         // One load at a time with one more queued: restarting on each change would leave a busy
         // team's status behind for as long as it stays busy.
         if self.project_home_task.is_some() {

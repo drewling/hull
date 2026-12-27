@@ -42,40 +42,7 @@ impl Sidebar {
         let empty = self.empty_project_rows(loading, &weak, cx);
         let mut before = 1 + empty.len();
         let mut focus = None;
-        let scroll = self.list_scroll.clone();
-        let next = self
-            .next_offset
-            .filter(|_| !loading && !self.refreshing && !self.error && !props.command_busy);
-        let host = self.data.clone();
-        let weak_scroll = weak.clone();
         let mut rows = div()
-            .on_children_prepainted(move |_, window, _| {
-                if let Some(offset) = next
-                    && scroll.max_offset().y + scroll.offset().y <= px(64.)
-                {
-                    let weak = weak_scroll.clone();
-                    let host = host.clone();
-                    let scroll = scroll.clone();
-                    window.on_next_frame(move |_, cx| {
-                        weak.update(cx, |sidebar, cx| {
-                            if sidebar
-                                .props
-                                .as_ref()
-                                .is_some_and(|props| !props.command_busy)
-                                && !sidebar.error
-                                && !sidebar.loading
-                                && !sidebar.refreshing
-                                && sidebar.next_offset == Some(offset)
-                                && sidebar.matches_rendered_host(host.as_ref())
-                                && scroll.max_offset().y + scroll.offset().y <= px(64.)
-                            {
-                                sidebar.load_more(cx);
-                            }
-                        })
-                        .ok();
-                    });
-                }
-            })
             .id("sidebar-list")
             .flex_1()
             .min_h_0()
@@ -154,7 +121,7 @@ impl Sidebar {
         {
             self.scrolled_focus.set(None);
         }
-        rows = rows.children(self.project_list_tail(props, loading, &weak, cx));
+        rows = rows.children(self.project_list_tail(props, &weak, cx));
         #[cfg(test)]
         let rows = rows.debug_selector(|| "sidebar-list".to_owned());
         rows
@@ -201,7 +168,6 @@ impl Sidebar {
     fn project_list_tail(
         &self,
         props: &SidebarProps,
-        loading: bool,
         weak: &WeakEntity<Self>,
         cx: &gpui::App,
     ) -> Vec<AnyElement> {
@@ -212,15 +178,13 @@ impl Sidebar {
         if self.error && !self.projects.is_empty() {
             rows.push(
                 self.retry_line(
-                    "Could not load more projects",
-                    "retry-project-page",
+                    "Couldn't refresh projects",
+                    "retry-project-refresh",
                     weak,
                     cx,
                 )
                 .into_any_element(),
             );
-        } else if loading && !self.projects.is_empty() {
-            rows.push(status_line("Loading more…", cx).into_any_element());
         }
         rows
     }
@@ -233,7 +197,6 @@ impl Sidebar {
         cx: &gpui::App,
     ) -> impl IntoElement {
         let retry = weak.clone();
-        let failed_offset = self.failed_offset;
         let host = self.data.clone();
         error_state_with_button(
             id.into(),
@@ -248,12 +211,8 @@ impl Sidebar {
                 // The view or window may already be closed.
                 retry
                     .update(cx, |sidebar, cx| {
-                        if sidebar.error
-                            && failed_offset.is_some()
-                            && sidebar.failed_offset == failed_offset
-                            && sidebar.matches_rendered_host(host.as_ref())
-                        {
-                            sidebar.retry(cx);
+                        if sidebar.error && sidebar.matches_rendered_host(host.as_ref()) {
+                            sidebar.load(cx);
                         }
                     })
                     .ok();

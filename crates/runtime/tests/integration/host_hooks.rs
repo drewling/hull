@@ -73,7 +73,7 @@ fn fixture(
     })).unwrap()).unwrap();
     let hook_path = root.join("hooks.json");
     std::thread::spawn(move || {
-        let first_tool = "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"list_projects\",\"arguments\":\"{}\"}}]}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n";
+        let first_tool = "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"code_mode\",\"arguments\":\"{\\\"code\\\":\\\"return await tools.list_projects()\\\"}\"}}]}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n";
         let second_tool = first_tool.replace("call_1", "call_2");
         let done = "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
         for index in 0..turns {
@@ -128,6 +128,24 @@ async fn run(root: &std::path::Path, run: RunId) -> (RuntimeResult, Vec<hull_cor
 }
 type RuntimeResult = Result<(), String>;
 
+fn script_results(messages: &[Message]) -> String {
+    messages
+        .iter()
+        .flat_map(Message::content)
+        .filter_map(|block| match block {
+            ContentBlock::ToolResult(result) => match result.outcome() {
+                ToolOutcome::Success { content } => match content.as_slice() {
+                    [ContentBlock::Text { text }] => Some(text.as_str()),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n---\n")
+}
+
 #[tokio::test]
 async fn user_pre_tool_veto_prevents_host_tool_dispatch() {
     for (matcher, reason, expected) in [
@@ -169,7 +187,12 @@ async fn user_pre_tool_veto_prevents_host_tool_dispatch() {
                     .path_context()
                     .is_some_and(|context| context.working_directory == root.path().join("home")))
         );
-        assert!(messages.iter().flat_map(Message::content).any(|block| matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Denied { reason } if reason == expected))), "{matcher}");
+        // `*` denies the script itself; a name denies the call inside it.
+        let results = format!("{messages:?}");
+        assert!(
+            results.to_lowercase().contains("denied") && results.contains(expected),
+            "{matcher}: {results}"
+        );
         assert!(
             !messages
                 .iter()
@@ -194,9 +217,8 @@ async fn host_loads_hooks_from_captured_user_home() {
     let server = fixture(root.path(), "PreToolUse", "exit 0", 2, None);
     let (result, messages) = run(root.path(), RunId::new()).await;
     assert!(result.is_ok(), "{result:?}");
-    assert!(messages.iter().flat_map(Message::content).any(|block| matches!(block,
-        ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Denied { .. })
-    )));
+    let scripts = script_results(&messages);
+    assert!(scripts.contains("\"denied\""), "{scripts}");
     server.join().unwrap();
 }
 #[tokio::test]
@@ -208,16 +230,11 @@ async fn hook_policy_change_between_tool_calls_takes_effect() {
     let server = fixture(root.path(), "PreToolUse", "true", 3, Some(blocking));
     let (result, messages) = run(root.path(), RunId::new()).await;
     assert!(result.is_ok(), "{result:?}");
-    let outcomes = messages
-        .iter()
-        .flat_map(Message::content)
-        .filter_map(|block| match block {
-            ContentBlock::ToolResult(result) => Some(result.outcome()),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(outcomes.len(), 2);
-    assert!(matches!(outcomes[0], ToolOutcome::Success { .. }));
-    assert!(matches!(outcomes[1], ToolOutcome::Denied { .. }));
+    let scripts = script_results(&messages);
+    let [first, second] = scripts.split("\n---\n").collect::<Vec<_>>()[..] else {
+        panic!("{scripts}");
+    };
+    assert!(first.contains("list_projects: success"), "{first}");
+    assert!(second.contains("list_projects: denied"), "{second}");
     server.join().unwrap();
 }

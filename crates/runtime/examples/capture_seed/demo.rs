@@ -113,7 +113,7 @@ pub(super) async fn seed(
             request: DecisionRequest {
                 id: DecisionId::new(),
                 revision: DecisionRevision::FIRST,
-                scope: hull_core::DecisionScope::Project(Scope::new(project, None, None)?),
+                scope: hull_core::DecisionScope::Project(Scope::of_project(project)),
                 created_at,
                 origin: DecisionOrigin {
                     task: None,

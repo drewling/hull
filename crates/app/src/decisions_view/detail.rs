@@ -112,14 +112,14 @@ impl DecisionsView {
         }
         if let Some(snapshot) = self.state.selected().cloned() {
             content = self.render_selected_detail(content, &snapshot, window, cx);
-            if !self.answer_entry_visible() {
-                content = content.child(div().text_color(cx.hull_theme().text_muted).child(
-                    match snapshot.request.state {
-                        hull_core::DecisionState::Open => "Waiting elsewhere",
-                        hull_core::DecisionState::Answered => "Answered",
-                        hull_core::DecisionState::Cancelled => "Question cancelled",
-                    },
-                ));
+            let note = match snapshot.request.state {
+                hull_core::DecisionState::Open => Some("Waiting elsewhere"),
+                // The given-answer panel says it.
+                hull_core::DecisionState::Answered => None,
+                hull_core::DecisionState::Cancelled => Some("Question cancelled"),
+            };
+            if let Some(note) = note.filter(|_| !self.answer_entry_visible()) {
+                content = content.child(div().text_color(cx.hull_theme().text_muted).child(note));
             }
         } else if self.direct_decision_loading.is_some() {
             content = content.child(crate::components::loading_status(
@@ -208,7 +208,15 @@ impl DecisionsView {
             .flex_1()
             .overflow_y_scroll()
             .px(px(spacing::MD))
-            .pt(px(spacing::SM))
+            // Beside the list the question scrolls to the window's top edge; alone, the back row
+            // above it has already cleared the title strip.
+            .pt(px(
+                if window.bounds().size.width < px(super::INBOX_DETAIL_BREAKPOINT) {
+                    spacing::SM
+                } else {
+                    spacing::SM + crate::shell::TITLEBAR_HEIGHT
+                },
+            ))
             .pb(px(spacing::SM))
             .flex()
             .flex_col()
@@ -224,10 +232,7 @@ impl DecisionsView {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .relative()
             .child(body)
-            // The question scrolls up under the title bar.
-            .child(crate::components::scroll_fade(true, cx))
     }
 
     fn answer_entry_visible(&self) -> bool {
@@ -280,7 +285,10 @@ impl DecisionsView {
             || requester_id == self.data.hull_seat_id(),
             |project| self.state.seat_names.contains_key(&(project, requester_id)),
         );
-        if !self.inline {
+        // An open question in chat sits under its asker's messages; a finished one is the same
+        // card wherever it shows.
+        let compact = self.inline && !answered;
+        if !compact {
             let source = div()
                 .flex()
                 .min_w_0()
@@ -348,14 +356,12 @@ impl DecisionsView {
                                 .line_height(px(21.))
                         } else {
                             question
-                                .text_size(px(if self.inline {
+                                .text_size(px(if compact {
                                     TITLE_SIZE
                                 } else {
                                     INBOX_QUESTION_SIZE
                                 }))
-                                .when(!self.inline, |q| {
-                                    q.line_height(px(INBOX_QUESTION_LINE_HEIGHT))
-                                })
+                                .when(!compact, |q| q.line_height(px(INBOX_QUESTION_LINE_HEIGHT)))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                         }
                     })
@@ -364,10 +370,10 @@ impl DecisionsView {
                     ))),
             )
             .when(
-                self.inline || (!answered && !request.blocked.items.is_empty()),
+                compact || (!answered && !request.blocked.items.is_empty()),
                 |content| {
                     let mut parts = Vec::new();
-                    if self.inline {
+                    if compact {
                         parts.push(source_label(requester, project));
                     }
                     if !request.blocked.items.is_empty() {
@@ -392,11 +398,10 @@ impl DecisionsView {
             );
         }
         // Once answered, only the answer and its links still matter.
-        let settled = !self.inline && answered;
-        if settled {
+        if answered {
             content = content.children(self.render_given_answer(snapshot, cx));
         }
-        if !settled && !request.blocked.summary.trim().is_empty() {
+        if !answered && !request.blocked.summary.trim().is_empty() {
             content = content.child(
                 div()
                     .w_full()
@@ -404,7 +409,7 @@ impl DecisionsView {
                     .child(request.blocked.summary.clone()),
             );
         }
-        for item in request.blocked.items.iter().filter(|_| !settled) {
+        for item in request.blocked.items.iter().filter(|_| !answered) {
             content = content.child(
                 div()
                     .w_full()
@@ -412,7 +417,7 @@ impl DecisionsView {
                     .child(item.summary.clone()),
             );
         }
-        for evidence in request.evidence.iter().filter(|_| !settled) {
+        for evidence in request.evidence.iter().filter(|_| !answered) {
             content = content.child(
                 div()
                     .w_full()
@@ -947,11 +952,11 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let theme = cx.hull_theme();
-        let settled = !self.inline
-            && self.state.selected().is_some_and(|snapshot| {
-                snapshot.request.state == hull_core::DecisionState::Answered
-            });
-        if !settled && !self.history.is_empty() {
+        let answered = self
+            .state
+            .selected()
+            .is_some_and(|snapshot| snapshot.request.state == hull_core::DecisionState::Answered);
+        if !answered && !self.history.is_empty() {
             content = content.child(
                 div()
                     .w_full()

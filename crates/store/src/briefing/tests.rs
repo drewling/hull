@@ -82,7 +82,7 @@ fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> TaskId {
     store
         .create_work(crate::CreateWorkInput {
             task,
-            scope: Scope::new(project, None, None).unwrap(),
+            scope: Scope::of_project(project),
             title: "briefing task".to_owned(),
             outcome: "completed".to_owned(),
             done_condition: Some("verified".to_owned()),
@@ -125,12 +125,15 @@ fn briefing(
     store: &Store,
     project: ProjectId,
     interval: AwayIntervalId,
-) -> hull_core::AwayBriefing {
+) -> hull_core::AwayBriefingPage {
     store
-        .away_briefing(AwayBriefingInput {
-            interval,
-            authorized_projects: vec![project],
-            include_host: false,
+        .away_briefing_page(hull_core::AwayBriefingPageInput {
+            briefing: AwayBriefingInput {
+                interval,
+                authorized_projects: vec![project],
+                include_host: false,
+            },
+            cursor: None,
         })
         .unwrap()
 }
@@ -231,10 +234,13 @@ fn oversized_persisted_evidence_is_rejected_before_read_or_completion() {
         Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded))
     ));
     assert!(matches!(
-        store.away_briefing(AwayBriefingInput {
-            interval,
-            authorized_projects: vec![project],
-            include_host: false,
+        store.away_briefing_page(hull_core::AwayBriefingPageInput {
+            briefing: AwayBriefingInput {
+                interval,
+                authorized_projects: vec![project],
+                include_host: false,
+            },
+            cursor: None,
         }),
         Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded))
     ));
@@ -361,4 +367,16 @@ fn set_interval_presence(
             interval: Some(interval),
         })
         .unwrap();
+}
+
+#[test]
+fn long_report_is_cut_between_lines() {
+    let table = "| Region | Cases |\n| --- | --- |\n| North | 75 |";
+    let intro = "a".repeat(512 - table.chars().count() - "\n\n| South | 2".len());
+    let report = format!("{intro}\n\n{table}\n| South | 23 |");
+
+    assert_eq!(
+        super::report_preview(&report),
+        format!("{intro}\n\n{table}\n\n…")
+    );
 }

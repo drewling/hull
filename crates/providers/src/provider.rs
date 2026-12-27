@@ -24,7 +24,6 @@ pub struct ProviderModel {
     pub display_name: Option<String>,
     pub context_window_tokens: Option<u32>,
     pub max_output_tokens: Option<u32>,
-    pub pricing: Option<ProviderModelPricing>,
     #[serde(default)]
     pub supported_efforts: Vec<String>,
     /// Faster service tiers the provider offers this account for the model.
@@ -40,15 +39,6 @@ pub struct ProviderModel {
 pub struct ProviderSpeed {
     pub id: String,
     pub name: String,
-}
-
-/// Exact provider-reported USD per-token prices, when available.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
-pub struct ProviderModelPricing {
-    pub input: Option<String>,
-    pub output: Option<String>,
-    pub cache_read: Option<String>,
-    pub cache_write: Option<String>,
 }
 
 /// Models returned by one configured provider route.

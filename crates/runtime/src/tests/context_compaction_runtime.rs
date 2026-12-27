@@ -368,7 +368,7 @@ async fn generate_with_compaction_fixture_for_run(
             seat,
             crate::SeatMessageExecution {
                 run,
-                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                work: Some((Scope::of_project(project), task)),
                 max_output_tokens: Some(1024),
             },
             RouteId::from("scripted-route"),

@@ -246,7 +246,7 @@ async fn create_task(
         .chars()
         .take(160)
         .collect();
-    let scope = Scope::new(project, None, None).map_err(|error| CliError(error.to_string()))?;
+    let scope = Scope::of_project(project);
     runtime
         .create_task_with_input(project, task, title, seat, vec![message.clone()])
         .await

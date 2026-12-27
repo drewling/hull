@@ -53,7 +53,7 @@ async fn assert_rejection_compacts_and_retries(still_too_long: bool) {
             seat,
             crate::SeatMessageExecution {
                 run: RunId::new(),
-                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                work: Some((Scope::of_project(project), task)),
                 max_output_tokens: Some(1024),
             },
             RouteId::from("scripted-route"),
@@ -172,7 +172,7 @@ async fn oversized_first_input_stops_without_replaying() {
             seat,
             crate::SeatMessageExecution {
                 run: RunId::new(),
-                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                work: Some((Scope::of_project(project), task)),
                 max_output_tokens: Some(1024),
             },
             RouteId::from("scripted-route"),

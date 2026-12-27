@@ -130,11 +130,10 @@ impl RoutinesView {
         let request = CommandId::new();
         #[cfg(test)]
         let routine_load_gate = self.routine_load_gate.take();
-        self.clear_paging_toast(cx);
         self.state.begin(selection, request);
         let data = self.data.clone();
         self.load_task = Some(cx.spawn(async move |this, cx| {
-            let outcome = data.load_routines(selection, request, 0).await;
+            let outcome = data.load_routines(selection, request).await;
             #[cfg(test)]
             if let Some(gate) = routine_load_gate {
                 gate.0.notify_one();

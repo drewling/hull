@@ -421,6 +421,189 @@ fn delivery_inheritance_backfill_marks_existing_descendants() {
     );
 }
 
+/// A database from before requests had a status keeps its open requests, saved messages, wakes
+/// and Delivered work, and still owes the answers a finished turn had not sent.
+#[test]
+fn request_status_migration_keeps_open_work_and_owed_answers() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("hull.sqlite3");
+    let mut connection = Connection::open(&path).unwrap();
+    connection
+        .execute_batch(include_str!("../baseline_schema.sql"))
+        .unwrap();
+    let step = MIGRATIONS
+        .iter()
+        .position(|step| step.contains("ADD COLUMN reply TEXT"))
+        .unwrap();
+    migrate(
+        &mut connection,
+        &MIGRATIONS[..step],
+        BASELINE_SCHEMA_VERSION,
+    )
+    .unwrap();
+    let transaction = connection.transaction().unwrap();
+    provision_hull_lead(&transaction).unwrap();
+    transaction.commit().unwrap();
+    let project = hull_core::ProjectId::new();
+    let [lead, worker] = [SeatId::new(), SeatId::new()];
+    let hull = SeatId::HULL_LEAD;
+    let tasks: [hull_core::TaskId; 9] = std::array::from_fn(|_| hull_core::TaskId::new());
+    let [
+        queued,
+        asked,
+        passed_on,
+        finished,
+        delivered,
+        broke,
+        one_way,
+        stale,
+        orphan,
+    ] = tasks;
+    let runs: [hull_core::RunId; 5] = std::array::from_fn(|_| hull_core::RunId::new());
+    let [asked_run, finished_run, delivered_run, broke_run, stale_run] = runs;
+    let reply = hull_core::MessageId::new();
+    connection
+        .execute_batch(&format!(
+            "INSERT INTO projects(id,name,created_at,root) VALUES('{project}','Project','now','/project');
+             INSERT INTO seats(id,project_id,name,role,created_at) VALUES
+                 ('{lead}','{project}','Lead','lead','now'),('{worker}','{project}','Worker','worker','now');"
+        ))
+        .unwrap();
+    for (task, owner, requester, state, one_way_work) in [
+        (queued, worker, lead, "pending", 0),
+        (asked, lead, hull, "pending", 0),
+        (passed_on, worker, lead, "pending", 0),
+        (finished, worker, hull, "completed", 0),
+        (delivered, worker, hull, "completed", 0),
+        (broke, worker, hull, "pending", 0),
+        (one_way, worker, lead, "pending", 1),
+        // Work passed on that never came back, which the previous build left unanswered.
+        (stale, worker, hull, "pending", 0),
+        (orphan, lead, worker, "pending", 0),
+    ] {
+        connection
+            .execute(
+                "INSERT INTO tasks(id,project_id,title,owner,requester_seat,state,needs_no_answer,
+                     outcome,input_json,delivery_requested)
+                 VALUES(?1,?2,'Work',?3,?4,?5,?6,'Count','[]',1)",
+                rusqlite::params![
+                    task.to_string(),
+                    project.to_string(),
+                    owner.to_string(),
+                    requester.to_string(),
+                    state,
+                    one_way_work
+                ],
+            )
+            .unwrap();
+    }
+    for (run, task, seat, state, error) in [
+        (asked_run, asked, lead, "completed", None),
+        (finished_run, finished, worker, "completed", None),
+        (delivered_run, delivered, worker, "completed", None),
+        (broke_run, broke, worker, "failed", Some("No route.")),
+        (stale_run, stale, worker, "completed", None),
+    ] {
+        connection
+            .execute(
+                "INSERT INTO runs(id,project_id,task_id,seat_id,state,route_id,model,started_at,error)
+                 VALUES(?1,?2,?3,?4,?5,'route','model','now',?6)",
+                rusqlite::params![
+                    run.to_string(),
+                    project.to_string(),
+                    task.to_string(),
+                    seat.to_string(),
+                    state,
+                    error
+                ],
+            )
+            .unwrap();
+    }
+    connection
+        .execute_batch(&format!(
+            "UPDATE tasks SET origin_task='{asked}',requester_run='{asked_run}' WHERE id='{passed_on}';
+             UPDATE tasks SET origin_task='{stale}',requester_run='{stale_run}' WHERE id='{orphan}';
+             UPDATE tasks SET reply_message_id='{reply}' WHERE id='{delivered}';
+             INSERT INTO run_final_replies(run_id,message_id,text) VALUES
+                 ('{asked_run}','m1','I asked Worker.'),('{finished_run}','m2','Nine'),('{delivered_run}','m3','Ten'),('{stale_run}','m5','Asked Lead.');
+             INSERT INTO pending_messages(id,seat_id,task_id,from_seat,text,created_at) VALUES
+                 ('{reply}','{worker}','{queued}','{lead}','Count','now'),
+                 ('m4','{worker}','{passed_on}','{lead}','Count','now');
+             INSERT INTO wake_intents(id,project_id,task_id,target_seat,state,delivered_run_id,continuation_context)
+                 VALUES('w1','{project}','{finished}','{worker}','delivered','{finished_run}','context');
+             INSERT INTO wake_intents(id,project_id,task_id,target_seat,state)
+                 VALUES('w2','{project}','{one_way}','{worker}','pending');"
+        ))
+        .unwrap();
+    connection
+        .pragma_update(None, "application_id", HULL_APPLICATION_ID)
+        .unwrap();
+    connection
+        .pragma_update(None, "user_version", BASELINE_SCHEMA_VERSION + step as i64)
+        .unwrap();
+    drop(connection);
+
+    let store = Store::open(&path).unwrap();
+    let mut owed: Vec<_> = store
+        .owed_replies()
+        .unwrap()
+        .into_iter()
+        .map(|owed| {
+            (
+                owed.request,
+                owed.reply.split(':').next().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    owed.sort();
+    let mut expected = vec![
+        (finished, "Nine".to_owned()),
+        (broke, "The work failed before it finished".to_owned()),
+    ];
+    expected.sort();
+    assert_eq!(owed, expected);
+    drop(store);
+    let connection = Connection::open(&path).unwrap();
+    for (task, status, parent) in [
+        (queued, Some("waiting"), None),
+        (asked, Some("waiting"), None),
+        (passed_on, Some("waiting"), Some(asked)),
+        (finished, Some("answered"), None),
+        (delivered, Some("answered"), None),
+        (broke, Some("failed"), None),
+        (one_way, None, None),
+        (stale, Some("stopped"), None),
+        (orphan, Some("stopped"), Some(stale)),
+    ] {
+        let row: (Option<String>, Option<String>, bool) = connection
+            .query_row(
+                "SELECT status,parent,delivery_requested FROM tasks WHERE id=?1",
+                [task.to_string()],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            row,
+            (
+                status.map(str::to_owned),
+                parent.map(|task| task.to_string()),
+                true
+            ),
+            "{task}"
+        );
+    }
+    let kept: (i64, i64) = connection
+        .query_row(
+            "SELECT (SELECT COUNT(*) FROM pending_messages),
+                 (SELECT COUNT(*) FROM wake_intents WHERE continuation_context='context'
+                     OR state='pending')",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(kept, (2, 2));
+}
+
 #[test]
 fn task_rebuild_migration_preserves_preexisting_task_fields() {
     let mut connection = Connection::open_in_memory().unwrap();
@@ -499,31 +682,17 @@ fn task_rebuild_migration_preserves_preexisting_task_fields() {
     )
     .unwrap();
 
-    let values: (bool, String, bool, String, String) = connection
+    let values: (bool, String, String, String) = connection
         .query_row(
-            "SELECT delivery_requested,owner,needs_no_answer,outcome_path_context,done_condition
+            "SELECT delivery_requested,owner,outcome_path_context,done_condition
              FROM tasks WHERE id='task'",
             [],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
-            },
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .unwrap();
     assert_eq!(
         values,
-        (
-            true,
-            "owner".into(),
-            true,
-            "path context".into(),
-            "done".into()
-        )
+        (true, "owner".into(), "path context".into(), "done".into())
     );
     let team_delivery_requested: bool = connection
         .query_row(

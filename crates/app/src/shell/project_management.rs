@@ -45,30 +45,14 @@ impl AppShell {
                     .ok();
             });
         }
-        #[cfg(not(feature = "offscreen-capture"))]
-        let picker_error = false;
-        #[cfg(feature = "offscreen-capture")]
-        let picker_error = self.runtime_data.is_none()
-            && cx
-                .try_global::<crate::offscreen_capture::CaptureScenario>()
-                .is_some_and(|scenario| scenario.project_picker_error)
-            && self
-                .runtime_data_dir
-                .as_deref()
-                .is_some_and(crate::offscreen_capture::is_marked_scratch);
-        let response = (!picker_error).then(|| {
-            cx.prompt_for_paths(PathPromptOptions {
-                files: false,
-                directories: true,
-                multiple: false,
-                prompt: Some("Add project".into()),
-            })
+        let response = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Add project".into()),
         });
         self.project_picker_task = Some(cx.spawn(async move |this, cx| {
-            let response = match response {
-                Some(response) => response.await.ok().and_then(Result::ok),
-                None => None,
-            };
+            let response = response.await.ok().and_then(Result::ok);
             // The picker can outlive the window or a navigation away from Hull.
             cx.update_window(window_handle, |_, window, cx| {
                 let failure = response.is_none().then(|| Rc::new(()));

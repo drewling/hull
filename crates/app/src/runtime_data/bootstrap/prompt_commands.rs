@@ -76,12 +76,8 @@ impl RuntimeProjectData {
         &self,
         seat: hull_core::SeatId,
     ) -> Result<hull_runtime::ProjectFileSuggestions, String> {
-        let runtime = self.runtime.clone();
         let project = self.project;
-        self.executor
-            .spawn(async move { runtime.project_files(project, seat).await })
+        self.call(|runtime| async move { runtime.project_files(project, seat).await })
             .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())
     }
 }
