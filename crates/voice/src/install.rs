@@ -18,9 +18,9 @@ use tokio_util::sync::CancellationToken;
 const MODEL_ARCHIVE_URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2";
 const MODEL_ARCHIVE_DIRECTORY: &str = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8";
 /// Size in bytes of the pinned model archive, the download progress total.
-pub const MODEL_DOWNLOAD_BYTES: u64 = 487_211_443;
+pub const MODEL_DOWNLOAD_BYTES: u64 = 488_140_948;
 const MODEL_ARCHIVE_SHA256: &str =
-    "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9";
+    "45894326b0394a80b928be7f80dad937e94275acd0ebbd8de356c95f4d539f9d";
 const VOICE_DIRECTORY: &str = "voice";
 const MODEL_DIRECTORY: &str = "parakeet-v3-int8";
 pub(crate) const MODEL_FILES: [&str; 4] = [
@@ -29,6 +29,9 @@ pub(crate) const MODEL_FILES: [&str; 4] = [
     "joiner.int8.onnx",
     "tokens.txt",
 ];
+/// The encoder's weights, which the pinned archive stores beside it. A model installed from the
+/// earlier archive holds them inside the encoder, so it is complete without this file.
+const ENCODER_WEIGHTS: &str = "encoder.int8.weights";
 const ATTRIBUTION: &str = "Parakeet TDT 0.6B v3 int8 by NVIDIA. Licensed under CC BY 4.0.\nSource: https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3\nLicense: https://creativecommons.org/licenses/by/4.0/\n";
 
 /// Where the model lives under the app's artifact root.
@@ -239,7 +242,8 @@ fn extract_archive(
     let archive_file = File::open(archive_path)?;
     let mut archive = Archive::new(BzDecoder::new(archive_file));
     let entries = archive.entries().map_err(|_| VoiceError::InvalidArchive)?;
-    let mut found: Vec<&str> = Vec::with_capacity(MODEL_FILES.len());
+    let wanted = || MODEL_FILES.into_iter().chain([ENCODER_WEIGHTS]);
+    let mut found: Vec<&str> = Vec::with_capacity(wanted().count());
 
     for entry in entries {
         if cancellation.is_cancelled() {
@@ -261,7 +265,7 @@ fn extract_archive(
         if components.next().is_some() {
             continue;
         }
-        let Some(&output_name) = MODEL_FILES.iter().find(|expected| name == **expected) else {
+        let Some(output_name) = wanted().find(|expected| name == *expected) else {
             continue;
         };
         if !entry.header().entry_type().is_file() || found.contains(&output_name) {
@@ -281,7 +285,7 @@ fn extract_archive(
         output.sync_all()?;
         found.push(output_name);
     }
-    if MODEL_FILES.iter().all(|expected| found.contains(expected)) {
+    if wanted().all(|expected| found.contains(&expected)) {
         Ok(())
     } else {
         Err(VoiceError::InvalidArchive)

@@ -20,7 +20,7 @@ const ACTION_ID: &str = "voice-model-action";
 
 const PROGRESS_WIDTH: f32 = 380.0;
 
-/// Decimal megabytes, as the approved frames show them (487,211,443 bytes is 487 MB).
+/// Decimal megabytes, as the approved frames show them (488,140,948 bytes is 488 MB).
 const BYTES_PER_MEGABYTE: u64 = 1_000_000;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -281,7 +281,7 @@ impl VoiceInstall {
         match self.state {
             InstallState::NotInstalled => (
                 "Not installed",
-                "487 MB download".into(),
+                "488 MB download".into(),
                 Some("Download voice model"),
             ),
             InstallState::Installing(InstallPhase::Downloading { bytes }) => (

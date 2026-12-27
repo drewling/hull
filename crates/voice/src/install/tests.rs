@@ -33,20 +33,24 @@ fn fixture_archive(files: &[(&str, &[u8])]) -> Vec<u8> {
 fn extracts_only_complete_allowlisted_model_files() {
     let directory = tempfile::tempdir().expect("temp dir");
     let archive_path = directory.path().join("model.tar.bz2");
-    let archive = fixture_archive(&[
-        (MODEL_FILES[0], b"encoder"),
-        (MODEL_FILES[1], b"decoder"),
-        (MODEL_FILES[2], b"joiner"),
-        (MODEL_FILES[3], b"tokens"),
-        ("extra.txt", b"ignored"),
-    ]);
-    fs::write(&archive_path, archive).expect("write archive");
+    let mut files: Vec<(&str, &[u8])> = MODEL_FILES.map(|name| (name, &b"model"[..])).to_vec();
+    files.push(("extra.txt", b"ignored"));
+    fs::write(&archive_path, fixture_archive(&files)).expect("write archive");
+    let without_weights = directory.path().join("without-weights");
+    fs::create_dir(&without_weights).expect("create staging");
+    assert!(matches!(
+        extract_archive(&archive_path, &without_weights, &CancellationToken::new()),
+        Err(VoiceError::InvalidArchive)
+    ));
+    files.push((ENCODER_WEIGHTS, b"weights"));
+    fs::write(&archive_path, fixture_archive(&files)).expect("write archive");
     let staging = directory.path().join("staging");
     fs::create_dir(&staging).expect("create staging");
 
     extract_archive(&archive_path, &staging, &CancellationToken::new())
         .expect("extract model fixture");
     assert!(model_files_are_complete(&staging));
+    assert!(staging.join(ENCODER_WEIGHTS).exists());
     assert!(!staging.join("extra.txt").exists());
 }
 
