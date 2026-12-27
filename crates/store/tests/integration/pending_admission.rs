@@ -444,7 +444,7 @@ fn waiting_hull_admits_each_final_answer_after_reopen() {
             ..work(project, task, owner)
         };
         store
-            .insert_pending_message_for_run(&request, Some((&work, None)), (run_id, None))
+            .insert_pending_message_for_run(&request, Some((&work, None)), (run_id, None), false)
             .unwrap();
         (task, pending_message(hull, owner, "Same"))
     };
