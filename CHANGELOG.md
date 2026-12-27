@@ -6,7 +6,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### Improved
 
-- Hook notes and hook failures no longer show in chats, including the notes already in older ones. A blocked prompt or tool call still says so.
+- Chats no longer show hook notes or hook failures, including the notes in older chats. A blocked prompt or tool call still says so.
 
 ## v0.1.1-beta.83 (2026-12-27) — Small Things
 
