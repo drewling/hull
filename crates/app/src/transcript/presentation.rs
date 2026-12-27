@@ -964,7 +964,7 @@ impl TranscriptView {
     }
 
     /// Room for the title strip at the top of the list, unless the find bar above it has it.
-    fn title_strip_inset(&self) -> f32 {
+    pub(super) fn title_strip_inset(&self) -> f32 {
         if self.find.is_some() {
             0.
         } else {

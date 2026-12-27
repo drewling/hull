@@ -396,7 +396,8 @@ impl Render for SeatView {
                     .children(self.render_queued_messages(cx))
                     .child(self.render_composer_area(initial_history_pending, window, cx))
             });
-        let reaches_top = self.reaches_window_top(cx);
+        // A project seat's header bar starts at the window's top, so a file beside it does too.
+        let reaches_top = self.target.project.is_some() || self.reaches_window_top(cx);
         let panes = self
             .file_preview
             .update(cx, |preview, cx| {

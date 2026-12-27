@@ -214,7 +214,7 @@ impl DecisionsView {
                 if window.bounds().size.width < px(super::INBOX_DETAIL_BREAKPOINT) {
                     spacing::SM
                 } else {
-                    spacing::SM + crate::shell::TITLEBAR_HEIGHT
+                    spacing::SM + crate::shell::title_strip_top(cx)
                 },
             ))
             .pb(px(spacing::SM))

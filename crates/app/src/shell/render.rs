@@ -396,6 +396,9 @@ impl AppShell {
             );
         }
 
+        cx.set_global(super::TitleStripControls(
+            super::chrome::controls_over_content(self, layout, cx),
+        ));
         let content = self.render_main_content(window, cx);
         let mut main_panel = div()
             .debug_selector(|| "shell-main-content".to_owned())
@@ -520,10 +523,8 @@ impl AppShell {
             | AppDestination::AwayBriefing
             | AppDestination::Routines
             | AppDestination::Settings => true,
-            AppDestination::Seats => {
-                self.active_seat_view(cx).is_none()
-                    && (self.runtime_data.is_some() || self.selected_index.is_none())
-            }
+            // A seat's header bar takes the strip's place.
+            AppDestination::Seats => self.runtime_data.is_some() || self.selected_index.is_none(),
             AppDestination::HullConversation => self
                 .hull_conversation
                 .as_ref()
