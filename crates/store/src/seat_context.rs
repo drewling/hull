@@ -10,7 +10,7 @@ mod tests;
 
 /// One chat task's saved input messages (absent once the context start moved past it) and the
 /// transcript messages that are still in context.
-pub type ChatHistory = (Option<Vec<Message>>, Vec<TranscriptRecord>);
+pub type ChatHistory = (Option<Vec<Message>>, Vec<TranscriptRecord>, bool);
 
 impl Store {
     /// Moves the seat's context start past every run written so far, so history loads only what
@@ -460,7 +460,8 @@ fn find_summary_target(
 /// ones so the next turn sees the effects they confirmed, decoding each row as it is read. A task's saved
 /// input joins the history with its first run still in context unless the context start fell
 /// inside that run. `resume` skips runs and rows before the coverage target, and the input the
-/// summary already covers.
+/// summary already covers. The flag marks a run that was stopped and whose work no later run took
+/// up, so what it was asked no longer stands; an interrupting correction continues its work.
 fn read_chat_history(
     transaction: &Transaction<'_>,
     project: Option<ProjectId>,
@@ -483,7 +484,10 @@ fn read_chat_history(
                                         AND NOT earlier.rewound
                                         AND earlier.rowid<r.rowid
                                         AND (?3 >= 0 OR earlier.rowid >= -?3))
-                     THEN t.input_json END
+                     THEN t.input_json END,
+                r.state='cancelled' AND NOT EXISTS(SELECT 1 FROM runs later
+                                                    WHERE later.task_id=r.task_id
+                                                      AND later.rowid>r.rowid AND NOT later.rewound)
            FROM runs r
            LEFT JOIN tasks t ON t.id=r.task_id AND t.project_id=r.project_id
           WHERE r.project_id IS ?1 AND r.seat_id=?2 AND NOT r.rewound
@@ -526,7 +530,7 @@ fn read_chat_history(
                 committed_at: None,
             });
         }
-        history.push((input, records));
+        history.push((input, records, row.get(2)?));
     }
     Ok(history)
 }

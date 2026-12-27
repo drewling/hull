@@ -228,7 +228,7 @@ fn positive_context_marker_still_hides_earlier_transcripts() {
             .completed_chat_history(fixture.project, fixture.seat)
             .unwrap()
             .iter()
-            .all(|(input, transcripts)| input.is_none() && transcripts.is_empty())
+            .all(|(input, transcripts, _)| input.is_none() && transcripts.is_empty())
     );
 }
 
@@ -261,7 +261,7 @@ fn clearing_the_hull_chat_hides_earlier_runs_and_keeps_them_stored() {
             .host_chat_history()
             .unwrap()
             .iter()
-            .all(|(_, transcripts)| transcripts.is_empty())
+            .all(|(_, transcripts, _)| transcripts.is_empty())
     );
     assert!(store.run_record(None, run).unwrap().is_some());
 }
@@ -289,7 +289,7 @@ fn host_run(store: &Store, messages: &[&Message]) -> RunId {
 fn history_messages(history: Vec<ChatHistory>) -> Vec<Message> {
     history
         .into_iter()
-        .flat_map(|(_, records)| records.into_iter().map(|record| record.message))
+        .flat_map(|(_, records, _)| records.into_iter().map(|record| record.message))
         .collect()
 }
 

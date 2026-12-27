@@ -444,6 +444,17 @@ impl Message {
                 if text.starts_with(COMMAND_FINISHED) || text.starts_with(COMMAND_STOPPED))
     }
 
+    /// This message with one more block of text, for a copy sent to a model.
+    #[must_use]
+    pub fn with_added_text(mut self, text: &str) -> Self {
+        let mut content = self.content.to_vec();
+        content.push(ContentBlock::Text {
+            text: text.to_owned(),
+        });
+        self.content = content.into();
+        self
+    }
+
     #[must_use]
     pub fn with_path_context(mut self, context: MessagePathContext) -> Self {
         self.notes_mut().path_context = Some(context);

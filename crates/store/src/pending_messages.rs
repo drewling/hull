@@ -61,6 +61,16 @@ pub struct PendingMessage {
     pub context: Option<String>,
 }
 
+fn reply_is_waiting(connection: &Connection, to: SeatId, from: SeatId) -> Result<bool, StoreError> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pending_messages reply
+             JOIN tasks request ON request.reply_message_id=reply.id
+             WHERE reply.seat_id=?1 AND reply.from_seat=?2 AND reply.claimed_run IS NULL)",
+        params![to.to_string(), from.to_string()],
+        |row| row.get(0),
+    )?)
+}
+
 impl PendingMessage {
     /// Whether the user typed this message to its seat while the seat was busy.
     #[must_use]
@@ -910,12 +920,13 @@ impl Store {
         message: &PendingMessage,
         work: Option<(&CreateWorkInput, Option<TaskId>)>,
     ) -> Result<(), StoreError> {
-        self.insert_pending_message_inner(message, work, None, &[])
+        self.insert_pending_message_inner(message, work, None, &[], false)
             .map(|_| ())
     }
 
     /// Records a message only while its sender's run still owns its project.
     /// When named, revalidates the recipient's unique project name in the same transaction.
+    /// Returns false when an unread reply makes a duplicate request unnecessary.
     ///
     /// # Errors
     /// Returns an error if the run, sender or target is invalid, or persistence fails.
@@ -924,9 +935,9 @@ impl Store {
         message: &PendingMessage,
         work: Option<(&CreateWorkInput, Option<TaskId>)>,
         authority: (RunId, Option<&str>),
-    ) -> Result<(), StoreError> {
-        self.insert_pending_message_inner(message, work, Some(authority), &[])
-            .map(|_| ())
+        reject_reply_waiting: bool,
+    ) -> Result<bool, StoreError> {
+        self.insert_pending_message_inner(message, work, Some(authority), &[], reject_reply_waiting)
     }
 
     /// Records the one automatic reply which delivers the answers of `requests`. Returns false
@@ -939,7 +950,7 @@ impl Store {
         message: &PendingMessage,
         requests: &[TaskId],
     ) -> Result<bool, StoreError> {
-        self.insert_pending_message_inner(message, None, None, requests)
+        self.insert_pending_message_inner(message, None, None, requests, false)
     }
 
     fn insert_pending_message_inner(
@@ -948,6 +959,7 @@ impl Store {
         work: Option<(&CreateWorkInput, Option<TaskId>)>,
         authority: Option<(RunId, Option<&str>)>,
         settles: &[TaskId],
+        reject_reply_waiting: bool,
     ) -> Result<bool, StoreError> {
         self.with_connection(|connection| {
             let transaction =
@@ -971,6 +983,11 @@ impl Store {
                     }
                     crate::seat_view::validate_seat_scope(&transaction, None, message.seat)?;
                 }
+            }
+            if reject_reply_waiting
+                && reply_is_waiting(&transaction, message.from_seat, message.seat)?
+            {
+                return Ok(false);
             }
             if !mark_delivered(&transaction, message.id, settles)? {
                 return Ok(false);
@@ -1394,7 +1411,7 @@ mod tests {
             let message = pending(recipient, SeatId::HULL_LEAD, Some((project, task)), text);
             let work = framed_work(&store, &message);
             store
-                .insert_pending_message_for_run(&message, Some((&work, None)), (run, None))
+                .insert_pending_message_for_run(&message, Some((&work, None)), (run, None), false)
                 .unwrap();
             task
         };

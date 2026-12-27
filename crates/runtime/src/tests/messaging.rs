@@ -76,6 +76,7 @@ async fn send_message_rejects_before_delivery_and_receipts_the_resolved_project(
     for arguments in [
         serde_json::json!({"project_id": ProjectId::new(), "text":"Investigate"}),
         serde_json::json!({"project_id": ProjectId::new(), "to":"Worker", "text":"Investigate"}),
+        serde_json::json!({"project_id": ProjectId::new(), "seat_id": SeatId::new(), "text":"Investigate"}),
     ] {
         assert!(matches!(
             send_message(&context, arguments).await,
@@ -769,7 +770,14 @@ async fn save_request(
         .store_call(move |store| match run {
             Some(run) => {
                 let serves = store.transcript_run_context(run)?.task();
-                store.insert_pending_message_for_run(&saved, Some((&work, serves)), (run, None))
+                store
+                    .insert_pending_message_for_run(
+                        &saved,
+                        Some((&work, serves)),
+                        (run, None),
+                        false,
+                    )
+                    .map(|_| ())
             }
             None => store.insert_pending_message(&saved, Some((&work, None))),
         })
@@ -2938,7 +2946,7 @@ async fn two_busy_seats_that_ask_each_other_are_both_answered() {
                 .find(|request| request.cache_key.as_deref() == Some(seat.as_str()))
                 .map_or(0, |request| {
                     side_reply::said(&request.messages)
-                        .matches(&format!(":\n\n{answer}"))
+                        .matches(&format!("<reply>\n{answer}\n</reply>"))
                         .count()
                 })
         })
@@ -3177,6 +3185,16 @@ async fn busy_seat_shell_runtime(
     provider: Arc<ScriptedProvider>,
     ids: BusySeat,
 ) -> Runtime {
+    busy_seat_shell_runtime_with(root, provider, ids, Vec::new()).await
+}
+
+async fn busy_seat_shell_runtime_with(
+    root: &Path,
+    provider: Arc<ScriptedProvider>,
+    ids: BusySeat,
+    mut tools: Vec<ToolRegistration>,
+) -> Runtime {
+    tools.push(ToolRegistration::project_shell(ids.project));
     let environment = crate::capture_login_shell_environment(
         Path::new("/bin/sh"),
         vec![("HOME".into(), root.as_os_str().to_owned())],
@@ -3191,7 +3209,7 @@ async fn busy_seat_shell_runtime(
         None,
         vec![route],
         vec![adapter],
-        vec![ToolRegistration::project_shell(ids.project)],
+        tools,
         Some(environment),
     )
     .unwrap();
@@ -3450,4 +3468,151 @@ async fn a_request_waits_for_the_command_its_turn_left_running() {
             "the completion resumes the original request"
         );
     }
+}
+
+/// A result its turn read and answered starts no second turn, even while that turn's own request
+/// waits for a command. Asking the seat again while its answer waits sends nothing.
+#[tokio::test]
+async fn a_read_reply_starts_no_turn_while_another_request_waits_for_a_command() {
+    let root = tempfile::tempdir().unwrap();
+    let ids = BusySeat::new();
+    let gates: Vec<_> = (0..3).map(|_| gate()).collect();
+    let turns = std::sync::atomic::AtomicUsize::new(0);
+    let mut provider =
+        ScriptedProvider::new(Vec::new())
+            .with_responder(move |_, messages| {
+                let said = side_reply::said(messages);
+                // Only Bravo hears from Dora, and Charlie only hears from Bravo.
+                if !said.contains("Message from Dora") {
+                    return text_turn(if said.contains("walk the garden") {
+                        "roses"
+                    } else {
+                        "noted"
+                    });
+                }
+                let ask_charlie = || {
+                    tool_turn(
+                        "delegate",
+                        "send_message",
+                        serde_json::json!({"to":"Charlie", "text":"walk the garden",
+                            "wait_for_reply": false}),
+                    )
+                };
+                match turns.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                    0 => ask_charlie(),
+                    1 => text_turn("asked Charlie"),
+                    // Charlie's answer is waiting by now.
+                    2 => ask_charlie(),
+                    3 => {
+                        let refused = format!("{:?}", messages);
+                        assert!(refused.contains("reply_waiting"), "{refused}");
+                        tool_turn(
+                            "count",
+                            "shell",
+                            serde_json::json!({"action":"start","wake_on_exit":true,
+                                "on_behalf_of":"Alpha",
+                                "command":"while [ ! -f go ]; do sleep 0.02; done; echo $((6*7)) beds"}),
+                        )
+                    }
+                    4 => text_turn("the garden has roses"),
+                    _ => text_turn("Alpha has 42 beds"),
+                }
+            });
+    // Charlie's turn and Bravo's second call in either order, then Bravo's turn for Alpha.
+    for (call, (started, release)) in gates.iter().enumerate() {
+        provider = provider.with_gate_at_call(call + 1, started.clone(), release.clone());
+    }
+    let provider = Arc::new(provider);
+    let runtime = busy_seat_shell_runtime_with(
+        root.path(),
+        provider.clone(),
+        ids,
+        vec![ToolRegistration::project_send_message(ids.project)],
+    )
+    .await;
+    let (charlie, dora) = (SeatId::new(), SeatId::new());
+    for (seat, name) in [(charlie, "Charlie"), (dora, "Dora")] {
+        runtime
+            .create_seat(ids.project, seat, name.into(), "worker".into())
+            .await
+            .unwrap();
+    }
+    let ask = async |from: SeatId, text: &str| {
+        ask_and_finish(&runtime, ids, from, text, hull_core::RunState::Completed).await
+    };
+    ask(dora, "check the garden").await;
+    gates[0].0.notified().await;
+    gates[1].0.notified().await;
+    let helper = calls_of(&provider, charlie)[0].0 - 1;
+    gates[1 - helper].1.notify_one();
+    ask(ids.alpha, "how many beds").await;
+    gates[2].0.notified().await;
+    gates[helper].1.notify_one();
+    until_queued(&runtime, Some(ids.project), ids.bravo, 1).await;
+    gates[2].1.notify_one();
+    eventually("Dora is answered while the command runs", || async {
+        !calls_of(&provider, dora).is_empty() && runtime.inner.active.lock().unwrap().is_empty()
+    })
+    .await;
+    assert!(calls_of(&provider, ids.alpha).is_empty());
+    std::fs::write(root.path().join("go"), "").unwrap();
+    eventually("Alpha is answered", || async {
+        !calls_of(&provider, ids.alpha).is_empty() && !runtime.has_outstanding_work()
+    })
+    .await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    for (seat, answer) in [
+        (dora, "the garden has roses"),
+        (ids.alpha, "Alpha has 42 beds"),
+    ] {
+        let heard = heard(&provider, seat);
+        assert_eq!(heard.len(), 1, "{heard:?}");
+        assert!(heard[0].contains(answer), "{heard:?}");
+    }
+    assert_eq!(calls_of(&provider, charlie).len(), 1);
+    // Two turns for Dora and Alpha, and the command's own.
+    assert_eq!(calls_of(&provider, ids.bravo).len(), 6);
+}
+
+/// A stopped turn's request stays in the chat, but a later request is told it ended there.
+#[tokio::test]
+async fn a_stopped_request_is_marked_over_for_later_turns_only() {
+    let root = tempfile::tempdir().unwrap();
+    let (started, release) = gate();
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![text_turn("CEDAR"), text_turn("report")]).with_gate_at_call(
+            0,
+            started.clone(),
+            release,
+        ),
+    );
+    let runtime = test_runtime_with(root.path(), provider.clone());
+    let ids = BusySeat::new();
+    let ask = |text: &str| {
+        let mut input = user_input(ids, vec![ContentBlock::Text { text: text.into() }]);
+        input.seat = runtime.hull_seat_id();
+        input.execution.work = None;
+        input
+    };
+    let first = ask("reply only with CEDAR");
+    let (stopped, asked) = (first.execution.run, first.message.clone());
+    let first = runtime.send_to_seat(first).await.unwrap();
+    started.notified().await;
+    assert!(runtime.cancel_seat_message(stopped).await.unwrap());
+    assert!(first.wait_for_completion().await.is_err());
+    let second = runtime.send_to_seat(ask("write the report")).await.unwrap();
+    second.wait_for_completion().await.unwrap();
+
+    provider.requests(|requests| {
+        let sent = requests.last().unwrap();
+        let replayed = sent.messages.iter().find(|m| m.id() == asked.id()).unwrap();
+        assert_eq!(replayed.content().len(), asked.content().len() + 1);
+    });
+    let saved = runtime
+        .transcript_page(None, stopped, None, 100, 65536)
+        .await
+        .unwrap();
+    assert!(saved.blocks.iter().any(|block| {
+        block.message.id() == asked.id() && block.message.content() == asked.content()
+    }));
 }

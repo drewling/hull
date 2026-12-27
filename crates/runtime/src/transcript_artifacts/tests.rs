@@ -191,7 +191,7 @@ fn unfinished_calls_get_an_unknown_outcome_and_finished_calls_keep_theirs() {
                 committed_at: None,
             })
             .collect();
-        vec![(None, records)]
+        vec![(None, records, false)]
     };
     let repaired =
         Runtime::chat_history_messages(entries(vec![assistant.clone(), confirmed.clone()]));

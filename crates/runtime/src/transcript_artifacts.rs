@@ -22,6 +22,9 @@ pub const MAX_FILE_BYTES: usize = 32 * 1024 * 1024;
 /// local for the model to read.
 pub(crate) const MAX_INLINE_FILE_BYTES: usize = 64 * 1024;
 
+/// Added, for the model only, to what the user asked a turn they stopped.
+const STOPPED_REQUEST: &str = "[Hull: the user stopped the turn that was answering this. The request, and anything it said about how to reply, ended there. Do not apply it to later messages unless the user asks for it again.]";
+
 pub(crate) type LoadedAttachment = (ArtifactRef, Arc<[u8]>);
 
 impl Runtime {
@@ -202,9 +205,22 @@ impl Runtime {
 
     pub(super) fn chat_history_messages(entries: Vec<ChatHistory>) -> Vec<Message> {
         let mut history = Vec::new();
-        for (input, transcripts) in entries {
-            history.extend(input.into_iter().flatten());
-            history.extend(transcripts.into_iter().map(|transcript| transcript.message));
+        for (input, transcripts, stopped) in entries {
+            let messages = input
+                .into_iter()
+                .flatten()
+                .chain(transcripts.into_iter().map(|transcript| transcript.message));
+            history.extend(messages.map(|message| {
+                // A teammate's work and Hull's own notes carry a sender; a summary covers others.
+                let asked_by_user = message.role() == Role::User
+                    && message.sender_label().is_none()
+                    && message.covered_up_to().is_none();
+                if stopped && asked_by_user {
+                    message.with_added_text(STOPPED_REQUEST)
+                } else {
+                    message
+                }
+            }));
         }
         let history = unique_messages_by_id(
             history

@@ -2,6 +2,21 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.77 (2026-12-27) — Say When
+
+### Improved
+
+- Buttons in light mode now show a soft fill at rest, so you can see them on white pages and grey cards without hovering.
+
+### Fixed
+
+- When a lead answers a teammate’s result while waiting on a separate command, Hull avoids starting another turn for that same result.
+- If a teammate’s reply is waiting unread, Hull asks the sender to read it before assigning more work to that teammate.
+- After you stop a request, Hull marks its instructions as ended so they’re less likely to affect later replies.
+- Message receipts now distinguish delivery from work starting. Hull also separates a teammate’s full reply from its own guidance when checking a requested format.
+- Scheduling confirmations now explain where to find the result in the project’s Delivered view.
+- Leads get clearer instructions to respect your choice of teammates and report a blocked assignment before editing files. Hull also flags a seat ID used in place of a project ID.
+
 ## v0.1.1-beta.76 (2026-12-27) — Clean Edges
 
 ### Improved

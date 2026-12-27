@@ -21,6 +21,8 @@ pub(crate) enum SendMessageFailure {
     SelfTarget,
     /// The mission is not one of the recipient's project.
     Scope,
+    /// The recipient's answer is waiting for the sender, which may be asking for it again.
+    ReplyWaiting,
 }
 
 impl From<RuntimeError> for SendMessageFailure {
@@ -311,7 +313,7 @@ pub(crate) async fn send_message(
                     "project": recipient_project,
                     "task": work.map(|(_, task)| task),
                     "wait_for_reply": wait_for_reply,
-                    "message": format!("Message accepted for delivery to {recipient}. {reply}Do not resend while waiting for a reply."),
+                    "message": format!("Message accepted for delivery to {recipient}. Only this is confirmed: until a reply or a status check shows it, you do not know whether {recipient} or its team has read, started, finished or skipped the work. {reply}Do not resend while waiting for a reply."),
                 })
                 .to_string(),
             )
@@ -335,6 +337,12 @@ pub(crate) async fn send_message(
         Err(SendMessageFailure::Scope) => tool_error(
             "invalid_scope",
             "`mission_id` must name an existing mission of the recipient's project.",
+        ),
+        Err(SendMessageFailure::ReplyWaiting) => tool_error(
+            "reply_waiting",
+            format!(
+                "Nothing was sent: {to} has answered you and you have not read it yet. It reaches you next. Send again only for what that answer does not cover."
+            ),
         ),
     }
 }
@@ -371,7 +379,7 @@ fn reply_text(requests: &[(TaskId, String)], answer: &str, guidance: &str) -> St
     // The shipped sentence follows the count; an edit is sent as written.
     let guidance = guidance.replacen("your request.", &format!("your request{plural}."), 1);
     format!(
-        "Reply to your message{plural} ({}):\n\n{answer}\n\nHull guidance (not teammate text):\n{guidance}",
+        "Reply to your message{plural} ({}). The whole answer, as sent, is between the reply tags:\n\n<reply>\n{answer}\n</reply>\n\nHull guidance (not teammate text):\n{guidance}",
         names.join("; ")
     )
 }
@@ -405,6 +413,9 @@ impl Runtime {
         let display_text = Some(display_text.unwrap_or_else(|| text.clone()));
         let mut expected_name = None;
         let recipient = if let Some((project, seat)) = target {
+            // A wrong ID, such as a seat's own, must not read as an uncertain delivery.
+            self.store_call(move |store| store.project_root(project))
+                .await?;
             Some((Some(project), seat))
         } else {
             match name_project.or(project) {
@@ -646,6 +657,7 @@ impl Runtime {
             return Ok(None);
         }
         let stored = message;
+        let reject_reply_waiting = matches!((&settles, &sender_run), (Settle::No, Some(_)));
         let message = self
             .store_change(project, None, move |store| {
                 let settles_requests = match &settles {
@@ -661,13 +673,12 @@ impl Runtime {
                 };
                 let work = work.as_ref().map(|work| (work, serves));
                 let inserted = if let Some((run, expected_name, _)) = &sender_run {
-                    store
-                        .insert_pending_message_for_run(
-                            &stored,
-                            work,
-                            (*run, expected_name.as_deref()),
-                        )
-                        .map(|_| true)
+                    store.insert_pending_message_for_run(
+                        &stored,
+                        work,
+                        (*run, expected_name.as_deref()),
+                        reject_reply_waiting,
+                    )
                 } else if settles_requests.is_empty() {
                     store.insert_pending_message(&stored, work).map(|_| true)
                 } else {
@@ -685,6 +696,9 @@ impl Runtime {
                 other => other.into(),
             })?;
         let Some(message) = message else {
+            if reject_reply_waiting {
+                return Err(SendMessageFailure::ReplyWaiting);
+            }
             return Ok(None);
         };
         let work = message.work;
@@ -1127,7 +1141,7 @@ mod reply_tests {
         let request = || (TaskId::new(), "count".to_owned());
         let shipped = PromptId::Reply.shipped();
         let one = reply_text(&[request()], "nine", shipped);
-        assert!(one.contains("\n\nnine\n\nHull guidance (not teammate text):"));
+        assert!(one.contains("<reply>\nnine\n</reply>\n\nHull guidance (not teammate text):"));
         assert!(one.contains("result of your request. Use"), "{one}");
         let two = reply_text(&[request(), request()], "nine", shipped);
         assert!(two.contains("result of your requests. Use"), "{two}");

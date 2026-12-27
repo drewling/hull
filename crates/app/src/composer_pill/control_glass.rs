@@ -148,6 +148,10 @@ fn glass_clip(
     )
 }
 
+/// Light glass is nearly white over any page, so an enabled control rests on this much of the text
+/// colour to show its shape on white and on grey cards alike.
+const LIGHT_CONTROL_WASH: f32 = 0.08;
+
 /// The one glass surface, under its parent's bounds. Where native glass shows, it supplies the edge
 /// and the caller draws no border. Where it does not (Reduce transparency, Increase contrast, a
 /// disabled or fading `control`), the same shape is painted solid with a 1px border.
@@ -173,7 +177,7 @@ pub(crate) fn underlay(
                 || (control && window.element_opacity() < 1.);
             // A glass view kept from before is dropped by not asking for it again.
             let Some(view) = (!solid).then(|| native_view(window)).flatten() else {
-                return (false, radius, Some(theme));
+                return (false, radius, Some(theme), None);
             };
             let zoom = window.zoom();
             let glass = window.use_keyed_state(id, cx, |_, _| {
@@ -183,7 +187,7 @@ pub(crate) fn underlay(
                 }))
             });
             let Some(glass) = glass.read(cx).0 else {
-                return (false, radius, Some(theme));
+                return (false, radius, Some(theme), None);
             };
             // The glass rim draws a couple of points outside the control, so the
             // overlay mask is outset or it cuts the circle's left and right edges.
@@ -219,9 +223,10 @@ pub(crate) fn underlay(
                     (radius + outline) * zoom,
                 );
             }
-            (visible, radius, None)
+            let wash = (control && !dark).then(|| theme.text.opacity(LIGHT_CONTROL_WASH));
+            (visible, radius, None, wash)
         },
-        move |bounds, (visible, radius, solid), window, _| {
+        move |bounds, (visible, radius, solid, wash), window, _| {
             if visible {
                 // A cutout takes the draw order of whatever it overlaps, so text behind a menu
                 // would draw over it. This all but invisible quad, which the cutout erases,
@@ -230,6 +235,9 @@ pub(crate) fn underlay(
                     gpui::fill(bounds, gpui::black().opacity(0.001)).corner_radii(gpui::px(radius)),
                 );
                 window.paint_glass_cutout(bounds, gpui::px(radius));
+                if let Some(wash) = wash {
+                    window.paint_quad(gpui::fill(bounds, wash).corner_radii(gpui::px(radius)));
+                }
             }
             if let Some(theme) = solid {
                 let corners = gpui::Corners::all(gpui::px(radius));

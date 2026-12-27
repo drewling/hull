@@ -278,6 +278,11 @@ pub(crate) fn end_run(
     if state == RunState::Completed {
         let own = context.task();
         let releases = !released.is_empty() && releases_joined(transaction, context)?;
+        // A turn that only waits for its own work still answers what it read, so a result it
+        // closed on needs no turn of its own.
+        let answered = releases
+            && !asked_user(transaction, context)?
+            && closed_with_answer(transaction, context)?;
         for message in std::mem::take(&mut released) {
             let Some((_, task)) = message.work else {
                 continue;
@@ -291,7 +296,7 @@ pub(crate) fn end_run(
             if Some(task) == own && (releases || message.context.is_some()) {
                 continue;
             }
-            if releases {
+            if releases && !(answered && is_result(transaction, &message, task)?) {
                 transaction.execute(
                     "UPDATE pending_messages SET claimed_run=NULL WHERE id=?1",
                     [message.id.to_string()],
@@ -359,15 +364,60 @@ fn releases_joined(
     transaction: &Transaction<'_>,
     context: &RunContext,
 ) -> Result<bool, StoreError> {
-    let asked: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM decisions WHERE source_run_id=?1)",
-        [context.run.to_string()],
-        |row| row.get(0),
-    )?;
+    let asked = asked_user(transaction, context)?;
     match context.task() {
         Some(own) if !asked => crate::requests::is_held(transaction, own),
         _ => Ok(asked),
     }
+}
+
+fn asked_user(transaction: &Transaction<'_>, context: &RunContext) -> Result<bool, StoreError> {
+    Ok(transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM decisions WHERE source_run_id=?1)",
+        [context.run.to_string()],
+        |row| row.get(0),
+    )?)
+}
+
+/// Whether the turn's last reply is an answer, not a side reply or a note beside a tool call it
+/// then waits on.
+fn closed_with_answer(
+    transaction: &Transaction<'_>,
+    context: &RunContext,
+) -> Result<bool, StoreError> {
+    let mut statement = transaction
+        .prepare("SELECT message_json FROM transcripts WHERE run_id=?1 ORDER BY sequence DESC")?;
+    let mut rows = statement.query([context.run.to_string()])?;
+    while let Some(row) = rows.next()? {
+        let message: hull_core::Message = serde_json::from_str(&row.get::<_, String>(0)?)?;
+        if message.role() != hull_core::Role::Assistant || message.is_side_reply() {
+            continue;
+        }
+        return Ok(message.content().iter().any(|block| {
+            matches!(block, hull_core::ContentBlock::Text { text } if !text.trim().is_empty())
+        }) && !message
+            .content()
+            .iter()
+            .any(|block| matches!(block, hull_core::ContentBlock::ToolCall(_))));
+    }
+    Ok(false)
+}
+
+/// Whether `message` brought `task` the outcome of work it passed on or started, rather than
+/// asking or changing something.
+fn is_result(
+    transaction: &Transaction<'_>,
+    message: &crate::PendingMessage,
+    task: TaskId,
+) -> Result<bool, StoreError> {
+    if message.typed_by_user() {
+        return Ok(false);
+    }
+    Ok(transaction.query_row(
+        "SELECT requester_seat IS NOT ?2 FROM tasks WHERE id=?1",
+        params![task.to_string(), message.from_seat.to_string()],
+        |row| row.get(0),
+    )?)
 }
 
 /// A requested routine report must say when its run did not complete, too.  The occurrence keeps
