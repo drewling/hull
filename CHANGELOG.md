@@ -6,7 +6,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### Fixed
 
-- When a scheduled routine runs, the agent now knows this is that run, instead of telling you it has not happened yet.
+- Agents now recognise when a scheduled routine runs and no longer tell you it’s still waiting to start.
 
 ## v0.1.1-beta.80 (2026-12-27) — Straight Answers
 
