@@ -70,6 +70,8 @@ pub(super) struct RuntimeInner {
     /// Messages answered beside a turn, with their answers, that the seat has yet to read.
     pub(super) side_replies: Mutex<HashMap<SeatKey, crate::side_reply::UnreadReplies>>,
     pub(super) queued_seat_messages: Mutex<HashMap<SeatKey, QueuedSeatMessages>>,
+    /// When the scheduler last handed each saved result or answer to its seat.
+    pub(super) handed_over: Mutex<HashMap<hull_core::MessageId, tokio::time::Instant>>,
     /// Saved messages waiting for their seat's delivery worker, oldest first. A seat has an entry
     /// only while a worker is draining it.
     pub(super) seat_deliveries:
@@ -526,6 +528,7 @@ impl Runtime {
                 active: Mutex::new(HashMap::new()),
                 side_replies: Mutex::default(),
                 queued_seat_messages: Mutex::new(HashMap::new()),
+                handed_over: Mutex::default(),
                 seat_deliveries: Mutex::new(HashMap::new()),
                 seat_submission_gate: tokio::sync::Mutex::new(()),
                 changes,

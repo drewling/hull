@@ -29,7 +29,6 @@ use hull_core::{
     CommandId, MissedRunPolicy, NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition,
     OccurrenceId, OccurrenceKey, OccurrenceTiming, PinnedRoutineWork, ProjectId, Recurrence,
     RoutineDefinition, RoutineId, RoutineRevision, Scope, SeatId, TaskId, Timestamp, ValidatedZone,
-    WakeId,
 };
 use hull_core::{CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, SetRoutinePausedInput};
 

@@ -289,7 +289,7 @@ impl Composer {
             .children(outline::outline_layers(
                 self.status.glow,
                 motion,
-                (theme.border, theme.accent),
+                theme.accent,
                 (
                     format!("{}.surface-glass", self.config.id_prefix),
                     theme.raised,

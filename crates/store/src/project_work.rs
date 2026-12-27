@@ -467,7 +467,6 @@ impl Store {
             let runs = "SELECT id FROM runs WHERE project_id=?1 OR seat_id IN (SELECT id FROM seats WHERE project_id=?1)";
             let decisions = "SELECT decision_id FROM decisions WHERE project_id=?1 OR requester_seat_id IN (SELECT id FROM seats WHERE project_id=?1) OR source_run_id IN (SELECT id FROM runs WHERE project_id=?1 OR seat_id IN (SELECT id FROM seats WHERE project_id=?1))";
             for statement in [
-                format!("DELETE FROM wake_intents WHERE project_id=?1 OR task_id IN ({tasks}) OR target_seat IN ({seats}) OR source_run_id IN ({runs}) OR decision_id IN ({decisions})"),
                 format!("DELETE FROM decisions WHERE decision_id IN ({decisions})"),
                 format!("DELETE FROM activity WHERE project_id=?1 OR seat_id IN ({seats})"),
                 format!("DELETE FROM usage WHERE project_id=?1 OR run_id IN ({runs})"),
@@ -475,6 +474,7 @@ impl Store {
                 format!("DELETE FROM transcripts WHERE run_id IN ({runs})"),
                 format!("DELETE FROM task_outcome_evidence WHERE task_id IN ({tasks})"),
                 format!("DELETE FROM pending_messages WHERE seat_id IN ({seats}) OR task_id IN ({tasks})"),
+                format!("DELETE FROM commands WHERE run_id IN ({runs})"),
                 format!("DELETE FROM runs WHERE id IN ({runs})"),
                 "DELETE FROM tasks WHERE project_id=?1".to_owned(),
                 "DELETE FROM missions WHERE project_id=?1".to_owned(),

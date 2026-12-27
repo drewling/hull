@@ -1,7 +1,7 @@
 use std::os::unix::fs::PermissionsExt;
 use std::{io::Write, time::Duration};
 
-use hull_core::{ContentBlock, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId, Timestamp};
+use hull_core::{ContentBlock, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId};
 use hull_providers::RouteId;
 use hull_runtime::{
     DeliverSeatMessageInput, Runtime, SeatMessageExecution, ShutdownMode, ToolRegistration,
@@ -194,20 +194,24 @@ async fn run_shell_turn(
     run
 }
 
-async fn no_wake_due(runtime: &Runtime, project: ProjectId) -> bool {
-    runtime
-        .pending_wakes_due(project, Timestamp::now(), 10)
-        .await
-        .unwrap()
-        .is_empty()
-}
-
-/// A column of the wake saved for `run`'s command, if one is saved.
-fn wake_column(root: &std::path::Path, run: RunId, column: &str) -> Option<String> {
+/// How many finished commands' results wait to be read.
+fn queued_results(root: &std::path::Path) -> i64 {
     rusqlite::Connection::open(root.join("hull.sqlite"))
         .unwrap()
         .query_row(
-            &format!("SELECT {column} FROM wake_intents WHERE source_run_id=?1"),
+            "SELECT COUNT(*) FROM pending_messages WHERE context IS NOT NULL",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+/// The saved result of `run`'s command, if it has one.
+fn saved_result(root: &std::path::Path, run: RunId) -> Option<String> {
+    rusqlite::Connection::open(root.join("hull.sqlite"))
+        .unwrap()
+        .query_row(
+            "SELECT result FROM commands WHERE run_id=?1",
             [run.to_string()],
             |row| row.get(0),
         )
@@ -540,8 +544,9 @@ async fn idle_seat_wakes_once_with_the_failed_command_output() {
     assert_eq!(provider.request_count(), 3, "the wake arrives once");
 
     let restarted = scripted_runtime(root.path(), project, provider.clone()).await;
-    assert!(
-        no_wake_due(&restarted, project).await,
+    assert_eq!(
+        queued_results(root.path()),
+        0,
         "a delivered shell completion must not wake again after restart"
     );
     let runs = restarted
@@ -593,12 +598,11 @@ async fn held_source_turn_persists_shell_result_but_never_resumes_after_interrup
         Duration::from_secs(30),
         "shell result must be durable before turn ends",
         || {
-            wake_column(root.path(), run, "continuation_context")
+            saved_result(root.path(), run)
                 .is_some_and(|context| context.contains("retained-result"))
         },
     )
     .await;
-    assert!(no_wake_due(&runtime, project).await);
 
     let activity = runtime.shell_activity(Some(project), run).await.unwrap();
     assert!(activity.running.is_empty());
@@ -616,7 +620,7 @@ async fn held_source_turn_persists_shell_result_but_never_resumes_after_interrup
 
     let resumed_provider = Arc::new(ScriptedProvider::new(vec![text_turn("must not run")]));
     let reopened = scripted_runtime(root.path(), project, resumed_provider.clone()).await;
-    assert!(no_wake_due(&reopened, project).await);
+    assert_eq!(queued_results(root.path()), 0);
     assert_eq!(
         resumed_provider.request_count(),
         0,
@@ -744,73 +748,24 @@ async fn final_shell_completion_flush_can_retry_after_a_real_sqlite_lock() {
     );
     assert_eq!(log.failed_saves(), 3, "quitting waits for one refused save");
     assert!(
-        wake_column(root.path(), run, "continuation_context").is_none(),
+        saved_result(root.path(), run).is_none(),
         "the locked write must not be mistaken for a durable wake"
     );
 
     connection.execute_batch("COMMIT").unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
-    let wakes: i64 = database
-        .query_row(
-            "SELECT COUNT(*) FROM wake_intents WHERE source_run_id=?1 AND shell_task_id IS NOT NULL",
-            [run.to_string()],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(wakes, 1, "retry must retain one durable completion wake");
-    let context = wake_column(root.path(), run, "continuation_context").unwrap();
+    assert_eq!(queued_results(root.path()), 1, "retry must save one result");
+    let context = saved_result(root.path(), run).unwrap();
     assert!(context.contains("final-flush-result"));
-    drop(database);
     drop(runtime);
 
     let resumed_provider = Arc::new(ScriptedProvider::new(vec![text_turn("result read")]));
     let reopened = scripted_runtime(root.path(), project, resumed_provider).await;
-    let stopped = wake_column(root.path(), run, "stop_reason");
-    assert_eq!(stopped, None, "restart must keep a saved shell result");
-    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn source_read_retires_a_durable_shell_wake_before_restart() {
-    let root = tempfile::tempdir().unwrap();
-    let project = ProjectId::new();
-    // The turn's end also retires a wake it read, so look right after the read.
-    let database_path = root.path().join("hull.sqlite");
-    let after_read = Arc::new(Mutex::new(None::<String>));
-    let recorded = after_read.clone();
-    let provider = Arc::new(
-        ScriptedProvider::new(Vec::new()).with_responder(move |call, messages| match call {
-            0 => shell(json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"echo consume-before-restart"})),
-            1 => shell(json!({"project_id":project,"action":"run","command":"sleep 1"})),
-            2 => {
-                let id = messages.iter().find_map(|message| serde_json::from_str::<Value>(&message_text(message)).ok()?.get("task_id")?.as_str().map(str::to_owned)).unwrap();
-                shell(json!({"project_id":project,"action":"read","task_id":id,"after_offset":0,"max_bytes":65536}))
-            }
-            _ => {
-                *recorded.lock().unwrap() = rusqlite::Connection::open(&database_path)
-                    .unwrap()
-                    .query_row("SELECT stop_reason FROM wake_intents", [], |row| row.get(0))
-                    .unwrap();
-                text_turn("consumed")
-            }
-        }),
+    assert_eq!(
+        queued_results(root.path()),
+        1,
+        "restart must keep a saved shell result"
     );
-    let (runtime, seat, task) = seat_runtime(root.path(), project, provider.clone()).await;
-    let run = run_shell_turn(&runtime, project, seat, task).await;
-    assert_eq!(provider.request_count(), 4);
-    assert!(
-        after_read.lock().unwrap().is_some(),
-        "source read must durably retire its wake"
-    );
-    let context = wake_column(root.path(), run, "continuation_context");
-    assert!(context.is_some_and(|value| value.contains("consume-before-restart")));
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    drop(runtime);
-    let reopened_provider = Arc::new(ScriptedProvider::new(vec![text_turn("must not replay")]));
-    let reopened = scripted_runtime(root.path(), project, reopened_provider.clone()).await;
-    assert!(no_wake_due(&reopened, project).await);
-    assert_eq!(reopened_provider.request_count(), 0);
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -846,7 +801,7 @@ async fn a_command_stopped_by_quit_is_reported_to_the_next_turn() {
 
         let provider = Arc::new(ScriptedProvider::new(vec![text_turn("It was stopped")]));
         let reopened = scripted_runtime(root.path(), project, provider.clone()).await;
-        assert!(no_wake_due(&reopened, project).await);
+        assert_eq!(queued_results(root.path()), 0);
         assert_eq!(provider.request_count(), 0, "quitting starts nothing");
         run_shell_turn(&reopened, project, seat, task).await;
         provider.requests(|requests| {
@@ -905,15 +860,11 @@ async fn commands_that_exit_while_their_turn_runs_reach_its_next_step() {
             && seen.contains("bytes of output")
     );
     assert_eq!(provider.request_count(), 5, "no wake turn follows");
-    let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
-    let live: i64 = database
-        .query_row(
-            "SELECT COUNT(*) FROM wake_intents WHERE state='pending' AND stop_reason IS NULL",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(live, 0, "nothing is left to wake the seat after a restart");
+    assert_eq!(
+        queued_results(root.path()),
+        0,
+        "nothing is left to wake the seat after a restart"
+    );
 }
 
 #[tokio::test]
@@ -1075,6 +1026,40 @@ async fn hull_chat_timer_wakes_it_after_the_turn_ends() {
         "{seen}"
     );
     assert_eq!(provider.request_count(), 3, "the wake arrives once");
+}
+
+#[tokio::test]
+async fn a_failed_hull_turn_is_still_woken_by_its_command() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let provider = Arc::new(
+        ScriptedProvider::new(Vec::new())
+            .with_responder(move |call, _| match call {
+                0 => shell(json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"sleep 1"})),
+                1 => vec![Err(hull_providers::ProviderError::Authentication)],
+                _ => text_turn("Timer done"),
+            }),
+    );
+    let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
+    let handle = runtime
+        .send_to_seat(DeliverSeatMessageInput {
+            steer_busy: false,
+            seat: runtime.hull_seat_id(),
+            message: Message::from_text(Role::User, "Run shell"),
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: None,
+                max_output_tokens: None,
+            },
+        })
+        .await
+        .unwrap();
+    assert!(handle.wait_for_completion().await.is_err());
+    crate::eventually(Duration::from_secs(30), "Hull chat must wake", || {
+        provider.request_count() == 3
+    })
+    .await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]

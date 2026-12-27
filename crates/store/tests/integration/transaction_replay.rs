@@ -1,5 +1,4 @@
 mod decisions;
-mod project_chat;
 mod task_result;
 
 use super::{open_store, seat, team};

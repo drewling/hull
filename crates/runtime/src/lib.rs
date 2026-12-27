@@ -195,15 +195,10 @@ pub use tool_activity::{
 };
 pub use user_profile::ProfileUpdate;
 mod tools;
-#[doc(hidden)]
-pub mod wake_diagnostics;
-mod wake_runtime;
-mod wake_scan;
 
 pub use hull_core::{
-    AnswerDecisionInput, CreateDecisionInput, DueWakePage, DueWakeProjectPage,
-    MAX_DUE_WAKE_PAGE_SIZE, NewRun, PROJECT_COMPLETED_WORK_PAGE_SIZE, ReplaceSeatTodoPlanInput,
-    WakeFailure, WakeIntent,
+    AnswerDecisionInput, CreateDecisionInput, NewRun, PROJECT_COMPLETED_WORK_PAGE_SIZE,
+    ReplaceSeatTodoPlanInput,
 };
 pub use hull_core::{DecisionInboxFilter, DecisionInboxPage};
 use hull_store::{Store, StoreError};
@@ -213,18 +208,14 @@ pub use tools::{
     NativeSearchContext, RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture,
     ToolRegistration,
 };
-pub use wake_runtime::{
-    WakeDispatchDelivery, WakeDispatchInput, WakeDispatchOutcome, WakeDispatchStart,
-    WakeUnavailableReason,
-};
 
 use active_run::{ActiveRun, ActiveRunGuard};
 #[cfg(test)]
 use hull_core::Scope;
 use hull_core::{
     Actor, AttemptId, ContentBlock, ContentHash, DecisionId, Message, MessageId, ProjectId, Role,
-    RunContext, RunId, RunState, SeatId, TaskId, Timestamp, TokenUsage, ToolCall, ToolCallId,
-    ToolOutcome, ToolResult, WakeId,
+    RunContext, RunId, RunState, SeatId, TaskId, TokenUsage, ToolCall, ToolCallId, ToolOutcome,
+    ToolResult,
 };
 use hull_core::{
     CreateMissionInput, CreatePodInput, ProjectListPage, ProjectMissionSnapshot, ProjectRoster,
@@ -233,7 +224,6 @@ use hull_core::{
 use hull_core::{PendingWorkObligations, ProjectActiveWorkPage, WorkCancellationRecord};
 use hull_mcp::{McpError, McpSession};
 use hull_providers::calculate_usage_cost;
-use hull_store::{WakeState, WakeStopReason};
 use project_shell::project_shell_environment;
 use runtime_builder::RuntimeInner;
 use seat_messages::{QueuedSeatMessage, QueuedSeatMessages, SeatKey};
@@ -502,6 +492,19 @@ impl Runtime {
         self.inner
             .store_workers
             .spawn_blocking(operation)
+            .await
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+    }
+
+    /// Runs a read of the user's folders, which can sit in `open` behind an unanswered macOS
+    /// permission prompt. Nothing interrupts that, so it is untracked: Stop never waits for it.
+    /// The closure must not write.
+    async fn read_call<T, F>(&self, operation: F) -> Result<T, RuntimeError>
+    where
+        T: Send + 'static,
+        F: FnOnce() -> Result<T, RuntimeError> + Send + 'static,
+    {
+        tokio::task::spawn_blocking(operation)
             .await
             .map_err(|_| RuntimeError::StoreWorkerFailed)?
     }

@@ -161,11 +161,10 @@ impl Store {
                         t.requester_seat,(SELECT name FROM seats WHERE id=t.requester_seat),
                         (SELECT CASE WHEN prior.state IN ('failed','interrupted') THEN prior.id END
                            FROM runs prior WHERE prior.task_id=r.task_id AND prior.seat_id=r.seat_id
-                            AND prior.rowid<r.rowid AND NOT prior.rewound AND wake.decision_id IS NULL
+                            AND prior.rowid<r.rowid AND NOT prior.rewound AND r.answer_context IS NULL
                            ORDER BY prior.rowid DESC LIMIT 1),
-                        wake.source_run_id, wake.continuation_context
+                        CASE WHEN r.answer_context IS NOT NULL THEN r.continues_run END, r.answer_context
                    FROM runs r LEFT JOIN tasks t ON t.id=r.task_id
-                   LEFT JOIN wake_intents wake ON wake.delivered_run_id=r.id AND wake.decision_id IS NOT NULL
                   WHERE r.seat_id=?1 AND NOT r.rewound AND (?2 IS NULL OR r.project_id=?2)
                     AND (?3 IS NULL OR r.rowid<?3)
                   ORDER BY r.rowid DESC LIMIT ?4",

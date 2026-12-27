@@ -412,7 +412,6 @@ pub(crate) use disclosure::{DisclosureChevron, DisclosureReveal, DisclosureState
 pub(crate) use instructions_editor::{instructions_error, instructions_textarea};
 pub(crate) use toggle::{compact_toggle, toggle};
 
-pub(crate) use button_style::native_glass;
 use button_style::{SolidTone, glass, solid};
 pub(crate) use copy_button::copy_button;
 pub(crate) use list_state::{
@@ -480,8 +479,8 @@ pub(crate) fn select_trigger(
 pub(crate) enum ActionVariant {
     /// The one main action on a screen: accent pill.
     Primary,
-    /// Every other standalone action, labelled or icon: raised fill and a border, in glass at
-    /// regular size. Compact ones repeat on rows, where a glass view each would cost scrolling.
+    /// Every other standalone action, labelled or icon: a raised surface, in glass at regular
+    /// size. Compact ones repeat on rows, where a glass view each would cost scrolling.
     Default,
     /// Danger pill.
     Destructive,
@@ -795,6 +794,7 @@ pub(crate) fn composer_menu_shell(
         crate::theme::MENU_RADIUS,
         cx.theme().popover,
         false,
+        0.,
     );
     div()
         .id(id)
@@ -804,6 +804,11 @@ pub(crate) fn composer_menu_shell(
         .flex()
         .flex_col()
         .menu_surface_style(cx)
+        // The glass is the edge, so the popover keeps its elevation and loses its ring.
+        .shadow(gpui_component::popover_shadow(
+            gpui::transparent_black(),
+            1.,
+        ))
         .relative()
         .bg(gpui::transparent_black())
         .child(glass)

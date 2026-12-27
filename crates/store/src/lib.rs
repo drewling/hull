@@ -10,7 +10,7 @@ pub use hull_core::TranscriptRecord;
 use hull_core::{
     Actor, ArtifactRef, AttemptId, ContentHash, Message, MissionId, ProjectId, ProjectRelativePath,
     RunContext, RunId, RunState, Scope, SeatId, SeatModelRoute, SeatModelSelection, TaskId,
-    Timestamp, WakeId,
+    Timestamp,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 pub use seat_context::ChatHistory;
@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 use thiserror::Error;
 
 mod away;
+mod background_commands;
 mod briefing;
 mod chat_history_search;
 mod chat_reset;
@@ -54,8 +55,6 @@ mod unread;
 mod usage;
 pub use usage::ContextReading;
 mod user_profile;
-mod wake_commands;
-mod wake_queries;
 mod work_activity;
 mod work_creation;
 mod work_dismissals;
@@ -68,7 +67,6 @@ pub use decision::{
     DecisionRecord, WithdrawnQuestion,
 };
 pub use generation_admission::GenerateAdmissionOptions;
-pub use hull_core::MAX_DUE_WAKE_PAGE_SIZE;
 pub use hull_core::NewRun;
 pub use hull_core::PROJECT_COMPLETED_WORK_PAGE_SIZE;
 pub use hull_core::ProjectLeadProvision;
@@ -77,7 +75,6 @@ pub use hull_core::{AnswerDecisionInput, CreateDecisionInput, ReplaceSeatTodoPla
 use hull_core::{
     CreateWorkInput, TaskState, WorkCancellationRecord, WorkEvidenceRecord, WorkSnapshot,
 };
-pub use hull_core::{DueWakePage, DueWakeProjectPage, WakeIntent, WakeState};
 /// Complete project-scoped Active-work candidates and their durable read cursor.
 pub use pending_messages::{PendingMessage, RunWorkCompletion, TurnRequest};
 pub use persistence::PersistenceError;
@@ -99,8 +96,6 @@ pub use team_definition::{
     ProjectTeamDefinition, ProjectTeamDefinitionSnapshot, ProjectTeamDefinitionSyncOutcome,
     ProjectTeamMission, ProjectTeamPod, ProjectTeamSeat,
 };
-pub use wake_commands::{WakeFailure, WakeStopReason};
-pub(crate) use wake_commands::{parse_wake_failure, parse_wake_stop_reason};
 pub use work_creation::CreateTaskWithInput;
 pub use work_snapshot::MAX_WORK_EVIDENCE_BYTES;
 pub(crate) use work_validation::{
@@ -115,7 +110,7 @@ const MAX_PROJECT_LIST_LIMIT: usize = 500;
 const BASELINE_SCHEMA_VERSION: i64 = 113;
 /// Current SQLite schema version: the baseline plus one per migration. The release workflow
 /// reads this literal, and a test checks it against `persistence::MIGRATIONS`.
-pub const CURRENT_SCHEMA_VERSION: i64 = 140;
+pub const CURRENT_SCHEMA_VERSION: i64 = 144;
 /// SQLite `application_id` stamped on every Hull database ("HULL" in ASCII).
 const HULL_APPLICATION_ID: i64 = 0x4855_4C4C;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -252,7 +247,6 @@ impl std::error::Error for StoreOpenError {
 pub enum RunErrorKind {
     NotFound,
     InvalidTransition,
-    WakeNotEligible,
     OwnerBusy,
 }
 
@@ -263,7 +257,6 @@ impl RunErrorKind {
             Self::InvalidTransition => {
                 "run or attempt is not in a state that permits this operation"
             }
-            Self::WakeNotEligible => "wake intent does not exist or is not eligible",
             Self::OwnerBusy => "seat already has an active owner",
         }
     }
@@ -677,16 +670,6 @@ fn normalize_project_name(name: &str) -> Result<String, StoreError> {
 
 fn to_sql_conversion_error(error: StoreError) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(error))
-}
-
-fn parse_wake_state(value: &str) -> Result<WakeState, StoreError> {
-    match value {
-        "pending" => Ok(WakeState::Pending),
-        "delivered" => Ok(WakeState::Delivered),
-        _ => Err(StoreError::Persistence(
-            crate::PersistenceError::MalformedRecord,
-        )),
-    }
 }
 
 fn parse_timestamp(value: &str) -> Result<Timestamp, StoreError> {

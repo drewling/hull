@@ -26,7 +26,6 @@ fn deliver<'a>(initial: &'a Message, pending: &'a PendingMessage) -> GenerateAdm
     GenerateAdmissionOptions {
         initial_user_turn: Some(initial),
         pending_message: Some(pending),
-        ..Default::default()
     }
 }
 
@@ -571,7 +570,6 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
                 GenerateAdmissionOptions {
                     initial_user_turn: Some(input),
                     pending_message: pending.as_ref(),
-                    ..Default::default()
                 },
             )
             .unwrap();
@@ -628,10 +626,11 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
     let routine_task = routine_task.unwrap();
     let database = directory.path().join("hull.sqlite3");
     let connection = rusqlite::Connection::open(&database).unwrap();
+    crate::restore_wake_table(&connection);
     connection
         .execute_batch(&format!(
             "PRAGMA foreign_keys=OFF; DROP TABLE chat_resets; ALTER TABLE tasks ADD COLUMN source_revision_json TEXT;
-             ALTER TABLE tasks DROP COLUMN revision_root; ALTER TABLE tasks DROP COLUMN outcome_path_context; ALTER TABLE runs DROP COLUMN user_joined; ALTER TABLE seats DROP COLUMN unread_reply; ALTER TABLE decisions DROP COLUMN about_seat_id;
+             ALTER TABLE tasks DROP COLUMN revision_root; ALTER TABLE tasks DROP COLUMN outcome_path_context; ALTER TABLE runs DROP COLUMN user_joined; ALTER TABLE runs DROP COLUMN continues_run; ALTER TABLE runs DROP COLUMN answer_context; DROP TABLE commands; ALTER TABLE pending_messages DROP COLUMN context; ALTER TABLE pending_messages DROP COLUMN continues_run; ALTER TABLE pending_messages DROP COLUMN decision_id; ALTER TABLE decisions DROP COLUMN continuation_stop; ALTER TABLE seats DROP COLUMN unread_reply; ALTER TABLE decisions DROP COLUMN about_seat_id;
              DROP TRIGGER waiting_request_stops_with_its_work;
              DROP INDEX tasks_by_parent; DROP INDEX tasks_by_owner_working; DROP INDEX tasks_by_owed_reply;
              ALTER TABLE tasks DROP COLUMN parent; ALTER TABLE tasks DROP COLUMN status; ALTER TABLE tasks DROP COLUMN reply;
@@ -667,26 +666,11 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
     let store = open_store(&directory);
     let upgraded = store.project_work_page(project, None, 100).unwrap();
     assert_eq!(upgraded.items, page.items);
-    let wake = rusqlite::Connection::open(&database)
-        .unwrap()
-        .query_row(
-            "SELECT attempts,stop_reason,last_failure FROM wake_intents WHERE id='w'",
-            [],
-            |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                ))
-            },
-        )
-        .unwrap();
-    assert_eq!(
-        wake,
-        (
-            3,
-            Some("attempts_exhausted".into()),
-            Some("transient".into())
-        )
+    let queued = store.pending_messages(Some(project)).unwrap();
+    assert!(
+        queued
+            .iter()
+            .all(|message| message.work != Some((project, routine_task))),
+        "a stopped wake is not revived"
     );
 }

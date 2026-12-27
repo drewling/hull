@@ -462,6 +462,12 @@ fn request_status_migration_keeps_open_work_and_owed_answers() {
     let runs: [hull_core::RunId; 5] = std::array::from_fn(|_| hull_core::RunId::new());
     let [asked_run, finished_run, delivered_run, broke_run, stale_run] = runs;
     let reply = hull_core::MessageId::new();
+    // A routine run still waiting to start.
+    let routine_input = serde_json::to_string(&[hull_core::Message::from_text(
+        hull_core::Role::User,
+        "Count the beds",
+    )])
+    .unwrap();
     connection
         .execute_batch(&format!(
             "INSERT INTO projects(id,name,created_at,root) VALUES('{project}','Project','now','/project');
@@ -532,7 +538,8 @@ fn request_status_migration_keeps_open_work_and_owed_answers() {
              INSERT INTO wake_intents(id,project_id,task_id,target_seat,state,delivered_run_id,continuation_context)
                  VALUES('w1','{project}','{finished}','{worker}','delivered','{finished_run}','context');
              INSERT INTO wake_intents(id,project_id,task_id,target_seat,state)
-                 VALUES('w2','{project}','{one_way}','{worker}','pending');"
+                 VALUES('w2','{project}','{one_way}','{worker}','pending');
+             UPDATE tasks SET input_json='{routine_input}' WHERE id='{one_way}';"
         ))
         .unwrap();
     connection
@@ -592,16 +599,205 @@ fn request_status_migration_keeps_open_work_and_owed_answers() {
             "{task}"
         );
     }
-    let kept: (i64, i64) = connection
+    let queued: i64 = connection
+        .query_row("SELECT COUNT(*) FROM pending_messages", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(queued, 3);
+    let queued_run = connection
         .query_row(
-            "SELECT (SELECT COUNT(*) FROM pending_messages),
-                 (SELECT COUNT(*) FROM wake_intents WHERE continuation_context='context'
-                     OR state='pending')",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            "SELECT message_json FROM pending_messages WHERE task_id=?1 AND context IS NOT NULL",
+            [one_way.to_string()],
+            |row| row.get::<_, String>(0),
         )
         .unwrap();
-    assert_eq!(kept, (2, 2));
+    assert!(queued_run.contains("Count the beds"), "{queued_run}");
+}
+
+#[test]
+fn queue_migration_keeps_waiting_results_and_answers() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("hull.sqlite3");
+    let mut connection = Connection::open(&path).unwrap();
+    connection
+        .execute_batch(include_str!("../baseline_schema.sql"))
+        .unwrap();
+    let step = MIGRATIONS
+        .iter()
+        .position(|step| step.contains("ADD COLUMN continues_run TEXT"))
+        .unwrap();
+    migrate(
+        &mut connection,
+        &MIGRATIONS[..step],
+        BASELINE_SCHEMA_VERSION,
+    )
+    .unwrap();
+    let project = hull_core::ProjectId::new();
+    let worker = SeatId::new();
+    let task = hull_core::TaskId::new();
+    let [done, stopped, answered] = [(); 3].map(|()| hull_core::RunId::new());
+    let [running, result, read, waiting, chat, delivered] =
+        [(); 6].map(|()| hull_core::MessageId::new());
+    let results =
+        |command: &str| format!(r#"{{"results":[{{"result":{{"task_id":"{command}"}}}}]}}"#);
+    connection
+        .execute_batch(&format!(
+            "INSERT INTO projects(id,name,created_at,root) VALUES('{project}','Project','now','/project');
+             INSERT INTO seats(id,project_id,name,role,created_at) VALUES('{worker}','{project}','Worker','worker','now');
+             INSERT INTO tasks(id,project_id,title,owner,state,outcome,input_json)
+                 VALUES('{task}','{project}','Work','{worker}','pending','Count','[]');"
+        ))
+        .unwrap();
+    for (run, state) in [
+        (done, "completed"),
+        (stopped, "interrupted"),
+        (answered, "completed"),
+    ] {
+        connection
+            .execute(
+                "INSERT INTO runs(id,project_id,task_id,seat_id,state,route_id,model,started_at)
+                 VALUES(?1,?2,?3,?4,?5,'route','model','now')",
+                rusqlite::params![
+                    run.to_string(),
+                    project.to_string(),
+                    task.to_string(),
+                    worker.to_string(),
+                    state
+                ],
+            )
+            .unwrap();
+    }
+    connection
+        .execute(
+            "INSERT INTO transcripts(run_id,sequence,attempt,message_id,created_at,message_json)
+             VALUES(?1,1,1,?2,'now','{}')",
+            [done.to_string(), read.to_string()],
+        )
+        .unwrap();
+    for decision in ["waiting", "chat", "delivered"] {
+        connection
+            .execute(
+                "INSERT INTO decisions(project_id,decision_id,requester_seat_id,urgency,created_at,state,revision,
+                     blocked_json,question_kind,question,response_options_json,evidence_json,
+                     review_links_json,ambiguous_triage_json)
+                 VALUES(?1,?2,?3,'normal','now','answered',2,'{}','choose','Which?','[]','[]','[]','[]')",
+                [project.to_string(), decision.to_owned(), worker.to_string()],
+            )
+            .unwrap();
+    }
+    let wake = |id: hull_core::MessageId,
+                task: Option<hull_core::TaskId>,
+                source: hull_core::RunId,
+                decision: Option<&str>,
+                command: Option<&str>,
+                context: Option<String>,
+                delivered: Option<hull_core::RunId>| {
+        connection
+            .execute(
+                "INSERT INTO wake_intents(id,project_id,task_id,target_seat,decision_id,source_run_id,
+                     delivered_run_id,state,continuation_context,shell_task_id)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,CASE WHEN ?7 IS NULL THEN 'pending' ELSE 'delivered' END,?8,?9)",
+                rusqlite::params![
+                    id.to_string(),
+                    task.map(|_| project.to_string()),
+                    task.map(|task| task.to_string()),
+                    worker.to_string(),
+                    decision,
+                    source.to_string(),
+                    delivered.map(|run| run.to_string()),
+                    context,
+                    command
+                ],
+            )
+            .unwrap();
+    };
+    let task_of = Some(task);
+    wake(running, task_of, done, None, Some("running"), None, None);
+    wake(
+        result,
+        task_of,
+        done,
+        None,
+        Some("result"),
+        Some(results("result")),
+        None,
+    );
+    wake(
+        read,
+        task_of,
+        done,
+        None,
+        Some("read"),
+        Some(results("read")),
+        None,
+    );
+    wake(
+        waiting,
+        task_of,
+        done,
+        Some("waiting"),
+        None,
+        Some("{}".into()),
+        None,
+    );
+    wake(
+        chat,
+        None,
+        stopped,
+        Some("chat"),
+        None,
+        Some("{}".into()),
+        None,
+    );
+    wake(
+        delivered,
+        task_of,
+        done,
+        Some("delivered"),
+        None,
+        Some("Kept".into()),
+        Some(answered),
+    );
+
+    migrate(
+        &mut connection,
+        MIGRATIONS,
+        BASELINE_SCHEMA_VERSION + step as i64,
+    )
+    .unwrap();
+
+    let rows = |sql: &str| -> Vec<String> {
+        connection
+            .prepare(sql)
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    assert_eq!(
+        rows("SELECT id FROM pending_messages ORDER BY rowid"),
+        [result.to_string(), waiting.to_string()]
+    );
+    assert_eq!(
+        rows("SELECT id||' '||running||' '||COALESCE(message_id,'') FROM commands ORDER BY rowid"),
+        [
+            "running 1 ".to_owned(),
+            format!("result 0 {result}"),
+            "read 0 ".to_owned()
+        ]
+    );
+    assert_eq!(
+        rows("SELECT decision_id FROM decisions WHERE continuation_stop='source_interrupted'"),
+        ["chat"]
+    );
+    assert_eq!(
+        rows(
+            "SELECT answer_context||' '||continues_run FROM runs WHERE answer_context IS NOT NULL"
+        ),
+        [format!("Kept {done}")]
+    );
 }
 
 #[test]

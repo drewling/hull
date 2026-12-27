@@ -194,18 +194,22 @@ pub(crate) fn close_ended_task(
         [task.to_string()],
     )?;
     transaction.execute(
-        concat!("UPDATE tasks SET revision=revision+1,
+        concat!(
+            "UPDATE tasks SET revision=revision+1,
              state=CASE WHEN last.state='completed' AND tasks.cancellation_revision IS NULL
                  THEN 'completed' ELSE 'cancelled' END
          FROM runs last
          WHERE tasks.id=?1 AND tasks.state='pending' AND tasks.blocked_reason IS NULL
              AND COALESCE(tasks.status,'') NOT IN ('waiting','working')
-             AND ", last_run!(), "
+             AND ",
+            last_run!(),
+            "
              AND last.state<>'running'
              AND NOT EXISTS(SELECT 1 FROM pending_messages WHERE task_id=tasks.id)
-             AND NOT EXISTS(SELECT 1 FROM wake_intents WHERE task_id=tasks.id AND state='pending' AND stop_reason IS NULL)
+             AND NOT EXISTS(SELECT 1 FROM commands WHERE task_id=tasks.id AND running)
              AND NOT EXISTS(SELECT 1 FROM decisions JOIN runs ON runs.id=source_run_id
-                 WHERE runs.task_id=tasks.id AND decisions.state='open')"),
+                 WHERE runs.task_id=tasks.id AND decisions.state='open')"
+        ),
         [task.to_string()],
     )?;
     let stopped_parent: Option<String> = transaction
@@ -219,6 +223,24 @@ pub(crate) fn close_ended_task(
     if let Some(parent) = stopped_parent {
         close_ended_task(transaction, parse_id(&parent)?)?;
     }
+    Ok(())
+}
+
+/// Drops the queued results of `run`'s commands and of those it was reading, and the answers to its
+/// questions that have no task of their own to continue.
+fn drop_continuations(transaction: &Transaction<'_>, run: RunId) -> Result<(), StoreError> {
+    const DROPPED: &str = "pending_messages WHERE continues_run=?1 AND (decision_id IS NULL
+        OR EXISTS(SELECT 1 FROM decisions d WHERE d.decision_id=pending_messages.decision_id
+            AND d.origin_task_id IS NULL AND d.blocker_task_id IS NULL))
+        OR decision_id IS NULL AND continues_run=(SELECT continues_run FROM runs WHERE id=?1)";
+    transaction.execute(
+        &format!(
+            "UPDATE decisions SET continuation_stop='source_interrupted'
+             WHERE decision_id IN (SELECT decision_id FROM {DROPPED})"
+        ),
+        [run.to_string()],
+    )?;
+    transaction.execute(&format!("DELETE FROM {DROPPED}"), [run.to_string()])?;
     Ok(())
 }
 
@@ -241,6 +263,15 @@ pub(crate) fn end_run(
         ],
     )?;
     crate::pending_messages::show_unread_notices(transaction, context.owner, context.project())?;
+    // A stopped or interrupted turn never resumes: its commands and Hull's answers go with it.
+    if matches!(state, RunState::Cancelled | RunState::Interrupted) {
+        crate::background_commands::stop_running_commands(
+            transaction,
+            Some(context.run),
+            state == RunState::Interrupted,
+        )?;
+        drop_continuations(transaction, context.run)?;
+    }
     let mut released =
         Store::read_pending(transaction, context.project(), None, Some(context.run))?;
     // A reply remains recoverable until its reader finishes, including across a crash.
@@ -255,8 +286,9 @@ pub(crate) fn end_run(
             if crate::requests::is_held(transaction, task)? {
                 continue;
             }
-            // A turn that asked the user keeps its own request, a change to it included, open.
-            if releases && Some(task) == own {
+            // A turn that asked the user keeps its own request, a change to it included, open. A
+            // result of its own work settles nothing by itself.
+            if Some(task) == own && (releases || message.context.is_some()) {
                 continue;
             }
             if releases {
@@ -278,28 +310,16 @@ pub(crate) fn end_run(
             [context.run.to_string()],
         )?;
     } else {
+        // A result of an earlier turn's command had this turn; one failure must not start a turn
+        // for each. A turn's own results get one more.
+        transaction.execute(
+            "DELETE FROM pending_messages WHERE claimed_run=?1 AND context IS NOT NULL
+                 AND continues_run IS NOT ?1",
+            [context.run.to_string()],
+        )?;
         transaction.execute(
             "UPDATE pending_messages SET claimed_run=NULL WHERE claimed_run=?1",
             [context.run.to_string()],
-        )?;
-    }
-    if state == RunState::Interrupted {
-        crate::wake_commands::note_commands_stopped_by_quit(transaction, Some(context.run))?;
-    }
-    // A stopped or interrupted turn never resumes, so its shell results are not delivered. A
-    // completed one needs no wake for those it read.
-    if state == RunState::Failed {
-        crate::wake_commands::merge_shell_continuations(transaction, context.run)?;
-    } else {
-        transaction.execute(
-            concat!(
-                "UPDATE wake_intents SET stop_reason='source_interrupted',revision=revision+1
-                 WHERE source_run_id=?1 AND shell_task_id IS NOT NULL
-                   AND state='pending' AND stop_reason IS NULL AND (?2 OR ",
-                crate::wake_commands::command_read!("wake_intents"),
-                ")"
-            ),
-            params![context.run.to_string(), state != RunState::Completed],
         )?;
     }
     if state == RunState::Completed && context.task().is_some() {

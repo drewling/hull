@@ -819,6 +819,69 @@ CREATE TRIGGER waiting_request_stops_with_its_work AFTER UPDATE OF state ON task
 BEGIN
     UPDATE tasks SET status='stopped' WHERE id=NEW.id;
 END;",
+    // What a run continued, and the answer that started it, move from its wake onto the run.
+    "ALTER TABLE runs ADD COLUMN continues_run TEXT REFERENCES runs(id);
+ALTER TABLE runs ADD COLUMN answer_context TEXT;
+UPDATE runs SET continues_run=wake.source_run_id,
+    answer_context=CASE WHEN wake.decision_id IS NOT NULL THEN wake.continuation_context END
+    FROM wake_intents wake WHERE wake.delivered_run_id=runs.id;",
+    // Command results and answers are queued messages. A command has its own record.
+    "CREATE TABLE commands(
+    id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES runs(id),
+    task_id TEXT REFERENCES tasks(id),
+    running INTEGER NOT NULL DEFAULT 1 CHECK(running IN (0,1)),
+    result TEXT,
+    message_id TEXT
+);
+CREATE INDEX commands_running ON commands(task_id) WHERE running;
+CREATE INDEX commands_by_run ON commands(run_id);
+ALTER TABLE pending_messages ADD COLUMN context TEXT;
+ALTER TABLE pending_messages ADD COLUMN continues_run TEXT REFERENCES runs(id);
+ALTER TABLE pending_messages ADD COLUMN decision_id TEXT;
+ALTER TABLE decisions ADD COLUMN continuation_stop TEXT CHECK(continuation_stop IS NULL OR continuation_stop IN ('attempts_exhausted','cancelled','source_interrupted'));
+UPDATE decisions SET continuation_stop=wake.stop_reason
+    FROM wake_intents wake WHERE wake.decision_id=decisions.decision_id;
+INSERT INTO commands(id,run_id,task_id,running,result)
+    SELECT shell_task_id,source_run_id,task_id,
+        state='pending' AND stop_reason IS NULL AND continuation_context IS NULL,continuation_context
+    FROM wake_intents WHERE shell_task_id IS NOT NULL ORDER BY rowid;
+-- A Hull chat continuation of a stopped turn was never delivered; its question says so.
+UPDATE decisions SET continuation_stop='source_interrupted'
+    WHERE decision_id IN (SELECT wake.decision_id FROM wake_intents wake
+        JOIN runs ON runs.id=wake.source_run_id
+        WHERE wake.state='pending' AND wake.stop_reason IS NULL AND wake.task_id IS NULL
+            AND runs.state IN ('cancelled','interrupted'));
+INSERT INTO pending_messages(id,seat_id,task_id,from_seat,from_name,text,created_at,context,continues_run,decision_id)
+    SELECT wake.id,seats.id,COALESCE(wake.task_id,source.task_id),seats.id,seats.name,'',
+        strftime('%Y-%m-%dT%H:%M:%fZ','now'),wake.continuation_context,wake.source_run_id,wake.decision_id
+    FROM wake_intents wake JOIN seats ON seats.id=wake.target_seat
+        LEFT JOIN runs source ON source.id=wake.source_run_id
+    WHERE wake.state='pending' AND wake.stop_reason IS NULL AND wake.continuation_context IS NOT NULL
+        AND COALESCE(json_extract(wake.continuation_context,'$.kind'),'')<>'cancelled'
+        AND NOT (wake.task_id IS NULL AND COALESCE(source.state,'') IN ('cancelled','interrupted'))
+        -- A result its completed turn read is already in the chat.
+        AND NOT (wake.shell_task_id IS NOT NULL AND COALESCE(source.state,'')='completed'
+            AND EXISTS(SELECT 1 FROM transcripts WHERE message_id=wake.id AND run_id=wake.source_run_id))
+    ORDER BY wake.rowid;
+UPDATE commands SET message_id=(SELECT queued.id FROM pending_messages queued,
+        json_each(queued.context,'$.results') entry
+    WHERE queued.decision_id IS NULL AND queued.context IS NOT NULL
+        AND json_extract(entry.value,'$.result.task_id')=commands.id LIMIT 1);
+DELETE FROM wake_intents WHERE shell_task_id IS NOT NULL OR decision_id IS NOT NULL;",
+    // A routine run waiting to start is a queued assignment.
+    "INSERT INTO pending_messages(id,seat_id,task_id,from_seat,from_name,text,created_at,message_json,context)
+    SELECT json_extract(tasks.input_json,'$[0].id'),seats.id,tasks.id,seats.id,seats.name,'',
+        strftime('%Y-%m-%dT%H:%M:%fZ','now'),json_extract(tasks.input_json,'$[0]'),'{\"kind\":\"routine\"}'
+    FROM wake_intents wake JOIN tasks ON tasks.id=wake.task_id JOIN seats ON seats.id=wake.target_seat
+    WHERE wake.state='pending' AND wake.stop_reason IS NULL AND tasks.state='pending'
+        AND json_extract(tasks.input_json,'$[0].id') IS NOT NULL
+        AND NOT EXISTS(SELECT 1 FROM pending_messages WHERE task_id=tasks.id)
+    ORDER BY wake.rowid;
+DELETE FROM wake_intents WHERE state='pending' AND stop_reason IS NULL;",
+    // Every delivery is a queued message now.
+    "DROP INDEX routine_occurrences_by_wake;
+DROP TABLE wake_intents;",
 ];
 
 /// Creates the schema or upgrades it; `true` when an existing database was upgraded.

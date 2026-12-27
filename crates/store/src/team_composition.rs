@@ -309,13 +309,7 @@ impl Store {
                 )?;
             }
             delete_routines(&transaction, project, |routine| routine.target == seat)?;
-            transaction.execute(
-                "DELETE FROM wake_intents WHERE (target_seat=?1 AND state='pending')
-                    OR decision_id IN (SELECT decision_id FROM decisions WHERE requester_seat_id=?1)",
-                [&seat_id],
-            )?;
-            // Away briefings expect every activity row's decision or task to still be current, so
-            // the removed seat's questions and dropped work leave the activity log with it.
+            crate::background_commands::stop_seat_commands(&transaction, project, Some(seat))?;
             transaction.execute(
                 "DELETE FROM activity WHERE project_id=?1 AND ref_id IN (
                     SELECT decision_id FROM decisions WHERE requester_seat_id=?2
@@ -419,13 +413,16 @@ impl Store {
             let unfinished = "SELECT id FROM tasks WHERE project_id=?1 AND mission_id=?2
                 AND state='pending'
                 AND NOT EXISTS(SELECT 1 FROM runs WHERE task_id=tasks.id AND state='running')";
+            // An answer the seat never read says so in the Inbox.
             transaction.execute(
-                &format!("DELETE FROM pending_messages WHERE is_notice=0 AND task_id IN ({unfinished})"),
+                &format!(
+                    "UPDATE decisions SET continuation_stop='cancelled' WHERE decision_id IN (
+                    SELECT decision_id FROM pending_messages WHERE task_id IN ({unfinished}))"
+                ),
                 rusqlite::params_from_iter(&ids),
             )?;
             transaction.execute(
-                &format!("UPDATE wake_intents SET last_failure='cancelled', stop_reason='cancelled', revision=revision+1
-                    WHERE state='pending' AND stop_reason IS NULL AND task_id IN ({unfinished})"),
+                &format!("DELETE FROM pending_messages WHERE is_notice=0 AND task_id IN ({unfinished})"),
                 rusqlite::params_from_iter(&ids),
             )?;
             transaction.execute(

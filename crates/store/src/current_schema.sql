@@ -25,6 +25,8 @@ CREATE TABLE decisions(
     ambiguous_triage_json TEXT NOT NULL CHECK(json_valid(ambiguous_triage_json)),
     answer_command_json TEXT CHECK(answer_command_json IS NULL OR json_valid(answer_command_json)),
     about_seat_id TEXT,
+    -- Why an answer will never reach the seat that asked.
+    continuation_stop TEXT CHECK(continuation_stop IS NULL OR continuation_stop IN ('attempts_exhausted','cancelled','source_interrupted')),
     CHECK((blocker_task_id IS NULL)=(blocker_owner_id IS NULL)),
     CHECK(project_id IS NOT NULL OR mission_id IS NULL),
     FOREIGN KEY(source_run_id,source_message_id) REFERENCES transcripts(run_id,message_id),
@@ -56,8 +58,23 @@ CREATE TABLE pending_messages(
     -- The user's own message with its files, for one typed while its seat was busy.
     message_json TEXT,
     -- Information read without creating work, already framed in message_json.
-    is_notice INTEGER NOT NULL DEFAULT 0 CHECK(is_notice IN (0,1))
+    is_notice INTEGER NOT NULL DEFAULT 0 CHECK(is_notice IN (0,1)),
+    -- A finished command's result or an answered question, the run it continues and the question.
+    context TEXT,
+    continues_run TEXT REFERENCES runs(id),
+    decision_id TEXT
 );
+-- A command a seat left running to wake it, and how it ended.
+CREATE TABLE commands(
+    id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES runs(id),
+    task_id TEXT REFERENCES tasks(id),
+    running INTEGER NOT NULL DEFAULT 1 CHECK(running IN (0,1)),
+    result TEXT,
+    message_id TEXT
+);
+CREATE INDEX commands_running ON commands(task_id) WHERE running;
+CREATE INDEX commands_by_run ON commands(run_id);
 CREATE TABLE pods(
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id),
@@ -158,6 +175,9 @@ CREATE TABLE runs(
     rewound INTEGER NOT NULL DEFAULT 0 CHECK(rewound IN (0,1)),
     -- A message the user typed while the seat was busy joined this turn, so it answers the user.
     user_joined INTEGER NOT NULL DEFAULT 0 CHECK(user_joined IN (0,1)),
+    -- The run whose command or question this one continues, and the answer that started it.
+    continues_run TEXT REFERENCES runs(id),
+    answer_context TEXT,
     UNIQUE(project_id,id),
     CHECK((project_id IS NULL)=(task_id IS NULL))
 );
@@ -313,27 +333,6 @@ CREATE TABLE user_profile_evidence(
     text TEXT NOT NULL,
     at TEXT NOT NULL
 );
-CREATE TABLE wake_intents(
-    id TEXT PRIMARY KEY,
-    project_id TEXT REFERENCES projects(id),
-    task_id TEXT REFERENCES tasks(id),
-    target_seat TEXT NOT NULL,
-    decision_id TEXT REFERENCES decisions(decision_id),
-    source_run_id TEXT REFERENCES runs(id),
-    delivered_run_id TEXT UNIQUE REFERENCES runs(id),
-    state TEXT NOT NULL CHECK(state IN ('pending','delivered')),
-    attempts INTEGER NOT NULL DEFAULT 0,
-    next_attempt_at TEXT,
-    last_failure TEXT CHECK(last_failure IS NULL OR last_failure IN ('transient','target_unavailable','stale_owner','cancelled')),
-    revision INTEGER NOT NULL DEFAULT 0 CHECK(revision >= 0),
-    stop_reason TEXT CHECK(stop_reason IS NULL OR stop_reason IN ('attempts_exhausted','cancelled','source_interrupted')),
-    continuation_context TEXT,
-    -- A shell completion is tied to its source command rather than a decision. The unique
-    -- command id makes persisting a completion idempotent after a transient store failure.
-    shell_task_id TEXT UNIQUE,
-    CHECK((project_id IS NOT NULL AND task_id IS NOT NULL) OR (task_id IS NULL AND decision_id IS NOT NULL AND source_run_id IS NOT NULL) OR (shell_task_id IS NOT NULL AND source_run_id IS NOT NULL))
-);
-CREATE UNIQUE INDEX wake_by_decision ON wake_intents(decision_id) WHERE decision_id IS NOT NULL;
 CREATE INDEX decisions_by_inbox ON decisions(project_id,state,urgency,created_at,decision_id);
 CREATE INDEX decisions_by_project_state ON decisions(project_id,state,created_at,decision_id);
 CREATE INDEX tasks_by_parent ON tasks(parent) WHERE parent IS NOT NULL;
@@ -351,7 +350,6 @@ CREATE INDEX projects_by_archive_order ON projects(archived_at,sort_order,id);
 CREATE INDEX routine_occurrences_by_routine_created ON routine_occurrences(project_id,routine_id,created_at,occurrence_id);
 CREATE INDEX routine_occurrences_by_run ON routine_occurrences(project_id,json_extract(occurrence_json,'$.run'));
 CREATE INDEX routine_occurrences_by_task ON routine_occurrences(project_id,json_extract(occurrence_json,'$.task'));
-CREATE INDEX routine_occurrences_by_wake ON routine_occurrences(project_id,json_extract(occurrence_json,'$.wake'));
 CREATE INDEX routines_by_project_updated ON routines(project_id,deleted_at,updated_at,routine_id);
 CREATE INDEX runs_by_project_state ON runs(project_id,state);
 CREATE INDEX runs_by_task_seat ON runs(task_id,seat_id);

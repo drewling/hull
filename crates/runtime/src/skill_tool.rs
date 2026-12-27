@@ -21,11 +21,9 @@ pub(super) async fn configured(
     let guide_edits = runtime.global_instructions_dir();
     dispatch(
         cancellation,
-        runtime.blocking_call(move || {
-            let _guard = config_lock
-                .lock()
-                .map_err(|_| crate::RuntimeError::StoreWorkerFailed)?;
-            let registry = crate::skill_management::configured_registry(
+        runtime.read_call(move || {
+            let registry = crate::skill_management::discovered_registry(
+                &config_lock,
                 &config_path,
                 project,
                 project_root.as_deref(),

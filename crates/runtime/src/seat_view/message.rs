@@ -48,7 +48,7 @@ fn from_user(queued: &crate::QueuedSeatMessage) -> bool {
     queued
         .pending_message
         .as_ref()
-        .is_none_or(|pending| pending.user_message.is_some() && pending.from_seat == pending.seat)
+        .is_none_or(hull_store::PendingMessage::typed_by_user)
 }
 
 /// Tells a message that never reached its seat's turn that it was withdrawn.
@@ -231,6 +231,13 @@ impl Runtime {
             .get(&(project, seat))
             .into_iter()
             .flat_map(|queue| &queue.messages)
+            // Results, answers and routine runs wait without being messages anyone sent.
+            .filter(|queued| {
+                queued
+                    .pending_message
+                    .as_ref()
+                    .is_none_or(|pending| pending.context.is_none())
+            })
             .map(|queued| QueuedSeatMessageInfo {
                 run: queued.input.execution.run,
                 message: queued.input.message.clone(),
@@ -239,7 +246,7 @@ impl Runtime {
                     || queued
                         .pending_message
                         .as_ref()
-                        .is_some_and(|pending| pending.from_seat != pending.seat),
+                        .is_some_and(|pending| !pending.typed_by_user()),
             })
             .collect())
     }
@@ -589,7 +596,7 @@ impl Runtime {
             for (command, run) in self.inner.shell_tasks.unstopped_commands(project) {
                 let id = command.clone();
                 let task = self
-                    .store_call(move |store| store.shell_command_task(&id, run))
+                    .store_call(move |store| store.command_task(&id, run))
                     .await?;
                 if in_mission(task) {
                     waiting.push(command);
@@ -707,7 +714,7 @@ impl Runtime {
         let run = input.execution.run;
         if let Some(id) = pending_message
             .as_ref()
-            .filter(|pending| pending.user_message.is_none() || pending.from_seat != pending.seat)
+            .filter(|pending| !pending.typed_by_user())
             .map(|pending| pending.id)
             && !self
                 .store_call(move |store| store.pending_message_is_unclaimed(id))
@@ -805,6 +812,7 @@ impl Runtime {
             display_text: None,
             created_at: hull_core::Timestamp::now(),
             user_message: Some(message.clone()),
+            context: None,
         };
         let saved = pending.clone();
         self.store_change(input.project(), None, move |store| {
@@ -1064,7 +1072,6 @@ impl Runtime {
             messages: vec![input.message],
             max_output_tokens: execution.max_output_tokens,
             effort: None,
-            wake_admission: None,
             route_registry: None,
             persist_user_turn: true,
             pending_message,

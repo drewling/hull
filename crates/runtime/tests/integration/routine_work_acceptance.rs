@@ -4,7 +4,7 @@ use hull_core::{
     CommandId, DecisionAnswer, DecisionResponsePayload, DecisionValue, MissedRunPolicy, Occurrence,
     OccurrenceDisposition, OccurrenceId, OccurrenceKey, OccurrenceTiming, PinnedRoutineWork,
     ProjectId, Recurrence, RoutineDefinition, RoutineId, RoutineRevision, Scope, SeatId, TaskId,
-    Timestamp, WakeId,
+    Timestamp,
 };
 use hull_providers::RouteId;
 use hull_runtime::{
@@ -32,8 +32,6 @@ struct ContextReadyWakeFixture {
     project_root: PathBuf,
     project: ProjectId,
     runtime: Runtime,
-    wake: WakeId,
-    attempts: u32,
     started: Arc<Notify>,
     release: Arc<Notify>,
     provider: Arc<ScriptedProvider>,
@@ -112,43 +110,27 @@ async fn context_ready_wake_fixture() -> Result<ContextReadyWakeFixture, Box<dyn
         .runtime
         .admit_scheduled_occurrence(project, candidate)
         .await?;
-    let wake = admitted
-        .and_then(|run| run.wake)
-        .expect("a due routine creates a project wake");
-    let attempts = runtime_fixture
-        .runtime
-        .pending_wakes_due(project, Timestamp::now(), 10)
-        .await?
-        .first()
-        .expect("the new wake is pending")
-        .attempts;
+    assert!(admitted.is_some(), "a due routine creates its run");
     Ok(ContextReadyWakeFixture {
         directory: runtime_fixture.directory,
         data_dir: runtime_fixture.data_dir,
         project_root: runtime_fixture.project_root,
         project,
         runtime: runtime_fixture.runtime,
-        wake,
-        attempts,
         started: runtime_fixture.started,
         release: runtime_fixture.release,
         provider: runtime_fixture.provider,
     })
 }
 
-async fn assert_wake_stays_pending(
-    runtime: &Runtime,
-    project: ProjectId,
-    wake: WakeId,
-    attempts: u32,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let pending = runtime
-        .pending_wakes_due(project, Timestamp::now(), 10)
-        .await?;
-    assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].id, wake);
-    assert_eq!(pending[0].attempts, attempts);
-    Ok(())
+/// How many routine runs wait for their seat.
+fn queued_runs(data_dir: &std::path::Path) -> i64 {
+    rusqlite::Connection::open(data_dir.join("hull.sqlite"))
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM pending_messages", [], |row| {
+            row.get(0)
+        })
+        .unwrap()
 }
 
 #[tokio::test]
@@ -161,13 +143,7 @@ async fn scheduler_keeps_project_wake_pending_until_context_is_restored()
             .await
             .is_err()
     );
-    assert_wake_stays_pending(
-        &fixture.runtime,
-        fixture.project,
-        fixture.wake,
-        fixture.attempts,
-    )
-    .await?;
+    assert_eq!(queued_runs(&fixture.data_dir), 1);
 
     let unavailable_root = fixture.directory.path().join("project-moved");
     fs::rename(&fixture.project_root, &unavailable_root)?;
@@ -178,13 +154,7 @@ async fn scheduler_keeps_project_wake_pending_until_context_is_restored()
             .await
             .is_err()
     );
-    assert_wake_stays_pending(
-        &fixture.runtime,
-        fixture.project,
-        fixture.wake,
-        fixture.attempts,
-    )
-    .await?;
+    assert_eq!(queued_runs(&fixture.data_dir), 1);
 
     fs::rename(&unavailable_root, &fixture.project_root)?;
     fixture
@@ -194,19 +164,13 @@ async fn scheduler_keeps_project_wake_pending_until_context_is_restored()
     tokio::time::timeout(Duration::from_secs(10), fixture.started.notified())
         .await
         .expect("context registration wakes the scheduler for pending work");
-    assert!(
-        fixture
-            .runtime
-            .pending_wakes_due(fixture.project, Timestamp::now(), 10)
-            .await?
-            .is_empty()
-    );
+    assert_eq!(queued_runs(&fixture.data_dir), 0);
     fixture.release.notify_one();
     fixture.runtime.shutdown(ShutdownMode::Drain).await?;
     assert_eq!(
         fixture.provider.request_count(),
         1,
-        "the wake is admitted only once"
+        "the run is admitted only once"
     );
     Ok(())
 }
@@ -311,7 +275,7 @@ async fn admit_routine_task(
     project: ProjectId,
     seat: SeatId,
     outcome: &str,
-) -> Result<(TaskId, WakeId), Box<dyn std::error::Error>> {
+) -> Result<TaskId, Box<dyn std::error::Error>> {
     let routine = RoutineId::new();
     let now = Timestamp::now();
     let scheduled_at = Timestamp::from_utc(
@@ -345,7 +309,6 @@ async fn admit_routine_task(
         })
         .await?;
     let task = TaskId::new();
-    let wake = WakeId::new();
     let command_id = CommandId::new();
     runtime
         .run_routine_now(Occurrence {
@@ -358,7 +321,6 @@ async fn admit_routine_task(
             timing: OccurrenceTiming::RunNow { requested_at: now },
             disposition: OccurrenceDisposition::Pending,
             task: Some(task),
-            wake: Some(wake),
             run: None,
             created_at: now,
             started_at: None,
@@ -366,7 +328,7 @@ async fn admit_routine_task(
             result: None,
         })
         .await?;
-    Ok((task, wake))
+    Ok(task)
 }
 
 async fn assert_reopened_task(
@@ -374,7 +336,6 @@ async fn assert_reopened_task(
     project: ProjectId,
     seat: SeatId,
     task: TaskId,
-    wake: WakeId,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let snapshot = runtime.work_snapshot(project, task, 32).await?;
     assert_eq!(snapshot.task, task);
@@ -403,37 +364,48 @@ async fn assert_reopened_task(
             joined_seat_id: None,
         })
     );
-    assert!(
-        runtime
-            .pending_wakes_due(project, Timestamp::now(), 10)
-            .await?
-            .iter()
-            .any(|pending| pending.id == wake
-                && pending.target
-                    == hull_core::WakeTarget::Project {
-                        project,
-                        task,
-                        seat
-                    })
-    );
     Ok(())
 }
 
 #[tokio::test]
-async fn routine_task_identity_and_wake_remain_admitted_through_runtime_reopen()
+async fn a_routine_start_that_failed_is_tried_again_without_a_restart()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = context_ready_wake_fixture().await?;
+    let database = rusqlite::Connection::open(fixture.data_dir.join("hull.sqlite"))?;
+    database.execute_batch(
+        "CREATE TRIGGER refuse_runs BEFORE INSERT ON runs BEGIN SELECT RAISE(ABORT,'no'); END",
+    )?;
+    crate::deliver_saved(&fixture.data_dir, &fixture.runtime).await;
+    assert_eq!(queued_runs(&fixture.data_dir), 1);
+    database.execute_batch("DROP TRIGGER refuse_runs")?;
+
+    // The clock resync is the only thing left to try it. The paused clock jumps from one timer to
+    // the next, so a resync that skips it and waits for a second one runs out of time here.
+    tokio::time::pause();
+    tokio::time::timeout(Duration::from_secs(90), fixture.started.notified()).await?;
+    tokio::time::resume();
+    fixture.release.notify_one();
+    fixture.runtime.shutdown(ShutdownMode::Drain).await?;
+    assert_eq!(queued_runs(&fixture.data_dir), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn routine_task_identity_and_queued_run_remain_through_runtime_reopen()
 -> Result<(), Box<dyn std::error::Error>> {
     let directory = TempDir::new()?;
     let project = ProjectId::new();
     let seat = SeatId::new();
     let runtime = Runtime::open_local(directory.path()).await?;
     create_project_and_seat(&runtime, &directory, project, seat).await?;
-    let (task, wake) = admit_routine_task(&runtime, project, seat, "Release plan reviewed").await?;
+    let task = admit_routine_task(&runtime, project, seat, "Release plan reviewed").await?;
     edit_routine_instruction(&runtime, project).await?;
     runtime.shutdown(ShutdownMode::Drain).await?;
     drop(runtime);
 
     let reopened = Runtime::open_local(directory.path()).await?;
-    assert_reopened_task(&reopened, project, seat, task, wake).await?;
+    assert_reopened_task(&reopened, project, seat, task).await?;
+    assert_eq!(queued_runs(directory.path()), 1);
     reopened.shutdown(ShutdownMode::Drain).await?;
     Ok(())
 }
@@ -528,7 +500,7 @@ async fn an_answer_to_a_routines_question_continues_its_work()
         .await?;
     let mut changes = runtime.subscribe_changes();
     runtime.start_routine_scheduler(None)?;
-    let (task, _) = admit_routine_task(&runtime, project, seat, "Release plan reviewed").await?;
+    let task = admit_routine_task(&runtime, project, seat, "Release plan reviewed").await?;
 
     let context = DecisionReadContext::for_local_user(vec![project])?;
     let question = tokio::time::timeout(Duration::from_secs(10), async {
@@ -566,7 +538,6 @@ async fn an_answer_to_a_routines_question_continues_its_work()
                 note: None,
             },
             owner: None,
-            continuation_wake: Some(WakeId::new()),
         })
         .await?;
     tokio::time::timeout(Duration::from_secs(10), async {

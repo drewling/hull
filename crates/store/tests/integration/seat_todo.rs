@@ -416,25 +416,23 @@ fn todo_plan_continues_only_its_task_or_the_host_run_a_wake_resumes() {
     store
         .replace_seat_todo_plan(host_plan_write(hull, hull, source_run, "Resume host work"))
         .unwrap();
-    store
-        .reserve_shell_completion_wake(None, None, hull, source_run, "build")
-        .unwrap();
+    store.reserve_command(None, source_run, "build").unwrap();
     store
         .finish_run(source_run, RunState::Completed, hull, None)
         .unwrap();
-    let context = r#"{"kind":"shell_completion","results":[]}"#;
+    let context = r#"{"kind":"shell_completion","results":[{"result":{"task_id":"build"}}]}"#;
     store
-        .create_shell_completion_wake_batch(None, hull, source_run, &["build".into()], context)
+        .finish_commands(hull, source_run, &["build".into()], context)
         .unwrap();
-    let wake = crate::host_wakes(&store)[0].id;
+    let queued = store.ready_continuations().unwrap().remove(0);
     let resumed = new_run(RunTarget::Host, hull);
     let resumed_run = resumed.id;
     store
         .admit_generate(
             &resumed,
             hull_store::GenerateAdmissionOptions {
-                wake: Some((wake, Some(context))),
-                ..hull_store::GenerateAdmissionOptions::default()
+                initial_user_turn: queued.user_message.as_ref(),
+                pending_message: Some(&queued),
             },
         )
         .unwrap();

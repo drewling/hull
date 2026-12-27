@@ -27,9 +27,10 @@ pub(crate) fn interrupt_unfinished(transaction: &Transaction<'_>) -> Result<(), 
             rusqlite::params![run_text, ended_at],
         )?;
     }
-    // Hull no longer tracks pending shell commands. Saved results still wake their seat.
-    crate::wake_commands::note_commands_stopped_by_quit(transaction, None)?;
-    crate::wake_commands::stop_shell_completion_wake(transaction, None)?;
+    // Hull no longer tracks pending shell commands. Saved results still reach their seat.
+    for task in crate::background_commands::stop_running_commands(transaction, None, true)? {
+        crate::runs::close_ended_task(transaction, task)?;
+    }
     // Repair older databases with the same rule, settling children before their requesters.
     let pending = {
         let mut statement = transaction.prepare(

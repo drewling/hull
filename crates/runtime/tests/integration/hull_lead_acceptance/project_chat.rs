@@ -1,12 +1,9 @@
 use super::*;
 use hull_core::{
     Actor, AnswerOrigin, AwayIntervalId, CreateWorkInput, DecisionAnswer, DecisionResponsePayload,
-    DecisionState, DecisionValue, PresenceMode, Scope, SetPresenceInput, TaskId, Timestamp, WakeId,
+    DecisionState, DecisionValue, PresenceMode, Scope, SetPresenceInput, TaskId,
 };
-use hull_runtime::{
-    AnswerDecisionInput, DecisionInboxFilter, DecisionReadContext, WakeDispatchInput,
-    WakeDispatchOutcome,
-};
+use hull_runtime::{AnswerDecisionInput, DecisionInboxFilter, DecisionReadContext};
 
 async fn completed_task(garden: &Garden) -> TaskId {
     let task = TaskId::new();
@@ -81,8 +78,7 @@ async fn ask_from_project_chat(garden: &Garden, task: TaskId) -> hull_core::Deci
     question
 }
 
-async fn answer_project_chat(garden: &Garden, question: &hull_core::DecisionSnapshot) -> WakeId {
-    let wake = WakeId::new();
+async fn answer_project_chat(garden: &Garden, question: &hull_core::DecisionSnapshot) {
     let option = &question.request.response_options[0];
     let answer = AnswerDecisionInput {
         answer: DecisionAnswer {
@@ -98,7 +94,6 @@ async fn answer_project_chat(garden: &Garden, question: &hull_core::DecisionSnap
             note: None,
         },
         owner: None,
-        continuation_wake: Some(wake),
     };
     garden
         .runtime
@@ -106,35 +101,6 @@ async fn answer_project_chat(garden: &Garden, question: &hull_core::DecisionSnap
         .await
         .unwrap();
     garden.runtime.answer_decision(answer).await.unwrap();
-    wake
-}
-
-async fn pending_dispatch(garden: &Garden, wake: WakeId) -> WakeDispatchInput {
-    let wakes = garden
-        .runtime
-        .pending_wakes_due(garden.project, Timestamp::now(), 10)
-        .await
-        .unwrap();
-    assert_eq!(wakes.len(), 1);
-    assert_eq!(wakes[0].id, wake);
-    WakeDispatchInput {
-        project: Some(garden.project),
-        wake: wakes[0].clone(),
-        effort: None,
-        max_output_tokens: None,
-    }
-}
-
-async fn assert_wake_consumed(garden: &Garden, input: WakeDispatchInput) {
-    assert!(garden.runtime.dispatch_wake(input).await.is_err());
-    assert!(
-        garden
-            .runtime
-            .pending_wakes_due(garden.project, Timestamp::now(), 10)
-            .await
-            .unwrap()
-            .is_empty()
-    );
 }
 
 fn question_turn() -> hull_runtime::testing::Turn {
@@ -162,13 +128,8 @@ async fn unpinned_completed_project_chat_question_resumes_once_after_answer() {
     .await;
     let task = completed_task(&garden).await;
     let question = ask_from_project_chat(&garden, task).await;
-    let wake = answer_project_chat(&garden, &question).await;
-    let input = pending_dispatch(&garden, wake).await;
-    assert!(
-        matches!(garden.runtime.dispatch_wake(input.clone()).await.unwrap(),
-        WakeDispatchOutcome::Dispatched { wake: id } if id == wake)
-    );
-    assert_wake_consumed(&garden, input).await;
+    answer_project_chat(&garden, &question).await;
+    crate::deliver_saved(root.path(), &garden.runtime).await;
     provider.requests(|requests| {
         assert_eq!(requests.len(), 2);
         let context = format!("{:?}", requests[1].messages);
@@ -262,21 +223,7 @@ async fn project_chat_question_is_answered_and_continued_once_while_away() {
     );
     let expected_response = serde_json::to_value(&answer.payload).unwrap();
 
-    let wakes = garden
-        .runtime
-        .pending_wakes_due(garden.project, Timestamp::now(), 10)
-        .await
-        .unwrap();
-    let [wake] = wakes.as_slice() else {
-        panic!("one project-chat continuation expected")
-    };
-    let wake = wake.id;
-    let input = pending_dispatch(&garden, wake).await;
-    assert!(matches!(
-        garden.runtime.dispatch_wake(input.clone()).await.unwrap(),
-        WakeDispatchOutcome::Dispatched { wake: id } if id == wake
-    ));
-    assert_wake_consumed(&garden, input).await;
+    crate::deliver_saved(root.path(), &garden.runtime).await;
     lead_provider.requests(|requests| {
         assert_eq!(requests.len(), 2);
         let answer_message = requests[1]

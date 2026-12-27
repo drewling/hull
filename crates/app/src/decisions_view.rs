@@ -43,7 +43,7 @@ use gpui_kit::TestSupportExt as _;
 use hull_core::{
     Actor, AnswerOrigin, CommandId, DecisionAnswer, DecisionConstraint, DecisionId,
     DecisionOptionId, DecisionResponseKind, DecisionResponsePayload, DecisionValue, ProjectId,
-    SeatId, WakeId,
+    SeatId,
 };
 #[cfg(test)]
 use {crate::runtime_data::RuntimeProjectData, hull_runtime::DecisionInboxFilter};
@@ -171,7 +171,7 @@ pub(crate) struct DecisionsView {
     )>,
     inline_refresh_pending: bool,
     /// Why each loaded question's continuation stopped, when it did.
-    continuation_stops: HashMap<DecisionId, hull_core::WakeStopReason>,
+    continuation_stops: HashMap<DecisionId, hull_core::ContinuationStop>,
     submitted_decisions: HashMap<DecisionId, Option<ProjectId>>,
     pending_continuation_reads: HashMap<DecisionId, Option<ProjectId>>,
     continuation_read_task: Option<Task<()>>,
@@ -936,14 +936,6 @@ impl DecisionsView {
             self.focus_first_row_pending = false;
         }
     }
-}
-
-fn continuation_wake(
-    payload: &DecisionResponsePayload,
-    resumes_pinned_work: bool,
-) -> Option<WakeId> {
-    (resumes_pinned_work || matches!(payload, DecisionResponsePayload::ResolveBlock { .. }))
-        .then(WakeId::new)
 }
 
 fn focus_inbox_after_selection(

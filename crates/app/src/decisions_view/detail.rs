@@ -19,14 +19,14 @@ const INBOX_CHOICE_HEIGHT: f32 = 48.0;
 const INBOX_RETRY_BUTTON_WIDTH: f32 = 100.0;
 const INBOX_PENDING_CHOICE_OPACITY: f32 = 0.65;
 
-fn continuation_stop_message(stop: hull_core::WakeStopReason) -> &'static str {
-    use hull_core::WakeStopReason;
+fn continuation_stop_message(stop: hull_core::ContinuationStop) -> &'static str {
+    use hull_core::ContinuationStop;
     match stop {
-        WakeStopReason::SourceInterrupted => {
+        ContinuationStop::SourceInterrupted => {
             "This question’s earlier run was interrupted, so it can’t resume. Send a message to continue."
         }
-        WakeStopReason::Cancelled => "This question’s continuation was cancelled.",
-        WakeStopReason::AttemptsExhausted => {
+        ContinuationStop::Cancelled => "This question’s continuation was cancelled.",
+        ContinuationStop::AttemptsExhausted => {
             "This question’s continuation failed after every retry."
         }
     }
@@ -254,7 +254,7 @@ impl DecisionsView {
         let theme = cx.hull_theme();
         let request = &snapshot.request;
         if let Some(&stop) = self.continuation_stops.get(&request.id) {
-            let selector = if stop == hull_core::WakeStopReason::SourceInterrupted {
+            let selector = if stop == hull_core::ContinuationStop::SourceInterrupted {
                 "question-source-interrupted"
             } else {
                 "question-continuation-failed"

@@ -56,10 +56,8 @@ impl Runtime {
         config_lock: Arc<Mutex<()>>,
     ) -> Result<super::CommandRegistry, RuntimeError> {
         tokio::task::spawn_blocking(move || {
-            let _guard = config_lock
-                .lock()
-                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-            let skills = crate::skill_management::configured_registry(
+            let skills = crate::skill_management::discovered_registry(
+                &config_lock,
                 &config_path,
                 project,
                 project_root.as_deref(),

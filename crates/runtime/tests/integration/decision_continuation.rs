@@ -259,7 +259,6 @@ fn manual_answer(request: &DecisionRequest) -> hull_runtime::AnswerDecisionInput
             note: None,
         },
         owner: None,
-        continuation_wake: None,
     }
 }
 
@@ -594,8 +593,7 @@ async fn a_second_question_in_one_batch_is_held_and_can_be_asked_after_the_answe
     let first = open().await;
     assert_eq!(first.len(), 1);
     runtime.start_routine_scheduler(None).unwrap();
-    let mut answer = manual_answer(&first[0].request);
-    answer.continuation_wake = Some(hull_core::WakeId::new());
+    let answer = manual_answer(&first[0].request);
     runtime.answer_decision(answer).await.unwrap();
     let mut changes = runtime.subscribe_changes();
     // The answer's turn is owed from the moment the answer is saved.

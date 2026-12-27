@@ -37,6 +37,7 @@ use std::{
     collections::{HashMap, hash_map::Entry},
     fs,
     path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
     time::Duration,
 };
 
@@ -423,7 +424,8 @@ struct FileStamp {
 }
 
 impl HookConfigCache {
-    pub(crate) fn load(&mut self, paths: &HookConfigPaths) -> HookConfig {
+    /// Never holds the cache while reading: a file that will not open must not hold up others.
+    pub(crate) fn load(cache: &Mutex<Self>, paths: &HookConfigPaths) -> HookConfig {
         use std::os::unix::fs::MetadataExt;
         let files = hook_files(paths);
         let stamps: Option<Vec<_>> = files
@@ -441,8 +443,9 @@ impl HookConfigCache {
                 Err(_) => None,
             })
             .collect();
+        let lock = || cache.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(stamps) = &stamps
-            && let Some(cached) = self.entries.get(&files)
+            && let Some(cached) = lock().entries.get(&files)
             && &cached.stamps == stamps
         {
             return cached.config.clone();
@@ -454,7 +457,7 @@ impl HookConfigCache {
                 .iter()
                 .any(|diagnostic| diagnostic.issue == HookIssue::Unreadable)
         {
-            self.entries.insert(
+            lock().entries.insert(
                 files,
                 CachedHookConfig {
                     stamps,
@@ -462,7 +465,7 @@ impl HookConfigCache {
                 },
             );
         } else {
-            self.entries.remove(&files);
+            lock().entries.remove(&files);
         }
         config
     }

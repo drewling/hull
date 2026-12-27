@@ -1,6 +1,6 @@
 use super::*;
 use crate::runtime_data::{InboxQuery, test_support};
-use hull_core::{CommandId, DecisionScope, DecisionState, SeatId, Timestamp};
+use hull_core::{CommandId, DecisionScope, DecisionState, SeatId};
 use hull_runtime::{
     DecisionInboxFilter, DecisionReadContext, DeliverSeatMessageInput, ProviderId,
     ProviderRegistration, Route, RouteId, Runtime, SeatMessageExecution,
@@ -196,7 +196,7 @@ async fn inline_host_question_retries_same_command_and_host_consumer_continues_o
         admitted.try_recv(),
         Err(tokio::sync::broadcast::error::TryRecvError::Empty)
     ));
-    test_support::start_wake_scheduler(&data);
+    test_support::start_scheduler(&data);
     drop(blocked_reads);
     window.update(|window, cx| answer_focus.focus(window, cx));
     window.simulate_keystrokes("r");
@@ -289,13 +289,6 @@ async fn inline_host_question_retries_same_command_and_host_consumer_continues_o
         .await
         .unwrap();
     });
-    assert!(
-        executor
-            .block_on(runtime.pending_host_wakes_due_page(Timestamp::now(), None, 10))
-            .unwrap()
-            .wakes
-            .is_empty()
-    );
     assert_eq!(provider.request_count(), 2);
     provider.requests(|requests| assert!(format!("{:?}", requests[1].messages).contains("North")));
 }

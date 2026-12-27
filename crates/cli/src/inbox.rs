@@ -1,7 +1,7 @@
 use super::{CliError, Runtime, json_error, parse_id};
 use hull_core::{
     Actor, AnswerOrigin, CommandId, DecisionAnswer, DecisionId, DecisionOptionId,
-    DecisionResponseKind, DecisionResponsePayload, DecisionValue, ProjectId, WakeId,
+    DecisionResponseKind, DecisionResponsePayload, DecisionValue, ProjectId,
 };
 use hull_runtime::AnswerDecisionInput;
 use hull_runtime::{DecisionInboxFilter, DecisionReadContext};
@@ -69,21 +69,10 @@ pub(super) async fn answer_inbox(
         proposal: decision.request.proposal.clone(),
         note: None,
     };
-    let continuation_wake = (decision.blocker_pin.is_some()
-        || matches!(
-            decision.source,
-            Some(hull_core::DecisionSource::ToolCall { .. })
-        )
-        || matches!(
-            &answer.payload,
-            DecisionResponsePayload::ResolveBlock { .. }
-        ))
-    .then(WakeId::new);
     runtime
         .answer_decision(AnswerDecisionInput {
             answer,
             owner: None,
-            continuation_wake,
         })
         .await?;
     Ok(json!({ "decision": decision_id, "answered": true }))

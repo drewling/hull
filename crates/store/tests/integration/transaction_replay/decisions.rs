@@ -5,7 +5,7 @@ use crate::{
 };
 use hull_core::{
     Actor, AttemptId, DecisionId, DecisionRequest, DecisionScope, DecisionSource, ProjectId, RunId,
-    RunState, RunTarget, Scope, SeatId, ToolCallId, WakeId,
+    RunState, RunTarget, Scope, SeatId, ToolCallId,
 };
 use hull_store::{CreateDecisionForRunInput, Store, StoreError};
 use tempfile::TempDir;
@@ -128,7 +128,7 @@ fn a_late_hook_never_promotes_an_answered_or_cancelled_question() {
         let store = &asking.store;
         if answered {
             let option = asking.request.response_options[0].id;
-            let answer = manual_answer(asking.request.id, option, Some(WakeId::new()));
+            let answer = manual_answer(asking.request.id, option);
             store.answer_decision(answer).unwrap();
             assert!(!asking.complete_hook(store).unwrap());
         } else {
@@ -264,7 +264,7 @@ fn briefing_keeps_pre_interval_waiting_in_the_interval_snapshot() {
     assert!(reason.contains(&decision.to_string()));
     let option = asking.request.response_options[0].id;
     store
-        .answer_decision(manual_answer(decision, option, Some(WakeId::new())))
+        .answer_decision(manual_answer(decision, option))
         .unwrap();
     let after_unblock = store
         .away_briefing_page(hull_core::AwayBriefingPageInput {
@@ -278,7 +278,7 @@ fn briefing_keeps_pre_interval_waiting_in_the_interval_snapshot() {
             .iter()
             .all(|item| item.kind != hull_core::BriefingKind::Waiting)
     );
-    assert_eq!(crate::pending_wakes(store, project).unwrap().len(), 1);
+    assert_eq!(crate::queued_answers(store, Some(project)).len(), 1);
 }
 
 #[test]

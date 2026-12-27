@@ -140,7 +140,7 @@ pub(crate) fn host_without_projects(runtime: Runtime, executor: Handle) -> Runti
     }
 }
 
-pub(crate) fn start_wake_scheduler(data: &RuntimeHostData) {
+pub(crate) fn start_scheduler(data: &RuntimeHostData) {
     let _enter = data.executor.enter();
     data.runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
@@ -372,7 +372,6 @@ pub(crate) fn ask_routed_question(data: &RuntimeProjectData) -> AnswerDecisionIn
         };
         let (_, mut input) = crate::decisions::test_support::fixture();
         input.answer.decision = request.id;
-        input.continuation_wake = Some(hull_core::WakeId::new());
         input.answer.selected_option = request
             .response_options
             .into_iter()

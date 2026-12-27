@@ -130,9 +130,8 @@ impl Runtime {
         let user_root = self.inner.shell_environment.user_root();
         let config_path = configuration_path(&self.inner.artifact_root);
         let lock = Arc::clone(&self.inner.skill_config_lock);
-        self.blocking_call(move || {
-            let _guard = lock.lock().map_err(|_| RuntimeError::StoreWorkerFailed)?;
-            let configuration = read_configuration(&config_path)?;
+        self.read_call(move || {
+            let configuration = locked_configuration(&lock, &config_path)?;
             Ok(snapshot(
                 project,
                 project_root.as_deref(),
@@ -154,15 +153,14 @@ impl Runtime {
         let config_path = configuration_path(&self.inner.artifact_root);
         let lock = Arc::clone(&self.inner.skill_config_lock);
         let guide_edits = self.global_instructions_dir();
-        self.blocking_call(move || {
-            let _guard = lock.lock().map_err(|_| RuntimeError::StoreWorkerFailed)?;
-            let configuration = read_configuration(&config_path)?;
-            let registry = discover_registry(
+        self.read_call(move || {
+            let registry = discovered_registry(
+                &lock,
+                &config_path,
                 project,
                 project_root.as_deref(),
                 user_root.as_deref(),
-                &configuration,
-            );
+            )?;
             let metadata =
                 validate_definition_revision(&registry, &identity, expected_revision.as_ref())?;
             let body = match &identity {
@@ -197,15 +195,14 @@ impl Runtime {
         let (project_root, user_root) = self.management_roots(project).await?;
         let config_path = configuration_path(&self.inner.artifact_root);
         let lock = Arc::clone(&self.inner.skill_config_lock);
-        self.blocking_call(move || {
-            let _guard = lock.lock().map_err(|_| RuntimeError::StoreWorkerFailed)?;
-            let configuration = read_configuration(&config_path)?;
-            let registry = discover_registry(
+        self.read_call(move || {
+            let registry = discovered_registry(
+                &lock,
+                &config_path,
                 project,
                 project_root.as_deref(),
                 user_root.as_deref(),
-                &configuration,
-            );
+            )?;
             validate_definition_revision(&registry, &identity, expected_revision.as_ref())?;
             let SkillDefinitionIdentity::File { canonical_path, .. } = identity else {
                 return Err(RuntimeError::SkillDefinitionUnavailable);
@@ -483,13 +480,24 @@ fn identity_path(identity: &SkillDefinitionIdentity) -> PathBuf {
     }
 }
 
-pub(crate) fn configured_registry(
+fn locked_configuration(
+    lock: &std::sync::Mutex<()>,
+    config_path: &Path,
+) -> Result<SkillConfiguration, RuntimeError> {
+    let _guard = lock.lock().map_err(|_| RuntimeError::StoreWorkerFailed)?;
+    read_configuration(config_path)
+}
+
+/// The skills on disk, for reads. The lock covers Hull's own settings only: a skill folder that
+/// will not open must not hold up everything else that needs the lock.
+pub(crate) fn discovered_registry(
+    lock: &std::sync::Mutex<()>,
     config_path: &Path,
     project: Option<ProjectId>,
     project_root: Option<&Path>,
     user_root: Option<&Path>,
 ) -> Result<SkillRegistry, RuntimeError> {
-    let configuration = read_configuration(config_path)?;
+    let configuration = locked_configuration(lock, config_path)?;
     Ok(discover_registry(
         project,
         project_root,

@@ -72,7 +72,6 @@ pub(super) async fn prepare(
     mut input: GenerateInnerInput,
     active_run: &ActiveRun,
 ) -> Result<Box<GenerationActivation>, RuntimeError> {
-    let wake_admission = input.wake_admission.take();
     let route_registry = match input.route_registry.take() {
         Some(registry) => registry,
         None => runtime.route_registry_snapshot()?,
@@ -130,7 +129,7 @@ pub(super) async fn prepare(
     );
 
     let ((admission, fresh), transcript_history) =
-        prepare_first_admission(runtime, &input, &routes, wake_admission).await?;
+        prepare_first_admission(runtime, &input, &routes).await?;
     for message in &transcript_history {
         if !input
             .messages
@@ -221,7 +220,6 @@ async fn prepare_first_admission(
     runtime: &Runtime,
     input: &GenerateInnerInput,
     routes: &PreparedGenerationRoutes,
-    wake_admission: Option<(hull_core::WakeId, Option<String>)>,
 ) -> Result<((hull_core::RunContext, bool), Vec<Message>), RuntimeError> {
     let initial_user_turn = if input.persist_user_turn {
         input
@@ -247,9 +245,6 @@ async fn prepare_first_admission(
             let admitted = store.admit_generate(
                 &run,
                 hull_store::GenerateAdmissionOptions {
-                    wake: wake_admission
-                        .as_ref()
-                        .map(|(wake, context)| (*wake, context.as_deref())),
                     initial_user_turn: initial_user_turn.as_ref(),
                     pending_message: pending_message.as_ref(),
                 },

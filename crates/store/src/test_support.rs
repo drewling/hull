@@ -73,6 +73,7 @@ pub(crate) fn pending(
         display_text: None,
         created_at: Timestamp::now(),
         user_message: None,
+        context: None,
     }
 }
 

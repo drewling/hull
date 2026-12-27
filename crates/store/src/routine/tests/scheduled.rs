@@ -53,7 +53,6 @@ fn scheduled_nominal_key_creates_only_one_atomic_run() {
     let competing_occurrence = competing.occurrence.as_mut().unwrap();
     competing_occurrence.id = OccurrenceId::new();
     competing_occurrence.task = Some(TaskId::new());
-    competing_occurrence.wake = Some(WakeId::new());
     assert!(matches!(
         fixture.admit_scheduled(competing),
         Err(StoreError::Command(
@@ -72,7 +71,7 @@ fn scheduled_nominal_key_creates_only_one_atomic_run() {
 }
 
 #[test]
-fn scheduled_overlap_advances_without_creating_a_second_task_or_wake() {
+fn scheduled_overlap_advances_without_creating_a_second_task() {
     let fixture = fixture();
     let active = fixture.run_now(fixture.input.clone()).unwrap();
     let due = fixture.due();

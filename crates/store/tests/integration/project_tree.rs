@@ -31,7 +31,7 @@ fn mission_tree_counts_latest_user_decisions_and_survives_reopen() {
         before_reopen
     );
     reopened
-        .answer_decision(manual_answer(decision, option, None))
+        .answer_decision(manual_answer(decision, option))
         .unwrap();
     assert_eq!(
         reopened.project_mission_snapshot(project).unwrap().missions[0].needs_you_count,

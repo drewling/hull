@@ -549,7 +549,7 @@ pub(crate) async fn project_root(
 ) -> Result<PathBuf, RuntimeError> {
     let root = project.root.clone();
     runtime
-        .blocking_call(move || {
+        .read_call(move || {
             hull_store::validate_project_root(&root)
                 .map_err(|_| RuntimeError::ProjectRootChanged)?;
             Ok(root)

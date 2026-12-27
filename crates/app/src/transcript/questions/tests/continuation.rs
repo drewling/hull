@@ -2,10 +2,10 @@ use super::*;
 use crate::runtime_data::RuntimeProjectData;
 use gpui::AppContext as _;
 use hull_core::CreateWorkInput;
-use hull_core::{DecisionState, ProjectId, Scope, SeatId, Timestamp};
+use hull_core::{DecisionState, ProjectId, Scope, SeatId};
 use hull_runtime::{
     DecisionInboxFilter, DecisionReadContext, ProviderId, ProviderRegistration, Route, RouteId,
-    Runtime, SeatMessageExecution, WakeDispatchInput, WakeDispatchOutcome,
+    Runtime, SeatMessageExecution,
     testing::{ScriptedProvider, text_turn, tool_calls_turn},
 };
 use std::sync::Arc;
@@ -236,6 +236,9 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
             Either::Right(_) => panic!("inline editor did not become ready"),
         }
     };
+    if interrupted {
+        interrupt(root.path(), run);
+    }
     window.simulate_click(editor.center(), gpui::Modifiers::default());
     window.simulate_input("Proceed carefully");
     window.simulate_keystrokes("secondary-enter");
@@ -250,11 +253,8 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
                 })
         })
         .await;
-    let wakes = executor
-        .block_on(runtime.pending_wakes_due(project, Timestamp::now(), 8))
-        .unwrap();
-    assert_eq!(wakes.len(), 1);
-    // Model an unknown response after commit: resend the identical durable command and wake.
+    assert_eq!(queued_answers(root.path()), i64::from(!interrupted));
+    // Model an unknown response after commit: resend the identical durable command.
     let history = executor
         .block_on(runtime.decision_history_page(&context, project, decision, None))
         .unwrap();
@@ -273,38 +273,10 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
         .block_on(runtime.answer_decision(hull_runtime::AnswerDecisionInput {
             answer: committed,
             owner: None,
-            continuation_wake: Some(wakes[0].id),
         }))
         .unwrap();
-    let retry_wakes = executor
-        .block_on(runtime.pending_wakes_due(project, Timestamp::now(), 8))
-        .unwrap();
-    assert_eq!(retry_wakes.len(), 1);
-    assert_eq!(retry_wakes[0].id, wakes[0].id);
+    assert_eq!(queued_answers(root.path()), i64::from(!interrupted));
     if interrupted {
-        let status = std::process::Command::new("sqlite3")
-            .arg(root.path().join("hull.sqlite"))
-            .arg(format!(
-                "UPDATE runs SET state='interrupted' WHERE id='{run}'"
-            ))
-            .status()
-            .unwrap();
-        assert!(status.success());
-        let stopped = executor
-            .block_on(runtime.dispatch_wake(WakeDispatchInput {
-                project: Some(project),
-                wake: wakes[0].clone(),
-                effort: None,
-                max_output_tokens: None,
-            }))
-            .unwrap();
-        assert!(matches!(
-            stopped,
-            WakeDispatchOutcome::Stopped {
-                reason: hull_core::WakeStopReason::SourceInterrupted,
-                ..
-            }
-        ));
         let source = inbox.decisions[0].source.unwrap();
         let hull_core::DecisionSource::ToolCall {
             run,
@@ -358,54 +330,42 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
             .unwrap();
         return;
     }
-    if completed {
-        let consumer_data = crate::runtime_data::RuntimeHostData::for_test(
-            runtime.clone(),
-            executor.handle().clone(),
-            hull_runtime::HostProviderRouteSettings {
-                ..Default::default()
-            },
-        );
-        let mut admitted = hull_runtime::testing::run_starts(&runtime);
-        let mut changes = runtime.subscribe_changes();
-        executor
-            .block_on(runtime.register_host_project_context(root.path(), project))
-            .unwrap();
-        crate::runtime_data::test_support::start_wake_scheduler(&consumer_data);
-        executor.block_on(async {
-            tokio::time::timeout(std::time::Duration::from_secs(5), async {
-                let next = loop {
-                    let event = admitted.recv().await.unwrap();
-                    if event.project == Some(project) && event.owner == seat {
-                        break event.run;
-                    }
-                };
-                loop {
-                    if runtime
-                        .run_record(Some(project), next)
-                        .await
-                        .unwrap()
-                        .is_some_and(|run| run.state == hull_core::RunState::Completed)
-                    {
-                        break;
-                    }
-                    changes.recv().await.unwrap();
+    let consumer_data = crate::runtime_data::RuntimeHostData::for_test(
+        runtime.clone(),
+        executor.handle().clone(),
+        hull_runtime::HostProviderRouteSettings {
+            ..Default::default()
+        },
+    );
+    let mut admitted = hull_runtime::testing::run_starts(&runtime);
+    let mut changes = runtime.subscribe_changes();
+    executor
+        .block_on(runtime.register_host_project_context(root.path(), project))
+        .unwrap();
+    crate::runtime_data::test_support::start_scheduler(&consumer_data);
+    executor.block_on(async {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            let next = loop {
+                let event = admitted.recv().await.unwrap();
+                if event.project == Some(project) && event.owner == seat {
+                    break event.run;
                 }
-            })
-            .await
-            .expect("project chat wake must complete");
-        });
-    } else {
-        let outcome = executor
-            .block_on(runtime.dispatch_wake(WakeDispatchInput {
-                project: Some(project),
-                wake: wakes[0].clone(),
-                effort: None,
-                max_output_tokens: Some(32),
-            }))
-            .unwrap();
-        assert!(matches!(outcome, WakeDispatchOutcome::Dispatched { .. }));
-    }
+            };
+            loop {
+                if runtime
+                    .run_record(Some(project), next)
+                    .await
+                    .unwrap()
+                    .is_some_and(|run| run.state == hull_core::RunState::Completed)
+                {
+                    break;
+                }
+                changes.recv().await.unwrap();
+            }
+        })
+        .await
+        .expect("project chat wake must complete");
+    });
     assert_eq!(provider.request_count(), if completed { 3 } else { 2 });
     let messages = provider
         .requests(|requests| requests.last().map(|request| request.messages.clone()))
@@ -443,15 +403,32 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
         transcript.blocks[0].message.display_text()
     );
     assert!(reopened.blocks[0].message.display_text().is_some());
-    assert!(
-        executor
-            .block_on(runtime.pending_wakes_due(project, Timestamp::now(), 8))
-            .unwrap()
-            .is_empty()
-    );
+    assert_eq!(queued_answers(root.path()), 0);
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
+}
+
+fn interrupt(root: &std::path::Path, run: RunId) {
+    let changed = rusqlite::Connection::open(root.join("hull.sqlite"))
+        .unwrap()
+        .execute(
+            "UPDATE runs SET state='interrupted' WHERE id=?1",
+            [run.to_string()],
+        )
+        .unwrap();
+    assert_eq!(changed, 1);
+}
+
+fn queued_answers(root: &std::path::Path) -> i64 {
+    rusqlite::Connection::open(root.join("hull.sqlite"))
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM pending_messages WHERE context IS NOT NULL",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
 }
 
 async fn interrupted_inbox(
@@ -504,6 +481,7 @@ async fn interrupted_inbox(
             _ => panic!("Inbox editor did not become ready"),
         }
     };
+    interrupt(root, run);
     window.simulate_click(editor.center(), gpui::Modifiers::default());
     window.simulate_input("Proceed carefully");
     window.simulate_keystrokes("secondary-enter");
@@ -515,10 +493,6 @@ async fn interrupted_inbox(
                 .is_ok_and(|record| record.is_some_and(|record| record.answer.is_some()))
         })
         .await;
-    let wakes = executor
-        .block_on(runtime.pending_wakes_due(project, Timestamp::now(), 8))
-        .unwrap();
-    assert_eq!(wakes.len(), 1);
     window
         .condition(&inbox, |view, _| {
             crate::decisions_view::tests::answer_settled(view)
@@ -549,31 +523,6 @@ async fn interrupted_inbox(
                 .is_ok_and(|record| record.is_some_and(|record| record.answer.is_some()))
         })
         .await;
-    assert!(
-        std::process::Command::new("sqlite3")
-            .arg(root.join("hull.sqlite"))
-            .arg(format!(
-                "UPDATE runs SET state='interrupted' WHERE id='{run}'"
-            ))
-            .status()
-            .unwrap()
-            .success()
-    );
-    let stopped = executor
-        .block_on(runtime.dispatch_wake(WakeDispatchInput {
-            project: Some(project),
-            wake: wakes[0].clone(),
-            effort: None,
-            max_output_tokens: None,
-        }))
-        .unwrap();
-    assert!(matches!(
-        stopped,
-        WakeDispatchOutcome::Stopped {
-            reason: hull_core::WakeStopReason::SourceInterrupted,
-            ..
-        }
-    ));
     window.update(|_, cx| {
         inbox.update(cx, |inbox, cx| {
             drop(inbox.refresh_external_projects(None, cx))

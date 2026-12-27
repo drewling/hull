@@ -1,4 +1,4 @@
-use crate::{DecisionAnswer, DecisionId, DecisionSnapshot, Timestamp, WakeStopReason};
+use crate::{ContinuationStop, DecisionAnswer, DecisionId, DecisionSnapshot, Timestamp};
 use serde::{Deserialize, Serialize};
 
 /// A compact decision-history kind, not a copy of decision state.
@@ -25,7 +25,7 @@ pub struct DecisionActivity {
 pub struct DecisionRecord {
     pub snapshot: DecisionSnapshot,
     pub answer: Option<DecisionAnswer>,
-    pub continuation_stop: Option<WakeStopReason>,
+    pub continuation_stop: Option<ContinuationStop>,
 }
 
 /// Which decisions are shown in the user's inbox.

@@ -1,7 +1,4 @@
-use crate::{
-    ProjectRuntimeContexts,
-    wake_diagnostics::{Severity, report_wake_retry, report_wake_retry_persist_failed},
-};
+use crate::ProjectRuntimeContexts;
 use hull_core::{ProjectId, Timestamp};
 use std::{
     sync::{Arc, Mutex, PoisonError, Weak},
@@ -13,6 +10,7 @@ use tokio_util::sync::CancellationToken;
 const PROJECT_PAGE_SIZE: usize = 100;
 const ROUTINE_PAGE_SIZE: usize = 200;
 const CLOCK_RESYNC_SECONDS: i64 = 60;
+const RESYNC: Duration = Duration::from_secs(CLOCK_RESYNC_SECONDS.unsigned_abs());
 
 /// Wakes the scheduler, and remembers that a saved reply may be waiting for its next scan. Work
 /// is not finished until that scan has admitted the reply or found that it cannot run now.
@@ -195,10 +193,12 @@ async fn scheduler_loop(
             .ok()
             .and_then(|contexts| contexts.as_ref().and_then(Weak::upgrade));
         changed.begin_scan();
-        let scanned_deadline = match scan_and_fire(&host, contexts.as_deref(), now, &stop).await {
-            Ok(deadline) => deadline,
-            Err(_) => resync_deadline(now),
-        };
+        let mut retry_at = None;
+        let scanned_deadline =
+            match scan_and_fire(&host, contexts.as_deref(), now, &mut retry_at, &stop).await {
+                Ok(deadline) => deadline,
+                Err(_) => resync_deadline(now),
+            };
         if changed.end_scan() {
             drop(host.inner.changes.send(crate::RuntimeChange::Settled));
         }
@@ -211,23 +211,24 @@ async fn scheduler_loop(
         if runtime.upgrade().is_none() || stop.is_cancelled() {
             return;
         }
-        if let Some(deadline) = pending_deadline {
+        let wake_at = pending_deadline.map(|deadline| {
             let delay = Duration::try_from(deadline.as_utc() - Timestamp::now().as_utc())
                 .unwrap_or(Duration::ZERO);
             let now = tokio::time::Instant::now();
-            let deadline = now.checked_add(delay).unwrap_or(now);
-            tokio::select! {
-                () = tokio::time::sleep_until(deadline) => { pending_deadline = None; profile_check = true; },
-                () = &mut notified => profile_check = true,
-                Some(result) = profile_tasks.join_next() => log_profile_task(result),
-                () = stop.cancelled() => return,
+            now.checked_add(delay).unwrap_or(now)
+        });
+        let unset = tokio::time::Instant::now();
+        tokio::select! {
+            () = tokio::time::sleep_until(wake_at.unwrap_or(unset)), if wake_at.is_some() => {
+                pending_deadline = None;
+                profile_check = true;
             }
-        } else {
-            tokio::select! {
-                () = &mut notified => profile_check = true,
-                Some(result) = profile_tasks.join_next() => log_profile_task(result),
-                () = stop.cancelled() => return,
+            () = tokio::time::sleep_until(retry_at.unwrap_or(unset)), if retry_at.is_some() => {
+                profile_check = true;
             }
+            () = &mut notified => profile_check = true,
+            Some(result) = profile_tasks.join_next() => log_profile_task(result),
+            () = stop.cancelled() => return,
         }
     }
 }
@@ -242,6 +243,7 @@ async fn scan_and_fire(
     runtime: &crate::Runtime,
     contexts: Option<&ProjectRuntimeContexts>,
     now: Timestamp,
+    retry_at: &mut Option<tokio::time::Instant>,
     stop: &CancellationToken,
 ) -> Result<Option<Timestamp>, crate::RuntimeError> {
     if stop.is_cancelled() {
@@ -315,34 +317,8 @@ async fn scan_and_fire(
         project_offset = next;
     }
 
-    let mut due_project_cursor = None;
-    loop {
-        let due_projects = runtime
-            .pending_wake_projects_due_page(now, due_project_cursor, crate::MAX_DUE_WAKE_PAGE_SIZE)
-            .await?;
-        for project in due_projects.projects {
-            if !active_projects.contains(&project) {
-                continue;
-            }
-            if stop.is_cancelled() {
-                return Ok(None);
-            }
-            if let Some(retry_at) =
-                dispatch_due_wakes(runtime, contexts, Some(project), now, stop).await?
-            {
-                earliest = Some(earliest.map_or(retry_at, |current| current.min(retry_at)));
-            }
-        }
-        let Some(next) = due_projects.next_cursor else {
-            break;
-        };
-        due_project_cursor = Some(next);
-    }
-    if let Some(retry_at) = dispatch_due_wakes(runtime, contexts, None, now, stop).await? {
-        earliest = Some(earliest.map_or(retry_at, |current| current.min(retry_at)));
-    }
+    *retry_at = deliver_ready_continuations(runtime, contexts, &active_projects, stop).await?;
 
-    // The bounded resync also discovers retry deadlines persisted before this Runtime started.
     Ok(earliest
         .filter(|due| *due > now)
         .into_iter()
@@ -350,186 +326,83 @@ async fn scan_and_fire(
         .min())
 }
 
-async fn dispatch_due_wakes(
+/// Hands each finished command's result, answer and routine run to its seat. One that cannot start
+/// stays saved and is tried again no sooner than a resync later, so a persistent error never loops.
+/// Returns when the first one tried or held back is next due.
+async fn deliver_ready_continuations(
     runtime: &crate::Runtime,
     contexts: Option<&ProjectRuntimeContexts>,
-    project: Option<ProjectId>,
-    now: Timestamp,
+    active_projects: &[ProjectId],
     stop: &CancellationToken,
-) -> Result<Option<Timestamp>, crate::RuntimeError> {
-    let mut cursor = None;
-    let mut earliest_retry = None;
-    loop {
+) -> Result<Option<tokio::time::Instant>, crate::RuntimeError> {
+    // The monotonic clock both times a retry and says when it is due: the wall clock drifts from
+    // it, across a sleep by hours, and a wait mixing the two can spin.
+    let mut retry_at: Option<tokio::time::Instant> = None;
+    let ready = runtime
+        .store_call(|store| store.ready_continuations())
+        .await?;
+    if !ready.is_empty() {
+        let now = tokio::time::Instant::now();
+        runtime
+            .inner
+            .handed_over
+            .lock()
+            .map_err(|_| crate::RuntimeError::StoreWorkerFailed)?
+            .retain(|_, handed_over| now.duration_since(*handed_over) < RESYNC);
+    }
+    for message in ready {
         if stop.is_cancelled() {
             break;
         }
-        let page = if let Some(project) = project {
-            runtime
-                .pending_wakes_due_page(project, now, cursor, crate::MAX_DUE_WAKE_PAGE_SIZE)
-                .await?
-        } else {
-            runtime
-                .pending_host_wakes_due_page(now, cursor, crate::MAX_DUE_WAKE_PAGE_SIZE)
-                .await?
-        };
-        if let (Some(project), Some(contexts), false) = (project, contexts, page.wakes.is_empty())
-            && !contexts.open_for_due_work(project).await
-        {
-            return Ok(earliest_retry);
-        }
-        for wake in page.wakes {
-            if stop.is_cancelled() {
-                return Ok(earliest_retry);
+        let project = message.work.map(|(project, _)| project);
+        if let Some(project) = project {
+            if !active_projects.contains(&project) {
+                continue;
             }
-            if let Some(retry_at) = dispatch_due_wake(runtime, project, wake).await? {
-                earliest_retry =
-                    Some(earliest_retry.map_or(retry_at, |current| current.min(retry_at)));
-            }
-        }
-        let Some(next_cursor) = page.next_cursor else {
-            break;
-        };
-        cursor = Some(next_cursor);
-    }
-    Ok(earliest_retry)
-}
-
-async fn dispatch_due_wake(
-    runtime: &crate::Runtime,
-    project: Option<ProjectId>,
-    wake: crate::WakeIntent,
-) -> Result<Option<Timestamp>, crate::RuntimeError> {
-    if let Some(project) = project {
-        if !runtime.has_project_context(project) {
-            tracing::debug!(project = %project, wake = %wake.id, "scheduled project wake remains pending until its host context is registered");
-            return Ok(None);
-        }
-        if runtime.bound_project_root(project).await.is_err() {
-            tracing::debug!(project = %project, wake = %wake.id, "scheduled project wake remains pending while its project root is unavailable");
-            return Ok(None);
-        }
-    }
-    match runtime
-        .dispatch_wake_until_admitted(crate::WakeDispatchInput {
-            project,
-            wake: wake.clone(),
-            effort: None,
-            max_output_tokens: None,
-        })
-        .await
-    {
-        Ok(crate::WakeDispatchStart::Dispatched { wake, delivery }) => {
-            trace_wake_completion(wake, delivery);
-            Ok(None)
-        }
-        Ok(crate::WakeDispatchStart::Unavailable { wake, reason }) => {
-            tracing::debug!(?project, %wake, ?reason, "scheduled wake remains pending until prerequisites are available");
-            // A wake can fall due with nothing written, so open views would not otherwise read
-            // that its seat's model is unavailable.
-            if project.is_some()
-                && matches!(
-                    reason,
-                    crate::WakeUnavailableReason::RouteUnavailable
-                        | crate::WakeUnavailableReason::ProviderSettingsUnavailable
-                )
+            if let Some(contexts) = contexts
+                && !contexts.open_for_due_work(project).await
             {
+                continue;
+            }
+            if !runtime.has_project_context(project)
+                || runtime.bound_project_root(project).await.is_err()
+            {
+                continue;
+            }
+        }
+        // Each run's end scans again, so a start that keeps failing must wait out the resync.
+        {
+            let mut handed_over = runtime
+                .inner
+                .handed_over
+                .lock()
+                .map_err(|_| crate::RuntimeError::StoreWorkerFailed)?;
+            let now = tokio::time::Instant::now();
+            let held = handed_over
+                .get(&message.id)
+                .map(|last| *last + RESYNC)
+                .filter(|due| *due > now);
+            let due = held.unwrap_or(now + RESYNC);
+            retry_at = Some(retry_at.map_or(due, |first| first.min(due)));
+            if held.is_some() {
+                continue;
+            }
+            handed_over.insert(message.id, now);
+        }
+        match runtime.start_delivery(message).await {
+            Ok(started) => runtime.observe_delivery(started),
+            Err(crate::RuntimeError::RunSteered) => (),
+            Err(error) => {
+                tracing::warn!(%error, "saved result could not start its seat's turn");
+                // A seat without a usable model shows that on its card.
                 drop(runtime.inner.changes.send(crate::RuntimeChange::Data {
                     project,
                     decision: None,
                 }));
             }
-            Ok(None)
-        }
-        Ok(crate::WakeDispatchStart::Stopped { .. }) => Ok(None),
-        Err(error) => defer_scheduled_wake_failure(runtime, project, &wake, &error).await,
-    }
-}
-
-async fn defer_scheduled_wake_failure(
-    runtime: &crate::Runtime,
-    project: Option<ProjectId>,
-    wake: &crate::WakeIntent,
-    error: &crate::RuntimeError,
-) -> Result<Option<Timestamp>, crate::RuntimeError> {
-    if matches!(
-        error,
-        crate::RuntimeError::ShuttingDown | crate::RuntimeError::StoreWorkerAdmissionFailed
-    ) || error.is_project_archived()
-        || matches!(
-            error.store_error_kind(),
-            Some(
-                crate::RuntimeStoreErrorKind::OwnerBusy
-                    | crate::RuntimeStoreErrorKind::WakeNotEligible
-                    | crate::RuntimeStoreErrorKind::WorkBlocked
-            )
-        )
-    {
-        tracing::debug!(wake = %wake.id, "scheduled wake remains pending for a later scan");
-        return Ok(None);
-    }
-    match runtime
-        .defer_wake_failure(
-            wake.clone(),
-            crate::WakeFailure::Transient,
-            Timestamp::now(),
-        )
-        .await
-    {
-        Ok(Some(retry_at)) => {
-            report_wake_retry(
-                Severity::Warning,
-                project,
-                wake.id,
-                "wake_dispatch_deferred",
-                error,
-                Some(retry_at),
-            );
-            Ok(Some(retry_at))
-        }
-        Ok(None) => {
-            report_wake_retry(
-                Severity::Error,
-                project,
-                wake.id,
-                "wake_retries_exhausted",
-                error,
-                None,
-            );
-            Ok(None)
-        }
-        Err(defer_error)
-            if defer_error.is_revision_conflict()
-                || matches!(
-                    defer_error.store_error_kind(),
-                    Some(crate::RuntimeStoreErrorKind::WakeNotEligible)
-                ) =>
-        {
-            Ok(None)
-        }
-        Err(defer_error) => {
-            report_wake_retry_persist_failed(project, wake.id, error, &defer_error);
-            Ok(None)
         }
     }
-}
-
-fn trace_wake_completion(wake: crate::WakeId, delivery: crate::WakeDispatchDelivery) {
-    let run = delivery.admitted.run;
-    let completion = delivery.completion;
-    drop(tokio::spawn(async move {
-        match completion.await {
-            Ok(Ok(())) => tracing::debug!(%wake, %run, "scheduled wake run completed"),
-            // A provider's own message stays out of the log.
-            Ok(Err(crate::RuntimeError::Provider(error))) => tracing::warn!(
-                %wake,
-                %run,
-                failure_class = crate::provider_error_class::provider_error_class(&error),
-                "scheduled wake run failed"
-            ),
-            Ok(Err(error)) => tracing::warn!(%wake, %run, %error, "scheduled wake run failed"),
-            Err(_) => tracing::warn!(%wake, %run, "scheduled wake completion observer closed"),
-        }
-    }));
+    Ok(retry_at)
 }
 
 fn resync_deadline(now: Timestamp) -> Option<Timestamp> {

@@ -312,6 +312,7 @@ fn main() {
                     theme::MENU_RADIUS,
                     color,
                     false,
+                    0.,
                 ))
             }));
             content_region::ContentRegion::register(cx);

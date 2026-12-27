@@ -2,7 +2,7 @@
 
 use hull_core::ProjectSeatCursor;
 use hull_core::{
-    Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, SeatModelRoute, TaskId, Timestamp,
+    Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, SeatModelRoute, TaskId,
 };
 use hull_runtime::ProviderEffort;
 use hull_runtime::auth::AuthProvider;
@@ -300,15 +300,11 @@ async fn status(runtime: &Runtime, project: ProjectId) -> Result<Value, CliError
         let Some(next) = page.next_cursor else { break };
         after = Some(next);
     }
-    let wakes = runtime
-        .pending_wakes_due(project, Timestamp::now(), ROSTER_LIMIT)
-        .await?;
     Ok(json!({
         "project": project,
         "tasks": work.pending_count,
         "seats": seat_count,
         "running_seats": running_seats,
-        "due_wakes": wakes.len(),
     }))
 }
 

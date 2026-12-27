@@ -27,6 +27,23 @@ pub enum TaskReplies {
 }
 
 impl Store {
+    /// The answer that started `run`, as it was saved.
+    ///
+    /// # Errors
+    /// Returns a database error.
+    pub fn answer_context_for_run(&self, run: RunId) -> Result<Option<String>, StoreError> {
+        self.with_connection(|connection| {
+            Ok(connection
+                .query_row(
+                    "SELECT answer_context FROM runs WHERE id=?1",
+                    [run.to_string()],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+                .optional()?
+                .flatten())
+        })
+    }
+
     /// Read shell reservations and results even while their seat is busy and delivery waits.
     pub fn shell_activity(
         &self,
@@ -35,9 +52,9 @@ impl Store {
     ) -> Result<Vec<(String, Option<String>)>, StoreError> {
         self.with_connection(|connection| {
             let mut statement = connection.prepare(
-                "SELECT shell_task_id, continuation_context
-                 FROM wake_intents WHERE source_run_id=?1 AND project_id IS ?2
-                 AND shell_task_id IS NOT NULL AND (stop_reason IS NULL OR continuation_context IS NOT NULL)",
+                "SELECT c.id,c.result FROM commands c JOIN runs ON runs.id=c.run_id
+                 WHERE c.run_id=?1 AND runs.project_id IS ?2
+                     AND (c.running OR c.result IS NOT NULL)",
             )?;
             let rows = statement.query_map(
                 params![run.to_string(), project.map(|id| id.to_string())],
@@ -61,8 +78,9 @@ impl Store {
             // Most prompts leave nothing behind. Use the indexes before walking any history.
             let unfinished: bool = connection.query_row(
                 "SELECT EXISTS(SELECT 1 FROM tasks WHERE parent=?2 AND status IS NOT NULL)
-                     OR EXISTS(SELECT 1 FROM wake_intents WHERE source_run_id=?1
-                         AND shell_task_id IS NOT NULL AND stop_reason IS NULL)",
+                     OR EXISTS(SELECT 1 FROM commands WHERE run_id=?1 AND running)
+                     OR EXISTS(SELECT 1 FROM pending_messages WHERE continues_run=?1)
+                     OR EXISTS(SELECT 1 FROM runs WHERE continues_run=?1)",
                 [run.to_string(), task.to_string()],
                 |row| row.get(0),
             )?;
@@ -92,8 +110,8 @@ impl Store {
             let mut active = Vec::new();
             let mut pending = Vec::new();
             let mut waiting: bool = connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM wake_intents WHERE task_id=?1
-                     AND shell_task_id IS NOT NULL AND state='pending' AND stop_reason IS NULL)",
+                "SELECT EXISTS(SELECT 1 FROM commands WHERE task_id=?1 AND running)
+                     OR EXISTS(SELECT 1 FROM pending_messages WHERE task_id=?1 AND context IS NOT NULL)",
                 [task.to_string()],
                 |row| row.get(0),
             )?;
@@ -150,12 +168,10 @@ impl Store {
             let mut statement = transaction.prepare(
                 "SELECT r.id,r.task_id,wi.input_json,r.state,r.error,r.started_at,
                         (SELECT requester_name || ': ' || reason FROM chat_resets WHERE seat_id=?2 AND first_run=r.id),
-                        wake.source_run_id
+                        CASE WHEN r.answer_context IS NULL THEN r.continues_run END
                    FROM runs r
                    LEFT JOIN tasks wi
                      ON wi.id=r.task_id AND wi.project_id=r.project_id
-                  LEFT JOIN wake_intents wake
-                     ON wake.delivered_run_id=r.id AND wake.shell_task_id IS NOT NULL
                   WHERE r.project_id IS ?1 AND r.seat_id=?2 AND NOT r.rewound
                     -- Positive markers are transcript cutoffs. Negative markers are run
                     -- boundaries, so a clear also excludes completed runs with no transcript.

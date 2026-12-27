@@ -381,16 +381,6 @@ fn a_new_seat_runs_nothing_and_its_brief_leads_its_first_task_only() {
     let mut input = worker_input(project, lead, seat);
     input.first_brief = Some("You review evidence.".into());
     store.create_seat_for_run(input, None, (run, lead)).unwrap();
-    assert!(
-        store
-            .pending_wakes_due(project, hull_core::Timestamp::now(), 10_000)
-            .unwrap()
-            .iter()
-            .all(|wake| !matches!(
-                wake.target,
-                hull_core::WakeTarget::Project { seat: target, .. } if target == seat
-            ))
-    );
     let text = |messages: &[hull_core::Message]| -> Vec<String> {
         messages
             .iter()

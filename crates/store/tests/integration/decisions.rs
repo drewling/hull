@@ -41,7 +41,7 @@ fn decision_history_paginates_without_accepting_another_decisions_cursor() {
     create(&store, owner, first).unwrap();
     create(&store, owner, second).unwrap();
     store
-        .answer_decision(manual_answer(first_id, option, None))
+        .answer_decision(manual_answer(first_id, option))
         .unwrap();
     let history = |decision: DecisionId, before, limit| {
         store.decision_history_page(&[project], false, Some(project), decision, before, limit)
@@ -112,7 +112,7 @@ fn duplicate_decision_id_cannot_reset_an_answered_decision() {
     let option = request.response_options[0].id;
     create(&store, owner, request.clone()).unwrap();
     store
-        .answer_decision(manual_answer(decision, option, None))
+        .answer_decision(manual_answer(decision, option))
         .unwrap();
 
     let history = || {

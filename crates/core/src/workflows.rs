@@ -33,10 +33,9 @@ pub struct CreateDecisionInput {
     pub request: DecisionRequest,
 }
 
-/// A user or seat answer and the wake to create after it is recorded.
+/// A user or seat answer to record.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AnswerDecisionInput {
     pub answer: DecisionAnswer,
     pub owner: Option<crate::SeatId>,
-    pub continuation_wake: Option<crate::WakeId>,
 }

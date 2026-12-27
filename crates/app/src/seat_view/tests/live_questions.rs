@@ -4,7 +4,7 @@ use futures_util::{
     StreamExt,
     future::{Either, select},
 };
-use hull_core::{ContentBlock, DecisionState, Message, Role, SeatId, Timestamp};
+use hull_core::{ContentBlock, DecisionState, Message, Role, SeatId};
 use hull_runtime::{
     DecisionInboxFilter, DecisionReadContext, DeliverSeatMessageInput, SeatMessageExecution,
     testing::{text_turn, tool_calls_turn},
@@ -71,7 +71,7 @@ async fn live_question_continues(test_cx: &mut gpui::TestAppContext) {
         transcript(harness.read(cx).view.read(cx))
     });
     let mut updates = window.notifications(&transcript);
-    test_support::start_wake_scheduler(&data);
+    test_support::start_scheduler(&data);
     let mut admitted = hull_runtime::testing::run_starts(&runtime);
     let mut changes = runtime.subscribe_changes();
     let run = RunId::new();
@@ -267,13 +267,6 @@ async fn live_question_continues(test_cx: &mut gpui::TestAppContext) {
             }
         );
     });
-    assert!(
-        executor
-            .block_on(runtime.pending_host_wakes_due_page(Timestamp::now(), None, 10))
-            .unwrap()
-            .wakes
-            .is_empty()
-    );
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .unwrap();

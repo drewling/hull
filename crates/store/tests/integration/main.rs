@@ -25,24 +25,32 @@ use hull_core::{
     DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionResponsePayload,
     DecisionRevision, DecisionScope, DecisionSource, DecisionState, DecisionUrgency, DecisionValue,
     Message, MessageId, ProjectId, Role, RunId, RunTarget, Scope, SeatId, TaskId, Timestamp,
-    ToolCall, ToolCallId, ToolOutcome, ToolResult, WakeId,
+    ToolCall, ToolCallId, ToolOutcome, ToolResult,
 };
 use hull_store::{
     AnswerDecisionInput, DecisionReadScope, DecisionRecord, NewRun, PendingMessage, Store,
-    StoreError, WakeIntent,
+    StoreError,
 };
 use tempfile::TempDir;
 
-fn pending_wakes(store: &Store, project: ProjectId) -> Result<Vec<WakeIntent>, StoreError> {
-    let due = Timestamp::from_utc(jiff::Timestamp::MAX).unwrap();
-    store.pending_wakes_due(project, due, 10_000)
+fn host_wakes(store: &Store) -> Vec<hull_store::PendingMessage> {
+    queued_answers(store, None)
 }
 
-fn host_wakes(store: &Store) -> Vec<WakeIntent> {
-    store
-        .pending_host_wakes_due_page(Timestamp::now(), None, 10)
-        .unwrap()
-        .wakes
+/// Answers and command results waiting to be read.
+fn queued_answers(store: &Store, project: Option<ProjectId>) -> Vec<hull_store::PendingMessage> {
+    let mut queued = store.pending_messages(project).unwrap();
+    queued.retain(|message| message.context.is_some());
+    queued
+}
+
+/// Puts back the table the upgrade drops, for tests that rewind a current store.
+fn restore_wake_table(database: &rusqlite::Connection) {
+    for statement in include_str!("../../src/baseline_schema.sql").split(';') {
+        if statement.contains("wake_intents") || statement.contains("routine_occurrences_by_wake") {
+            database.execute_batch(statement).unwrap();
+        }
+    }
 }
 
 fn work_input() -> Vec<Message> {
@@ -137,6 +145,7 @@ fn pending_message(seat: SeatId, from_seat: SeatId, text: &str) -> PendingMessag
         display_text: None,
         created_at: Timestamp::now(),
         user_message: None,
+        context: None,
     }
 }
 
@@ -184,11 +193,7 @@ fn decision_request(
     }
 }
 
-fn manual_answer(
-    decision: DecisionId,
-    option: DecisionOptionId,
-    continuation_wake: Option<WakeId>,
-) -> AnswerDecisionInput {
+fn manual_answer(decision: DecisionId, option: DecisionOptionId) -> AnswerDecisionInput {
     AnswerDecisionInput {
         answer: DecisionAnswer {
             decision,
@@ -203,7 +208,6 @@ fn manual_answer(
             note: None,
         },
         owner: None,
-        continuation_wake,
     }
 }
 
@@ -260,26 +264,6 @@ fn decision_record(store: &Store, project: ProjectId, decision: DecisionId) -> D
 }
 
 /// Admits `run` as the continuation that answers `wake`.
-fn admit_wake(store: &Store, run: &NewRun, wake: &WakeIntent) -> Result<(), StoreError> {
-    let context = wake.continuation_context.as_deref().unwrap();
-    let message = Message::from_text(
-        Role::User,
-        format!(
-            "The user answered your earlier question for this task. Use this structured response to continue the same work:\n{context}"
-        ),
-    );
-    store
-        .admit_generate(
-            run,
-            hull_store::GenerateAdmissionOptions {
-                wake: Some((wake.id, Some(context))),
-                initial_user_turn: Some(&message),
-                ..Default::default()
-            },
-        )
-        .map(drop)
-}
-
 fn project_free_lead_fixture() -> (TempDir, Store, rusqlite::Connection, ProjectId, SeatId) {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);

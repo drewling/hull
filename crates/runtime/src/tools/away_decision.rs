@@ -1,7 +1,7 @@
 use hull_core::{
     Actor, AnswerOrigin, CommandId, ContentBlock, DecisionAnswer, DecisionId, DecisionOptionId,
     DecisionResponseKind, DecisionResponsePayload, DecisionSnapshot, DecisionValue, ProjectId,
-    ToolCall, ToolOutcome, WakeId,
+    ToolCall, ToolOutcome,
 };
 use serde::Deserialize;
 
@@ -158,17 +158,6 @@ fn build_answer(
             DecisionResponseKind::Defer => DecisionResponsePayload::Defer { until: None },
         },
     };
-    let wake = (snapshot.blocker_pin.is_some()
-        || matches!(
-            snapshot.source,
-            Some(hull_core::DecisionSource::ToolCall { .. })
-        ))
-    .then(|| {
-        WakeId::from_uuid(uuid::Uuid::new_v5(
-            &call.id().as_uuid(),
-            b"away-decision-wake",
-        ))
-    });
     Ok(hull_core::AnswerDecisionInput {
         answer: DecisionAnswer {
             decision: input.decision_id,
@@ -183,6 +172,5 @@ fn build_answer(
             note: Some(input.basis),
         },
         owner: None,
-        continuation_wake: wake,
     })
 }

@@ -5,7 +5,7 @@ use hull_core::{
 };
 use hull_core::{
     NextDue, Occurrence, OccurrenceDisposition, OccurrenceId, OccurrenceKey, OccurrenceResolution,
-    OccurrenceTiming, ProjectId, RoutineDefinition, RoutineId, RunId, TaskId, Timestamp, WakeId,
+    OccurrenceTiming, ProjectId, RoutineDefinition, RoutineId, RunId, TaskId, Timestamp,
 };
 
 const MAX_SCHEDULED_CATCH_UP_KEYS: usize = 128;
@@ -68,7 +68,6 @@ pub(crate) fn prepare_scheduled_input(
         timing: OccurrenceTiming::Scheduled { resolution },
         disposition: OccurrenceDisposition::Pending,
         task: Some(TaskId::new()),
-        wake: Some(WakeId::new()),
         run: None,
         created_at: now,
         started_at: None,
@@ -100,7 +99,7 @@ impl Runtime {
 
     /// Freezes the next schedule advance, and the run it starts if any, for exact retry.
     ///
-    /// The returned input owns its occurrence, task, and wake identifiers.
+    /// The returned input owns its occurrence and task identifiers.
     /// Keep and resubmit this exact value after an ambiguous admission result. Missing, disabled,
     /// or not-yet-due routines return `None` without side effects.
     ///
@@ -289,7 +288,7 @@ impl Runtime {
             .await
     }
 
-    /// Creates the task with its own copy of the instruction, its wake, and the occurrence
+    /// Creates the task with its own copy of the instruction, its queued assignment, and the occurrence
     /// atomically. The Store performs revision CAS inside that transaction.
     ///
     /// # Errors

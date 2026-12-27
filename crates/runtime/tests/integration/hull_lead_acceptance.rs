@@ -459,12 +459,8 @@ async fn lead_question_answered(
 ) {
     use hull_core::{
         Actor, AnswerOrigin, DecisionAnswer, DecisionResponsePayload, DecisionValue, RunState,
-        Timestamp, WakeId,
     };
-    use hull_runtime::{
-        AnswerDecisionInput, DecisionInboxFilter, DecisionReadContext, WakeDispatchInput,
-        WakeDispatchOutcome,
-    };
+    use hull_runtime::{AnswerDecisionInput, DecisionInboxFilter, DecisionReadContext};
     let root = tempfile::tempdir().unwrap();
     let hull_provider = Arc::new(ScriptedProvider::new(vec![
         tell("delegate", "Garden lead", "Plant tomatoes"),
@@ -538,7 +534,6 @@ async fn lead_question_answered(
         .iter()
         .find(|option| option.label == "Yes")
         .unwrap();
-    let wake = WakeId::new();
     let answer = AnswerDecisionInput {
         answer: DecisionAnswer {
             decision: question.id,
@@ -553,29 +548,10 @@ async fn lead_question_answered(
             note: None,
         },
         owner: None,
-        continuation_wake: Some(wake),
     };
     runtime.answer_decision(answer.clone()).await.unwrap();
     runtime.answer_decision(answer).await.unwrap();
-    let wakes = runtime
-        .pending_wakes_due(project, Timestamp::now(), 10)
-        .await
-        .unwrap();
-    assert_eq!(wakes.len(), 1);
-    assert_eq!(wakes[0].id, wake);
-    let outcome = runtime
-        .dispatch_wake(WakeDispatchInput {
-            project: Some(project),
-            wake: wakes[0].clone(),
-            effort: None,
-            max_output_tokens: None,
-        })
-        .await
-        .unwrap();
-    assert!(
-        matches!(outcome, WakeDispatchOutcome::Dispatched { wake: dispatched } if dispatched == wake),
-        "continuation was not dispatched: {outcome:?}"
-    );
+    crate::deliver_saved(root.path(), &runtime).await;
     wait_for_runs(&mut admitted, runtime.hull_seat_id(), 1).await;
     (
         root,
@@ -623,11 +599,8 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
 async fn seat_question_answered_in_inbox_still_replies_to_the_requesting_seat_once() {
     use hull_core::{
         Actor, AnswerOrigin, DecisionAnswer, DecisionResponsePayload, DecisionValue, SeatId,
-        Timestamp, WakeId,
     };
-    use hull_runtime::{
-        AnswerDecisionInput, DecisionInboxFilter, DecisionReadContext, WakeDispatchInput,
-    };
+    use hull_runtime::{AnswerDecisionInput, DecisionInboxFilter, DecisionReadContext};
     let root = tempfile::tempdir().unwrap();
     let planter_provider = Arc::new(ScriptedProvider::new(vec![
         tool_turn(
@@ -728,7 +701,6 @@ async fn seat_question_answered_in_inbox_still_replies_to_the_requesting_seat_on
     .await
     .unwrap();
     assert_eq!(question.origin.requester, planter);
-    let wake = WakeId::new();
     runtime
         .answer_decision(AnswerDecisionInput {
             answer: DecisionAnswer {
@@ -749,24 +721,10 @@ async fn seat_question_answered_in_inbox_still_replies_to_the_requesting_seat_on
                 note: None,
             },
             owner: None,
-            continuation_wake: Some(wake),
         })
         .await
         .unwrap();
-    let wakes = runtime
-        .pending_wakes_due(project, Timestamp::now(), 10)
-        .await
-        .unwrap();
-    assert_eq!(wakes.len(), 1);
-    runtime
-        .dispatch_wake(WakeDispatchInput {
-            project: Some(project),
-            wake: wakes[0].clone(),
-            effort: None,
-            max_output_tokens: None,
-        })
-        .await
-        .unwrap();
+    crate::deliver_saved(root.path(), &runtime).await;
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             if admitted.recv().await.unwrap().owner == lead {

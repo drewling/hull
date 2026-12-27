@@ -83,7 +83,7 @@ impl DecisionsView {
     pub(super) fn source_interrupted(&self, decision: DecisionId) -> bool {
         self.continuation_stops
             .get(&decision)
-            .is_some_and(|stop| *stop == hull_core::WakeStopReason::SourceInterrupted)
+            .is_some_and(|stop| *stop == hull_core::ContinuationStop::SourceInterrupted)
     }
 
     pub(crate) fn refresh_inline_answer(&mut self, cx: &mut Context<Self>) {

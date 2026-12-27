@@ -57,6 +57,7 @@ fn pending_message(
         display_text: None,
         created_at: hull_core::Timestamp::now(),
         user_message: None,
+        context: None,
     }
 }
 
@@ -149,7 +150,6 @@ async fn assert_replay_rejected(
             hull_store::GenerateAdmissionOptions {
                 initial_user_turn: Some(&frame),
                 pending_message: Some(&pending),
-                ..Default::default()
             }
         )).await,
         Err(RuntimeError::Store(failure)) if failure.direct_kind() == RuntimeStoreErrorKind::InvalidTransition

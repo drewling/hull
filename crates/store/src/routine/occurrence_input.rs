@@ -17,7 +17,6 @@ pub(super) fn validate_run_now_occurrence(
     };
     if occurrence.disposition != OccurrenceDisposition::Pending
         || occurrence.task.is_none()
-        || occurrence.wake.is_none()
         || occurrence.run.is_some()
     {
         return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
@@ -93,7 +92,6 @@ pub(super) fn validate_scheduled_occurrence_input(
         };
         if occurrence.disposition != OccurrenceDisposition::Pending
             || occurrence.task.is_none()
-            || occurrence.wake.is_none()
             || occurrence.run.is_some()
             || *scheduled_for > occurrence.created_at
             || !nominal_key_precedes_or_matches(&input.expected_due.nominal, key)

@@ -1,8 +1,8 @@
 use super::*;
-use crate::pending_wakes;
+use crate::queued_answers;
 use hull_core::{
     BlockedWorkContext, BlockedWorkItem, DecisionHistoryPage, DecisionOptionId,
-    DecisionQuestionKind, DecisionResponseKind, DecisionResponsePayload, WakeId,
+    DecisionQuestionKind, DecisionResponseKind, DecisionResponsePayload,
 };
 use hull_store::AnswerDecisionInput;
 
@@ -12,15 +12,25 @@ fn blocked_decision(
     requester: SeatId,
     task: TaskId,
 ) -> (DecisionId, DecisionOptionId) {
+    blocked_decision_in(store, Scope::of_project(project), requester, task)
+}
+
+fn blocked_decision_in(
+    store: &Store,
+    scope: Scope,
+    requester: SeatId,
+    task: TaskId,
+) -> (DecisionId, DecisionOptionId) {
     store
         .set_task_blocked(task, requester, Some("Needs a decision".into()))
         .unwrap();
-    let mut request = request(project, requester, task);
+    let mut request = request(scope.project(), requester, task);
+    request.scope = DecisionScope::Project(scope);
     request.question_kind = DecisionQuestionKind::ResolveBlock;
     request.blocked = BlockedWorkContext {
         items: vec![BlockedWorkItem {
             task: Some(task),
-            scope: Scope::of_project(project),
+            scope,
             summary: "Resolve the blocked obligation".into(),
         }],
         summary: "One blocked obligation".into(),
@@ -31,8 +41,8 @@ fn blocked_decision(
     result
 }
 
-fn answer(decision: DecisionId, option: DecisionOptionId, wake: WakeId) -> AnswerDecisionInput {
-    let mut input = manual_answer(decision, option, Some(wake));
+fn answer(decision: DecisionId, option: DecisionOptionId) -> AnswerDecisionInput {
+    let mut input = manual_answer(decision, option);
     input.answer.payload = DecisionResponsePayload::ResolveBlock {
         answer: "Proceed with the reviewed remediation".into(),
     };
@@ -53,7 +63,7 @@ fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
     let before = store.work_snapshot(project, task, 10).unwrap();
     let profile_before = store.user_profile().unwrap();
     let history_before = history(&store, project, decision);
-    let answer = answer(decision, option, WakeId::new());
+    let answer = answer(decision, option);
     assert!(matches!(
         store.answer_decision(answer.clone()),
         Err(StoreError::Decision(
@@ -61,7 +71,7 @@ fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
         ))
     ));
     assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
-    assert_eq!(pending_wakes(&store, project).unwrap(), Vec::new());
+    assert!(queued_answers(&store, Some(project)).is_empty());
     assert_eq!(store.user_profile().unwrap(), profile_before);
     assert_eq!(history(&store, project, decision), history_before);
     assert_eq!(
@@ -83,7 +93,7 @@ fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
     );
     store.answer_decision(answer).unwrap();
     assert_eq!(store.user_profile().unwrap(), profile_after);
-    assert_eq!(pending_wakes(&store, project).unwrap().len(), 1);
+    assert_eq!(queued_answers(&store, Some(project)).len(), 1);
     assert_eq!(
         store
             .work_snapshot(project, task, 10)
@@ -94,23 +104,30 @@ fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
 }
 
 #[test]
-fn duplicate_wake_rolls_back_unblock_and_answer() {
-    let (_directory, store, project, owner, task) = setup();
-    let wake = WakeId::new();
-    let (decision, option) = blocked_decision(&store, project, owner, task);
+fn deleting_a_mission_says_its_unread_answer_will_not_arrive() {
+    let (_directory, store, project, owner, _) = setup();
+    let mission = hull_core::MissionId::new();
     store
-        .answer_decision(answer(decision, option, wake))
+        .create_mission(hull_core::CreateMissionInput {
+            project,
+            mission,
+            name: "Mission".into(),
+            goal: None,
+            done_condition: None,
+        })
         .unwrap();
-    let (decision, option) = blocked_decision(&store, project, owner, task);
-    let before = store.work_snapshot(project, task, 10).unwrap();
-    assert!(
-        store
-            .answer_decision(answer(decision, option, wake))
-            .is_err()
+    let (task, scope) = (TaskId::new(), Scope::new(project, Some(mission)));
+    store
+        .create_work(hull_core::CreateWorkInput {
+            scope,
+            ..crate::work(project, task, owner)
+        })
+        .unwrap();
+    let (decision, option) = blocked_decision_in(&store, scope, owner, task);
+    store.answer_decision(answer(decision, option)).unwrap();
+    store.delete_mission(project, mission).unwrap();
+    assert_eq!(
+        decision_record(&store, project, decision).continuation_stop,
+        Some(hull_core::ContinuationStop::Cancelled)
     );
-    assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
-    assert_eq!(pending_wakes(&store, project).unwrap().len(), 1);
-    let record = decision_record(&store, project, decision);
-    assert_eq!(record.snapshot.request.state, DecisionState::Open);
-    assert!(record.answer.is_none());
 }

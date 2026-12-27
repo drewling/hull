@@ -20,9 +20,6 @@ fn persist_routine_work(
     let task = occurrence
         .task
         .ok_or(StoreError::Routine(crate::RoutineErrorKind::Invalid))?;
-    let wake = occurrence
-        .wake
-        .ok_or(StoreError::Routine(crate::RoutineErrorKind::Invalid))?;
     let task = task.to_string();
     let project = project.to_string();
     let target = definition.target.to_string();
@@ -30,19 +27,19 @@ fn persist_routine_work(
     let scope = &definition.scope;
 
     // The task keeps its own copy, so a later routine edit leaves this task's instruction intact.
-    let input = crate::work_creation::task_input_json(&[hull_core::Message::from_text(
-        hull_core::Role::User,
-        work.instruction.clone(),
-    )])?;
+    let message = hull_core::Message::from_text(hull_core::Role::User, work.instruction.clone());
+    let input = crate::work_creation::task_input_json(std::slice::from_ref(&message))?;
     transaction.execute(
         "INSERT INTO tasks(id,project_id,title,delivery_requested,owner,mission_id,outcome,done_condition,input_json)
          VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
         params![task, project, title, definition.report_requested, target, scope.mission().map(|id| id.to_string()), work.outcome, work.done_condition,
             input],
     )?;
+    // The run is an assignment waiting for its seat, delivered like any queued message.
     transaction.execute(
-        "INSERT INTO wake_intents(id,project_id,task_id,target_seat,state) VALUES(?1,?2,?3,?4,'pending')",
-        params![wake.to_string(), project, task, target],
+        "INSERT INTO pending_messages(id,seat_id,task_id,from_seat,from_name,text,created_at,message_json,context)
+         VALUES(?1,?2,?3,?2,(SELECT name FROM seats WHERE id=?2),'',?4,?5,'{\"kind\":\"routine\"}')",
+        params![message.id().to_string(), target, task, timestamp_text(occurrence.created_at), serde_json::to_string(&message)?],
     )?;
 
     Ok(())
@@ -55,18 +52,10 @@ fn ensure_occurrence_identifiers_available(
     let task = occurrence
         .task
         .ok_or(StoreError::Routine(crate::RoutineErrorKind::Invalid))?;
-    let wake = occurrence
-        .wake
-        .ok_or(StoreError::Routine(crate::RoutineErrorKind::Invalid))?;
     let identifiers_exist: bool = transaction.query_row(
         "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1)
-             OR EXISTS(SELECT 1 FROM wake_intents WHERE id=?2)
-             OR EXISTS(SELECT 1 FROM routine_occurrences WHERE occurrence_id=?3)",
-        params![
-            task.to_string(),
-            wake.to_string(),
-            occurrence.id.to_string()
-        ],
+             OR EXISTS(SELECT 1 FROM routine_occurrences WHERE occurrence_id=?2)",
+        params![task.to_string(), occurrence.id.to_string()],
         |row| row.get(0),
     )?;
     if identifiers_exist {
@@ -101,7 +90,7 @@ fn persist_occurrence(
 }
 
 impl Store {
-    /// Creates a `RunNow` occurrence, task, wake, and the task's copy of the instruction atomically.
+    /// Creates a `RunNow` occurrence, task, queued assignment, and the task's copy of the instruction atomically.
     ///
     /// # Errors
     /// Returns an error if validation, caller ID uniqueness, revision checks, or any transactional
