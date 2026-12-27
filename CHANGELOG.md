@@ -2,11 +2,21 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
-## Unreleased
+## v0.1.1-beta.82 (2026-12-27) — Travelling Light
 
-### Changed
+### Improved
 
-- Agents use `git worktree list` to inspect retained worktrees; the separate listing tool has been removed. Worktree protection is unchanged.
+- A long routine result now shows all at once, with no “Load next result page” button, and an Away briefing loads in one go.
+- Agents carry shorter instructions into every turn.
+- Agents can no longer record or replay the screen or create virtual displays. Screenshots, clicking and typing are unchanged.
+- The agent cursor’s path styles and timing presets are gone. You can still ask for a slower glide or a pause after clicks.
+- Agents use `git worktree list` to see kept worktrees. Hull protects them as before.
+- `hull -p` stream JSON no longer includes `provider_usage`.
+
+### Fixed
+
+- Downloading the voice model works again. A change to the source archive had made every new install fail.
+- A web address carrying a password is now hidden entirely in tool output, including when it is escaped inside JSON.
 
 ## v0.1.1-beta.81 (2026-12-27) — On Schedule
 
