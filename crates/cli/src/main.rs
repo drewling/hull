@@ -1,8 +1,8 @@
 mod pipe_command;
-#[cfg(any(debug_assertions, feature = "dev-env"))]
+#[cfg(debug_assertions)]
 mod startup_env;
 // Only dev builds read `.env`. Naming its parser in the others keeps the unused-dependency lint quiet.
-#[cfg(not(any(debug_assertions, feature = "dev-env")))]
+#[cfg(not(debug_assertions))]
 use dotenvy as _;
 use pipe_command::run_pipe;
 
@@ -35,7 +35,7 @@ fn main() -> ExitCode {
             return fail(&args, &error.to_string(), json_output, 1);
         }
     };
-    #[cfg(any(debug_assertions, feature = "dev-env"))]
+    #[cfg(debug_assertions)]
     if let Err(error) = unsafe { startup_env::load_startup_dotenv() } {
         eprintln!("hull: {error}");
     }

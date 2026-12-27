@@ -9,9 +9,6 @@ license.workspace = true
 name = "hull"
 path = "src/main.rs"
 
-[features]
-dev-env = []
-
 [dependencies]
 hull-core = { path = "../core" }
 jiff.workspace = true
