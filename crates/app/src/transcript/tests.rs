@@ -1,8 +1,8 @@
 use super::presentation::{
-    MAX_FETCH_PREVIEW_CHARS, MAX_HOOK_TOOL_RESULT_CHARS, TranscriptSegment,
-    decode_provider_tool_name, message_text, relay_body, research_result_for_message,
-    research_result_from_json, sender_display_label, shell_result_text, tool_file_card_details,
-    tool_name_display, tool_result_details_text, transcript_display_message, transcript_segments,
+    MAX_FETCH_PREVIEW_CHARS, MAX_HOOK_TOOL_RESULT_CHARS, TranscriptSegment, message_text,
+    relay_body, research_result_for_message, research_result_from_json, sender_display_label,
+    shell_result_text, tool_file_card_details, tool_result_details_text,
+    transcript_display_message, transcript_segments,
 };
 use super::{
     TranscriptHistoryLoadState, TranscriptMessageKey, TranscriptPageLoadState, TranscriptRow,

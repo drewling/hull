@@ -763,33 +763,6 @@ fn seat_stop_test_route() -> Route {
 }
 
 #[gpui::test]
-async fn hull_chat_enter_sends_the_draft_and_continues(test_cx: &mut gpui::TestAppContext) {
-    crate::theme::prepare_test_app_context(test_cx);
-    let fixture = HullChatResponseFixture::new();
-    let (target, view, window) = fixture.mount(test_cx);
-    window
-        .condition(&view, |view, _| {
-            matches!(view.current_run, Ok(None)) && !view.composer_sending
-        })
-        .await;
-    window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
-    window.simulate_input("Hello Hull");
-    window.simulate_keystrokes("enter");
-    window
-        .condition(&view, |view, cx| {
-            !view.composer_sending
-                && matches!(view.current_run, Ok(None))
-                && view.editor.read(cx).value().is_empty()
-        })
-        .await;
-    fixture.assert_replies_persisted(target, &["Hull replied"]);
-    fixture
-        .executor
-        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
-        .unwrap();
-}
-
-#[gpui::test]
 async fn attachment_draft_is_target_scoped_across_seat_view_switches(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -1311,7 +1284,17 @@ async fn hull_chat_continues_without_a_project_after_scripted_replies(
         .condition(&view, |view, _| matches!(view.current_run, Ok(None)))
         .await;
 
-    send_hull_message(window, &view, "Hello Hull").await;
+    // The first message goes by Enter, the second by the Send control.
+    window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
+    window.simulate_input("Hello Hull");
+    window.simulate_keystrokes("enter");
+    window
+        .condition(&view, |view, cx| {
+            !view.composer_sending
+                && matches!(view.current_run, Ok(None))
+                && view.editor.read(cx).value().is_empty()
+        })
+        .await;
     send_hull_message(window, &view, "Continue without a project").await;
     fixture.assert_replies_persisted(target, &["Hull replied", "Hull continued"]);
 

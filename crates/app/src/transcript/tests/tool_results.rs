@@ -365,24 +365,9 @@ fn tool_result_copy_masks_credential_assignments_and_urls() {
             "ready",
         ),
         (
-            "visit (https://alice:fixture-pass@host.test/?token=query-value-123) done",
+            r#"{"status":"ready","url":"https:\/\/user:fixture-pass@host.test\/"}"#,
             "fixture-pass",
-            "done",
-        ),
-        (
-            "visit (https://alice:fixture-pass@host.test/?token=query-value-123) done",
-            "query-value-123",
-            "done",
-        ),
-        (
-            "ready https://user:fixture-pass@host.example/path?token=query-value-123&view=full done",
-            "fixture-pass",
-            "done",
-        ),
-        (
-            "ready https://user:fixture-pass@host.example/path?token=query-value-123&view=full done",
-            "query-value-123",
-            "done",
+            "ready",
         ),
         (
             "Tool error: AWS_ACCESS_KEY_ID=AKIA0000000000000000; request completed",

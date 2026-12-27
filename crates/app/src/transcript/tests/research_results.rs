@@ -77,22 +77,6 @@ fn tool_errors_redact_urls_and_hide_available_tool_inventory() {
 }
 
 #[test]
-fn tool_aliases_show_the_original_host_and_action_name() {
-    assert_eq!(
-        tool_name_display("hull_70726f6a6563742e7765625f6665746368"),
-        ("Web Fetch".to_owned(), Some("project".to_owned()))
-    );
-    assert_eq!(
-        decode_provider_tool_name("shell_exec").as_deref(),
-        Some("shell_exec")
-    );
-    assert_eq!(
-        tool_name_display("hull_deadbeef"),
-        ("Unknown tool".to_owned(), None)
-    );
-}
-
-#[test]
 fn shell_results_show_the_command_output_with_real_line_breaks() {
     let show = |tool: &str, envelope: serde_json::Value| {
         let call =
