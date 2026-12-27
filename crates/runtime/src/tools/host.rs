@@ -329,8 +329,9 @@ async fn execute(
             crate::project_list_dir::targeted(runtime, context, call, cancellation).await
         }
         "project.list_seats" => {
-            crate::team_composition::list_seats_of_project(
+            crate::team_composition::list_project_seats(
                 runtime,
+                None,
                 (context.run.run, context.run.owner),
                 call,
                 cancellation,
@@ -338,8 +339,9 @@ async fn execute(
             .await
         }
         "project.list_active_work" => {
-            crate::team_composition::list_active_work_of_project(
+            crate::team_composition::list_project_active_work(
                 runtime,
+                None,
                 (context.run.run, context.attempt, context.run.owner),
                 call,
                 cancellation,

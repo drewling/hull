@@ -8,7 +8,6 @@ struct Fixture {
     target: ProjectId,
     owner: SeatId,
     run: RunId,
-    task: TaskId,
 }
 
 impl Fixture {
@@ -42,7 +41,6 @@ impl Fixture {
             target,
             owner,
             run,
-            task,
         }
     }
 
@@ -59,48 +57,33 @@ fn targeted_project_requires_current_source_owner_and_active_project() {
             .store
             .validate_project_target_for_run_owner(project, caller)
     };
-    let read_active = |project, caller| {
-        fixture
-            .store
-            .active_project_work_page(project, None, 1, caller)
-            .map(|_| ())
-    };
-    // Both the validation and the active-work read refuse for the same reason.
-    macro_rules! both_reject {
+    macro_rules! rejects {
         ($project:expr, $caller:expr, $error:pat) => {
             assert!(matches!(validate($project, $caller), Err($error)));
-            assert!(matches!(read_active($project, $caller), Err($error)));
         };
     }
     let caller = fixture.caller();
     validate(fixture.target, caller).unwrap();
-    read_active(fixture.target, caller).unwrap();
     for wrong in [
         (fixture.run, AttemptId::FIRST, SeatId::new()),
         (fixture.run, AttemptId::FIRST.next().unwrap(), fixture.owner),
     ] {
-        both_reject!(
+        rejects!(
             fixture.target,
             wrong,
             StoreError::Work(crate::WorkErrorKind::WrongOwner)
         );
     }
-    both_reject!(
+    rejects!(
         fixture.target,
         (RunId::new(), AttemptId::FIRST, fixture.owner),
         StoreError::Run(crate::RunErrorKind::NotFound)
     );
-    both_reject!(
+    rejects!(
         ProjectId::new(),
         caller,
         StoreError::Project(crate::ProjectErrorKind::NotFound)
     );
-    assert!(matches!(
-        fixture
-            .store
-            .active_project_work_page(fixture.target, None, 0, caller),
-        Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded))
-    ));
     let archive = |at: Option<&str>| {
         sql(
             &fixture.store,
@@ -109,7 +92,7 @@ fn targeted_project_requires_current_source_owner_and_active_project() {
         );
     };
     archive(Some("2026-01-01T00:00:00Z"));
-    both_reject!(
+    rejects!(
         fixture.target,
         caller,
         StoreError::Project(crate::ProjectErrorKind::NotFound)
@@ -119,7 +102,7 @@ fn targeted_project_requires_current_source_owner_and_active_project() {
         .store
         .finish_run(fixture.run, RunState::Completed, fixture.owner, None)
         .unwrap();
-    both_reject!(
+    rejects!(
         fixture.target,
         caller,
         StoreError::Run(crate::RunErrorKind::InvalidTransition)
@@ -127,7 +110,7 @@ fn targeted_project_requires_current_source_owner_and_active_project() {
 }
 
 #[test]
-fn project_free_live_seat_can_select_a_project_and_read_its_work() {
+fn project_free_live_seat_can_select_a_project() {
     let fixture = Fixture::new();
     let seat = SeatId::new();
     sql(
@@ -140,15 +123,10 @@ fn project_free_live_seat_can_select_a_project_and_read_its_work() {
         .store
         .validate_project_target_for_run_owner(fixture.target, (run, AttemptId::FIRST, seat))
         .unwrap();
-    let page = fixture
-        .store
-        .active_project_work_page(fixture.target, None, 1, (run, AttemptId::FIRST, seat))
-        .unwrap();
-    assert_eq!(page.items[0].task, fixture.task);
 }
 
 #[test]
-fn active_work_rejects_source_seat_that_left_its_run_project() {
+fn validation_rejects_source_seat_that_left_its_run_project() {
     let fixture = Fixture::new();
     sql(
         &fixture.store,
@@ -158,7 +136,7 @@ fn active_work_rejects_source_seat_that_left_its_run_project() {
     assert!(matches!(
         fixture
             .store
-            .active_project_work_page(fixture.target, None, 1, fixture.caller()),
+            .validate_project_target_for_run_owner(fixture.target, fixture.caller()),
         Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound))
     ));
 }
@@ -200,24 +178,6 @@ fn target_validation_observes_source_and_project_in_one_snapshot() {
     finish_write();
     assert!(matches!(
         validate(),
-        Err(StoreError::Run(crate::RunErrorKind::InvalidTransition))
-    ));
-}
-
-#[test]
-fn active_work_authority_and_target_visibility_share_one_snapshot() {
-    let fixture = Fixture::new();
-    let finish_write = end_authority_during_read(&fixture);
-    let read = || {
-        fixture
-            .store
-            .active_project_work_page(fixture.target, None, 1, fixture.caller())
-    };
-    let page = read().unwrap();
-    finish_write();
-    assert_eq!(page.items[0].task, fixture.task);
-    assert!(matches!(
-        read(),
         Err(StoreError::Run(crate::RunErrorKind::InvalidTransition))
     ));
 }

@@ -335,28 +335,11 @@ impl RuntimeTool for ProjectTool {
                 "project.grep" | "project.glob" => {
                     search_tool(project, context, &call, cancellation).await?
                 }
-                "project.list_seats" if call.arguments().get("project_id").is_some() => {
-                    crate::team_composition::list_seats_of_project(
-                        &runtime,
-                        (context.run.run, context.run.owner),
-                        &call,
-                        cancellation,
-                    )
-                    .await
-                }
                 "project.list_seats" => {
                     crate::team_composition::list_project_seats(
                         &runtime,
-                        project,
-                        &call,
-                        cancellation,
-                    )
-                    .await
-                }
-                "project.list_active_work" if call.arguments().get("project_id").is_some() => {
-                    crate::team_composition::list_active_work_of_project(
-                        &runtime,
-                        (context.run.run, context.attempt, context.run.owner),
+                        Some(project),
+                        (context.run.run, context.run.owner),
                         &call,
                         cancellation,
                     )
@@ -365,8 +348,8 @@ impl RuntimeTool for ProjectTool {
                 "project.list_active_work" => {
                     crate::team_composition::list_project_active_work(
                         &runtime,
-                        project,
-                        (context.run.run, context.run.owner),
+                        Some(project),
+                        (context.run.run, context.attempt, context.run.owner),
                         &call,
                         cancellation,
                     )
