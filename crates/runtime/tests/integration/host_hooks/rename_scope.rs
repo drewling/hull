@@ -15,7 +15,9 @@ fn setup_hook(
     std::fs::write(root.join("hooks.json"), serde_json::to_vec(&serde_json::json!({
         "hooks":{"PreToolUse":[{"matcher":"project.rename_seat","hooks":[{"type":"command","command":format!("printf '%s' '{output}'")}]}]}
     })).unwrap()).unwrap();
-    super::away_transform::serve_tool(root, original, "project__rename_seat", 2)
+    let code = format!("return await tools['project.rename_seat']({original})");
+    let arguments = serde_json::json!({ "code": code });
+    super::away_transform::serve_tool(root, arguments, "code_mode", 2)
 }
 
 async fn seed(
@@ -100,8 +102,9 @@ async fn rejects_redirect(change_project: bool) {
         .await
         .unwrap();
     assert!(result.is_ok(), "{result:?}");
-    assert!(page.blocks.iter().flat_map(|block| block.message.content()).any(|block| matches!(block,
-        ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "not_authorized"))));
+    let messages: Vec<_> = page.blocks.into_iter().map(|block| block.message).collect();
+    let script = super::script_results(&messages);
+    assert!(script.contains("not_authorized"), "{script}");
     assert_names_unchanged(&runtime, seats).await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     server.join().unwrap();

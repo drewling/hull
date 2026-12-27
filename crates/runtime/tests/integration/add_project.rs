@@ -132,12 +132,6 @@ async fn hull_chat_adds_a_folder_once_before_any_project_exists() {
 
     provider.requests(|requests| {
         assert_eq!(requests.len(), 5);
-        assert!(
-            requests[0]
-                .tools
-                .iter()
-                .any(|tool| tool.name == "add_project")
-        );
         let results = format!("{:?}", requests[3].messages);
         let added = format!(r#"\"id\":\"{project}\""#);
         assert_eq!(results.matches(&added).count(), 2, "{results}");
@@ -241,7 +235,7 @@ async fn a_team_seat_reads_an_outside_folder_without_adding_a_project() {
                 .iter()
                 .any(|tool| tool.name == "add_project")
         );
-        for name in ["project.read_file", "project.write_file"] {
+        for name in ["project.read_file", "project.apply_patch"] {
             assert!(requests[0].tools.iter().any(|tool| tool.name == name));
         }
         let results = format!("{:?}", requests[2].messages);

@@ -7,14 +7,78 @@ use super::{
 };
 use crate::ToolRegistration;
 use crate::tools::{RuntimeTool, ToolBackend, invalid_tool_arguments};
-use hull_core::{ProjectFolders, ProjectId, ToolCall, ToolOutcome};
+use hull_core::{
+    ContentBlock, Message, MessageId, ProjectFolders, ProjectId, Role, ToolCall, ToolOutcome,
+};
 use hull_mcp::{McpError, McpSession};
 use hull_providers::ProviderError;
 use std::{collections::BTreeMap, path::Path, time::Duration};
 use tokio_util::sync::CancellationToken;
 use validation::validate_tool_backend;
 
+/// Where a call's result is saved.
+#[derive(Clone, Copy)]
+pub(crate) enum Record {
+    /// A direct call's result joins the transcript.
+    Transcript,
+    /// A script gets the result itself; the transcript holds what `code_mode` returns.
+    Script,
+}
+
+/// A call that was dispatched and followed by its hooks.
+pub(crate) struct ToolRun {
+    /// The call that ran, which a hook may have changed.
+    pub(crate) call: ToolCall,
+    /// The tool message holding the result.
+    pub(crate) message: Message,
+    /// What `PostToolUse` added to the chat.
+    pub(crate) feedback: Vec<Message>,
+    pub(crate) hooks_succeeded: bool,
+}
+
 impl Runtime {
+    /// The one path for a call, direct or from a script: dispatch, save the result, then run
+    /// `PostToolUse` if it worked, as in Claude Code.
+    pub(crate) async fn run_tool_call(
+        &self,
+        context: ToolExecutionContext,
+        call: ToolCall,
+        cancellation: CancellationToken,
+        native_search: Option<NativeSearchContext>,
+        record: Record,
+    ) -> Result<ToolRun, RuntimeError> {
+        let run = context.run.clone();
+        let attempt = context.attempt;
+        // Boxed, because the wrapper would otherwise copy a large dispatch future onto the stack.
+        let (call, result) =
+            Box::pin(self.dispatch_tool(context, call, cancellation.clone(), native_search))
+                .await?;
+        let message = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(result)],
+        );
+        if matches!(record, Record::Transcript) {
+            self.persist_transcript(run.run, attempt, message.clone())
+                .await?;
+        }
+        let (feedback, hooks_succeeded) = match message.content() {
+            [ContentBlock::ToolResult(result)]
+                if matches!(result.outcome(), ToolOutcome::Success { .. }) =>
+            {
+                self.run_post_tool_use_hooks(&run, attempt, &call, result.outcome(), cancellation)
+                    .await?
+            }
+            _ => (Vec::new(), true),
+        };
+        Ok(ToolRun {
+            call,
+            message,
+            feedback,
+            hooks_succeeded,
+        })
+    }
+
     /// Runs the PreToolUse hooks for `call`: the call to dispatch, possibly replaced by a hook,
     /// or the call with the outcome that ends it.
     pub(crate) async fn prepare_tool_call(

@@ -42,8 +42,6 @@ pub(super) async fn prepare(
 pub(super) struct PreparedTools {
     pub(super) schemas: std::sync::Arc<[ToolSchema]>,
     pub(super) available_tool_names: Vec<String>,
-    /// What the `code_mode` description was built from, so an unchanged catalog keeps it.
-    code_inputs: Vec<ToolSchema>,
 }
 
 /// Watches mutations that may alter which tools are available to this run.
@@ -82,15 +80,12 @@ impl ToolCatalogWatch {
 }
 
 /// Rereads settings, projects and registrations on every call, so authorization never rests on an
-/// old list; only the `code_mode` signature text is reused when `previous` was built from the same
-/// tools and server guidance.
+/// old list.
 ///
-/// MCP tools stay out of the direct list so their schemas do not fill every request; the
-/// `code_mode` description carries one compact signature per tool instead.
+/// Only the core tools are declared. `code_mode` names a group for each of the rest.
 pub(super) async fn prepare_tool_schemas(
     runtime: &Runtime,
     project: Option<ProjectId>,
-    previous: Option<&PreparedTools>,
 ) -> Result<PreparedTools, RuntimeError> {
     let started = std::time::Instant::now();
     tracing::info!(name: "hull.timing.tool_setup_started", stage = "tool_setup", "preparing tools");
@@ -118,41 +113,25 @@ pub(super) async fn prepare_tool_schemas(
     if project.is_none() && runtime.list_projects(0, 1).await?.projects.is_empty() {
         tools.retain(|_, tool| !matches!(tool.backend, crate::ToolBackend::ProjectRequired));
     }
-    let mut code_only = Vec::new();
-    let mut direct = Vec::new();
-    for tool in tools.into_values() {
-        if matches!(&tool.backend, crate::ToolBackend::Mcp { .. }) {
-            code_only.push(crate::tools::code_mode::schema_for_lookup(&tool));
-        } else {
-            direct.push(tool.schema().clone());
-        }
+    let available_tool_names = tools.keys().cloned().collect();
+    let (mut declared, code_only): (Vec<_>, Vec<_>) = tools
+        .into_values()
+        .map(|tool| tool.schema().clone())
+        .partition(|schema| crate::tools::code_mode::is_declared(&schema.name));
+    if let Some(code_mode) = declared
+        .iter_mut()
+        .find(|schema| schema.name == "code_mode")
+    {
+        *code_mode = crate::tools::code_mode::schema(&code_only);
     }
-    let reusable = previous.filter(|previous| previous.code_inputs == code_only);
-    if let Some(code_mode) = direct.iter_mut().find(|schema| schema.name == "code_mode") {
-        *code_mode = match reusable.and_then(|previous| {
-            previous
-                .schemas
-                .iter()
-                .find(|schema| schema.name == "code_mode")
-        }) {
-            Some(schema) => schema.clone(),
-            None => crate::tools::code_mode::schema(&code_only),
-        };
-    }
-    let available_tool_names = direct
-        .iter()
-        .chain(&code_only)
-        .map(|schema| schema.name.clone())
-        .collect();
     tracing::info!(name: "hull.timing.tool_setup_finished",
         stage = "tool_setup",
         elapsed_ms = started.elapsed().as_millis(),
         "tools prepared"
     );
     Ok(PreparedTools {
-        schemas: direct.into(),
+        schemas: declared.into(),
         available_tool_names,
-        code_inputs: code_only,
     })
 }
 

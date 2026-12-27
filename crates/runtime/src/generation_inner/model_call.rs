@@ -56,15 +56,6 @@ pub(super) async fn run(
                 | PromptLayerKind::ProjectLead => {}
             }
         }
-        // Only the appended signatures travel to the model, not the full MCP schemas.
-        let mcp = input
-            .request
-            .tools()
-            .iter()
-            .find(|tool| tool.name == "code_mode")
-            .and_then(|tool| tool.schema["description"].as_str())
-            .and_then(|text| text.strip_prefix(crate::tools::code_mode::DESCRIPTION))
-            .map_or(0, str::len);
         match context_sizes(input.request.messages())
             .and_then(|sizes| Ok((sizes, serialized_size(input.request.tools())?)))
         {
@@ -73,7 +64,6 @@ pub(super) async fn run(
                 seat_bytes = seat,
                 file_bytes = files,
                 index_bytes = index,
-                mcp_bytes = mcp,
                 history_bytes = sizes.history,
                 argument_bytes = sizes.arguments,
                 replay_bytes = sizes.replay,

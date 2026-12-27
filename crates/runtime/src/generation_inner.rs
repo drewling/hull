@@ -129,7 +129,7 @@ impl Runtime {
                 }
                 // Subscribe first, so a tool change during preparation still reaches the next round.
                 let mut tool_catalog = setup::ToolCatalogWatch::new(self, project);
-                let mut prepared = setup::prepare_tool_schemas(self, project, None).await?;
+                let mut prepared = setup::prepare_tool_schemas(self, project).await?;
                 // The last reported size, kept across restarts, for this selected route and model.
                 let mut last_context_tokens = match self.restore_context_usage(project, owner).await? {
                     Some((_, crate::ContextUsageState::Reported(reading)))
@@ -283,8 +283,7 @@ impl Runtime {
                     };
                     let final_landing_turn = std::mem::take(&mut final_landing);
                     if tool_catalog.take_changed() {
-                        prepared =
-                            setup::prepare_tool_schemas(self, project, Some(&prepared)).await?;
+                        prepared = setup::prepare_tool_schemas(self, project).await?;
                     }
                     let call_tools = if final_landing_turn {
                         std::sync::Arc::default()

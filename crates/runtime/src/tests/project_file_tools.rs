@@ -340,7 +340,7 @@ async fn code_mode_keeps_oversized_output_and_the_effects_of_its_calls() {
             "throw",
             "code_mode",
             serde_json::json!({
-                "code":r#"text('kept'); text('x'.repeat(100000)); const hidden = 'private'; await tools["project.write_file"]({path:"once.txt", content:"once", expected_hash:null}); throw new Error("late failure");"#
+                "code":r#"text('kept'); text('x'.repeat(100000)); const hidden = 'kept-out'; await tools["project.write_file"]({path:"once.txt", content:"once", expected_hash:null}); throw new Error("late failure");"#
             }),
         ),
         tool_turn(
@@ -359,19 +359,24 @@ async fn code_mode_keeps_oversized_output_and_the_effects_of_its_calls() {
     let text = format!("{outcome:?}");
     assert!(matches!(outcome, ToolOutcome::Success { .. }), "{text}");
     assert!(
-        text.contains("Output truncated") && text.contains("project.write_file: success"),
+        text.contains("truncated") && text.contains("project.write_file: success"),
         "{text}"
     );
+    // The whole output is in the file the result names.
+    let saved = text.split("The full output is in ").nth(1).unwrap();
+    let saved = saved.split(';').next().unwrap();
+    assert_eq!(fs::read_to_string(saved).unwrap(), "x".repeat(100_000));
+    fs::remove_file(saved).unwrap();
     assert_file_contents(&files.path("made.txt"), "done");
     let failure = format!("{:?}", outcomes.next().unwrap());
     assert!(
         failure.contains("kept")
             && failure.contains("late failure")
-            && failure.contains("Output truncated"),
+            && failure.contains("The full output is in"),
         "{failure}"
     );
     assert!(failure.len() < 70_000, "failure output must stay capped");
-    assert!(!failure.contains("private"));
+    assert!(!failure.contains("kept-out"));
     assert_eq!(failure.matches("project.write_file: success").count(), 1);
     assert_file_contents(&files.path("once.txt"), "once");
     let ToolOutcome::Error { code, message } = outcomes.next().unwrap() else {
