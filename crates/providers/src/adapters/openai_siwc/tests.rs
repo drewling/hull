@@ -35,21 +35,14 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for TraceBuffer {
     }
 }
 
-impl FileOpenAiSiwcStore {
-    fn save_profile(
-        &self,
-        reference: &CredentialRef,
-        profile: &StoredProfile,
-    ) -> Result<(), OAuthError> {
-        self.file.save(&profile_account(reference), profile)
-    }
+fn memory_store() -> CredentialFile {
+    CredentialFile::new(
+        &tempfile::tempdir().expect("scratch data dir").keep(),
+        CREDENTIAL_NAMESPACE,
+    )
 }
 
-fn memory_store() -> FileOpenAiSiwcStore {
-    FileOpenAiSiwcStore::new(&tempfile::tempdir().expect("scratch data dir").keep())
-}
-
-fn manager(store: FileOpenAiSiwcStore, token_endpoint: Url) -> OpenAiSiwcSessionManager {
+fn manager(store: CredentialFile, token_endpoint: Url) -> OpenAiSiwcSessionManager {
     manager_with_discovery(
         store,
         token_endpoint,
@@ -162,7 +155,7 @@ fn answer(
 }
 
 fn manager_with_discovery(
-    store: FileOpenAiSiwcStore,
+    store: CredentialFile,
     token_endpoint: Url,
     discovery_endpoint: Url,
 ) -> OpenAiSiwcSessionManager {
@@ -175,7 +168,7 @@ fn manager_with_discovery(
 }
 
 fn manager_with_jwks(
-    store: FileOpenAiSiwcStore,
+    store: CredentialFile,
     token_endpoint: Url,
     discovery_endpoint: Url,
     jwks_endpoint: Url,
@@ -405,7 +398,7 @@ async fn complete_sign_in_validates_callback_and_signed_identity_before_persisti
         .expect("complete validated sign-in");
     assert_eq!(reference.as_str(), CLIENT_ID);
     let profile = store
-        .load_profile(&reference)
+        .load::<StoredProfile>(&profile_account(&reference))
         .expect("read persisted profile")
         .expect("profile persisted after validation");
     assert_eq!(profile.client_id, CLIENT_ID);
@@ -433,8 +426,8 @@ async fn complete_sign_in_rejects_wrong_state_and_client_id_before_token_exchang
     let store = memory_store();
     let reference = CredentialRef::from(CLIENT_ID);
     store
-        .save_profile(
-            &reference,
+        .save(
+            &profile_account(&reference),
             &stored_profile_for(CLIENT_ID, unix_now() + 3600),
         )
         .expect("save existing registration");
@@ -460,7 +453,7 @@ async fn complete_sign_in_rejects_wrong_state_and_client_id_before_token_exchang
     }
 
     let unchanged = store
-        .load_profile(&reference)
+        .load::<StoredProfile>(&profile_account(&reference))
         .expect("load unchanged registration")
         .expect("registration remains stored");
     assert_eq!(unchanged.access_token, "old-access-test");
@@ -525,7 +518,10 @@ async fn cancelling_reauthentication_preserves_the_existing_session() {
     let store = memory_store();
     let reference = CredentialRef::from(CLIENT_ID);
     store
-        .save_profile(&reference, &stored_profile(unix_now() + 3600))
+        .save(
+            &profile_account(&reference),
+            &stored_profile(unix_now() + 3600),
+        )
         .expect("save existing session");
     let sessions = manager(store.clone(), unused_endpoint());
     let attempt = sessions
@@ -544,7 +540,7 @@ async fn cancelling_reauthentication_preserves_the_existing_session() {
         Err(OAuthError::UserCancelled)
     ));
     let saved = store
-        .load_profile(&reference)
+        .load::<StoredProfile>(&profile_account(&reference))
         .expect("load session")
         .expect("session remains");
     assert_eq!(saved.access_token, "old-access-test");
@@ -571,7 +567,6 @@ async fn begin_sign_in_logs_an_unreadable_profile_without_its_details() {
     let store = memory_store();
     let reference = CredentialRef::from(CLIENT_ID);
     store
-        .file
         .save(&profile_account(&reference), &"synthetic source sentinel")
         .expect("save unreadable profile");
     let sessions = manager(store, Url::parse(TOKEN_ENDPOINT).expect("token endpoint"));

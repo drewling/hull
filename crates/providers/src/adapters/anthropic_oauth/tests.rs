@@ -3,19 +3,14 @@ use crate::adapters::tests::http::{body as sent_body, ok, redirect, reply, serve
 use futures_util::StreamExt;
 use std::collections::HashMap;
 
-fn file_store() -> Arc<FileAnthropicOAuthStore> {
-    Arc::new(FileAnthropicOAuthStore::new(
+fn file_store() -> Arc<CredentialFile> {
+    Arc::new(CredentialFile::new(
         &tempfile::tempdir().expect("scratch data dir").keep(),
+        CREDENTIAL_NAMESPACE,
     ))
 }
 
-impl FileAnthropicOAuthStore {
-    fn save(&self, reference: &CredentialRef, tokens: &StoredTokens) -> Result<(), OAuthError> {
-        self.file.save(reference.as_str(), tokens)
-    }
-}
-
-fn manager(store: Arc<FileAnthropicOAuthStore>, token: Url) -> AnthropicOAuthSessionManager {
+fn manager(store: Arc<CredentialFile>, token: Url) -> AnthropicOAuthSessionManager {
     let client = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .user_agent(HULL_USER_AGENT)
@@ -132,7 +127,10 @@ async fn complete_sign_in_exchanges_bound_callback_and_saves_valid_inference_tok
             .as_str()
             .is_some_and(|verifier| (43..=128).contains(&verifier.len()))
     );
-    let saved = store.load(&reference).unwrap().expect("stored token set");
+    let saved = store
+        .load::<StoredTokens>(reference.as_str())
+        .unwrap()
+        .expect("stored token set");
     assert_eq!(saved.access_token, "access-live-test");
     assert_eq!(saved.refresh_token, "refresh-live-test");
     assert!(saved.scopes.iter().any(|scope| scope == "user:inference"));
@@ -151,14 +149,24 @@ async fn wrong_state_and_sign_out_never_save_pending_authorizations() {
     let wrong = "code=unused&state=wrong-state";
     let (result, _) = complete_with_callback(sessions.clone(), attempt, wrong).await;
     assert!(matches!(result, Err(OAuthError::StateMismatch)));
-    assert!(store.load(&reference).unwrap().is_none());
+    assert!(
+        store
+            .load::<StoredTokens>(reference.as_str())
+            .unwrap()
+            .is_none()
+    );
 
     let attempt = sessions.begin_sign_in(reference.clone()).await.unwrap();
     sessions.sign_out(&reference, None).await.unwrap();
     let late = format!("code=unused&state={}", attempt.state);
     let (result, _) = complete_with_callback(sessions, attempt, &late).await;
     assert!(result.is_err());
-    assert!(store.load(&reference).unwrap().is_none());
+    assert!(
+        store
+            .load::<StoredTokens>(reference.as_str())
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[tokio::test]
@@ -190,7 +198,10 @@ async fn a_pasted_code_completes_sign_in_when_the_callback_never_arrives() {
         body["redirect_uri"],
         format!("http://localhost:{port}/callback")
     );
-    let saved = store.load(&reference).unwrap().expect("saved credential");
+    let saved = store
+        .load::<StoredTokens>(reference.as_str())
+        .unwrap()
+        .expect("saved credential");
     assert_eq!(saved.access_token, "access-pasted-test");
     assert!(
         tokio::net::TcpStream::connect(("127.0.0.1", port))
@@ -213,7 +224,12 @@ async fn a_pasted_code_for_another_attempt_is_rejected_without_an_exchange() {
         sessions.complete_sign_in(attempt, None).await,
         Err(OAuthError::StateMismatch)
     ));
-    assert!(store.load(&reference).unwrap().is_none());
+    assert!(
+        store
+            .load::<StoredTokens>(reference.as_str())
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[tokio::test]
@@ -221,13 +237,18 @@ async fn cancelling_reauthentication_preserves_the_existing_session() {
     let store = file_store();
     let reference = CredentialRef::from("anthropic-account-cancelled");
     let existing = stored("old-access-test", "old-refresh-test", unix_now() + 3600);
-    store.save(&reference, &existing).expect("save session");
+    store
+        .save(reference.as_str(), &existing)
+        .expect("save session");
     let sessions = manager(Arc::clone(&store), unused_endpoint());
     let attempt = sessions.begin_sign_in(reference.clone()).await.unwrap();
     let denied = format!("error=access_denied&state={}", attempt.state);
     let (result, _) = complete_with_callback(sessions, attempt, &denied).await;
     assert!(matches!(result, Err(OAuthError::UserCancelled)));
-    let saved = store.load(&reference).unwrap().expect("session remains");
+    let saved = store
+        .load::<StoredTokens>(reference.as_str())
+        .unwrap()
+        .expect("session remains");
     assert_eq!(saved.access_token, "old-access-test");
     assert_eq!(saved.refresh_token, "old-refresh-test");
 }
@@ -244,7 +265,12 @@ async fn complete_sign_in_rejects_a_response_without_inference_scope() {
     let (result, _) = complete_with_callback(sessions, attempt, &callback).await;
     assert!(result.is_err());
     token_server.join().unwrap();
-    assert!(store.load(&reference).unwrap().is_none());
+    assert!(
+        store
+            .load::<StoredTokens>(reference.as_str())
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[tokio::test]
@@ -255,7 +281,7 @@ async fn refresh_uses_oauth_beta_and_retains_unrotated_refresh_token() {
     let store = file_store();
     let reference = CredentialRef::from("anthropic-account-refresh-flow");
     let expired = stored("old-access-test", "retained-refresh-test", 1);
-    store.save(&reference, &expired).unwrap();
+    store.save(reference.as_str(), &expired).unwrap();
     let sessions = manager(Arc::clone(&store), token_url);
     let token = sessions.valid_access_token(&reference).await.unwrap();
     assert_eq!(token.expose(), "refreshed-access-test");
@@ -263,7 +289,10 @@ async fn refresh_uses_oauth_beta_and_retains_unrotated_refresh_token() {
     assert!(request.contains("anthropic-beta: oauth-2025-04-20"));
     assert!(request.contains("grant_type\":\"refresh_token\""));
     assert!(request.contains(&format!("\"scope\":\"{REFRESH_SCOPE}\"")));
-    let saved = store.load(&reference).unwrap().unwrap();
+    let saved = store
+        .load::<StoredTokens>(reference.as_str())
+        .unwrap()
+        .unwrap();
     assert_eq!(saved.access_token, "refreshed-access-test");
     assert_eq!(saved.refresh_token, "retained-refresh-test");
 }
@@ -276,7 +305,7 @@ async fn concurrent_refreshes_spend_the_rotating_token_once_and_leave_it_on_disk
     let store = file_store();
     let reference = CredentialRef::from("anthropic-account-concurrent-refresh");
     let expired = stored("old-access-test", "old-refresh-test", 1);
-    store.save(&reference, &expired).unwrap();
+    store.save(reference.as_str(), &expired).unwrap();
     let first = manager(Arc::clone(&store), token_url.clone());
     let second = manager(Arc::clone(&store), token_url);
 
@@ -288,7 +317,10 @@ async fn concurrent_refreshes_spend_the_rotating_token_once_and_leave_it_on_disk
     assert_eq!(first.unwrap().expose(), "rotated-access-test");
     assert_eq!(second.unwrap().expose(), "rotated-access-test");
     assert_eq!(server.join().unwrap().len(), 1);
-    let saved = store.load(&reference).unwrap().unwrap();
+    let saved = store
+        .load::<StoredTokens>(reference.as_str())
+        .unwrap()
+        .unwrap();
     assert_eq!(saved.refresh_token, "rotated-refresh-test");
 }
 
@@ -321,7 +353,7 @@ async fn subscription_catalog_uses_bearer_and_returns_all_account_pages() {
     let store = file_store();
     let reference = CredentialRef::from("synthetic-catalog-account");
     let live = stored("synthetic-access", "synthetic-refresh", unix_now() + 3600);
-    store.save(&reference, &live).unwrap();
+    store.save(reference.as_str(), &live).unwrap();
     let (adapter, route) = subscription(manager(store, unused_endpoint()), &endpoint, reference);
     let catalog =
         crate::Provider::list_models(&adapter, &route, tokio_util::sync::CancellationToken::new())
@@ -365,7 +397,7 @@ async fn catalog_marks_oauth_refresh_responses_with_their_origin() {
         let store = file_store();
         let reference = CredentialRef::from("synthetic-catalog-refresh");
         let expired = stored("expired-synthetic", "synthetic", 1);
-        store.save(&reference, &expired).unwrap();
+        store.save(reference.as_str(), &expired).unwrap();
         let sessions = manager(store, token_url);
         let (adapter, route) = subscription(sessions, "http://127.0.0.1:12345", reference);
         let result = crate::Provider::list_models(
@@ -402,7 +434,7 @@ async fn superseded_sign_in_and_sign_out_cannot_mutate_saved_tokens() {
         "current-synthetic-refresh",
         unix_now() + 3600,
     );
-    store.save(&reference, &existing).unwrap();
+    store.save(reference.as_str(), &existing).unwrap();
     let sessions = manager(store.clone(), token_url);
     let attempt = sessions.begin_sign_in(reference.clone()).await.unwrap();
     let (port, state) = (port(&attempt), attempt.state.clone());
@@ -422,7 +454,11 @@ async fn superseded_sign_in_and_sign_out_cannot_mutate_saved_tokens() {
     server.join().unwrap();
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert_eq!(
-        store.load(&reference).unwrap().unwrap().access_token,
+        store
+            .load::<StoredTokens>(reference.as_str())
+            .unwrap()
+            .unwrap()
+            .access_token,
         existing.access_token
     );
     let before = *profile_lock(&reference).lock().await;
@@ -430,7 +466,11 @@ async fn superseded_sign_in_and_sign_out_cannot_mutate_saved_tokens() {
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
     assert_eq!(*profile_lock(&reference).lock().await, before);
     assert_eq!(
-        store.load(&reference).unwrap().unwrap().refresh_token,
+        store
+            .load::<StoredTokens>(reference.as_str())
+            .unwrap()
+            .unwrap()
+            .refresh_token,
         existing.refresh_token
     );
 }
@@ -446,7 +486,7 @@ async fn anthropic_provider_sends_bearer_and_subscription_beta_for_oauth_session
         "adapter-refresh-test",
         unix_now() + 3600,
     );
-    store.save(&reference, &live).unwrap();
+    store.save(reference.as_str(), &live).unwrap();
     let (adapter, route) = subscription(manager(store, unused_endpoint()), &endpoint, reference);
     let request = crate::ProviderRequest::new(
         route,
@@ -483,12 +523,7 @@ async fn anthropic_provider_sends_bearer_and_subscription_beta_for_oauth_session
 }
 
 #[test]
-fn stored_tokens_and_their_store_are_redacted_in_debug() {
+fn stored_tokens_are_redacted_in_debug() {
     let tokens = stored("hidden-access-value", "hidden-refresh-value", 0);
-    let store = file_store();
-    store
-        .save(&CredentialRef::from("redacted"), &tokens)
-        .unwrap();
     assert!(!format!("{tokens:?}").contains("hidden-access-value"));
-    assert!(!format!("{store:?}").contains("hidden-access-value"));
 }

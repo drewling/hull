@@ -3,7 +3,7 @@
 mod route_config;
 mod runtime_open;
 pub(crate) use hull_providers::valid_endpoint;
-use hull_providers::{ProviderKind, RouteAuth, RouteFile, RouteSession, resolve_route};
+use hull_providers::{ProviderKind, RouteAuth, RouteFile, resolve_route};
 pub(crate) use route_config::RouteEditor;
 use route_config::read_routes;
 pub use runtime_open::{open_host_runtime, open_project_free_host_runtime};
@@ -11,10 +11,7 @@ pub use runtime_open::{open_host_runtime, open_project_free_host_runtime};
 use hull_providers::{
     CredentialRef, DEFAULT_CONNECT_TIMEOUT_SECONDS, DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS,
     ProviderEffort, ProviderId, Route, RouteId,
-    adapters::{
-        AnthropicOAuthSessionManager, CredentialSource, EnvCredentialSource, OAuthError,
-        OpenAiSiwcSessionManager,
-    },
+    adapters::{CredentialSource, EnvCredentialSource},
 };
 use std::{
     fs,
@@ -281,8 +278,6 @@ pub enum HostProviderConfigError {
     InvalidJson(#[source] serde_json::Error),
     #[error("Provider settings are invalid.")]
     AuthMetadata(#[source] auth::AuthError),
-    #[error("Provider settings are invalid.")]
-    OAuthSession(#[source] OAuthError),
     #[error("Provider settings could not be refreshed.")]
     Runtime(#[source] RuntimeError),
 }
@@ -362,18 +357,6 @@ pub fn load_host_provider_routes(
         } else {
             None
         };
-        let oauth = |error| HostProviderConfigError::OAuthSession(error);
-        let session = match (auth_mode, credential_ref.is_some()) {
-            (RouteAuth::OpenaiSiwc, true) => RouteSession::OpenAi(Arc::new(
-                OpenAiSiwcSessionManager::new(data_dir).map_err(oauth)?,
-            )),
-            (RouteAuth::AnthropicSubscriptionOauth, true) => RouteSession::Anthropic(Arc::new(
-                AnthropicOAuthSessionManager::new(data_dir).map_err(oauth)?,
-            )),
-            _ => RouteSession::None,
-        };
-        let adapter = resolve_route(data_dir, &entry, &openrouter_credentials, session)
-            .map_err(|_| HostProviderConfigError::Invalid)?;
         let has_credential_metadata = credential_ref.is_some();
         let catalog_identity = CatalogIdentity {
             provider: entry.provider,
@@ -410,14 +393,15 @@ pub fn load_host_provider_routes(
             entry.model.clone(),
             credential_ref,
         );
-        // Only validated local metadata establishes this condition. Generic provider failures
-        // and expired access-token timestamps must not be reclassified as missing sign-in.
+        // Only validated local metadata establishes a missing sign-in. Generic provider failures
+        // and expired access-token timestamps must not be reclassified as one.
         let adapter = if oauth_provider.is_some() && !has_credential_metadata {
             Arc::new(super::missing_oauth_profile::MissingOAuthProfile::new(
                 route.clone(),
             )) as Arc<dyn hull_providers::Provider>
         } else {
-            adapter
+            resolve_route(data_dir, &entry, &openrouter_credentials)
+                .map_err(|_| HostProviderConfigError::Invalid)?
         };
         route_summaries.push(ConfiguredRouteSummary {
             id: route_id.clone(),

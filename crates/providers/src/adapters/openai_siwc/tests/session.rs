@@ -9,7 +9,7 @@ async fn refresh_persists_new_access_token_and_retains_omitted_refresh_token() {
     let store = memory_store();
     let reference = CredentialRef::from(CLIENT_ID);
     store
-        .save_profile(&reference, &stored_profile(1))
+        .save(&profile_account(&reference), &stored_profile(1))
         .expect("save expired profile");
     let sessions = manager(store.clone(), url);
 
@@ -26,7 +26,7 @@ async fn refresh_persists_new_access_token_and_retains_omitted_refresh_token() {
     assert_eq!(fields, HashMap::from(expected));
 
     let refreshed = store
-        .load_profile(&reference)
+        .load::<StoredProfile>(&profile_account(&reference))
         .expect("load refreshed profile")
         .expect("profile remains stored");
     assert_eq!(refreshed.access_token, "new-access-test");
@@ -40,7 +40,9 @@ async fn subscription_catalog_preserves_refresh_denial_status_without_secrets() 
         let (url, server) = endpoint(reply(&format!("{status} Denied"), "", ""));
         let store = memory_store();
         let reference = CredentialRef::from("synthetic-refusal");
-        store.save_profile(&reference, &stored_profile(1)).unwrap();
+        store
+            .save(&profile_account(&reference), &stored_profile(1))
+            .unwrap();
         let sessions = manager(store, url);
         let adapter = OpenAiAdapter::with_siwc_and_timeouts(
             ProviderId::from("openai"),
@@ -79,14 +81,14 @@ async fn invalid_refresh_responses_do_not_replace_the_stored_session() {
         let store = memory_store();
         let reference = CredentialRef::from(CLIENT_ID);
         store
-            .save_profile(&reference, &stored_profile(1))
+            .save(&profile_account(&reference), &stored_profile(1))
             .expect("save expired profile");
         let sessions = manager(store.clone(), url);
 
         assert!(sessions.valid_access_token(&reference).await.is_err());
         server.join().expect("refresh fixture");
         let unchanged = store
-            .load_profile(&reference)
+            .load::<StoredProfile>(&profile_account(&reference))
             .expect("load unchanged profile")
             .expect("profile remains stored");
         assert_eq!(unchanged.access_token, "old-access-test");
@@ -99,7 +101,7 @@ async fn superseded_sign_out_cannot_clear_tokens_or_advance_profile() {
     let store = memory_store();
     let reference = CredentialRef::from(CLIENT_ID);
     let profile = stored_profile(unix_now() + 3600);
-    store.save_profile(&reference, &profile).unwrap();
+    store.save(&profile_account(&reference), &profile).unwrap();
     let sessions = manager_with_discovery(
         store.clone(),
         Url::parse("http://127.0.0.1:1/token").unwrap(),
@@ -117,7 +119,7 @@ async fn superseded_sign_out_cannot_clear_tokens_or_advance_profile() {
     assert_eq!(*profile_lock(&reference).lock().await, before);
     assert_eq!(
         store
-            .load_profile(&reference)
+            .load::<StoredProfile>(&profile_account(&reference))
             .unwrap()
             .unwrap()
             .refresh_token,
@@ -132,7 +134,10 @@ async fn sign_out_clears_tokens_but_retains_the_issued_registration_for_reauthen
     let store = memory_store();
     let reference = CredentialRef::from(CLIENT_ID);
     store
-        .save_profile(&reference, &stored_profile(unix_now() + 3600))
+        .save(
+            &profile_account(&reference),
+            &stored_profile(unix_now() + 3600),
+        )
         .expect("save signed-in profile");
     let sessions = manager_with_discovery(store.clone(), unused_endpoint(), url);
 
@@ -142,7 +147,7 @@ async fn sign_out_clears_tokens_but_retains_the_issued_registration_for_reauthen
     );
     server.join().expect("discovery fixture");
     let retained = store
-        .load_profile(&reference)
+        .load::<StoredProfile>(&profile_account(&reference))
         .expect("load retained registration")
         .expect("registration remains stored");
     assert_eq!(retained.access_token, "");
@@ -169,7 +174,10 @@ async fn sign_out_during_code_exchange_prevents_late_token_persistence() {
     let store = memory_store();
     let reference = CredentialRef::from(CLIENT_ID);
     store
-        .save_profile(&reference, &stored_profile(unix_now() + 3600))
+        .save(
+            &profile_account(&reference),
+            &stored_profile(unix_now() + 3600),
+        )
         .expect("save existing registration");
     let sessions = manager_with_jwks(store.clone(), token_url, discovery_url, jwks_url);
     let attempt = sessions
@@ -211,7 +219,7 @@ async fn sign_out_during_code_exchange_prevents_late_token_persistence() {
     jwks_server.join().expect("JWKS fixture");
 
     let after_sign_out = store
-        .load_profile(&reference)
+        .load::<StoredProfile>(&profile_account(&reference))
         .expect("load profile after sign-out")
         .expect("registration remains stored");
     assert_eq!(after_sign_out.access_token, "");
