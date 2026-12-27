@@ -47,10 +47,7 @@ impl Render for SkillsView {
                                 .as_ref()
                                 .zip(host.as_ref())
                                 .is_some_and(|(current, rendered)| current.same_host(rendered))
-                            && view
-                                .toggle_retry
-                                .as_ref()
-                                .is_some_and(|current| Rc::ptr_eq(current, &failure))
+                            && view.toggle_retry.as_ref() == Some(&failure)
                         {
                             view.set_enabled(failure.target.clone(), failure.enabled, window, cx);
                         }

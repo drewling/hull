@@ -426,7 +426,7 @@ impl DecisionsView {
                     }
                     Err(error) => {
                         this.state.finish_direct_detail(decision, None);
-                        this.set_detail_read_error(read_error(&error), cx);
+                        this.set_detail_read_error(cx);
                         if matches!(error, ProjectLoadError::ExecutorStopped) {
                             this.notices.disconnected = true;
                             this.state.status = InboxStatus::Disconnected;
@@ -511,15 +511,15 @@ impl DecisionsView {
                                 Some(answer)
                             }
                             Ok(None) if answered => {
-                                this.set_detail_read_error("Couldn’t load the answer.", cx);
+                                this.set_detail_read_error(cx);
                                 None
                             }
                             Ok(None) => {
                                 this.notices.error = None;
                                 None
                             }
-                            Err(error) => {
-                                this.set_detail_read_error(read_error(&error), cx);
+                            Err(_) => {
+                                this.set_detail_read_error(cx);
                                 None
                             }
                         };
@@ -561,8 +561,8 @@ impl DecisionsView {
                             })
                             .collect();
                     }
-                    Err(error) => {
-                        this.set_detail_read_error(read_error(&error), cx);
+                    Err(_) => {
+                        this.set_detail_read_error(cx);
                     }
                 }
                 cx.notify();

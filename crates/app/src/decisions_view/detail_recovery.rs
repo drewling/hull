@@ -1,10 +1,8 @@
-use std::rc::Rc;
-
-use gpui::{Context, Window};
+use gpui::Context;
 use hull_core::{DecisionId, ProjectId};
 
 use super::DecisionsView;
-use crate::toast_stack::ToastWindowExt as _;
+use crate::toast_stack::{Failure, Notice, Retry, defer_toast, sync_error_toast};
 
 type DetailReadTarget = (
     Option<ProjectId>,
@@ -13,19 +11,13 @@ type DetailReadTarget = (
 );
 
 impl DecisionsView {
-    pub(super) fn set_detail_read_error(
-        &mut self,
-        error: impl Into<Rc<str>>,
-        cx: &mut Context<Self>,
-    ) {
-        self.detail_read_error = Some(error.into());
-        self.detail_read_dismissed = false;
+    pub(super) fn set_detail_read_error(&mut self, cx: &mut Context<Self>) {
+        self.detail_read_error = Some(Failure::default());
         self.schedule_detail_toast(cx);
     }
 
     pub(super) fn clear_detail_read_error(&mut self, cx: &mut Context<Self>) {
         if self.detail_read_error.take().is_some() {
-            self.detail_read_dismissed = false;
             self.schedule_detail_toast(cx);
         }
     }
@@ -43,87 +35,48 @@ impl DecisionsView {
     }
 
     pub(super) fn schedule_detail_toast(&self, cx: &mut Context<Self>) {
-        let handle = self.window_handle;
-        let view = cx.weak_entity();
-        cx.defer(move |cx| {
-            // The window or view may close before the deferred update.
-            handle
-                .update(cx, |_, window, cx| {
-                    view.update(cx, |view, cx| view.show_detail_toast(window, cx))
-                        .ok();
-                })
-                .ok();
-        });
-    }
-
-    fn show_detail_toast(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let key = ("detail-read", cx.entity_id());
-        window.remove_toast1::<Self>(key, cx);
-        let Some(error) = self.detail_read_error.clone().filter(|_| {
-            self.detail_active
-                && self.detail_visible
-                && !self.detail_read_dismissed
-                && !self.state.can_retry_answer()
-                && !self.state.answer_in_flight
-        }) else {
-            return;
-        };
-        let target = (
-            self.project_scope,
-            self.state.selected,
-            self.direct_decision_target,
-        );
-        let weak = cx.weak_entity();
-        let dismissed_view = weak.clone();
-        let dismissed_error = error.clone();
-        let retry_error = error.clone();
-        window.push_toast(
-            crate::toast_stack::Notice::error()
-                .id1::<Self>(key)
-                .message("Couldn’t load Inbox details.")
-                .with_dismiss("inbox-detail-dismiss")
-                .on_dismiss(move |_, cx| {
-                    dismissed_view
-                        .update(cx, |view, cx| {
-                            if view.detail_active
-                                && view.detail_visible
-                                && view
-                                    .detail_read_error
-                                    .as_ref()
-                                    .is_some_and(|live| Rc::ptr_eq(live, &dismissed_error))
-                            {
-                                view.detail_read_dismissed = true;
-                                cx.notify();
-                            }
-                        })
-                        .ok();
-                })
-                .action(move |_, _| {
-                    let weak = weak.clone();
-                    let error = retry_error.clone();
-                    crate::components::toast_retry("inbox-detail-retry").on_click(
-                        move |_, _, cx| {
-                            weak.update(cx, |view, cx| {
-                                view.retry_detail_read(target, &error, false, cx)
-                            })
-                            .ok();
+        defer_toast(self.window_handle, cx, |view, window, cx| {
+            let failure = view.detail_read_error.clone().filter(|_| {
+                view.detail_active
+                    && view.detail_visible
+                    && !view.state.can_retry_answer()
+                    && !view.state.answer_in_flight
+            });
+            let target = (
+                view.project_scope,
+                view.state.selected,
+                view.direct_decision_target,
+            );
+            let rendered = failure.clone();
+            sync_error_toast(
+                window,
+                cx,
+                Notice::error()
+                    .id1::<Self>(("detail-read", cx.entity_id()))
+                    .message("Couldn’t load Inbox details.")
+                    .with_dismiss("inbox-detail-dismiss"),
+                failure,
+                |view, _| view.detail_read_error.clone(),
+                rendered.map(|rendered| {
+                    Retry::new(
+                        || crate::components::toast_retry("inbox-detail-retry"),
+                        move |view: &mut Self, _, _, cx| {
+                            view.retry_detail_read(target, &rendered, cx)
                         },
                     )
                 }),
-            cx,
-        );
+            );
+        });
     }
 
     pub(super) fn retry_detail_read(
         &mut self,
         target: DetailReadTarget,
-        error: &Rc<str>,
-        dismissed: bool,
+        failure: &Failure,
         cx: &mut Context<Self>,
     ) {
         if !self.detail_active
             || !self.detail_visible
-            || self.detail_read_dismissed != dismissed
             || self.state.answer_in_flight
             || self.state.can_retry_answer()
             || (
@@ -131,10 +84,7 @@ impl DecisionsView {
                 self.state.selected,
                 self.direct_decision_target,
             ) != target
-            || !self
-                .detail_read_error
-                .as_ref()
-                .is_some_and(|live| Rc::ptr_eq(live, error))
+            || self.detail_read_error.as_ref() != Some(failure)
         {
             return;
         }

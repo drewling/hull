@@ -1,3 +1,4 @@
+use crate::toast_stack::{Failure, Retry, defer_toast, sync_error_toast};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Context, Focusable, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled,
@@ -37,7 +38,7 @@ pub(crate) fn command_footer_bindings() -> [gpui::KeyBinding; 2] {
 
 pub(super) struct CommandDiscoveryError {
     query: String,
-    identity: std::rc::Rc<()>,
+    identity: Failure,
 }
 
 #[derive(Clone, Copy)]
@@ -68,103 +69,57 @@ impl SeatView {
     }
 
     pub(super) fn sync_command_error_toast(&self, cx: &mut Context<Self>) {
-        let weak = cx.weak_entity();
-        let window = self.window_handle;
-        cx.defer(move |cx| {
-            window
-                .update(cx, |_, window, cx| {
-                    weak.update(cx, |view, cx| view.show_command_error_toast(window, cx))
-                        .ok();
-                })
-                .ok();
+        defer_toast(self.window_handle, cx, |view, window, cx| {
+            view.show_command_error_toast(window, cx)
         });
     }
 
     fn show_command_error_toast(&self, window: &mut Window, cx: &mut Context<Self>) {
         use crate::toast_stack::ToastWindowExt as _;
         let key = ("command-discovery", cx.entity_id());
-        window.remove_toast1::<Self>(key, cx);
         let Some(Err(error)) = &self.command_registry else {
+            window.remove_toast1::<Self>(key, cx);
             return;
         };
         let text = self.editor.read(cx).value();
-        if !self.active
-            || self.command_task.is_some()
-            || self.command_dismissed.as_deref() == Some(text.as_str())
-            || self.slash_word(cx).map(|(_, query)| query).as_ref() != Some(&error.query)
-            || self
-                .command_error_dismissed
-                .as_ref()
-                .is_some_and(|id| std::rc::Rc::ptr_eq(id, &error.identity))
-        {
-            return;
-        }
+        let shown = self.active
+            && self.command_task.is_none()
+            && self.command_dismissed.as_deref() != Some(text.as_str())
+            && self.slash_word(cx).map(|(_, query)| query).as_ref() == Some(&error.query);
         let target = self.target;
         let query = error.query.clone();
-        let identity = error.identity.clone();
-        let dismissed = identity.clone();
-        let dismiss = cx.weak_entity();
-        let retry = cx.weak_entity();
-        window.push_toast(
+        sync_error_toast(
+            window,
+            cx,
             crate::toast_stack::Notice::error()
                 .id1::<Self>(key)
                 .message("Couldn’t load commands.")
-                .with_dismiss("command-discovery-dismiss")
-                .on_dismiss(move |_, cx| {
-                    dismiss
-                        .update(cx, |view, cx| {
-                            if view
-                                .command_registry
-                                .as_ref()
-                                .and_then(|result| result.as_ref().err())
-                                .is_some_and(|error| {
-                                    std::rc::Rc::ptr_eq(&error.identity, &dismissed)
-                                })
-                            {
-                                view.command_error_dismissed = Some(dismissed.clone());
-                                cx.notify();
-                            }
-                        })
-                        .ok();
-                })
-                .action(move |_, _| {
-                    let weak = retry.clone();
-                    let query = query.clone();
-                    let identity = identity.clone();
-                    crate::components::toast_retry("command-discovery-retry").on_click(
-                        move |_, window, cx| {
-                            weak.update(cx, |view, cx| {
-                                let text = view.editor.read(cx).value();
-                                if view.active
-                                    && view.target == target
-                                    && view.command_task.is_none()
-                                    && view.command_dismissed.as_deref() != Some(text.as_str())
-                                    && !view.transcript.read(cx).is_initial_hull_history_pending()
-                                    && view.slash_word(cx).map(|(_, query)| query).as_ref()
-                                        == Some(&query)
-                                    && view
-                                        .command_registry
-                                        .as_ref()
-                                        .and_then(|result| result.as_ref().err())
-                                        .is_some_and(|error| {
-                                            std::rc::Rc::ptr_eq(&error.identity, &identity)
-                                        })
-                                    && !view
-                                        .command_error_dismissed
-                                        .as_ref()
-                                        .is_some_and(|id| std::rc::Rc::ptr_eq(id, &identity))
-                                {
-                                    view.command_registry = None;
-                                    view.focus_composer(window, cx);
-                                    view.update_command_suggestions(cx);
-                                }
-                            })
-                            .ok();
-                        },
-                    )
-                }),
-            cx,
+                .with_dismiss("command-discovery-dismiss"),
+            shown.then(|| error.identity.clone()),
+            |view, _| view.command_error().cloned(),
+            Some(Retry::new(
+                || crate::components::toast_retry("command-discovery-retry"),
+                move |view: &mut Self, _, window, cx| {
+                    let text = view.editor.read(cx).value();
+                    if view.active
+                        && view.target == target
+                        && view.command_task.is_none()
+                        && view.command_dismissed.as_deref() != Some(text.as_str())
+                        && !view.transcript.read(cx).is_initial_hull_history_pending()
+                        && view.slash_word(cx).map(|(_, query)| query).as_ref() == Some(&query)
+                    {
+                        view.command_registry = None;
+                        view.focus_composer(window, cx);
+                        view.update_command_suggestions(cx);
+                    }
+                },
+            )),
         );
+    }
+
+    fn command_error(&self) -> Option<&Failure> {
+        let error = self.command_registry.as_ref()?.as_ref().err()?;
+        Some(&error.identity)
     }
 
     pub(super) fn update_command_suggestions(&mut self, cx: &mut Context<Self>) {
@@ -199,7 +154,7 @@ impl SeatView {
                 let failed = result.is_err();
                 view.command_registry = Some(result.map_err(|_| CommandDiscoveryError {
                     query,
-                    identity: std::rc::Rc::new(()),
+                    identity: Failure::default(),
                 }));
                 view.sync_command_error_toast(cx);
                 if failed {

@@ -157,7 +157,7 @@ pub(crate) struct SeatView {
     files_focus: FocusHandle,
     attachment_task: Option<Task<()>>,
     effort_task: Option<Task<()>>,
-    effort_retry: Option<std::rc::Rc<effort::EffortSaveFailure>>,
+    effort_retry: Option<crate::toast_stack::Failure<effort::EffortSaveFailure>>,
     effort_save_owner: std::rc::Rc<()>,
     file_mention_task: Option<Task<()>>,
     project_files: Option<Result<std::rc::Rc<hull_runtime::ProjectFileSuggestions>, String>>,
@@ -166,7 +166,6 @@ pub(crate) struct SeatView {
         Result<hull_runtime::commands::CommandRegistry, command_suggestions::CommandDiscoveryError>,
     >,
     command_dismissed: Option<String>,
-    command_error_dismissed: Option<std::rc::Rc<()>>,
     command_enter_pending: bool,
     command_selected_index: Option<usize>,
     command_scroll: gpui::ScrollHandle,
@@ -709,7 +708,6 @@ impl SeatView {
             command_task: None,
             command_registry: None,
             command_dismissed: None,
-            command_error_dismissed: None,
             command_enter_pending: false,
             command_selected_index: None,
             command_scroll: gpui::ScrollHandle::new(),
@@ -866,7 +864,6 @@ impl SeatView {
             self.command_task = None;
             self.command_registry = None;
             self.command_dismissed = None;
-            self.command_error_dismissed = None;
             window.remove_toast1::<Self>(("command-discovery", cx.entity_id()), cx);
             self.command_selected_index = None;
             self.command_scroll.scroll_to_item(0);

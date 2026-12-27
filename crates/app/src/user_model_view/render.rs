@@ -32,7 +32,7 @@ impl Render for UserModelView {
             ));
         }
         if self.active
-            && self.dismissed
+            && self.failure.dismissed()
             && !self.loading
             && !window.has_toast1::<Self>(("profile", cx.entity_id()), cx)
             && let Some(error) = self.reload_error.clone()
@@ -47,7 +47,7 @@ impl Render for UserModelView {
                 .label("Retry loading profile")
                 .disabled(self.busy || self.confirmation.is_some())
                 .on_click(cx.listener(move |view, _, window, cx| {
-                    if view.dismissed {
+                    if view.failure.dismissed() {
                         view.retry_reload(&failure, &error, window, cx);
                     }
                 })),

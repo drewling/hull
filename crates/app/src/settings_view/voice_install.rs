@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::components::{settings_row_shell, settings_row_text};
 use crate::theme::{ActiveHullTheme as _, LABEL_SIZE, META_SIZE, spacing};
-use crate::toast_stack::{Notice, ToastWindowExt as _};
+use crate::toast_stack::{Failure, Notice, Retry, defer_toast, sync_error_toast};
 
 /// The action button's id. Its focus handle is the button's own, found again under this id.
 const ACTION_ID: &str = "voice-model-action";
@@ -29,7 +29,7 @@ pub(super) enum InstallState {
     Installing(InstallPhase),
     /// A stop was requested; the install only counts as stopped once it has actually returned.
     Cancelling,
-    Failed(Arc<()>, &'static str),
+    Failed(Failure, &'static str),
     Incomplete,
     Installed,
 }
@@ -154,7 +154,7 @@ impl VoiceInstall {
                         .as_ref()
                         .zip(rendered_visit)
                         .is_some_and(|(active, visit)| Arc::ptr_eq(active, visit))
-                    && Arc::ptr_eq(rendered, current)
+                    && rendered == current
             }
             (InstallState::Failed(..), _) | (_, InstallState::Failed(..)) => false,
             (rendered, current) => rendered == current,
@@ -225,7 +225,7 @@ impl VoiceInstall {
             InstallState::Incomplete => "Installation incomplete",
             _ => "Not installed",
         };
-        InstallState::Failed(Arc::new(()), status)
+        InstallState::Failed(Failure::default(), status)
     }
 
     pub(super) fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
@@ -238,62 +238,44 @@ impl VoiceInstall {
     }
 
     fn sync_failure_toast(&self, cx: &mut Context<Self>) {
-        let view = cx.weak_entity();
-        let handle = self.window;
-        cx.defer(move |cx| {
-            drop(handle.update(cx, |_, window, cx| {
-                drop(view.update(cx, |view, cx| view.show_failure_toast(window, cx)));
-            }));
+        defer_toast(self.window, cx, |view, window, cx| {
+            view.show_failure_toast(window, cx)
         });
     }
 
-    fn is_displayed_failure(&self, page: &Arc<()>, failure: &Arc<()>) -> bool {
-        !self.failure_dismissed
-            && self
-                .active
-                .as_ref()
-                .is_some_and(|active| Arc::ptr_eq(active, page))
-            && matches!(&self.state, InstallState::Failed(current, _) if Arc::ptr_eq(current, failure))
+    fn current_failure(&self) -> Option<&Failure> {
+        match &self.state {
+            InstallState::Failed(failure, _) => Some(failure),
+            _ => None,
+        }
     }
 
     fn show_failure_toast(&self, window: &Window, cx: &mut Context<Self>) {
-        let key = ("voice-install-failure", cx.entity_id());
-        let (Some(page), InstallState::Failed(failure, _), false) =
-            (&self.active, &self.state, self.failure_dismissed)
-        else {
-            window.remove_toast1::<Self>(key, cx);
-            return;
-        };
-        let view = cx.weak_entity();
-        let dismiss_view = view.clone();
-        let (page, failure) = (page.clone(), failure.clone());
-        let (dismiss_page, dismiss_failure) = (page.clone(), failure.clone());
-        window.push_toast(
-            Notice::error()
-                .id1::<Self>(key)
-                .message("Couldn’t install voice model.")
-                .with_dismiss("dismiss-voice-install-failure")
-                .on_dismiss(move |_, cx| {
-                    drop(dismiss_view.update(cx, |view, cx| {
-                        if view.is_displayed_failure(&dismiss_page, &dismiss_failure) {
-                            view.failure_dismissed = true;
-                            cx.notify();
-                        }
-                    }));
-                })
-                .action(move |_, _| {
-                    let (view, page, failure) = (view.clone(), page.clone(), failure.clone());
-                    crate::components::toast_retry("retry-voice-install-failure").on_click(
-                        move |_, _, cx| {
-                            drop(view.update(cx, |view, cx| {
-                                if view.is_displayed_failure(&page, &failure) {
-                                    view.start(cx);
-                                }
-                            }));
-                        },
-                    )
-                }),
+        let failure = self.active.as_ref().and(self.current_failure()).cloned();
+        let page = self.active.clone();
+        sync_error_toast(
+            window,
             cx,
+            Notice::error()
+                .id1::<Self>(("voice-install-failure", cx.entity_id()))
+                .message("Couldn’t install voice model.")
+                .with_dismiss("dismiss-voice-install-failure"),
+            failure,
+            |view, _| view.current_failure().cloned(),
+            Some(Retry::new(
+                || crate::components::toast_retry("retry-voice-install-failure"),
+                move |view: &mut Self, _, _, cx| {
+                    // A toast from an earlier visit to the page does nothing.
+                    if view
+                        .active
+                        .as_ref()
+                        .zip(page.as_ref())
+                        .is_some_and(|(active, page)| Arc::ptr_eq(active, page))
+                    {
+                        view.start(cx);
+                    }
+                },
+            )),
         );
     }
 
