@@ -83,7 +83,7 @@ impl SeatView {
                         PopupMenuItem::new("Instructions…")
                             .icon(gpui_kit::assets::IconName::ScrollText)
                             .on_click(move |_, window, cx| {
-                                super::instructions::open(
+                                crate::instructions_dialog::open_seat(
                                     data.clone(),
                                     (project, seat_id, &name),
                                     window,

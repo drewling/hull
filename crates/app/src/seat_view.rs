@@ -13,7 +13,6 @@ mod terminal;
 pub(crate) use command_suggestions::command_footer_bindings;
 pub(crate) use terminal::{TerminalExited, TerminalTabs, terminal_bindings};
 mod header;
-pub(crate) mod instructions;
 mod presentation;
 mod provider_recovery;
 mod pull_request;

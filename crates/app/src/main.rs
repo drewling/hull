@@ -16,6 +16,7 @@ mod format;
 mod hull_row;
 mod hull_spinner;
 mod hull_spinner_motion;
+mod instructions_dialog;
 mod interaction_motion;
 #[cfg(target_os = "macos")]
 mod keep_awake;
