@@ -23,7 +23,8 @@ async fn file_tools_and_shell_share_the_seat_working_folder() {
         tool_calls_turn(&[(
             "shell",
             "shell",
-            serde_json::json!({"command":"cat note.txt > seen.txt"}),
+            // An empty project_id means the current project; bash accepts `<(…)`.
+            serde_json::json!({"command":"cat <(cat note.txt) > seen.txt","project_id":""}),
         )]),
         tool_calls_turn(&[(
             "read",

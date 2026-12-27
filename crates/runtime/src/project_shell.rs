@@ -267,8 +267,10 @@ impl Runtime {
                         ProcessRunConfig {
                             authority,
                             root,
-                            executable: PathBuf::from("/bin/sh"),
-                            fixed_args: vec!["-c".into(), command].into(),
+                            executable: PathBuf::from("/bin/bash"),
+                            // bash for `<(…)`; xpg_echo keeps `echo` expanding escapes as sh did.
+                            fixed_args: vec!["-O".into(), "xpg_echo".into(), "-c".into(), command]
+                                .into(),
                             stdin_data: None,
                             timeout,
                             environment,

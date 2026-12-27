@@ -124,10 +124,12 @@ impl ToolCall {
         })
     }
 
-    /// Removes an argument sent as `null`, which models send for one they meant to leave out.
-    pub fn omit_null_argument(&mut self, name: &str) {
+    /// Removes an argument sent as `null`, or an empty string when its scope has a default.
+    pub fn omit_blank_argument(&mut self, name: &str, allow_empty: bool) {
         if let Some(arguments) = self.arguments.as_object_mut()
-            && arguments.get(name).is_some_and(JsonValue::is_null)
+            && arguments
+                .get(name)
+                .is_some_and(|value| value.is_null() || (allow_empty && value == ""))
         {
             arguments.remove(name);
         }
