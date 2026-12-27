@@ -105,11 +105,12 @@ impl Store {
                     None => {
                         let continuation_source: Option<String> = transaction
                             .query_row(
-                                "SELECT source_run_id FROM wake_intents WHERE delivered_run_id=?1",
+                                "SELECT continues_run FROM runs WHERE id=?1",
                                 [run.to_string()],
                                 |row| row.get(0),
                             )
-                            .optional()?;
+                            .optional()?
+                            .flatten();
                         let run = run.to_string();
                         source_task.is_none()
                             && (source_run.as_deref() == Some(run.as_str())

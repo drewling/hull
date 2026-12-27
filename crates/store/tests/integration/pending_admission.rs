@@ -631,7 +631,7 @@ fn ended_work_stays_pending_only_while_something_can_continue_it() {
     connection
         .execute_batch(&format!(
             "PRAGMA foreign_keys=OFF; DROP TABLE chat_resets; ALTER TABLE tasks ADD COLUMN source_revision_json TEXT;
-             ALTER TABLE tasks DROP COLUMN revision_root; ALTER TABLE tasks DROP COLUMN outcome_path_context; ALTER TABLE runs DROP COLUMN user_joined; ALTER TABLE seats DROP COLUMN unread_reply; ALTER TABLE decisions DROP COLUMN about_seat_id;
+             ALTER TABLE tasks DROP COLUMN revision_root; ALTER TABLE tasks DROP COLUMN outcome_path_context; ALTER TABLE runs DROP COLUMN user_joined; ALTER TABLE runs DROP COLUMN continues_run; ALTER TABLE runs DROP COLUMN answer_context; ALTER TABLE seats DROP COLUMN unread_reply; ALTER TABLE decisions DROP COLUMN about_seat_id;
              DROP TRIGGER waiting_request_stops_with_its_work;
              DROP INDEX tasks_by_parent; DROP INDEX tasks_by_owner_working; DROP INDEX tasks_by_owed_reply;
              ALTER TABLE tasks DROP COLUMN parent; ALTER TABLE tasks DROP COLUMN status; ALTER TABLE tasks DROP COLUMN reply;

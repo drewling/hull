@@ -4,7 +4,7 @@ use super::{
     parse_wake_stop_reason,
 };
 use hull_core::{DecisionId, MAX_DUE_WAKE_PAGE_SIZE, RunId, SeatId, WakeTarget};
-use rusqlite::{OptionalExtension as _, Row, params};
+use rusqlite::{Row, params};
 
 /// A pending, unstopped wake whose retry time has come. A shell completion waits for its saved
 /// result and for its source run to end without being stopped.
@@ -106,24 +106,6 @@ fn read_wake(row: &Row<'_>) -> Result<WakeIntent, StoreError> {
 }
 
 impl Store {
-    /// The stored answer context of the decision wake that started `run`.
-    ///
-    /// # Errors
-    /// Returns a database error.
-    pub fn answer_context_for_run(&self, run: RunId) -> Result<Option<String>, StoreError> {
-        self.with_connection(|connection| {
-            Ok(connection
-                .query_row(
-                    "SELECT continuation_context FROM wake_intents
-                     WHERE delivered_run_id=?1 AND decision_id IS NOT NULL",
-                    [run.to_string()],
-                    |row| row.get::<_, Option<String>>(0),
-                )
-                .optional()?
-                .flatten())
-        })
-    }
-
     /// Reads one bounded page of projects with due wakes, ordered by project ID.
     ///
     /// # Errors

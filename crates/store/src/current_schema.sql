@@ -158,6 +158,9 @@ CREATE TABLE runs(
     rewound INTEGER NOT NULL DEFAULT 0 CHECK(rewound IN (0,1)),
     -- A message the user typed while the seat was busy joined this turn, so it answers the user.
     user_joined INTEGER NOT NULL DEFAULT 0 CHECK(user_joined IN (0,1)),
+    -- The run whose command or question this one continues, and the answer that started it.
+    continues_run TEXT REFERENCES runs(id),
+    answer_context TEXT,
     UNIQUE(project_id,id),
     CHECK((project_id IS NULL)=(task_id IS NULL))
 );

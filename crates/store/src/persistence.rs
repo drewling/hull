@@ -819,6 +819,12 @@ CREATE TRIGGER waiting_request_stops_with_its_work AFTER UPDATE OF state ON task
 BEGIN
     UPDATE tasks SET status='stopped' WHERE id=NEW.id;
 END;",
+    // What a run continued, and the answer that started it, move from its wake onto the run.
+    "ALTER TABLE runs ADD COLUMN continues_run TEXT REFERENCES runs(id);
+ALTER TABLE runs ADD COLUMN answer_context TEXT;
+UPDATE runs SET continues_run=wake.source_run_id,
+    answer_context=CASE WHEN wake.decision_id IS NOT NULL THEN wake.continuation_context END
+    FROM wake_intents wake WHERE wake.delivered_run_id=runs.id;",
 ];
 
 /// Creates the schema or upgrades it; `true` when an existing database was upgraded.

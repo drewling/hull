@@ -77,6 +77,13 @@ impl Store {
                 if delivered != 1 {
                     return Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible));
                 }
+                transaction.execute(
+                    "UPDATE runs SET continues_run=wake.source_run_id,
+                         answer_context=CASE WHEN wake.decision_id IS NOT NULL
+                             THEN wake.continuation_context END
+                     FROM wake_intents wake WHERE runs.id=?1 AND wake.id=?2",
+                    params![run.id.to_string(), wake.to_string()],
+                )?;
             }
             if let Some(message) = initial_user_turn {
                 transaction.execute(
