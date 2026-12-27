@@ -469,7 +469,7 @@ final class Desktop {
       else { throw ToolError("Could not set frame. Inspect the current bounds before retrying.") }
       settle()
       return ["bounds": bounds(try axFrame(t.window))]
-    case "get_desktop_state", "zoom", "parse_visual_regions", "agent_display":
+    case "get_desktop_state", "zoom", "parse_visual_regions":
       return try capture.call(name, args)
     case "get_agent_cursor_state", "set_agent_cursor_motion", "set_agent_cursor_badge",
       "set_agent_cursor_theme":

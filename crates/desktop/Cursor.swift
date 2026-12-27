@@ -104,47 +104,24 @@ final class AgentCursor {
   }
 
   private var swing = Swing()
-  private var heading = CGPoint.zero
   private var reduceMotion: Bool {
     reduced == "on" || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
   }
 
   /// A slowed or dwelling cursor is being watched, so it arrives before the action does.
   var leads: Bool {
-    motion["timing"] as? String ?? "native" != "native"
-      || motion["glide_duration_ms"] as? Double ?? 100 > 100
+    motion["glide_duration_ms"] as? Double ?? 100 > 100
       || motion["dwell_after_click_ms"] as? Double ?? 0 > 0
   }
 
   private func setMotion(_ args: Fields) throws {
     var updated = motion
     for (key, value) in args where key != "session" && !(value is NSNull) {
-      switch key {
-      case "style", "timing":
-        let choices =
-          key == "style"
-          ? ["classic", "signature_arc", "magnetic", "adaptive", "spring_settle", "comet_swoop"]
-          : ["native", "fixed", "fitts", "deliberate", "calm", "relaxed", "steady"]
-        guard let choice = value as? String, choices.contains(choice) else {
-          throw ToolError("Unsupported cursor " + key)
-        }
-        updated[key] = choice
-      default:
-        let range: ClosedRange<Double>
-        switch key {
-        case "spring": range = 0.3...1
-        case "turn_radius": range = 1...1000
-        case "start_handle", "end_handle", "arc_size": range = 0...1
-        case "arc_flow": range = -1...1
-        case "glide_duration_ms", "dwell_after_click_ms", "idle_hide_ms":
-          range = 0...Double.greatestFiniteMagnitude
-        default: throw ToolError("Unknown cursor setting: " + key)
-        }
-        guard let number = value as? Double, range.contains(number) else {
-          throw ToolError("Out of range: " + key)
-        }
-        updated[key] = number
+      guard ["glide_duration_ms", "dwell_after_click_ms"].contains(key) else {
+        throw ToolError("Unknown cursor setting: " + key)
       }
+      guard let number = value as? Double, number >= 0 else { throw ToolError("Out of range: " + key) }
+      updated[key] = number
     }
     motion = updated
   }
@@ -252,8 +229,8 @@ final class AgentCursor {
     let size = content.frame.size
     window.setContentSize(size)
     window.contentView = content
-    let path = CursorPath(
-      from: point ?? destination, to: destination, heading: heading, motion: motion)
+    let from = point ?? destination
+    let duration = (motion["glide_duration_ms"] as? Double ?? 100) / 1000
     func turn(_ angle: Double) {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
@@ -269,13 +246,13 @@ final class AgentCursor {
         NSRect(origin: CGPoint(x: p.x - tip.x, y: height - p.y - tip.y), size: size),
         display: true)
     }
-    if let start = point, start != destination, window.isVisible, path.duration > 0, !reduceMotion {
+    if let start = point, start != destination, window.isVisible, duration > 0, !reduceMotion {
       let began = ProcessInfo.processInfo.systemUptime
       var last = start
       while true {
-        let t = (ProcessInfo.processInfo.systemUptime - began) / path.duration
+        let t = (ProcessInfo.processInfo.systemUptime - began) / duration
         if t >= 1 || reduceMotion { break }
-        let p = path.sample(t)
+        let p = arc(from: from, to: destination, t)
         let now = ProcessInfo.processInfo.systemUptime
         let elapsed = max(now - swing.time, 1 / 240)
         swing = swing.at(
@@ -287,7 +264,6 @@ final class AgentCursor {
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 1 / 60))
       }
     }
-    if path.distance > 0 { heading = path.direction }
     point = destination
     place(destination)
     turn(0)
@@ -321,77 +297,23 @@ final class AgentCursor {
     if click, let dwell = motion["dwell_after_click_ms"] as? Double, dwell > 0 {
       RunLoop.current.run(until: Date(timeIntervalSinceNow: dwell / 1000))
     }
-    let idle = motion["idle_hide_ms"] as? Double ?? 3000
-    if idle > 0 {
-      timer = Timer.scheduledTimer(withTimeInterval: idle / 1000, repeats: false) {
-        [weak window] _ in window?.orderOut(nil)
-      }
+    timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: false) {
+      [weak window] _ in window?.orderOut(nil)
     }
   }
 }
 
-private struct CursorPath {
-  let style: String
-  let duration, distance: Double
-  let direction: CGPoint
-  private let start, delta, first, second: CGPoint
-  private let damping: Double
-
-  init(from start: CGPoint, to end: CGPoint, heading: CGPoint, motion: Fields) {
-    self.start = start
-    delta = CGPoint(x: end.x - start.x, y: end.y - start.y)
-    distance = hypot(delta.x, delta.y)
-    direction = distance == 0 ? .zero : CGPoint(x: delta.x / distance, y: delta.y / distance)
-    let requested = motion["style"] as? String ?? "signature_arc"
-    style = requested == "adaptive" ? (distance > 300 ? "comet_swoop" : "magnetic") : requested
-    let timing = motion["timing"] as? String ?? "native"
-    let glide = motion["glide_duration_ms"] as? Double
-    let fitts = 0.08 + 0.06 * log2(1 + distance / 24)
-    switch timing {
-    case "fixed": duration = (glide ?? 1430) / 1000
-    case "fitts": duration = fitts
-    case "deliberate": duration = min(1.3, max(0.45, fitts * 2))
-    default:
-      duration = (glide ?? ["calm": 750, "relaxed": 450, "steady": 600][timing] ?? 100) / 1000
-    }
-    damping = motion["spring"] as? Double ?? 0.72
-    if style == "classic" {
-      let radius = min(distance / 2, motion["turn_radius"] as? Double ?? 80)
-      let tangent = heading == .zero ? direction : heading
-      first = CGPoint(x: tangent.x * radius, y: tangent.y * radius)
-      second = CGPoint(x: delta.x - direction.x * radius, y: delta.y - direction.y * radius)
-    } else {
-      let size = motion["arc_size"] as? Double ?? 0.25
-      let arc =
-        style == "magnetic" ? 0 : min(distance * 0.45, 84) * size * (style == "comet_swoop" ? 2 : 1)
-      let flow = motion["arc_flow"] as? Double ?? 0
-      let a = motion["start_handle"] as? Double ?? 0.3
-      let b = 1 - (motion["end_handle"] as? Double ?? 0.3)
-      first = CGPoint(
-        x: delta.x * a + direction.y * arc * (1 - flow),
-        y: delta.y * a - direction.x * arc * (1 - flow))
-      second = CGPoint(
-        x: delta.x * b + direction.y * arc * (1 + flow),
-        y: delta.y * b - direction.x * arc * (1 + flow))
-    }
-  }
-
-  func sample(_ t: Double) -> CGPoint {
-    let u: Double
-    switch style {
-    case "classic", "spring_settle":
-      let x = t * 10
-      let w = sqrt(1 - damping * damping)
-      let decay = w == 0 ? 1 + x : cos(w * x) + damping * sin(w * x) / w
-      u = 1 - exp(-damping * x) * decay * (1 - t * t)
-    case "magnetic": u = 1 - pow(1 - t, 3)
-    default: u = t * t * (3 - 2 * t)
-    }
-    let a = 3 * u * (1 - u) * (1 - u)
-    let b = 3 * u * u * (1 - u)
-    let c = u * u * u
-    return CGPoint(
-      x: start.x + a * first.x + b * second.x + c * delta.x,
-      y: start.y + a * first.y + b * second.y + c * delta.y)
-  }
+/// Where the tip is `t` of the way along its shallow arc, easing in and out.
+private func arc(from start: CGPoint, to end: CGPoint, _ t: Double) -> CGPoint {
+  let delta = CGPoint(x: end.x - start.x, y: end.y - start.y)
+  let distance = hypot(delta.x, delta.y)
+  // The bow, to one side of the straight line.
+  let bow = distance == 0 ? 0 : min(distance * 0.45, 84) * 0.25 / distance
+  let u = t * t * (3 - 2 * t)
+  let a = 3 * u * (1 - u) * (1 - u)
+  let b = 3 * u * u * (1 - u)
+  let c = u * u * u
+  return CGPoint(
+    x: start.x + delta.x * (a * 0.3 + b * 0.7 + c) + delta.y * bow * (a + b),
+    y: start.y + delta.y * (a * 0.3 + b * 0.7 + c) - delta.x * bow * (a + b))
 }
