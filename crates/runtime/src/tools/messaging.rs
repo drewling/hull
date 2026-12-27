@@ -315,19 +315,17 @@ pub(crate) async fn send_message(
             } else {
                 to.to_owned()
             };
-            let reply = if arguments.no_reply {
-                "No answer will come back.".to_owned()
-            } else {
+            let reply = match work {
+                _ if arguments.no_reply => "No answer will come back.".to_owned(),
                 // Said at the point of use: models otherwise sleep for the answer, or send a
                 // change as a second assignment.
-                let changes = work.map_or_else(String::new, |(_, task)| {
-                    format!(
-                        " To change or add to this assignment before then, set adds_to to {task}."
-                    )
-                });
-                format!(
-                    "The reply reaches you by itself: when nothing else needs doing, end your turn, and never sleep or poll to wait for it. Do not resend.{changes}"
-                )
+                Some((_, task)) => format!(
+                    "The reply reaches you by itself: when nothing else needs doing, end your turn, and never sleep or poll to wait for it. Do not resend. To change or add to this assignment before then, set adds_to to {task}."
+                ),
+                // A message to Hull creates no assignment, so no answer is owed.
+                None => format!(
+                    "{recipient} can reply in this chat. Do not resend while waiting for a reply."
+                ),
             };
             crate::tools::tool_success(
                 serde_json::json!({
@@ -520,7 +518,7 @@ impl Runtime {
         }
         let mut text = text + &self.worktree_note(from_seat).await?;
         if let Settle::Addition(task) = &settles {
-            text.push_str(&format!("\n\n(This adds to work {task}, which you already have from me. One answer covers both. Keep what you already passed on and send a teammate only what changed.)"));
+            text.push_str(&format!("\n\n(This adds to work {task}, which you already have from me. One answer covers both, and only your next final answer is sent: make it whole, including anything you wrote before reading this. Keep what you already passed on and send a teammate only what changed.)"));
         }
         let continuation = match &settles {
             Settle::Addition(task) => {

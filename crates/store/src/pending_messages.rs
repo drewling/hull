@@ -559,7 +559,7 @@ impl Store {
                  LEFT JOIN runs source ON source.id=request.requester_run
                  WHERE pending.id=?1 AND pending.seat_id=request.requester_seat
                    AND pending.task_id IN (request.parent,source.task_id))
-                 -- A change an earlier version saved for the requester's open request.
+                 -- An addition (`adds_to`), or a change to the requester's open request.
                  OR EXISTS(SELECT 1 FROM pending_messages pending
                      JOIN tasks task ON task.id=pending.task_id
                      WHERE pending.id=?1 AND pending.from_seat=task.requester_seat)",

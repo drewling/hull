@@ -1040,7 +1040,7 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
             "{after_send}"
         );
         assert!(
-            after_send.contains("Do not resend while waiting for a reply"),
+            after_send.contains("never sleep or poll to wait for it. Do not resend"),
             "{after_send}"
         );
         let last = requests[3].messages.last().unwrap();
