@@ -202,7 +202,7 @@ pub(super) fn create_seat_schema() -> hull_core::ToolSchema {
                 "model": {"type": "string", "description": "Model suited to the new seat's role, from seat_models in project.list_seats with include_models: true. Weigh known image support, output and context limits with the role and seat_preference; do not default to your own. Refresh one source when current choices matter. Required when more than one model is available."},
                 "source": {"type": "string", "description": "The matching source from seat_models when that model appears more than once. Omit when the model has one source."},
                 "effort": {"type": "string", "description": "Reasoning effort for the new seat, one of the efforts listed for that model in seat_models of project.list_seats (include_models: true). Set it only for an explicit user choice; otherwise omit it so Hull uses default_effort from Settings or seat_preference."},
-                "checkout": {"type": "string", "enum": ["shared", "worktree"], "description": "Where the seat works. shared (default): the project folder, with the user and other shared seats; mark files with project.claim_file before editing. worktree: its own Git worktree on a detached HEAD at the project's current commit, so it can edit the same files and run tests apart from everyone else. No branch is created: decide with the team when a seat needs one. Its messages name the folder and any branch. Use worktree when seats change the same code in parallel. A project outside Git always uses shared."}
+                "checkout": {"type": "string", "enum": ["shared", "worktree"], "description": "Where the seat works. shared (default): the project folder, with the user and other shared seats. worktree: its own Git worktree on a detached HEAD at the project's current commit, so it can edit the same files and run tests apart from everyone else. No branch is created: decide with the team when a seat needs one. Its messages name the folder and any branch. Use worktree when seats change the same code in parallel. A project outside Git always uses shared."}
             },
             "required": ["name"],
             "additionalProperties": false
@@ -233,16 +233,6 @@ impl ToolRegistration {
     pub fn project_edit(project: ProjectId) -> Self {
         let schema = project_edit_schema();
         Self::new(std::sync::Arc::new(super::FileEditTool { project, schema }))
-    }
-
-    /// Registers the tool that marks a shared file as being edited, or releases it.
-    #[must_use]
-    pub fn project_claim_file(project: ProjectId) -> Self {
-        let schema = project_claim_file_schema();
-        Self::new(std::sync::Arc::new(super::FileClaimTool {
-            project,
-            schema,
-        }))
     }
 
     /// Registers ripgrep-backed project content search.
@@ -439,23 +429,6 @@ pub(crate) fn project_edit_schema() -> hull_core::ToolSchema {
                 "version": {"type": "string", "minLength": 64, "maxLength": 64, "description": "Optional: the page version, checked against the read."}
             },
             "required": ["path", "old_string", "new_string"],
-            "additionalProperties": false
-        }),
-    )
-}
-
-pub(crate) fn project_claim_file_schema() -> hull_core::ToolSchema {
-    schema(
-        "project.claim_file",
-        serde_json::json!({
-            "type": "object",
-            "description": "Mark a file as being edited by you before you prepare a change, so other seats see who is editing it and cannot edit it through project file tools. Other seats can still read it. The claim clears when your edit is saved, when you release it, or when your run ends. Paths are relative to your working folder unless absolute.",
-            "properties": {
-                "path": {"type": "string"},
-                "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
-                "release": {"type": "boolean", "description": "Release your claim without saving a change."}
-            },
-            "required": ["path"],
             "additionalProperties": false
         }),
     )

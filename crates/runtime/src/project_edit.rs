@@ -313,13 +313,7 @@ pub(super) async fn edit(
 
     let identity = target.identity.clone();
     match runtime
-        .write_project_file(
-            target,
-            run.owner,
-            Some(current_hash),
-            Some(updated),
-            cancellation,
-        )
+        .write_project_file(target, Some(current_hash), Some(updated), cancellation)
         .await
     {
         Ok(Some(written)) => {
@@ -354,9 +348,6 @@ pub(super) async fn edit(
             "project file changed before the edit could be installed",
         ),
         Err(ProjectMutationWriteError::Cancelled) => ToolOutcome::Cancelled,
-        Err(ProjectMutationWriteError::Claimed(holder)) => {
-            error("file_claimed", &runtime.file_claim_message(holder).await)
-        }
         Err(ProjectMutationWriteError::InvalidPath) => {
             error("edit_failed", "project edit target is no longer valid")
         }

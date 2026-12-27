@@ -2,6 +2,13 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## Unreleased
+
+### Improved
+
+- Export setup and Import setup are gone from Settings. Setup files you already saved are left where they are.
+- Seats no longer mark files as being edited. Hull still refuses to overwrite a file that changed since a seat read it, and asks the seat to read it again.
+
 ## v0.1.1-beta.74 (2026-12-27) — Welcome Back
 
 ### Fixed

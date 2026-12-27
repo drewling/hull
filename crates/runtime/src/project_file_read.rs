@@ -106,21 +106,19 @@ impl Runtime {
             }
             DefaultProjectRead::Failed(error) => return Ok(error.outcome(&path)),
         };
-        if let Some(identity) = identity.as_ref() {
+        if let Some(identity) = identity {
             crate::project_edit::record_read(
                 self,
                 key,
                 crate::project_edit::ReadReceipt {
                     hash: hash.clone(),
                     page_range,
-                    identity: identity.clone(),
+                    identity,
                     usable_in_same_round: code_mode_scope.is_some(),
                 },
             );
         }
-        Ok(self
-            .annotate_file_read(outcome, identity.as_ref(), owner, (&hash, &resolved_path))
-            .await)
+        Ok(outcome)
     }
 }
 

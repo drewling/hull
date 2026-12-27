@@ -94,11 +94,10 @@ where
 }
 
 /// File tools whose paths may start with a project folder's name.
-const FOLDER_PATH_TOOLS: [&str; 8] = [
+const FOLDER_PATH_TOOLS: [&str; 7] = [
     "project.read_file",
     "project.write_file",
     "project.edit",
-    "project.claim_file",
     "project.apply_patch",
     "project.grep",
     "project.glob",

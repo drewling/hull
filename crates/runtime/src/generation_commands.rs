@@ -332,7 +332,6 @@ impl Runtime {
             if had_wakes {
                 runtime.start_shell_completion_scheduler();
             }
-            runtime.release_file_claims(run);
             runtime.forget_displayed_todo_revisions(run);
             runtime
                 .inner

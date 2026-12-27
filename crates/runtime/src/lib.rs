@@ -25,7 +25,6 @@ mod hooks;
 pub mod host_config;
 mod prompts;
 pub use prompts::{Prompt, PromptId, Prompts, RetiredEdit};
-mod file_claims;
 mod manual_compaction;
 mod message_helpers;
 mod network_path;
@@ -96,15 +95,9 @@ mod seat_messages;
 pub mod seat_model;
 mod seat_view;
 mod seat_working_directory_tool;
-mod setup_transfer;
 mod shell;
 mod side_reply;
 pub use project_shell::ShellActivity;
-pub use setup_transfer::{
-    SetupChange, SetupExportSummary, SetupFolder, SetupFolderUse, SetupHook, SetupHookPreview,
-    SetupImportChoices, SetupImportPlan, SetupItem, SetupMcpNeed, SetupMcpPreview, SetupSignIn,
-    SetupValueKind,
-};
 pub use shell::LiveShellOutput;
 mod shell_environment;
 mod skill_management;

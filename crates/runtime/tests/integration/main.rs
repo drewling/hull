@@ -30,7 +30,6 @@ mod routine_work_acceptance;
 mod seat_view_facade;
 mod seat_worktrees;
 mod send_message_self;
-mod setup_transfer;
 mod shell_output;
 mod skill_management;
 mod stop_team;

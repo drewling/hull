@@ -29,10 +29,7 @@ Use this when the user asks why Hull behaved a certain way, or before you rely o
 - project.list_retained_worktrees lists only Hull-owned checkouts that Git still registers for this project. It identifies active seats separately and gives Git's known protection reason. It never changes files, refs or worktrees.
 - invalid_project_root means the registered folder moved or is unavailable. Tell the user instead of retrying; they can pick the new folder with Locate Folder… in the project menu.
 
-## File claims
-- project.claim_file marks a file as yours before you prepare a change. It is optional and held in memory by your run: it clears when your edit saves, when you release it, when your run ends or when Hull restarts.
-- A claim stops other seats' project.write_file, project.edit and project.apply_patch (a patch with any claimed file changes nothing). It does not stop reads, which carry a note saying who is editing, and it does not stop shell commands. Claims follow the file itself, so the same relative path in two checkouts does not collide.
-- file_claimed with "X is editing this file" means another seat holds the claim. Do not retry in a loop: do other work, message X (or the lead) if you need the file, and try again later. Writes and claims go through one lock, so a claim check and its write cannot interleave; there is nothing to do about the lock itself.
+## Shared files
 - write_conflict or edit_conflict means the file changed since you read it: read it again and redo the change. project.edit needs a read of the file earlier in the same run.
 
 ## Away triage

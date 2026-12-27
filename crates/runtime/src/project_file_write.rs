@@ -256,7 +256,6 @@ impl Runtime {
         match self
             .write_project_file(
                 path,
-                run.owner,
                 expected_hash,
                 Some(std::io::Cursor::new(bytes)),
                 cancellation,
@@ -276,12 +275,6 @@ impl Runtime {
                 message: "project file changed before the write could be installed".into(),
             },
             Err(project_mutation::ProjectMutationWriteError::Cancelled) => ToolOutcome::Cancelled,
-            Err(project_mutation::ProjectMutationWriteError::Claimed(holder)) => {
-                ToolOutcome::Error {
-                    code: "file_claimed".into(),
-                    message: self.file_claim_message(holder).await,
-                }
-            }
             Err(project_mutation::ProjectMutationWriteError::InvalidPath) => ToolOutcome::Error {
                 code: "invalid_path".into(),
                 message: "project-relative path or root is invalid".into(),
