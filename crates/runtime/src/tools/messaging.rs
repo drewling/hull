@@ -114,7 +114,7 @@ pub(crate) fn tool_schema() -> ToolSchema {
         "send_message",
         serde_json::json!({
             "type": "object",
-            "description": "Send a task, decision, blocker or new evidence. Start work without announcing readiness, acknowledging instructions or relaying status. Your final answer goes back automatically. Do not send the result as a progress update first. When delegated work returns, use the result and give your final answer to the original sender. A delivered result needs no acknowledgement unless it adds a decision, question, evidence or assignment. Your own chat is not visible to the requester: send a requested progress update to Hull with `to: \"Hull\"` and `no_reply: true`. Use to for a teammate or Hull. To contact a project's designated lead, provide project_id alone; it is created if not yet initialized. To contact a specific project seat, add either to (the seat name) or seat_id, but not both. Successful calls create new messages; wait for a reply rather than resending. Do not automatically resend a failed call.",
+            "description": "Send a task, decision, blocker or new evidence. Start work without announcing readiness, acknowledging instructions or relaying status. Your final answer goes back automatically. Do not send the result as a progress update first. When delegated work returns, use the result and give your final answer to the original sender. A delivered result needs no acknowledgement unless it adds a decision, question, evidence or assignment. Your own chat is not visible to the requester: send a requested progress update to Hull with `to: \"Hull\"`. Hull only reads it; your final answer is what it answers. Use to for a teammate or Hull. To contact a project's designated lead, provide project_id alone; it is created if not yet initialized. To contact a specific project seat, add either to (the seat name) or seat_id, but not both. Successful calls create new messages; wait for a reply rather than resending. Do not automatically resend a failed call.",
             "properties": {
                 "to": {"type": "string", "description": "With project_id, the exact seat name. Without project_id, a teammate, Hull, or `<project name> lead`."},
                 "project_id": {"type": "string", "description": "Target project ID. Alone, addresses its designated lead; optionally add to or seat_id for a specific seat."},
@@ -263,6 +263,22 @@ pub(crate) async fn send_message(
     }
     let to_hull =
         target.is_none() && name_project.is_none() && to.trim().eq_ignore_ascii_case("hull");
+    // Hull gets the automatic answer, so what a seat sends it before then is only read. Waking
+    // Hull for both had it confirm the same work twice.
+    let early = to_hull && {
+        let (seat, hull) = (context.run.owner, runtime.hull_seat_id());
+        match runtime
+            .store_call(move |store| store.owes_answer(seat, hull))
+            .await
+        {
+            Ok(owes) => owes,
+            Err(error) => {
+                tracing::warn!(%error, "the seat's open request could not be read");
+                return tool_error("send_failed", "The message was not saved.");
+            }
+        }
+    };
+    let no_reply = arguments.no_reply || early;
     let mut serves = None;
     // Only a project seat's turn is joined by other senders' requests.
     if project.is_some()
@@ -288,7 +304,7 @@ pub(crate) async fn send_message(
             content: (arguments.text, None),
             run: Some((context.run.run, serves)),
             mission: arguments.mission_id,
-            settles: match (arguments.interrupt, arguments.no_reply, arguments.adds_to) {
+            settles: match (arguments.interrupt, no_reply, arguments.adds_to) {
                 (true, true, _) => Settle::Interrupt(Answer::NotOwed),
                 (true, false, _) => Settle::Interrupt(Answer::Owed),
                 (false, true, _) => Settle::Inform,
@@ -301,7 +317,7 @@ pub(crate) async fn send_message(
         Ok(Some((recipient_project, seat, work))) => {
             // The turn still owes its own request an answer when the work is for one that joined.
             let wait_for_reply = arguments.wait_for_reply && work.is_some() && serves.is_none();
-            if work.filter(|_| !arguments.no_reply).is_some() {
+            if work.filter(|_| !no_reply).is_some() {
                 context.effect.get_or_init(|| super::TurnEffect::Assigned {
                     wait: wait_for_reply,
                 });
@@ -321,6 +337,7 @@ pub(crate) async fn send_message(
                 to.to_owned()
             };
             let reply = match work {
+                _ if early => "Hull reads it without answering. Your final answer still reaches Hull by itself, so put your complete result there.".to_owned(),
                 _ if arguments.no_reply => "No answer will come back.".to_owned(),
                 // Said at the point of use: models otherwise sleep for the answer, or send a
                 // change as a second assignment.

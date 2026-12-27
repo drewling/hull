@@ -223,6 +223,21 @@ impl Store {
         })
     }
 
+    /// Whether `seat` still owes `requester` an answer.
+    ///
+    /// # Errors
+    /// Returns an error if the read fails.
+    pub fn owes_answer(&self, seat: SeatId, requester: SeatId) -> Result<bool, StoreError> {
+        self.with_connection(|connection| {
+            Ok(connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM tasks WHERE owner=?1 AND requester_seat=?2
+                     AND status IN ('waiting','working'))",
+                params![seat.to_string(), requester.to_string()],
+                |row| row.get(0),
+            )?)
+        })
+    }
+
     /// The unfinished requests and running commands of a project's seats, or one seat. With
     /// `commands_only`, only the requests a running command holds. Read before stopping them.
     ///

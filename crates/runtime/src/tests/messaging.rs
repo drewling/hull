@@ -3443,6 +3443,52 @@ async fn a_command_for_a_request_that_joined(stopped_later: bool) {
     assert!(store.owed_replies().unwrap().is_empty());
 }
 
+/// A seat that sends Hull its result and then finishes wakes Hull once, with the automatic answer.
+#[tokio::test]
+async fn an_early_message_to_hull_starts_no_turn_before_the_answer() {
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "early",
+            "send_message",
+            serde_json::json!({"to":"Hull","text":"North has 40 beds"}),
+        ),
+        text_turn("Forty beds"),
+        text_turn("The lead counted forty."),
+        text_turn("unwanted"),
+    ]));
+    let ids = BusySeat::new();
+    let runtime = busy_seat_runtime_with_tools(
+        root.path(),
+        provider.clone(),
+        ids,
+        vec![ToolRegistration::project_send_message(ids.project)],
+    )
+    .await;
+    runtime
+        .queue_seat_message(
+            (Some(ids.project), ids.bravo),
+            runtime.hull_seat_id(),
+            ("Count the beds".into(), None),
+            None,
+            None,
+            Settle::No,
+        )
+        .await
+        .unwrap();
+    eventually("Hull answers the reply", || async {
+        provider.request_count() >= 3 && !runtime.has_outstanding_work()
+    })
+    .await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    assert_eq!(provider.request_count(), 3);
+    provider.requests(|requests| {
+        let hull = format!("{:?}", requests[2].messages);
+        assert!(hull.contains("North has 40 beds"), "{hull}");
+        assert!(hull.contains("Forty beds"), "{hull}");
+    });
+}
+
 /// A request is not answered by the interim text of a turn that left a command running. The turn
 /// the command's exit wakes answers it, once. A command started for a request that joined the turn
 /// is waited for by that request alone.
