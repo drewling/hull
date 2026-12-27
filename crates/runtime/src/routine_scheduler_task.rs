@@ -341,6 +341,15 @@ async fn deliver_ready_continuations(
     let ready = runtime
         .store_call(|store| store.ready_continuations())
         .await?;
+    if !ready.is_empty() {
+        let now = tokio::time::Instant::now();
+        runtime
+            .inner
+            .handed_over
+            .lock()
+            .map_err(|_| crate::RuntimeError::StoreWorkerFailed)?
+            .retain(|_, handed_over| now.duration_since(*handed_over) < RESYNC);
+    }
     for message in ready {
         if stop.is_cancelled() {
             break;
