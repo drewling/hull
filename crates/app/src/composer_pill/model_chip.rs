@@ -5,7 +5,7 @@ use gpui::{Anchor, AnyElement, Context, Focusable, Window, div, prelude::*, px};
 use gpui_component::{FocusableExt as _, Icon, IconName, button::Button, popover::Popover};
 use std::rc::Rc;
 
-use super::focus::{ModelFocusTarget, UnavailablePickerPolicy, model_focus_target};
+use super::focus::model_chip_focusable;
 use super::{
     CHIP_LABEL_MAX_CHARS, CHIP_LABEL_MAX_WIDTH, CHIP_MAX_WIDTH, Composer, ComposerEvent,
     ModelChipState, model_menu,
@@ -137,35 +137,21 @@ struct ModelChipPresentation {
     can_open: bool,
 }
 
-#[derive(Clone, Copy)]
-struct ModelChipFocusActions {
-    has_model_menu: bool,
-    has_provider_settings: bool,
-    unavailable_picker_policy: UnavailablePickerPolicy,
-}
-
-/// Where focus goes when the model menu closes: the chip, Connect, or the editor.
+/// Where focus goes when the model menu closes: the chip or the editor.
 #[derive(Clone)]
 struct FocusRestore {
     state: Rc<std::cell::Cell<ModelChipState>>,
-    actions: ModelChipFocusActions,
+    has_model_menu: bool,
     picker: gpui::FocusHandle,
-    provider: gpui::FocusHandle,
     editor: gpui::Entity<gpui_component::input::TextareaState>,
 }
 
 impl FocusRestore {
     fn run(&self, window: &mut Window, cx: &mut gpui::App) {
-        let target = model_focus_target(
-            self.state.get(),
-            self.actions.has_model_menu,
-            self.actions.has_provider_settings,
-            self.actions.unavailable_picker_policy,
-        );
-        match target {
-            Some(ModelFocusTarget::Picker) => self.picker.focus(window, cx),
-            Some(ModelFocusTarget::ProviderSettings) => self.provider.focus(window, cx),
-            None => self.editor.read(cx).focus_handle(cx).focus(window, cx),
+        if model_chip_focusable(self.state.get(), self.has_model_menu) {
+            self.picker.focus(window, cx);
+        } else {
+            self.editor.read(cx).focus_handle(cx).focus(window, cx);
         }
     }
 }
@@ -174,9 +160,8 @@ impl Composer {
     fn focus_restore(&self) -> FocusRestore {
         FocusRestore {
             state: self.focus.model_chip_state.clone(),
-            actions: self.model_chip_focus_actions(),
+            has_model_menu: self.config.show_model_chip,
             picker: self.focus.model.clone(),
-            provider: self.focus.provider_settings.clone(),
             editor: self.editor.clone(),
         }
     }
@@ -197,7 +182,7 @@ impl Composer {
         .to_owned();
         ModelChipPresentation {
             label,
-            can_open: self.model_focus_target() == Some(ModelFocusTarget::Picker),
+            can_open: self.model_focusable(),
         }
     }
 
@@ -223,7 +208,7 @@ impl Composer {
     pub(super) fn model_chip(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let id = format!("{}.model", self.config.id_prefix);
         let presentation = self.model_chip_presentation();
-        let quiet = self.unavailable_picker_policy() == UnavailablePickerPolicy::KeepPicker;
+        let quiet = self.quiet_model_chip();
         // Opening the picker starts a reload, but that must not replace the open popover.
         let refreshing_open_menu =
             self.status.model_menu_open && self.status.model_chip_state == ModelChipState::Loading;
@@ -397,14 +382,6 @@ impl Composer {
                 (CONTROL_HEIGHT_SM / 2., !open),
             ))
             .into_any_element()
-    }
-
-    fn model_chip_focus_actions(&self) -> ModelChipFocusActions {
-        ModelChipFocusActions {
-            has_model_menu: self.config.show_model_chip,
-            has_provider_settings: self.config.provider_sign_in,
-            unavailable_picker_policy: self.unavailable_picker_policy(),
-        }
     }
 }
 

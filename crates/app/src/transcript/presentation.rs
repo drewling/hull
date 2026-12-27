@@ -34,9 +34,7 @@ use thinking::{ThinkingRow, render_thinking_row};
 pub(super) use tool_calls::{ToolGroups, background_shell_task};
 use tool_calls::{render_live_thinking_step, render_thinking_step, render_tool_call_row};
 #[cfg(test)]
-pub(super) use tool_calls::{
-    shell_result_text, tool_file_card_details, tool_name_display, tool_result_details_text,
-};
+pub(super) use tool_calls::{shell_result_text, tool_file_card_details, tool_result_details_text};
 
 const COMPACTING_CONTEXT: &str = "Compacting context…";
 pub(super) const MAX_HOOK_TOOL_RESULT_CHARS: usize = 1_200;

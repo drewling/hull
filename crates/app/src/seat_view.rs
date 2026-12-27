@@ -84,7 +84,6 @@ pub(crate) fn composer_config(show_model_chip: bool) -> ComposerConfig {
         show_routine: false,
         show_schedule: false,
         show_model_chip,
-        provider_sign_in: false,
     }
 }
 

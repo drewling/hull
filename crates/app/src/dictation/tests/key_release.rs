@@ -37,7 +37,6 @@ fn mounted_composer<'a>(
                     show_routine: false,
                     show_schedule: false,
                     show_model_chip: false,
-                    provider_sign_in: false,
                 },
                 editor.clone(),
                 Some(dictation),
