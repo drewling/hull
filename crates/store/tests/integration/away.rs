@@ -124,10 +124,13 @@ fn briefing_rejects_empty_authorized_scope_without_changing_policy() {
     let interval = crate::go_away(&store);
     let policy_before = store.away_policy().unwrap();
     assert!(matches!(
-        store.away_briefing(AwayBriefingInput {
-            interval,
-            authorized_projects: Vec::new(),
-            include_host: false,
+        store.away_briefing_page(hull_core::AwayBriefingPageInput {
+            briefing: AwayBriefingInput {
+                interval,
+                authorized_projects: Vec::new(),
+                include_host: false,
+            },
+            cursor: None,
         }),
         Err(StoreError::Read(hull_store::ReadErrorKind::LimitExceeded))
     ));

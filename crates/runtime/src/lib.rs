@@ -134,8 +134,8 @@ pub use host_config::{
     open_host_runtime, open_project_free_host_runtime,
 };
 pub use hull_core::{
-    AwayBriefing, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId, DecisionHistoryPage,
-    PodId, PresenceMode, ProjectCompletedWorkItem, ProjectCompletedWorkPage, SeatModelRoute,
+    AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId, DecisionHistoryPage, PodId,
+    PresenceMode, ProjectCompletedWorkItem, ProjectCompletedWorkPage, SeatModelRoute,
     SeatModelSelection, SetPresenceInput, WorkEvidenceArtifactSelection, WorkOutcomeCursor,
     WorkOutcomePage,
 };

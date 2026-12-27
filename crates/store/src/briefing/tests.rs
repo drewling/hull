@@ -125,12 +125,15 @@ fn briefing(
     store: &Store,
     project: ProjectId,
     interval: AwayIntervalId,
-) -> hull_core::AwayBriefing {
+) -> hull_core::AwayBriefingPage {
     store
-        .away_briefing(AwayBriefingInput {
-            interval,
-            authorized_projects: vec![project],
-            include_host: false,
+        .away_briefing_page(hull_core::AwayBriefingPageInput {
+            briefing: AwayBriefingInput {
+                interval,
+                authorized_projects: vec![project],
+                include_host: false,
+            },
+            cursor: None,
         })
         .unwrap()
 }
@@ -231,10 +234,13 @@ fn oversized_persisted_evidence_is_rejected_before_read_or_completion() {
         Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded))
     ));
     assert!(matches!(
-        store.away_briefing(AwayBriefingInput {
-            interval,
-            authorized_projects: vec![project],
-            include_host: false,
+        store.away_briefing_page(hull_core::AwayBriefingPageInput {
+            briefing: AwayBriefingInput {
+                interval,
+                authorized_projects: vec![project],
+                include_host: false,
+            },
+            cursor: None,
         }),
         Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded))
     ));

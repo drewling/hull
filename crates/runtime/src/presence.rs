@@ -1,4 +1,4 @@
-use hull_core::{Actor, AwayBriefing, AwayInterval, AwayIntervalId, AwayPolicy, SetPresenceInput};
+use hull_core::{Actor, AwayInterval, AwayIntervalId, AwayPolicy, SetPresenceInput};
 
 use crate::{Runtime, RuntimeError};
 
@@ -47,18 +47,6 @@ impl Runtime {
             crate::ask_user::route_waiting_away_questions(self).await;
         }
         Ok(())
-    }
-
-    /// Reads the local user's briefing across Hull chat and projects.
-    ///
-    /// # Errors
-    /// Returns an error when the Store read cannot be admitted or the briefing cannot be read.
-    pub async fn away_briefing(
-        &self,
-        interval: AwayIntervalId,
-    ) -> Result<AwayBriefing, RuntimeError> {
-        self.store_call(move |store| store.local_user_away_briefing(interval))
-            .await
     }
 
     /// Reads one page of the local user's briefing with the current authorized scope.

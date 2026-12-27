@@ -70,12 +70,6 @@ pub struct AwayBriefingInput {
     pub include_host: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct AwayBriefing {
-    pub interval: crate::AwayIntervalId,
-    pub items: Vec<BriefingItem>,
-}
-
 /// One bounded Away briefing read, optionally continued from a prior page.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AwayBriefingPageInput {

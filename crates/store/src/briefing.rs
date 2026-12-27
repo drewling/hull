@@ -1,6 +1,6 @@
 use hull_core::{
-    ArtifactRef, AwayBriefing, AwayBriefingInput, AwayBriefingPageInput, BriefingItem,
-    BriefingKind, BriefingSeat, DecisionId, DecisionSnapshot, ProjectId, TaskId,
+    ArtifactRef, AwayBriefingInput, AwayBriefingPageInput, BriefingItem, BriefingKind,
+    BriefingSeat, DecisionId, DecisionSnapshot, ProjectId, TaskId,
 };
 use rusqlite::Transaction;
 
@@ -94,17 +94,6 @@ pub(super) fn briefing_text(value: &str) -> String {
 }
 
 impl Store {
-    /// Reads the local user's briefing, including Hull chat and every recorded project.
-    ///
-    /// # Errors
-    /// Returns an error when the project scope or briefing cannot be read.
-    pub fn local_user_away_briefing(
-        &self,
-        interval: hull_core::AwayIntervalId,
-    ) -> Result<AwayBriefing, StoreError> {
-        self.away_briefing(self.local_user_briefing_input(interval)?)
-    }
-
     /// Reads one page for the local user, reauthorizing the project scope on every request.
     ///
     /// # Errors
@@ -135,40 +124,6 @@ impl Store {
             authorized_projects,
             include_host: true,
         })
-    }
-
-    /// Reads an activity-derived briefing for the caller-authorized projects.
-    ///
-    /// Evidence values identify durable references linked to the represented work or decision.
-    /// They do not prove that the referenced file is still available or unchanged. Artifact
-    /// consumers must perform their normal authorization and content-hash checks when opening it.
-    ///
-    /// # Errors
-    /// Returns an error when authorization, record integrity, or bounds fail.
-    pub fn away_briefing(&self, input: AwayBriefingInput) -> Result<AwayBriefing, StoreError> {
-        let AwayBriefingInput {
-            interval,
-            authorized_projects,
-            include_host,
-        } = input;
-        let mut cursor = None;
-        let mut items = Vec::new();
-        loop {
-            let page = self.away_briefing_page(AwayBriefingPageInput {
-                briefing: AwayBriefingInput {
-                    interval,
-                    authorized_projects: authorized_projects.clone(),
-                    include_host,
-                },
-                cursor,
-            })?;
-            items.extend(page.items);
-            cursor = page.next_cursor;
-            if cursor.is_none() {
-                break;
-            }
-        }
-        Ok(AwayBriefing { interval, items })
     }
 }
 

@@ -94,10 +94,6 @@ fn continuation_freezes_activity_membership_and_authorization_scope() {
             break;
         }
     }
-    assert_eq!(
-        local_items,
-        store.local_user_away_briefing(interval).unwrap().items
-    );
     assert_eq!(local_items.len(), 205);
 
     let first = store
@@ -214,8 +210,8 @@ fn continuation_rehydrates_mutable_task_values_without_changing_order_keys() {
         .away_briefing_page(page_input(briefing.clone(), None))
         .unwrap();
     assert_eq!(first.items.len(), 100);
-    let before = store.away_briefing(briefing.clone()).unwrap();
-    let target = before.items.get(100).unwrap().clone();
+    let before = collect_pages(&store, &briefing);
+    let target = before.get(100).unwrap().clone();
     let target_task = target.task.unwrap();
     sql(&directory)
         .execute(
