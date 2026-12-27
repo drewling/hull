@@ -61,6 +61,26 @@ pub(super) fn blocker_reason(preview: String, truncated: bool) -> String {
     }
 }
 
+/// A Markdown report bounded like other briefing text, but cut between lines so a value or
+/// table cell is never shown half written.
+pub(super) fn report_preview(value: &str) -> String {
+    let Some((end, next)) = value.char_indices().nth(MAX_BRIEFING_TEXT_CHARS) else {
+        return value.to_owned();
+    };
+    let lines = value.get(..end).and_then(|head| {
+        if next == '\n' {
+            Some(head)
+        } else {
+            head.rsplit_once('\n').map(|(lines, _)| lines)
+        }
+    });
+    match lines.map(str::trim_end) {
+        // A blank line first, or the ellipsis would become another table row.
+        Some(lines) if !lines.is_empty() => format!("{lines}\n\n…"),
+        _ => briefing_text(value),
+    }
+}
+
 pub(super) fn briefing_text(value: &str) -> String {
     let mut chars = value.chars();
     let mut bounded = chars
@@ -175,7 +195,7 @@ pub(super) fn work_briefing_item(
         seat: fact.seat.clone(),
         summary: title.as_deref().map(briefing_text),
         detail: if completed {
-            outcome.as_deref().map(briefing_text)
+            outcome.as_deref().map(report_preview)
         } else {
             None
         },

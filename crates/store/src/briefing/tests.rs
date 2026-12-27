@@ -362,3 +362,15 @@ fn set_interval_presence(
         })
         .unwrap();
 }
+
+#[test]
+fn long_report_is_cut_between_lines() {
+    let table = "| Region | Cases |\n| --- | --- |\n| North | 75 |";
+    let intro = "a".repeat(512 - table.chars().count() - "\n\n| South | 2".len());
+    let report = format!("{intro}\n\n{table}\n| South | 23 |");
+
+    assert_eq!(
+        super::report_preview(&report),
+        format!("{intro}\n\n{table}\n\n…")
+    );
+}
