@@ -27,5 +27,14 @@ export function generateStaticParams() {
 export async function generateMetadata(props: PageProps<'/[[...slug]]'>) {
   const page = source.getPage((await props.params).slug);
   if (!page) notFound();
-  return { title: page.data.title, description: page.data.description };
+  const title = page.data.seoTitle ?? page.data.title;
+  const { description } = page.data;
+  const url = `https://drewling.github.io/hull/docs${page.url.replace(/\/?$/, '/')}`;
+  return {
+    title,
+    description,
+    alternates: { canonical: url },
+    openGraph: { title, description, url, type: 'article', images: 'https://drewling.github.io/hull/og.png' },
+    twitter: { card: 'summary_large_image' },
+  };
 }

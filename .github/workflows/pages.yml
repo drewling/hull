@@ -67,6 +67,18 @@ jobs:
           npm ci
           npm run build
           cp -R out ../website/docs
+      - name: List every canonical page in the sitemap
+        run: |
+          # A page is listed by its own canonical link, so new pages join and redirect stubs do not repeat.
+          {
+            echo '<?xml version="1.0" encoding="UTF-8"?>'
+            echo '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            grep -rhoE '<link rel="canonical" href="[^"]+"' website --include='*.html' |
+              sed -E 's|.*href="([^"]+)"|  <url><loc>\1</loc></url>|' | sort -u
+            echo '</urlset>'
+          } > website/sitemap.xml
+          grep -Fq '<loc>https://drewling.github.io/hull/</loc>' website/sitemap.xml
+          grep -Fq '<loc>https://drewling.github.io/hull/docs/providers/</loc>' website/sitemap.xml
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - id: upload
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1

@@ -1,0 +1,33 @@
+# Hull
+
+> Hull is a native Mac app for running a team of AI agents: you brief a project lead, follow each assignment and answer questions in one Inbox.
+
+Hull is beta, free and open source (Apache 2.0). It runs on Apple silicon with macOS 26 or later and needs a model provider: a ChatGPT or Claude sign-in, an API key or a local model. Releases are signed with a Developer ID and notarized by Apple. Homebrew: `brew install --cask drewling/tap/hull`.
+
+## Product
+
+- [Overview](https://drewling.github.io/hull/): what Hull does
+- [How Hull works](https://drewling.github.io/hull/features.html)
+- [Teams and projects](https://drewling.github.io/hull/teams.html)
+- [Inbox and Away](https://drewling.github.io/hull/inbox-away.html)
+- [Models, tools and routines](https://drewling.github.io/hull/models-tools.html)
+- [Download and set up](https://drewling.github.io/hull/download.html)
+- [Changelog](https://drewling.github.io/hull/changelog.html)
+
+## Guide
+
+- [Get started](https://drewling.github.io/hull/docs/)
+- [Connect a model provider and web search](https://drewling.github.io/hull/docs/providers/)
+- [Give agent seats work and review it](https://drewling.github.io/hull/docs/seats/)
+- [Inbox and Away](https://drewling.github.io/hull/docs/inbox-and-away/)
+- [Routines](https://drewling.github.io/hull/docs/routines/)
+- [MCP servers and computer use](https://drewling.github.io/hull/docs/mcp/)
+- [Commands and skills](https://drewling.github.io/hull/docs/skills-and-commands/)
+- [Hooks](https://drewling.github.io/hull/docs/hooks/)
+- [Command line](https://drewling.github.io/hull/docs/cli/)
+- [Project import and data](https://drewling.github.io/hull/docs/projects-and-data/)
+
+## Source
+
+- [GitHub repository](https://github.com/drewling/hull)
+- [Releases](https://github.com/drewling/hull/releases)
