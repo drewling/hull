@@ -34,9 +34,9 @@ pub(crate) const DELIVERIES: &str = "deliveries AS (
                 ROW_NUMBER() OVER (PARTITION BY COALESCE(t.reply_message_id,t.id)
                     ORDER BY t.rowid DESC,t.outcome_declared_at DESC,t.id DESC)) AS newest_revision
      FROM (SELECT *, rowid, reply_message_id IS NOT NULL
-                  AND reply_message_id IS json_extract(input_json,'$[0].id') AS reply
+                  AND reply_message_id IS json_extract(input_json,'$[0].id') AS is_reply
            FROM tasks WHERE project_id=?1 AND state='completed' AND outcome_revision IS NOT NULL) t
-     WHERE t.accepted_at IS NOT NULL OR (t.delivery_requested=1 AND NOT t.reply))";
+     WHERE t.accepted_at IS NOT NULL OR (t.delivery_requested=1 AND NOT t.is_reply))";
 
 impl Store {
     /// Reads the newest `limit` result previews, newest delivery first, for Project Home.
@@ -261,11 +261,10 @@ mod tests {
             if owner == lead && !notice {
                 work.scope = lead_scope.get();
             }
+            store
+                .insert_pending_message(&message, Some((&work, origin)))
+                .unwrap();
             if notice {
-                // A notice is born settled.
-                store
-                    .insert_final_reply_message(&message, Some((&work, origin)), &[])
-                    .unwrap();
                 // Pre-upgrade synthetic replies used their own message as the settled marker.
                 sql(
                     &store,
@@ -273,9 +272,6 @@ mod tests {
                     params![task.to_string(), message.id.to_string()],
                 );
             } else {
-                store
-                    .insert_pending_message(&message, Some((&work, origin)))
-                    .unwrap();
                 // Earlier versions linked a correction to the assignment it revised.
                 if let Some(root) = next_revision.take() {
                     sql(
@@ -288,6 +284,12 @@ mod tests {
             }
             let target = hull_core::RunTarget::Project { project, task };
             let run = begin_run(&store, target, owner);
+            // The turn read its message, as admission records.
+            sql(
+                &store,
+                "DELETE FROM pending_messages WHERE task_id=?1",
+                [task.to_string()],
+            );
             (task, run)
         };
         let request_delivery = |task: TaskId| {

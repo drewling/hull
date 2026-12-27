@@ -11,9 +11,6 @@ pub struct WithdrawnQuestion {
     pub decision: hull_core::DecisionId,
     /// `None` for a Hull chat question.
     pub project: Option<hull_core::ProjectId>,
-    pub requester: hull_core::SeatId,
-    /// The run and task that asked, when nothing else is left to continue that task.
-    pub asked: Option<(hull_core::RunId, hull_core::TaskId)>,
 }
 
 #[derive(Clone, Copy)]
@@ -92,54 +89,47 @@ impl Store {
             if request.state != DecisionState::Open {
                 return Err(StoreError::Decision(crate::DecisionErrorKind::InvalidState));
             }
-            let asked =
-                self.withdraw_settling(&transaction, &snapshot, Actor::Seat(owner), reason)?;
+            self.withdraw_settling(&transaction, &snapshot, Actor::Seat(owner), reason)?;
             transaction.commit()?;
-            Ok(WithdrawnQuestion {
-                decision,
-                project,
-                requester: owner,
-                asked,
-            })
+            Ok(WithdrawnQuestion { decision, project })
         })
     }
 
     /// Withdraws one open question and ends the task that asked it when nothing else is left to
-    /// continue it, returning that task and its run so whoever asked for the work can be told.
+    /// continue it. No later turn answers a request that stopped on the question, so why it went
+    /// away is its answer.
     fn withdraw_settling(
         &self,
         transaction: &Transaction<'_>,
         snapshot: &DecisionSnapshot,
         actor: Actor,
         reason: &str,
-    ) -> Result<Option<(hull_core::RunId, hull_core::TaskId)>, StoreError> {
+    ) -> Result<(), StoreError> {
         self.withdraw_in(transaction, snapshot, actor, reason)?;
-        let asked: Option<(String, String)> = transaction
+        let asked: Option<String> = transaction
             .query_row(
-                "SELECT asked.id,asked.task_id FROM decisions
-                 JOIN runs asked ON asked.id=source_run_id
-                 WHERE decision_id=?1 AND asked.task_id IS NOT NULL
-                     AND NOT EXISTS(SELECT 1 FROM runs
-                         LEFT JOIN decisions other ON other.source_run_id=runs.id AND other.state='open'
-                         WHERE runs.task_id=asked.task_id
-                             AND (runs.state='running' OR other.decision_id IS NOT NULL))
-                     AND NOT EXISTS(SELECT 1 FROM wake_intents
-                         WHERE task_id=asked.task_id AND state='pending' AND stop_reason IS NULL)
-                     AND NOT EXISTS(SELECT 1 FROM pending_messages
-                         WHERE task_id=asked.task_id AND claimed_run IS NULL)",
+                "SELECT asked.task_id FROM decisions JOIN runs asked ON asked.id=source_run_id
+                 WHERE decision_id=?1",
                 [snapshot.request.id.to_string()],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| row.get(0),
             )
-            .optional()?;
-        let asked = asked
-            .map(|(run, task)| {
-                Ok::<_, StoreError>((crate::parse_id(&run)?, crate::parse_id(&task)?))
-            })
-            .transpose()?;
-        if let Some((_, task)) = asked {
-            crate::runs::close_ended_task(transaction, task)?;
-        }
-        Ok(asked)
+            .optional()?
+            .flatten();
+        let Some(task) = asked else {
+            return Ok(());
+        };
+        transaction.execute(
+            concat!(
+                "UPDATE tasks SET status='answered',reply=?2
+                 WHERE id=?1 AND status='waiting' AND NOT ",
+                crate::requests::held!("tasks.id")
+            ),
+            params![
+                task,
+                format!("I withdrew the question this work was waiting on: {reason}")
+            ],
+        )?;
+        crate::runs::close_ended_task(transaction, crate::parse_id(&task)?)
     }
 
     /// Withdraws every open question that only mattered while `seat` was on the team, whoever
@@ -167,11 +157,10 @@ impl Store {
         questions
             .into_iter()
             .map(|question| {
+                self.withdraw_settling(transaction, &question, actor, &reason)?;
                 Ok(WithdrawnQuestion {
                     decision: question.request.id,
                     project: question.request.scope.project(),
-                    requester: question.request.origin.requester,
-                    asked: self.withdraw_settling(transaction, &question, actor, &reason)?,
                 })
             })
             .collect()

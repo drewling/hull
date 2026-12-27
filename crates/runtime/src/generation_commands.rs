@@ -324,6 +324,7 @@ impl Runtime {
             // Completion wakes are admitted only after this run releases the seat. Dropping the
             // guard before announcing them makes the existing scheduler notification deterministic.
             drop(active_guard);
+            runtime.send_owed_replies(None).await;
             runtime
                 .announce_shell_completions(notification.change.project, notification.change.owner)
                 .await;

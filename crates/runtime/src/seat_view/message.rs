@@ -600,15 +600,16 @@ impl Runtime {
                 }
             }
             if active.is_empty() && waiting.is_empty() {
+                let outside: Vec<_> = owed.iter().copied().collect();
                 self.store_change_with_team_definition(
                     project,
                     Some(project),
                     None,
-                    move |store| store.delete_mission(project, mission),
+                    move |store| store.delete_mission(project, mission, &outside),
                 )
                 .await?;
                 drop(submission);
-                self.answer_deleted_work(project, owed).await;
+                self.send_owed_replies(Some(project)).await;
                 return Ok(());
             }
             drop(submission);

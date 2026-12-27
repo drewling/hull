@@ -763,12 +763,10 @@ async fn save_request(
     let saved = row.clone();
     runtime
         .store_call(move |store| match run {
-            Some(run) => store.insert_pending_message_for_run(
-                &saved,
-                Some((&work, None)),
-                (run, None),
-                false,
-            ),
+            Some(run) => {
+                let serves = store.transcript_run_context(run)?.task();
+                store.insert_pending_message_for_run(&saved, Some((&work, serves)), (run, None))
+            }
             None => store.insert_pending_message(&saved, Some((&work, None))),
         })
         .await
@@ -1328,7 +1326,6 @@ async fn answer_lost_between_finishing_and_saving(request_text: &str) {
         .start_delivery(pending)
         .await
         .unwrap()
-        .handle
         .wait_for_completion()
         .await
         .unwrap();
@@ -1470,7 +1467,7 @@ async fn a_finished_answer_goes_out_before_a_new_request_is_read() {
             tool_turn(
                 "progress",
                 "send_message",
-                serde_json::json!({"to":"Alpha", "text":"I have checked the first half.", "no_reply": true, "requires_work": false}),
+                serde_json::json!({"to":"Alpha", "text":"I have checked the first half.", "no_reply": true}),
             ),
             text_turn("Alpha's requested result is ready."),
             text_turn("Charlie's unrelated result is ready."),
@@ -1577,7 +1574,7 @@ async fn a_notice_that_needs_no_reply_never_wakes_its_sender() {
         tool_turn(
             "notice",
             "send_message",
-            serde_json::json!({"to": "Alpha", "text": "The beds moved", "no_reply": true, "requires_work": false, "interrupt": true}),
+            serde_json::json!({"to": "Alpha", "text": "The beds moved", "no_reply": true, "interrupt": true}),
         ),
         text_turn("Forty beds"),
         text_turn("Forty beds"),
@@ -1619,7 +1616,7 @@ async fn a_notice_that_needs_no_reply_never_wakes_its_sender() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-/// A teammate's notice and one-way work reach the next request of the turn answering the user,
+/// A teammate's notice and request reach the next request of the turn answering the user,
 /// while the message the user queued waits, in Hull chat, a lead's chat and a seat's.
 #[tokio::test]
 async fn a_notice_reaches_the_turn_answering_the_user() {
@@ -1676,7 +1673,7 @@ async fn a_notice_reaches_the_turn_answering_the_user() {
         started.notified().await;
         for (text, settles) in [
             ("The API changed", Settle::Inform),
-            ("Forty beds", Settle::OneWay),
+            ("Forty beds", Settle::No),
         ] {
             runtime
                 .queue_seat_message(
@@ -2166,18 +2163,12 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
         finish(&runtime, alpha_run, ids.alpha).await;
         let (later_task, later_run) = begin_requester(&runtime, ids.project, ids.alpha).await;
         let correction = serde_json::json!({
-            "to": "Bravo", "text": "keep the changelog concise", "no_reply": true,
-            "requires_work": true
+            "to": "Bravo", "text": "keep the changelog concise"
         });
-        let accepted = receipt(send(later_task, later_run, correction).await);
-        let task: TaskId = serde_json::from_value(accepted["task"].clone()).unwrap();
-        runtime
-            .store_call(move |store| {
-                assert!(store.open_request(task, ids.bravo)?.is_none());
-                Ok(())
-            })
-            .await
-            .unwrap();
+        assert!(matches!(
+            send(later_task, later_run, correction).await,
+            ToolOutcome::Success { .. }
+        ));
         // A view rereads the queue only when told to, so joining and leaving it must both say so.
         let mut queued_run_changed = async |run| {
             tokio::time::timeout(std::time::Duration::from_secs(10), async {
@@ -2190,7 +2181,7 @@ async fn busy_project_seat_receives_ordered_scope_updates_in_its_next_call() {
             .expect("a queue change should be published");
         };
         let independent = serde_json::json!({
-            "to": "Bravo", "text": "audit storage", "no_reply": true, "requires_work": true
+            "to": "Bravo", "text": "audit storage"
         });
         assert!(matches!(
             send(later_task, later_run, independent).await,
@@ -2459,7 +2450,7 @@ async fn unrelated_requests_reach_a_busy_seat_together_and_each_sender_is_answer
         assert!(!answers[0].contains("still building"), "{}", answers[0]);
     }
     let store = hull_store::Store::open(root.path().join("store.sqlite")).unwrap();
-    assert!(store.unanswered_requests().unwrap().is_empty());
+    assert!(store.owed_replies().unwrap().is_empty());
     assert!(store.pending_messages(None).unwrap().is_empty());
     assert!(
         store
@@ -2615,7 +2606,7 @@ async fn a_request_that_joined_a_turn_never_waits_for_work_the_turn_passed_on() 
                 && (heard || case == Turn::Cancelled)
                 && (case != Turn::ForDora || !calls(dora).is_empty())
                 && runtime
-                    .store_call(|store| store.unanswered_requests())
+                    .store_call(|store| store.owed_replies())
                     .await
                     .unwrap()
                     .is_empty()
@@ -2639,7 +2630,7 @@ async fn a_request_that_joined_a_turn_never_waits_for_work_the_turn_passed_on() 
             );
         }
         let store = Store::open(root.path().join("store.sqlite")).unwrap();
-        assert!(store.unanswered_requests().unwrap().is_empty(), "{case:?}");
+        assert!(store.owed_replies().unwrap().is_empty(), "{case:?}");
         let left = store.pending_messages(Some(ids.project)).unwrap();
         assert!(left.is_empty(), "{case:?}: {left:?}");
     }
@@ -2838,7 +2829,7 @@ async fn work_passed_on_holds_only_the_request_it_is_for() {
             assert_eq!(heard.len(), 1, "{heard:?}");
             assert!(heard[0].1.contains("the garden is fine"), "{heard:?}");
             let store = Store::open(root.path().join("store.sqlite")).unwrap();
-            assert!(store.unanswered_requests().unwrap().is_empty());
+            assert!(store.owed_replies().unwrap().is_empty());
             continue;
         }
         step(helper, 0).await;
@@ -2846,7 +2837,7 @@ async fn work_passed_on_holds_only_the_request_it_is_for() {
         step(second.0, again).await;
         eventually("every request is answered", || async {
             runtime
-                .store_call(|store| store.unanswered_requests())
+                .store_call(|store| store.owed_replies())
                 .await
                 .unwrap()
                 .is_empty()
@@ -2868,122 +2859,6 @@ async fn work_passed_on_holds_only_the_request_it_is_for() {
         let left = store.pending_messages(Some(ids.project)).unwrap();
         assert!(left.is_empty(), "{for_alpha}: {left:?}");
     }
-}
-
-/// A change sent with `updates` is the same request: its sender gets one answer for both, and
-/// nothing reported while the work for it is still out.
-#[tokio::test]
-async fn a_change_to_open_work_is_answered_once_with_it() {
-    let root = tempfile::tempdir().unwrap();
-    let ids = BusySeat::new();
-    let gates: Vec<_> = (0..8)
-        .map(|_| Arc::new(tokio::sync::Notify::new()))
-        .collect();
-    let mut provider = ScriptedProvider::new(Vec::new()).with_responder(|_, messages| {
-        let said = side_reply::said(messages);
-        let turn = messages
-            .iter()
-            .filter(|message| message.role() == Role::Assistant)
-            .count();
-        if said.contains("Message from Bravo") {
-            text_turn("forty beds")
-        } else if !said.contains("Message from Alpha") {
-            text_turn("noted")
-        } else {
-            match turn {
-                0 => tool_turn(
-                    "send",
-                    "send_message",
-                    serde_json::json!({"to":"Charlie", "text":"count the beds"}),
-                ),
-                1 => text_turn("asked Charlie"),
-                2 => text_turn("still waiting"),
-                _ => text_turn("forty beds and six trees"),
-            }
-        }
-    });
-    for (call, release) in gates.iter().enumerate() {
-        provider =
-            provider.with_gate_at_call(call, Arc::new(tokio::sync::Notify::new()), release.clone());
-    }
-    let provider = Arc::new(provider);
-    let runtime = busy_seat_runtime_with_tools(
-        root.path(),
-        provider.clone(),
-        ids,
-        vec![ToolRegistration::project_send_message(ids.project)],
-    )
-    .await;
-    let charlie = SeatId::new();
-    runtime
-        .create_seat(ids.project, charlie, "Charlie".into(), "worker".into())
-        .await
-        .unwrap();
-    let step = async |seat: SeatId, turn: usize| {
-        eventually("the seat's next call", || async {
-            calls_of(&provider, seat).len() > turn
-        })
-        .await;
-        gates[calls_of(&provider, seat)[turn].0].notify_one();
-    };
-    let idle = async || {
-        eventually("Bravo is idle", || async {
-            !runtime
-                .working_seats()
-                .contains(&(Some(ids.project), ids.bravo))
-        })
-        .await;
-    };
-    let request = ask_and_finish(
-        &runtime,
-        ids,
-        ids.alpha,
-        "count beds",
-        hull_core::RunState::Completed,
-    )
-    .await;
-    step(ids.bravo, 0).await;
-    step(ids.bravo, 1).await;
-    idle().await;
-    let (_, run) = begin_requester(&runtime, ids.project, ids.alpha).await;
-    let update = runtime
-        .queue_seat_message(
-            (Some(ids.project), ids.bravo),
-            ids.alpha,
-            ("add trees".into(), None),
-            Some((run, None, None)),
-            None,
-            Settle::Update(request),
-        )
-        .await
-        .unwrap();
-    assert_eq!(update, Some((ids.project, request)));
-    finish(&runtime, run, ids.alpha).await;
-    step(ids.bravo, 2).await;
-    idle().await;
-    assert!(calls_of(&provider, ids.alpha).is_empty());
-    step(charlie, 0).await;
-    step(ids.bravo, 3).await;
-    step(ids.alpha, 0).await;
-    eventually("Alpha is answered", || async {
-        runtime
-            .store_call(|store| store.unanswered_requests())
-            .await
-            .unwrap()
-            .is_empty()
-    })
-    .await;
-    let state = runtime
-        .store_call(move |store| store.work_snapshot(ids.project, request, 1))
-        .await
-        .unwrap()
-        .state;
-    assert_eq!(state, hull_core::TaskState::Completed);
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    let heard = heard(&provider, ids.alpha);
-    assert_eq!(heard.len(), 1, "{heard:?}");
-    assert!(heard[0].contains("forty beds and six trees"), "{heard:?}");
-    assert!(!heard[0].contains("still waiting"), "{heard:?}");
 }
 
 /// Two busy seats that ask each other for something both get an answer.
@@ -3073,7 +2948,7 @@ async fn two_busy_seats_that_ask_each_other_are_both_answered() {
     assert_eq!(answers(ids.alpha, "Bravo says yes"), 1);
     assert_eq!(answers(ids.bravo, "Alpha says yes"), 1);
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
-    assert!(store.unanswered_requests().unwrap().is_empty());
+    assert!(store.owed_replies().unwrap().is_empty());
     assert!(
         store
             .pending_messages(Some(ids.project))
@@ -3445,7 +3320,7 @@ async fn a_command_for_a_request_that_joined(stopped_later: bool) {
     let ran = std::fs::read_to_string(root.path().join("runs")).unwrap();
     assert_eq!(ran.lines().count(), 1);
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
-    assert!(store.unanswered_requests().unwrap().is_empty());
+    assert!(store.owed_replies().unwrap().is_empty());
 }
 
 /// A request is not answered by the interim text of a turn that left a command running. The turn
@@ -3558,7 +3433,7 @@ async fn a_request_waits_for_the_command_its_turn_left_running() {
             assert!(!reply.contains("started, waiting"), "{reply}");
         });
         let store = Store::open(root.path().join("store.sqlite")).unwrap();
-        assert!(store.unanswered_requests().unwrap().is_empty());
+        assert!(store.owed_replies().unwrap().is_empty());
         let work = store.project_work_page(ids.project, None, 10).unwrap();
         let titles: Vec<_> = work
             .items

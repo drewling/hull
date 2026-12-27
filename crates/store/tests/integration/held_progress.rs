@@ -50,7 +50,10 @@ fn held_hull_progress_survives_migration_and_two_reopens_once() {
          ALTER TABLE runs DROP COLUMN user_joined;
          ALTER TABLE seats DROP COLUMN unread_reply;
          ALTER TABLE decisions DROP COLUMN about_seat_id;
-         ALTER TABLE tasks DROP COLUMN needs_no_answer;
+         DROP TRIGGER waiting_request_stops_with_its_work;
+         DROP INDEX tasks_by_parent; DROP INDEX tasks_by_owner_working; DROP INDEX tasks_by_owed_reply;
+         ALTER TABLE tasks DROP COLUMN parent; ALTER TABLE tasks DROP COLUMN status; ALTER TABLE tasks DROP COLUMN reply;
+         ALTER TABLE tasks ADD COLUMN origin_task TEXT;
          ALTER TABLE tasks DROP COLUMN delivery_requested;
          ALTER TABLE seats DROP COLUMN todo_source_run_id;
          ALTER TABLE seats DROP COLUMN todo_source_task_id;

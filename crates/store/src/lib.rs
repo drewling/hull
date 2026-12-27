@@ -38,6 +38,7 @@ mod project_paths;
 mod project_reads;
 mod project_tree;
 mod project_work;
+mod requests;
 mod restart_interrupt;
 mod routine;
 mod runs;
@@ -78,11 +79,12 @@ use hull_core::{
 };
 pub use hull_core::{DueWakePage, DueWakeProjectPage, WakeIntent, WakeState};
 /// Complete project-scoped Active-work candidates and their durable read cursor.
-pub use pending_messages::{PendingMessage, RunOutcome, RunWorkCompletion, TurnRequest};
+pub use pending_messages::{PendingMessage, RunWorkCompletion, TurnRequest};
 pub use persistence::PersistenceError;
 pub use project_active_work::ProjectToolActiveWorkPage;
 pub use project_paths::validate_project_root;
 use project_work::MAX_PROJECT_ROSTER_LIMIT;
+pub use requests::OwedReply;
 pub(crate) use runs::{
     RUN_COLUMNS, load_run, parse_run, raw_run, validate_run_attempt_owner, validate_run_owner,
 };
@@ -113,7 +115,7 @@ const MAX_PROJECT_LIST_LIMIT: usize = 500;
 const BASELINE_SCHEMA_VERSION: i64 = 113;
 /// Current SQLite schema version: the baseline plus one per migration. The release workflow
 /// reads this literal, and a test checks it against `persistence::MIGRATIONS`.
-pub const CURRENT_SCHEMA_VERSION: i64 = 139;
+pub const CURRENT_SCHEMA_VERSION: i64 = 140;
 /// SQLite `application_id` stamped on every Hull database ("HULL" in ASCII).
 const HULL_APPLICATION_ID: i64 = 0x4855_4C4C;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);

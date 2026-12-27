@@ -42,7 +42,7 @@ impl Store {
                     transaction.execute(
                         "UPDATE tasks SET state='pending',revision=revision+1
                          WHERE id=?1 AND state='cancelled' AND cancellation_revision IS NULL
-                             AND outcome_revision IS NULL AND reply_message_id IS NULL
+                             AND outcome_revision IS NULL AND reply_message_id IS NULL AND reply IS NULL
                              AND (SELECT state FROM runs WHERE task_id=?1 ORDER BY started_at DESC,rowid DESC LIMIT 1)
                                  IN ('failed','interrupted')",
                         [task.to_string()],
@@ -51,6 +51,13 @@ impl Store {
                 crate::chat_reset::apply_chat_reset(&transaction, run.seat, run.id, task)?;
             }
             let context = super::runs::begin_run_in_transaction(&transaction, run)?;
+            // A turn started by a message or a wake serves the request; a user's own does not.
+            if let Some(task) = context.task()
+                && (wake.is_some()
+                    || pending_message.is_some_and(|message| message.user_message.is_none()))
+            {
+                crate::requests::start(&transaction, task)?;
+            }
             if let Some((wake, context)) = wake {
                 let delivered = transaction.execute(
                     "UPDATE wake_intents SET state='delivered', delivered_run_id=?2, attempts=attempts+1

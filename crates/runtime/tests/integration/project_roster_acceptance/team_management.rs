@@ -350,7 +350,8 @@ async fn a_fresh_start_waits_for_open_work_then_applies_once() {
     let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
     database
         .execute(
-            "INSERT INTO tasks(id,project_id,title,owner,requester_seat) VALUES(?1,?2,'Notes',?3,?4)",
+            "INSERT INTO tasks(id,project_id,title,owner,requester_seat,status)
+             VALUES(?1,?2,'Notes',?3,?4,'waiting')",
             [
                 TaskId::new().to_string(),
                 project.to_string(),

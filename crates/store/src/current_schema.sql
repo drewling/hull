@@ -211,17 +211,17 @@ CREATE TABLE tasks(
     owner TEXT,
     -- The seat whose message created this task; its final answer goes back to it.
     requester_seat TEXT,
-    -- The sender's run, so an active Hull request can claim only its own replies.
+    -- The sender's run, whose work the answer resumes when the request holds none.
     requester_run TEXT REFERENCES runs(id),
-    -- The request this task serves for its requester: an answer coming back to that request's
-    -- owner continues it, so a delegated request stays open until its result returns.
-    origin_task TEXT,
+    -- The requester's work this request was sent for, which stays open until the answer is back.
+    parent TEXT,
+    -- A request's one status, NULL when nobody is owed an answer.
+    status TEXT CHECK(status IN ('waiting','working','answered','failed','stopped')),
+    -- The request's answer; a message delivers it once, naming itself in reply_message_id.
+    reply TEXT,
     -- The first assignment of the chain this one revises; Delivered shows only a chain's latest.
     revision_root TEXT REFERENCES tasks(id),
-    -- The one automatic reply that settled this request, if it has returned.
     reply_message_id TEXT,
-    -- One-way work whose sender wants no answer back.
-    needs_no_answer INTEGER NOT NULL DEFAULT 0 CHECK(needs_no_answer IN (0,1)),
     state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','completed','cancelled')),
     blocked_reason TEXT,
     mission_id TEXT,
@@ -336,7 +336,14 @@ CREATE TABLE wake_intents(
 CREATE UNIQUE INDEX wake_by_decision ON wake_intents(decision_id) WHERE decision_id IS NOT NULL;
 CREATE INDEX decisions_by_inbox ON decisions(project_id,state,urgency,created_at,decision_id);
 CREATE INDEX decisions_by_project_state ON decisions(project_id,state,created_at,decision_id);
-CREATE INDEX tasks_by_requester_run ON tasks(requester_run,reply_message_id) WHERE requester_run IS NOT NULL;
+CREATE INDEX tasks_by_parent ON tasks(parent) WHERE parent IS NOT NULL;
+CREATE INDEX tasks_by_owner_working ON tasks(owner) WHERE status='working';
+CREATE INDEX tasks_by_owed_reply ON tasks(status) WHERE reply IS NOT NULL AND reply_message_id IS NULL;
+CREATE TRIGGER waiting_request_stops_with_its_work AFTER UPDATE OF state ON tasks
+    WHEN NEW.state='cancelled' AND NEW.status='waiting'
+BEGIN
+    UPDATE tasks SET status='stopped' WHERE id=NEW.id;
+END;
 CREATE INDEX tasks_by_project_owner_state ON tasks(project_id,owner,state,id);
 CREATE INDEX tasks_by_project_id ON tasks(project_id,id);
 CREATE INDEX pods_by_project_created ON pods(project_id,created_at,id);

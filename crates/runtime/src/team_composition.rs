@@ -838,7 +838,7 @@ pub(super) async fn remove_seat(
     if !questions.is_empty() {
         removed.push_str(" Open questions about it were withdrawn.");
     }
-    runtime.settle_withdrawn_questions(run, questions).await;
+    runtime.settle_withdrawn_questions(questions).await;
     let worktree = match checkout {
         Ok(Some(worktree)) => worktree,
         Ok(None) => return success(removed),

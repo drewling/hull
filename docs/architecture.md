@@ -72,11 +72,13 @@ summary stays in memory across the seat's runs; Stop, a manual compaction and qu
 Everything saved for a running seat joins at its next model request, after the current generation
 or tool batch, whoever sent it: Hull chat, a lead, a seat or the user. Several messages arrive
 together, in order, once. Only a message the user chose to queue waits for a turn of its own.
-Each request keeps its own task and requester, so its question, outcome and Delivered result stay
-together. A change to open work names it (`send_message`'s `updates`) and joins that request, so one
-answer and one result cover both. Any other correction is an ordinary message with a task of its own.
-Hull chat reads each saved answer once. It keeps the original request and later corrections attached so it can report
-incomplete work honestly and incorporate later answers without polling teammates.
+Each request between seats is one `tasks` row: sender (`requester_seat`), recipient (`owner`), the
+sender's work it was sent for (`parent`), `status` and `reply`. Status is `waiting`, `working`,
+`answered`, `failed` or `stopped`, and every change is written in the transaction that causes it
+(`requests.rs`). A request stays `waiting` while it has a child that is waiting, working or not yet
+delivered, a saved message, a background command or an open question. Restart, Underway and Stop read
+this status, and `Runtime::send_owed_replies` delivers every saved answer once,
+including after a restart. A correction is an ordinary message with a request of its own.
 
 A foreground shell command does not hold a message back. Once something is waiting, the command
 has two seconds to finish, then moves to the background. A command that has run for two minutes

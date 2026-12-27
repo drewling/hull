@@ -42,12 +42,6 @@ impl Runtime {
         }
         let started = std::time::Instant::now();
         tracing::info!(name: "hull.timing.local_setup_started", stage = "local_setup", "turn preparation started");
-        // The user's own turn, or one nobody asked for, has no requester to answer.
-        let answers_own_task = input.wake_admission.is_some()
-            || input
-                .pending_message
-                .as_ref()
-                .is_some_and(|message| message.user_message.is_none());
         let mut activation = *super::generation_admission::prepare(self, input, active_run).await?;
         let mut prompt_layers = Vec::new();
         let mut age_note = None;
@@ -584,7 +578,7 @@ impl Runtime {
                         owes_nothing = self
                             .store_call(move |store| {
                                 Ok(store.joined_tasks(run)?.is_empty()
-                                    && store.work_is_waiting(run, task)?)
+                                    && store.work_is_waiting(task)?)
                             })
                             .await?;
                     }
@@ -812,18 +806,6 @@ impl Runtime {
             {
                 outcome = stopped();
             }
-            let mut joined_tasks = Vec::new();
-            if outcome.state() == RunState::Completed && claimed_updates {
-                match self.store_call(move |store| store.joined_tasks(run)).await {
-                    Ok(tasks) => joined_tasks = tasks,
-                    Err(error) => outcome = generation_finalization::Outcome::Failed(error),
-                }
-            }
-            if cancellation.is_cancelled()
-                && !matches!(outcome, generation_finalization::Outcome::Failed(_))
-            {
-                outcome = stopped();
-            }
             if outcome.was_cancelled() {
                 self.discard_pending_summary((project, owner));
                 self.discard_side_replies(|seat| seat == (project, owner));
@@ -857,11 +839,6 @@ impl Runtime {
             };
             match persisted {
                 Ok(released_messages) => {
-                    joined_tasks.retain(|joined| {
-                        !released_messages
-                            .iter()
-                            .any(|message| message.work.is_some_and(|(_, task)| task == *joined))
-                    });
                     for message in released_messages {
                         self.spawn_delivery(message);
                     }
@@ -872,19 +849,6 @@ impl Runtime {
                 }
             }
             *terminal = terminal_state;
-            if terminal_state == Some(RunState::Completed)
-                && let Some(project) = project
-                && !joined_tasks.is_empty()
-            {
-                let own = task.filter(|_| answers_own_task);
-                self.send_final_answer(crate::tools::messaging::FinalAnswer {
-                    run,
-                    project,
-                    tasks: own.into_iter().chain(joined_tasks).collect(),
-                    seat: owner,
-                })
-                .await;
-            }
             outcome.into_result()
         }
     }

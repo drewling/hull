@@ -681,6 +681,144 @@ CREATE INDEX tasks_by_requester_run ON tasks(requester_run,reply_message_id) WHE
 CREATE INDEX tasks_by_project_owner_state ON tasks(project_id,owner,state,id);
 CREATE INDEX tasks_by_project_id ON tasks(project_id,id);
 DROP TABLE slices;",
+    // Each request between seats is one record: its parent work, status and answer. Only an answer
+    // the previous build would still send at launch is kept as owed, so the upgrade neither loses
+    // one nor sends or wakes anything that build would not have.
+    "ALTER TABLE tasks ADD COLUMN parent TEXT;
+ALTER TABLE tasks ADD COLUMN status TEXT CHECK(status IN ('waiting','working','answered','failed','stopped'));
+ALTER TABLE tasks ADD COLUMN reply TEXT;
+CREATE TEMP TABLE owing AS SELECT id FROM tasks WHERE requester_seat IS NOT NULL AND requester_seat<>owner
+    AND needs_no_answer=0 AND outcome IS NOT NULL;
+UPDATE tasks SET parent=COALESCE(
+    (SELECT origin.id FROM tasks origin WHERE origin.id=tasks.origin_task AND origin.owner=tasks.requester_seat),
+    (SELECT sending.id FROM runs source JOIN tasks sending ON sending.id=source.task_id
+        WHERE source.id=tasks.requester_run AND source.seat_id=tasks.requester_seat
+            AND NOT (sending.reply_message_id IS NULL AND sending.id IN (SELECT id FROM owing))))
+    WHERE requester_seat IS NOT NULL;
+UPDATE tasks SET parent=NULL WHERE parent IN (SELECT sent_to.id FROM tasks sent_to WHERE sent_to.requester_seat=tasks.owner);
+UPDATE tasks SET status=CASE WHEN reply_message_id IS NOT NULL THEN 'answered'
+        WHEN state='pending' THEN 'waiting' WHEN state='cancelled' THEN 'stopped' ELSE 'answered' END
+    WHERE id IN (SELECT id FROM owing);
+CREATE INDEX tasks_by_parent ON tasks(parent) WHERE parent IS NOT NULL;
+CREATE INDEX tasks_by_owner_working ON tasks(owner) WHERE status='working';
+CREATE INDEX tasks_by_owed_reply ON tasks(status) WHERE reply IS NOT NULL AND reply_message_id IS NULL;
+CREATE TEMP TABLE unsent AS
+    SELECT request.id AS request, run.id AS run, run.state AS state, run.error AS error,
+        run.task_id AS task
+    FROM runs run JOIN tasks task ON task.id=run.task_id
+    LEFT JOIN tasks origin ON origin.id=task.origin_task
+    JOIN tasks request ON request.id=CASE
+        WHEN origin.owner=run.seat_id THEN origin.id WHEN task.owner=run.seat_id THEN task.id END
+    WHERE run.state IN ('completed','failed') AND run.rewound=0
+        AND run.rowid=(SELECT latest.rowid FROM runs latest WHERE latest.task_id=run.task_id
+            AND latest.seat_id=run.seat_id ORDER BY latest.started_at DESC, latest.rowid DESC LIMIT 1)
+        AND request.id IN (SELECT id FROM owing) AND request.reply_message_id IS NULL
+    UNION ALL
+    SELECT request.id, run.id, run.state, run.error, joined.id
+    FROM runs run
+    CROSS JOIN tasks joined ON joined.project_id=run.project_id AND joined.owner=run.seat_id
+    LEFT JOIN tasks origin ON origin.id=joined.origin_task
+    CROSS JOIN tasks request ON request.id=CASE
+        WHEN origin.owner=run.seat_id THEN origin.id ELSE joined.id END
+    CROSS JOIN transcripts ON transcripts.run_id=run.id AND message_id IN (
+        SELECT json_extract(joined.input_json,'$[0].id')
+        UNION ALL SELECT sent.reply_message_id FROM tasks sent JOIN runs source ON source.id=sent.requester_run
+            LEFT JOIN tasks passed ON passed.id=sent.origin_task
+            WHERE sent.requester_seat=run.seat_id
+                AND joined.id=CASE WHEN passed.owner=run.seat_id THEN passed.id ELSE source.task_id END)
+    WHERE run.rowid IN (SELECT MAX(rowid) FROM runs GROUP BY seat_id
+            UNION SELECT read.rowid FROM tasks held
+                JOIN transcripts input ON input.message_id=json_extract(held.input_json,'$[0].id')
+                JOIN runs read ON read.id=input.run_id
+                WHERE held.state='pending')
+        AND run.state='completed' AND run.rewound=0
+        AND CASE joined.state
+            WHEN 'completed' THEN run.rowid=(SELECT MAX(rowid) FROM runs WHERE seat_id=run.seat_id)
+            WHEN 'pending' THEN NOT EXISTS(SELECT 1 FROM runs WHERE task_id=joined.id)
+                AND NOT EXISTS(SELECT 1 FROM pending_messages WHERE task_id=joined.id)
+                AND run.rowid=(SELECT MAX(held.rowid) FROM transcripts read
+                    JOIN runs held ON held.id=read.run_id
+                    WHERE read.message_id=json_extract(joined.input_json,'$[0].id')
+                        AND held.seat_id=run.seat_id)
+        END
+        AND request.id IN (SELECT id FROM owing) AND request.reply_message_id IS NULL
+        AND joined.id<>run.task_id;
+-- A failed turn's change that no turn has read yet is answered by the turn that reads it.
+DELETE FROM unsent WHERE state='failed' AND EXISTS(
+    SELECT 1 FROM tasks JOIN pending_messages held ON held.task_id=tasks.id
+    WHERE tasks.id=unsent.task AND held.claimed_run IS NULL AND held.from_seat=tasks.requester_seat
+        AND held.id IS NOT json_extract(tasks.input_json,'$[0].id'));
+-- A finished turn that asked the user, or whose work passed on or command was still out, sends
+-- nothing.
+DELETE FROM unsent WHERE state='completed' AND (
+    EXISTS(SELECT 1 FROM decisions WHERE source_run_id=unsent.run AND state<>'cancelled')
+    OR EXISTS(SELECT 1 FROM runs run JOIN tasks task ON task.id=unsent.task
+        LEFT JOIN tasks origin ON origin.id=task.origin_task AND origin.owner=run.seat_id
+        JOIN tasks request ON request.id=COALESCE(origin.id,task.id)
+        JOIN tasks sent ON sent.requester_seat=run.seat_id
+        LEFT JOIN runs source ON source.id=sent.requester_run
+        LEFT JOIN tasks sending ON sending.id=source.task_id
+            AND NOT (sending.reply_message_id IS NULL AND sending.id IN (SELECT id FROM owing))
+        WHERE run.id=unsent.run AND COALESCE(sent.origin_task,sending.id)=request.id
+            AND sent.needs_no_answer=0 AND sent.owner IS NOT request.requester_seat
+            AND (sent.owner<>run.seat_id OR (sent.state='pending' AND sent.id<>run.task_id))
+            AND (sent.state<>'cancelled' OR sent.reply_message_id IS NOT NULL)
+            AND (sent.reply_message_id IS NULL
+                OR EXISTS(SELECT 1 FROM pending_messages
+                    WHERE id=sent.reply_message_id AND claimed_run IS NOT unsent.run)
+                OR EXISTS(SELECT 1 FROM transcripts JOIN runs later ON later.id=run_id
+                    WHERE message_id=sent.reply_message_id AND later.rowid>run.rowid)))
+    OR EXISTS(SELECT 1 FROM wake_intents wake JOIN runs run ON run.id=wake.source_run_id
+        WHERE wake.source_run_id=unsent.run AND wake.shell_task_id IS NOT NULL
+            AND wake.stop_reason IS NULL
+            AND NOT (run.state<>'failed' AND EXISTS(SELECT 1 FROM transcripts
+                WHERE message_id=wake.id AND run_id=wake.source_run_id))
+            AND (wake.task_id=unsent.task OR wake.task_id IS NULL
+                AND run.source_task_id IS NULL AND run.task_id=unsent.task))
+    OR EXISTS(SELECT 1 FROM wake_intents WHERE task_id=unsent.task AND source_run_id<>unsent.run
+        AND shell_task_id IS NOT NULL AND state='pending' AND stop_reason IS NULL)
+    OR EXISTS(SELECT 1 FROM tasks JOIN pending_messages held ON held.task_id=tasks.id
+        WHERE tasks.id=unsent.task AND held.claimed_run IS NULL
+            AND held.from_seat=tasks.requester_seat
+            AND held.id IS NOT json_extract(tasks.input_json,'$[0].id')));
+UPDATE tasks SET reply=(SELECT CASE unsent.state
+        WHEN 'failed' THEN 'The work failed before it finished: ' || rtrim(COALESCE(unsent.error,'no reason was recorded'),'.')
+            || '. Its completed actions are kept and it will not retry by itself.'
+        ELSE COALESCE(
+            (SELECT 'I withdrew the question this work was waiting on: '
+                    || json_extract(summary_json,'$.reason')
+                FROM activity JOIN decisions ON decision_id=ref_id JOIN runs ON runs.id=source_run_id
+                WHERE runs.id=unsent.run AND kind='decision_cancelled' AND at>=ended_at
+                ORDER BY activity.id DESC LIMIT 1),
+            (SELECT text FROM run_final_replies WHERE run_id=unsent.run),
+            (SELECT outcome_result FROM tasks own WHERE own.id=unsent.task)) END
+        FROM unsent WHERE unsent.request=tasks.id LIMIT 1)
+    WHERE id IN (SELECT request FROM unsent);
+UPDATE tasks SET status=CASE (SELECT state FROM unsent WHERE unsent.request=tasks.id LIMIT 1)
+        WHEN 'failed' THEN 'failed' ELSE 'answered' END
+    WHERE reply IS NOT NULL;
+-- Nothing will continue the other waiting requests, and the previous build left them unanswered.
+WITH RECURSIVE live(id) AS (
+    SELECT id FROM tasks WHERE status='waiting' AND (
+        EXISTS(SELECT 1 FROM pending_messages WHERE task_id=tasks.id)
+        OR EXISTS(SELECT 1 FROM runs WHERE task_id=tasks.id AND state='running')
+        OR EXISTS(SELECT 1 FROM wake_intents WHERE task_id=tasks.id AND state='pending' AND stop_reason IS NULL)
+        OR EXISTS(SELECT 1 FROM decisions JOIN runs ON runs.id=source_run_id
+            WHERE runs.task_id=tasks.id AND decisions.state='open'))
+    UNION SELECT parent FROM tasks
+        WHERE parent IS NOT NULL AND reply IS NOT NULL AND reply_message_id IS NULL
+    UNION SELECT tasks.parent FROM tasks JOIN live ON live.id=tasks.id WHERE tasks.parent IS NOT NULL)
+UPDATE tasks SET status='stopped' WHERE status='waiting' AND id NOT IN (SELECT id FROM live);
+DROP TABLE unsent;
+DROP TABLE owing;
+DROP INDEX tasks_by_requester_run;
+ALTER TABLE tasks DROP COLUMN origin_task;
+ALTER TABLE tasks DROP COLUMN needs_no_answer;
+CREATE TRIGGER waiting_request_stops_with_its_work AFTER UPDATE OF state ON tasks
+    WHEN NEW.state='cancelled' AND NEW.status='waiting'
+BEGIN
+    UPDATE tasks SET status='stopped' WHERE id=NEW.id;
+END;",
 ];
 
 /// Creates the schema or upgrades it; `true` when an existing database was upgraded.

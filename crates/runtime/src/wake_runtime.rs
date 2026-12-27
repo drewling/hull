@@ -4,7 +4,6 @@ use super::{
     WakeStopReason, wake_scan::decide_wake_retry, workflows,
 };
 use crate::runtime_error::RuntimeStoreFailure;
-use crate::tools::messaging::FinalAnswer;
 use hull_core::TaskState;
 use hull_core::{
     COMMAND_FINISHED, COMMAND_SENDER, ContentBlock, DecisionResponsePayload, DecisionValue,
@@ -491,14 +490,7 @@ impl Runtime {
             apply_continuation_context(&mut messages, context);
         }
 
-        // The requester is remembered across the Inbox pause, so the resumed run answers it.
         let run = RunId::new();
-        let reply = Some(FinalAnswer {
-            run,
-            project,
-            tasks: vec![task],
-            seat,
-        });
         let request = crate::generation_payload::GenerateInnerInput {
             run,
             work: Some((scope, task)),
@@ -516,7 +508,7 @@ impl Runtime {
             admission_receipt: None,
             submission_receipt: None,
         };
-        self.generate_wake_dispatch(request, wake_id, wait_for_completion, operation, reply)
+        self.generate_wake_dispatch(request, wake_id, wait_for_completion, operation)
             .await
     }
 
@@ -526,15 +518,10 @@ impl Runtime {
         wake: WakeId,
         wait_for_completion: bool,
         operation: TaskTrackerToken,
-        reply: Option<FinalAnswer>,
     ) -> Result<WakeDispatchExecution, RuntimeError> {
         if wait_for_completion {
             let _operation = operation;
-            let result = self.generate_operation(request).await;
-            if let Some(reply) = reply {
-                self.send_final_answer(reply).await;
-            }
-            result?;
+            self.generate_operation(request).await?;
             return Ok(WakeDispatchExecution::Finished(
                 WakeDispatchOutcome::Dispatched { wake },
             ));
@@ -547,9 +534,6 @@ impl Runtime {
         drop(tokio::spawn(async move {
             let _operation = operation;
             let result = runtime.generate_operation(request).await;
-            if let Some(reply) = reply {
-                runtime.send_final_answer(reply).await;
-            }
             drop(completion_sender.send(result));
         }));
         let admitted = crate::confirm_run_admission(admitted, &mut completion)
@@ -723,7 +707,7 @@ impl Runtime {
             registry,
             Some((hull_core::Scope::of_project(project), task)),
         )?;
-        self.generate_wake_dispatch(request, wake, wait_for_completion, operation, None)
+        self.generate_wake_dispatch(request, wake, wait_for_completion, operation)
             .await
     }
 
@@ -764,7 +748,7 @@ impl Runtime {
             Err(reason) => return Ok(WakeDispatchExecution::Finished(unavailable(reason))),
         };
         let request = chat_generation_input(input, registry, None)?;
-        self.generate_wake_dispatch(request, wake, wait_for_completion, operation, None)
+        self.generate_wake_dispatch(request, wake, wait_for_completion, operation)
             .await
     }
 
