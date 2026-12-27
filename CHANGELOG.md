@@ -6,8 +6,8 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### Fixed
 
-- A routine that reports back can now be scheduled from `hull -p` or `hull seat send`. When a report can’t be requested, the agent is told why.
-- “Back to Hull” no longer does nothing after you close an Away briefing you opened from Settings.
+- A routine that reports back can now be scheduled from `hull -p`. Command-line results show in Delivered, as work started in the app does. When a report can’t be requested, the agent is told why.
+- Closing an Away briefing after a visit to Settings returns you to where you opened it, not to a Settings page that “Back to Hull” can’t leave.
 - The microphone works as soon as the voice model finishes downloading, without switching apps or reopening Hull.
 
 ## v0.1.1-beta.82 (2026-12-27) — Travelling Light

@@ -90,9 +90,18 @@ impl AppShell {
                 }
             });
         }
+        // A visit to Settings and back is not a new way into the briefing: it keeps where it
+        // was opened from.
         if destination == AppDestination::AwayBriefing && self.destination != destination {
-            self.away_return_destination = Some(self.destination);
-        } else if destination != self.destination {
+            if self.destination != AppDestination::Settings
+                || self.away_return_destination.is_none()
+            {
+                self.away_return_destination = Some(self.destination);
+            }
+        } else if destination != self.destination
+            && !(self.destination == AppDestination::AwayBriefing
+                && destination == AppDestination::Settings)
+        {
             self.away_return_destination = None;
         }
         if self.destination == AppDestination::HullConversation
@@ -437,15 +446,9 @@ impl AppShell {
         if self.destination != AppDestination::Settings {
             return false;
         }
-        // A dismissed Away briefing or a restored launch leaves nowhere recorded to return to.
-        let return_state = self
-            .settings_return
-            .take()
-            .unwrap_or(super::SettingsReturnState {
-                destination: AppDestination::ProjectHome,
-                selected_seat: None,
-                focus: None,
-            });
+        let Some(return_state) = self.settings_return.take() else {
+            return false;
+        };
         self.selected_index = return_state.selected_seat.and_then(|(project, seat)| {
             self.snapshot
                 .seats
