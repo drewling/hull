@@ -623,7 +623,8 @@ impl Runtime {
             (None, _) => None,
         };
         match source.state {
-            hull_core::RunState::Completed => {}
+            // A failed turn keeps what it was waiting on, the same as a seat's task.
+            hull_core::RunState::Completed | hull_core::RunState::Failed => {}
             hull_core::RunState::Running => {
                 return Ok(unavailable(WakeUnavailableReason::ExecutorUnavailable));
             }
