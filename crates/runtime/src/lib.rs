@@ -210,8 +210,8 @@ use hull_store::{Store, StoreError};
 pub use manual_compaction::{CompactContextInput, CompactionKind};
 pub use tools::{
     ChatHistoryMatch, ChatHistoryPage, McpServerFailure, McpServerRegistration, McpTransportConfig,
-    NativeSearchContext, ProcessLimits, RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture,
-    ToolRegistration, ToolRegistrationError,
+    NativeSearchContext, RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture,
+    ToolRegistration,
 };
 pub use wake_runtime::{
     WakeDispatchDelivery, WakeDispatchInput, WakeDispatchOutcome, WakeDispatchStart,

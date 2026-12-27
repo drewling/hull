@@ -496,7 +496,6 @@ impl Runtime {
             .await?;
         // This host-built payload is already serialized in memory. Do not add a
         // separate fixed stdin ceiling to otherwise supported hook event input.
-        let max_input_bytes = invocation.stdin.len();
         let config = ProcessRunConfig {
             authority,
             root: cwd,
@@ -505,7 +504,6 @@ impl Runtime {
             stdin_data: Some(invocation.stdin),
             timeout: Some(handler.timeout),
             environment,
-            max_input_bytes,
             max_output_bytes: 64 * 1024,
         };
         if handler.background {

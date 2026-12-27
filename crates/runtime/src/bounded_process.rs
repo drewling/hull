@@ -43,7 +43,6 @@ pub(super) struct ProcessRunConfig {
     pub(super) stdin_data: Option<String>,
     pub(super) timeout: Option<std::time::Duration>,
     pub(super) environment: Vec<(OsString, OsString)>,
-    pub(super) max_input_bytes: usize,
     pub(super) max_output_bytes: usize,
 }
 
@@ -108,21 +107,8 @@ pub(super) async fn run_bounded_process(
         stdin_data,
         timeout,
         environment,
-        max_input_bytes,
         max_output_bytes,
     } = config;
-    if stdin_data
-        .as_ref()
-        .is_some_and(|input| input.len() > max_input_bytes)
-    {
-        return (
-            ToolOutcome::Error {
-                code: "process_input_limit".into(),
-                message: "process input exceeds the configured limit".into(),
-            },
-            None,
-        );
-    }
     if cancellation.is_cancelled() {
         return (ToolOutcome::Cancelled, None);
     }
@@ -594,7 +580,6 @@ mod tests {
                 stdin_data: None,
                 timeout: Some(Duration::from_secs(2)),
                 environment: vec![(OsString::from("PATH"), OsString::from("/bin:/usr/bin"))],
-                max_input_bytes: 0,
                 max_output_bytes: 64 * 1024,
             },
             &context,

@@ -94,6 +94,24 @@ async fn admitted_message_to_named_teammate_is_saved_during_drain() {
     assert!(pending[0].text.starts_with("Continue the work\n\n"));
 }
 
+/// A host tool registered under `name`, which Runtime must refuse to open with.
+struct Named(hull_core::ToolSchema);
+
+impl hull_runtime::RuntimeTool for Named {
+    fn schema(&self) -> &hull_core::ToolSchema {
+        &self.0
+    }
+
+    fn invoke(
+        &self,
+        _: hull_runtime::ToolExecutionContext,
+        _: hull_core::ToolCall,
+        _: tokio_util::sync::CancellationToken,
+    ) -> hull_runtime::ToolFuture<'_> {
+        Box::pin(async { Err(hull_runtime::ToolFailure) })
+    }
+}
+
 #[tokio::test]
 async fn configured_tools_cannot_shadow_common_cross_project_tools() {
     let root = TempDir::new().unwrap();
@@ -105,21 +123,13 @@ async fn configured_tools_cannot_shadow_common_cross_project_tools() {
         "project.create_seat",
         "project.create_mission",
     ] {
-        let registration = ToolRegistration::bounded_process(
-            ProjectId::new(),
-            root.path(),
-            name,
-            "/bin/echo",
-            vec![],
-            hull_runtime::ProcessLimits {
-                timeout: std::time::Duration::from_secs(1),
-                max_input_bytes: 100,
-                max_output_bytes: 100,
-                max_fixed_args_bytes: 100,
-                max_fixed_args_count: 1,
-            },
-        )
-        .unwrap();
+        let schema = serde_json::json!({"type": "object"});
+        let registration = ToolRegistration::new(Arc::new(Named(hull_core::ToolSchema {
+            name: name.into(),
+            version: 1,
+            schema_hash: hull_core::ContentHash::sha256(schema.to_string().as_bytes()),
+            schema,
+        })));
         let data_dir = root.path().join(name);
         std::fs::create_dir(&data_dir).unwrap();
         let runtime =
