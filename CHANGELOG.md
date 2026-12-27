@@ -8,12 +8,10 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 - Glass buttons, menus, toasts and the composer now show one edge instead of two.
 - Command results, Inbox answers and scheduled routines now arrive through the same queue as messages, so they follow the same rules when you stop, quit or restart.
-- When you say which agents should do which part, a project lead assigns it that way or tells you why it cannot.
 
 ### Fixed
 
 - Stop now ends a turn that is stuck reading a project's instructions, hooks or skills, for example behind a macOS permission prompt.
-- Hull chat no longer says work has started just because a lead received your message.
 - A Hull or project chat is now told the results of a command even when the turn that started it failed.
 
 ## v0.1.1-beta.75 (2026-12-27) — Less Is More
