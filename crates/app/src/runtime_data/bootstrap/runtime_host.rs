@@ -353,15 +353,6 @@ fn initialize_runtime(
                 error
             })
     };
-    #[cfg(feature = "offscreen-capture")]
-    let opened = if std::env::var("HULL_CAPTURE_FAILED_IMAGE").as_deref() == Ok("1")
-        && std::env::var_os("HULL_OFFSCREEN_SCENARIO").is_some()
-    {
-        crate::offscreen_capture::failed_image_runtime(tokio, root)?
-    } else {
-        open_host()?
-    };
-    #[cfg(not(feature = "offscreen-capture"))]
     let opened = open_host()?;
     eprintln!("hull: host runtime opened");
     tracing::info!(name: "hull.timing.runtime_opened", elapsed_ms = started.elapsed().as_millis(), "runtime opened");

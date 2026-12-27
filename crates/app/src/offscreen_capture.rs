@@ -9,7 +9,6 @@
 
 use std::{io::Write as _, path::PathBuf, time::Duration};
 
-pub(crate) mod away;
 pub(crate) mod voice;
 
 pub(crate) fn is_marked_scratch(root: &std::path::Path) -> bool {
@@ -28,70 +27,10 @@ pub(crate) fn is_marked_scratch(root: &std::path::Path) -> bool {
     data != scratch && data.starts_with(scratch) && marked && named
 }
 
-pub(crate) fn failed_image_runtime(
-    tokio: &tokio::runtime::Runtime,
-    root: &std::path::Path,
-) -> Result<hull_runtime::OpenHostRuntime, crate::runtime_data::HostStartupError> {
-    use hull_runtime::{
-        ConfiguredRouteSummary, HostProviderRouteSettings, ProviderId, ProviderRegistration, Route,
-        RouteId, Runtime, testing::ScriptedProvider,
-    };
-    if !is_marked_scratch(root) {
-        return Err(crate::runtime_data::HostStartupIssue::DataDirectoryUnavailable.into());
-    }
-    let route = RouteId::from("capture-image-route");
-    let provider = ProviderId::from("capture-image-provider");
-    let adapter = ScriptedProvider::new(vec![vec![Err(
-        hull_runtime::ProviderError::UnsupportedCapability,
-    )]]);
-    let runtime = tokio
-        .block_on(Runtime::open_with_providers(
-            root,
-            vec![Route::new(
-                route.clone(),
-                provider.clone(),
-                "https://example.invalid/v1",
-                "scripted-model",
-                None,
-            )],
-            vec![ProviderRegistration {
-                id: provider.clone(),
-                name: "Capture".into(),
-                adapter: std::sync::Arc::new(adapter),
-            }],
-        ))
-        .map_err(|_| crate::runtime_data::HostStartupIssue::Runtime)?;
-    let settings = HostProviderRouteSettings {
-        configured_routes: vec![route.clone()],
-        route_summaries: vec![ConfiguredRouteSummary {
-            id: route,
-            provider_id: provider.as_str().to_owned(),
-            model: "scripted-model".into(),
-            provider_name: "OpenAI-compatible",
-            oauth_provider: None,
-            allows_keyless: true,
-            has_credential_metadata: false,
-            supports_effort: false,
-        }],
-        ..Default::default()
-    };
-    runtime
-        .set_initial_host_provider_route_settings(settings.clone())
-        .map_err(|_| crate::runtime_data::HostStartupIssue::Runtime)?;
-    tokio
-        .block_on(runtime.pin_project_roots())
-        .map_err(|_| crate::runtime_data::HostStartupIssue::ProjectRoot)?;
-    Ok(hull_runtime::OpenHostRuntime {
-        runtime,
-        route_settings: settings,
-        data_reset: None,
-    })
-}
-
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, AsyncApp, BorrowAppContext as _, KeyUpEvent, Keystroke,
-    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput,
-    ScrollDelta, ScrollEvent, Size, Window, point, px, size,
+    AnyWindowHandle, App, AppContext as _, AsyncApp, KeyUpEvent, Keystroke, Modifiers, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, ScrollDelta, ScrollEvent,
+    Size, Window, point, px, size,
 };
 
 /// Time for the first frame and Runtime load before the first step, as `capture.sh` waits.
@@ -109,42 +48,15 @@ pub struct OffscreenCapture {
     pub scenario: CaptureScenario,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum ProjectHomeState {
-    Loading,
-    Error,
-    MissingWithoutSavedPath,
-}
-
 #[derive(Clone, Copy, Default)]
 pub(crate) struct CaptureScenario {
-    pub project_home: Option<ProjectHomeState>,
-    pub project_picker_error: bool,
-    pub failed_image: bool,
-    pub failed_image_edit_seeded: bool,
-    pub attachment_read_error: bool,
-    pub attachment_basename: Option<&'static str>,
-    pub away: Option<away::Scenario>,
     pub voice: Option<crate::voice_controls::VoiceControlState>,
     pub voice_elapsed_seconds: u64,
     pub voice_recording_draft: bool,
-    pub voice_permission_denied: bool,
     pub appearance: crate::theme::AppearanceOverrides,
 }
 
 impl gpui::Global for CaptureScenario {}
-
-#[cfg(test)]
-#[test]
-fn failed_image_capture_rejects_unmarked_data_before_opening_store() {
-    let root = tempfile::Builder::new()
-        .prefix("hull-shot.")
-        .tempdir()
-        .unwrap();
-    let tokio = tokio::runtime::Runtime::new().unwrap();
-    assert!(failed_image_runtime(&tokio, root.path()).is_err());
-    assert!(!root.path().join("hull.sqlite").exists());
-}
 
 enum Step {
     Key(Keystroke),
@@ -161,7 +73,6 @@ enum Step {
     },
     Sleep(Duration),
     LogFocus,
-    FailEffortSave,
     ClickControl(String),
     WaitForControl {
         label: String,
@@ -194,38 +105,10 @@ impl OffscreenCapture {
         let steps = parse_scenario(&text)?;
         std::fs::create_dir_all(&out)
             .map_err(|error| format!("cannot create {}: {error}", out.display()))?;
-        let project_home = match std::env::var("HULL_CAPTURE_PROJECT_HOME_STATE").as_deref() {
-            Ok("loading") => Some(ProjectHomeState::Loading),
-            Ok("error") => Some(ProjectHomeState::Error),
-            Ok("missing-without-saved-path") => Some(ProjectHomeState::MissingWithoutSavedPath),
-            _ => None,
-        };
         let voice_capture = std::env::var("HULL_VOICE_CAPTURE");
-        let attachment_capture = std::env::var("HULL_CAPTURE_ATTACHMENT_READ_ERROR");
         let scenario = CaptureScenario {
-            project_home,
-            project_picker_error: std::env::var("HULL_CAPTURE_PROJECT_PICKER_ERROR")
-                .is_ok_and(|value| value == "1"),
-            failed_image: std::env::var("HULL_CAPTURE_FAILED_IMAGE")
-                .is_ok_and(|value| value == "1"),
-            failed_image_edit_seeded: std::env::var("HULL_CAPTURE_FAILED_IMAGE_EDIT_SEEDED")
-                .is_ok_and(|value| value == "1"),
-            attachment_read_error: matches!(attachment_capture.as_deref(), Ok("1")),
-            attachment_basename: match attachment_capture.as_deref() {
-                Ok("1") => Some("notes.md"),
-                Ok("long-name") => Some("architecture-review-and-release-notes.md"),
-                _ => None,
-            },
-            away: match std::env::var("HULL_AWAY_CAPTURE").as_deref() {
-                Ok("loading") => Some(away::Scenario::Loading),
-                Ok("failed") => Some(away::Scenario::Failed),
-                Ok("partial") => Some(away::Scenario::Partial),
-                _ => None,
-            },
             voice: match voice_capture.as_deref() {
-                Ok("ready" | "permission-denied") => {
-                    Some(crate::voice_controls::VoiceControlState::Ready)
-                }
+                Ok("ready") => Some(crate::voice_controls::VoiceControlState::Ready),
                 Ok("starting") => Some(crate::voice_controls::VoiceControlState::Starting),
                 Ok("recording" | "recording-draft") => {
                     Some(crate::voice_controls::VoiceControlState::Recording)
@@ -233,11 +116,7 @@ impl OffscreenCapture {
                 Ok("transcribing") => Some(crate::voice_controls::VoiceControlState::Transcribing),
                 _ => None,
             },
-            voice_recording_draft: matches!(
-                voice_capture.as_deref(),
-                Ok("recording-draft" | "permission-denied")
-            ),
-            voice_permission_denied: voice_capture.as_deref() == Ok("permission-denied"),
+            voice_recording_draft: voice_capture.as_deref() == Ok("recording-draft"),
             voice_elapsed_seconds: std::env::var("HULL_VOICE_CAPTURE_ELAPSED_SECONDS")
                 .ok()
                 .and_then(|value| value.parse().ok())
@@ -294,29 +173,6 @@ impl OffscreenCapture {
         for step in &self.steps {
             match step {
                 Step::Sleep(duration) => advance_frames_for(window, cx, *duration).await?,
-                Step::FailEffortSave => {
-                    let root = std::env::var_os("HULL_CAPTURE_DATA_DIR")
-                        .and_then(|path| std::fs::canonicalize(path).ok())
-                        .filter(|root| is_marked_scratch(root))
-                        .ok_or("effort failure requires marked capture scratch data")?;
-                    let route_file = root.join("provider-routes.json");
-                    let metadata = std::fs::symlink_metadata(&route_file)
-                        .map_err(|error| format!("cannot inspect scratch routes: {error}"))?;
-                    if !metadata.is_file() {
-                        return Err("scratch routes must be a regular file".into());
-                    }
-                    let replacement =
-                        root.join(format!(".capture-routes-{}", uuid::Uuid::now_v7()));
-                    let mut file = std::fs::OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .open(&replacement)
-                        .map_err(|error| format!("cannot create scratch routes: {error}"))?;
-                    file.write_all(b"{")
-                        .map_err(|error| format!("cannot write scratch routes: {error}"))?;
-                    std::fs::rename(&replacement, route_file)
-                        .map_err(|error| format!("cannot replace scratch routes: {error}"))?;
-                }
                 Step::LogFocus => {
                     cx.update_window(window, |_, window, cx| {
                         next_frame(window, cx);
@@ -554,7 +410,6 @@ fn dispatch(step: &Step, window: &mut Window, cx: &mut App) {
         }
         Step::Sleep(_)
         | Step::LogFocus
-        | Step::FailEffortSave
         | Step::ClickControl(_)
         | Step::WaitForControl { .. }
         | Step::Shot(_) => {}
@@ -662,9 +517,6 @@ fn parse_token(token: &str) -> Result<Step, String> {
     if token == "log-focus" {
         return Ok(Step::LogFocus);
     }
-    if token == "fail-effort-save" {
-        return Ok(Step::FailEffortSave);
-    }
     if let Some(text) = token.strip_prefix("text:") {
         return Ok(Step::Text(text.replace('_', " ")));
     }
@@ -705,53 +557,4 @@ fn parse_token(token: &str) -> Result<Step, String> {
     crate::keymap::parse_chord(&format!("{modifiers}{key}"))
         .map(Step::Key)
         .map_err(|_| format!("unknown token {token}"))
-}
-
-impl CaptureScenario {
-    pub(crate) fn hold_project_home_loading(cx: &App) -> bool {
-        cx.try_global::<Self>().is_some_and(|scenario| {
-            matches!(scenario.project_home, Some(ProjectHomeState::Loading))
-        })
-    }
-
-    pub(crate) fn project_home_outcome(
-        mut outcome: crate::runtime_data::ProjectHomeLoadOutcome,
-        cx: &App,
-    ) -> crate::runtime_data::ProjectHomeLoadOutcome {
-        if cx.try_global::<Self>().is_some_and(|scenario| {
-            matches!(
-                scenario.project_home,
-                Some(ProjectHomeState::MissingWithoutSavedPath)
-            )
-        }) {
-            // Normal folder health comes from a roster that also carries the saved path.
-            outcome.roster = Err(crate::runtime_data::ProjectLoadError::ExecutorStopped);
-            outcome.folder_issue = Some(crate::runtime_data::ProjectRecoveryIssue::MissingRoot);
-            outcome.folder_health_confirmed = false;
-        }
-        outcome
-    }
-
-    pub(crate) fn initialize_project_home(
-        model: Option<&mut crate::project_home::ProjectHomeModel>,
-        cx: &mut App,
-    ) {
-        use crate::project_home::{ProjectHomeModel, ProjectHomeSection};
-        use crate::runtime_data::ProjectLoadError;
-        let Some(model) = model else { return };
-        if cx.try_global::<Self>().is_none_or(|scenario| {
-            matches!(
-                scenario.project_home,
-                Some(ProjectHomeState::MissingWithoutSavedPath)
-            )
-        }) {
-            return;
-        }
-        let state = cx.update_global::<Self, _>(|scenario, _| scenario.project_home.take());
-        let Some(state) = state else { return };
-        *model = ProjectHomeModel::new(model.selection, model.fallback_name.clone());
-        if matches!(state, ProjectHomeState::Error) {
-            model.active_work = ProjectHomeSection::Failed(ProjectLoadError::ExecutorStopped);
-        }
-    }
 }

@@ -215,14 +215,6 @@ shot|recording)
     [[ ${HULL_CAPTURE_MARKDOWN_QUOTE:-} == 1 ]] && FIXTURES+=(--markdown-quote-fixture)
     [[ ${HULL_CAPTURE_OLDER_RUNS:-} == 1 ]] && FIXTURES+=(--older-runs-fixture)
     [[ ${HULL_CAPTURE_LONG_RUN:-} == 1 ]] && FIXTURES+=(--long-run-fixture)
-    if [[ ${HULL_CAPTURE_FAILED_IMAGE_LONG_NAME:-} == 1 && ${HULL_CAPTURE_FAILED_IMAGE_EDIT_SEEDED:-} != 1 ]]; then
-      echo 'long failed-image name requires the seeded Edit fixture' >&2
-      exit 2
-    fi
-    if [[ ${HULL_CAPTURE_FAILED_IMAGE_EDIT_SEEDED:-} == 1 ]]; then
-      [[ ${HULL_CAPTURE_FAILED_IMAGE:-} == 1 ]] || { echo 'seeded failed-image Edit requires the scripted image fixture' >&2; exit 2; }
-      FIXTURES+=(--failed-image-edit-fixture)
-    fi
     [[ ${HULL_CAPTURE_HOST_DELEGATION:-} == 1 ]] && FIXTURES+=(--host-delegation-fixture)
     [[ ${HULL_CAPTURE_DELEGATION:-} == 1 ]] && FIXTURES+=(--delegation-fixture)
     [[ ${HULL_CAPTURE_EMPTY_HULL:-} == 1 ]] && FIXTURES+=(--empty-hull-fixture)
@@ -240,21 +232,11 @@ shot|recording)
     [[ ${HULL_CAPTURE_ROUTINE_RESULT:-} == 1 ]] && FIXTURES+=(--routine-result-fixture)
     unset HULL_CAPTURE_ROUTINE_RESULT
     [[ ${HULL_CAPTURE_INBOX_HANDLING_FIXTURE:-} == 1 ]] && FIXTURES+=(--inbox-handling-fixture)
-    [[ ${HULL_CAPTURE_INBOX_ANSWER_ERROR:-} == 1 ]] && FIXTURES+=(--inbox-answered-fixture)
-    if [[ ${HULL_CAPTURE_UNAVAILABLE_MODEL:-} == 1 ]]; then
-      [[ -z ${HULL_CAPTURE_CONFIGURED_MODEL:-} ]] || { echo 'Unavailable model requires no configured route' >&2; exit 2; }
-      FIXTURES+=(--unavailable-model-fixture)
-    fi
-    unset HULL_CAPTURE_UNAVAILABLE_MODEL
     case "${HULL_AWAY_CAPTURE:-}" in
       long) FIXTURES+=(--away-long-fixture) ;;
       empty) FIXTURES+=(--away-empty-fixture) ;;
-      rows|updates|partial|failed|loading) FIXTURES+=(--away-fixture) ;;
+      rows|updates) FIXTURES+=(--away-fixture) ;;
     esac
-    if [[ ${HULL_CAPTURE_STARTUP_FAILURE:-} == 1 ]] && [[ -n ${HULL_CAPTURE_CONFIGURED_MODEL:-} || ${HULL_CAPTURE_PROVIDER_CHECK_FAILURE:-} == 1 ]]; then
-      echo 'Startup failure requires an unconfigured scratch provider' >&2
-      exit 2
-    fi
     if (( ${#FIXTURES[@]} > 1 )); then
       echo "capture fixtures are mutually exclusive; choose one of: ${FIXTURES[*]}" >&2
       exit 2
@@ -262,11 +244,6 @@ shot|recording)
     if [[ ${HULL_CAPTURE_LEARNED_PAUSED:-} == 1 ]]; then
       [[ $MODE == shot ]] || { echo 'Learned paused fixture requires an offscreen scratch shot' >&2; exit 2; }
       (( ${#FIXTURES[@]} == 0 )) || { echo 'Learned paused fixture cannot combine with another seed fixture' >&2; exit 2; }
-      [[ ${HULL_CAPTURE_LEARNED_REFRESH_FAILURE:-} != 1 ]] || { echo 'Learned paused fixture cannot combine with refresh failure' >&2; exit 2; }
-    fi
-    if [[ ${HULL_CAPTURE_FAILED_IMAGE:-} == 1 ]] && { { (( ${#FIXTURES[@]} )) && [[ ${FIXTURES[0]} != --failed-image-edit-fixture ]]; } || (( ${#APP_ARGS[@]} )) || [[ -n ${HULL_CAPTURE_CONFIGURED_MODEL:-} || -n ${HULL_CAPTURE_VIEWER:-} ]]; }; then
-      echo 'failed-image capture requires its isolated scripted fixture' >&2
-      exit 2
     fi
     SEED_ARGS=(${FIXTURES[@]+"${FIXTURES[@]}"})
     run_capture_seed "${SEED_ARGS[@]}"
@@ -285,34 +262,7 @@ with sqlite3.connect(sys.argv[1]) as db:
     db.execute("UPDATE away_intervals SET end_activity_id=(SELECT MAX(id) FROM activity) WHERE id=?", (interval,))
 PYTHON
     fi
-    if [[ ${HULL_CAPTURE_COMPLETED_PAGE_ERROR:-} == 1 ]]; then
-      [[ ${HULL_AWAY_CAPTURE:-} == updates ]] || { echo 'Completed page error requires the synthetic updates fixture' >&2; exit 2; }
-      python3 - "$DATA/hull.sqlite" <<'PYTHON'
-import sqlite3, sys
-with sqlite3.connect(sys.argv[1]) as db:
-    db.execute('PRAGMA ignore_check_constraints = ON')
-    changed = db.execute("""UPDATE tasks SET revision=0 WHERE id=(
-        SELECT id FROM tasks WHERE state='completed'
-        ORDER BY accepted_at IS NOT NULL, outcome_declared_at DESC, id DESC LIMIT 1 OFFSET 6
-    )""").rowcount
-    if changed != 1:
-        raise SystemExit('expected one synthetic completed result on the second page')
-PYTHON
-    fi
-    unset HULL_CAPTURE_COMPLETED_PAGE_ERROR
-    if [[ ${HULL_CAPTURE_PROVIDER_CHECK_FAILURE:-} == 1 ]]; then
-      if [[ -n ${HULL_CAPTURE_CONFIGURED_MODEL:-} ]]; then
-        echo 'provider check failure requires an unconfigured scratch provider' >&2
-        exit 2
-      fi
-      printf '{' > "$DATA/provider-routes.json"
-    fi
-    unset HULL_CAPTURE_PROVIDER_CHECK_FAILURE
     unset HULL_CAPTURE_MARKDOWN_QUOTE
-    if [[ ${HULL_CAPTURE_DRAFT_SAVE_ERROR:-} == 1 ]]; then
-      printf '%s' '{}trailing corruption' > "$DATA/preferences.json"
-    fi
-    unset HULL_CAPTURE_DRAFT_SAVE_ERROR
     if [[ ${HULL_CAPTURE_LEARNED_PAUSED:-} == 1 ]]; then
       python3 - "$DATA/hull.sqlite" <<'PYTHON'
 import json, sqlite3, sys, uuid
@@ -341,13 +291,6 @@ with sqlite3.connect(sys.argv[1]) as db:
 PYTHON
     fi
     unset HULL_CAPTURE_LEARNED_PAUSED
-    if [[ ${HULL_CAPTURE_LEARNED_REFRESH_FAILURE:-} == 1 ]]; then
-      python3 - "$DATA/hull.sqlite" <<'PYTHON'
-import sqlite3, sys
-with sqlite3.connect(sys.argv[1]) as db:
-    db.execute("UPDATE user_profile SET text=?, revision=1 WHERE singleton=1", ("Prefers concise updates with clear next steps. Surface blockers early and include enough context to make a decision.",))
-PYTHON
-    fi
     if [[ ${HULL_CAPTURE_MCP_ROWS:-} == 1 ]]; then
       printf '%s\n' '{"mcpServers":{"Context7":{"type":"http","url":"https://example.invalid/mcp","enabled":false}}}' > "$DATA/mcp.json"
     elif [[ ${HULL_CAPTURE_MCP_ROWS:-} == on ]]; then
@@ -373,81 +316,6 @@ PYTHON
       printf '{"mcpServers":{"Context7":{"type":"http","url":"http://127.0.0.1:%s/mcp","enabled":true}}}\n' "$port" > "$DATA/mcp.json"
     fi
     unset HULL_CAPTURE_MCP_ROWS
-    if [[ ${HULL_CAPTURE_BACKUP_NOTICE:-} == 1 ]]; then
-      python3 - "$DATA/hull.sqlite" <<'PYTHON'
-import sqlite3, sys
-from pathlib import Path
-with sqlite3.connect(Path(sys.argv[1]).resolve(strict=True)) as db:
-    db.execute('PRAGMA user_version = 99')
-PYTHON
-    fi
-    unset HULL_CAPTURE_BACKUP_NOTICE
-    if [[ ${HULL_CAPTURE_INBOX_READ_ERROR:-} == 1 ]]; then
-      python3 - "$DATA/hull.sqlite" <<'PYTHON'
-import json, sqlite3, sys
-from pathlib import Path
-path = Path(sys.argv[1]).resolve(strict=True)
-with sqlite3.connect(path) as db:
-    row = db.execute("SELECT decision_id, route_json FROM decisions WHERE state='open' AND current_holder_json=? ORDER BY CASE urgency WHEN 'urgent' THEN 0 ELSE 1 END, created_at, decision_id LIMIT 1", ('{"kind":"user"}',)).fetchone()
-    if row is None:
-        raise SystemExit("Inbox read-error fixture requires a user-held decision")
-    (path.parent / '.inbox-original-route.json').write_text(json.dumps({'decision_id': row[0], 'route_json': row[1]}))
-    db.execute("UPDATE decisions SET route_json='{}' WHERE decision_id=?", (row[0],))
-PYTHON
-    fi
-    unset HULL_CAPTURE_INBOX_READ_ERROR
-    if [[ ${HULL_CAPTURE_INBOX_ANSWER_ERROR:-} == 1 ]]; then
-      python3 - "$DATA/hull.sqlite" <<'PYTHON'
-import sqlite3, sys
-from pathlib import Path
-path = Path(sys.argv[1]).resolve(strict=True)
-with sqlite3.connect(path) as db:
-    row = db.execute("SELECT decision_id FROM decisions WHERE state='answered' LIMIT 1").fetchone()
-    if row is None:
-        raise SystemExit("Inbox answer-error fixture requires a synthetic answered decision")
-    db.execute("UPDATE decisions SET answer_command_json='{}' WHERE decision_id=?", (row[0],))
-PYTHON
-    fi
-    unset HULL_CAPTURE_INBOX_ANSWER_ERROR
-    if [[ ${HULL_CAPTURE_RENAME_FAILURE:-} == 1 ]]; then
-      if [[ ${HULL_CAPTURE_PROJECT_HOME_FIXTURE:-} != 1 ]]; then
-        echo 'rename failure requires the Project Home scratch fixture' >&2
-        exit 2
-      fi
-      python3 - "$DATA/hull.sqlite" <<'PYTHON'
-import sqlite3, sys
-with sqlite3.connect(sys.argv[1]) as db:
-    rows = db.execute("SELECT id FROM projects WHERE name = 'Capture project'").fetchall()
-    if len(rows) != 1:
-        raise SystemExit('rename failure requires exactly one Capture project')
-    project = db.execute('SELECT quote(?)', (rows[0][0],)).fetchone()[0]
-    db.execute(f"""CREATE TRIGGER capture_rename_failure BEFORE UPDATE OF name ON projects
-        WHEN OLD.id = {project} AND NEW.name <> OLD.name
-        BEGIN SELECT RAISE(ABORT, 'scratch rename failure'); END""")
-PYTHON
-    fi
-    unset HULL_CAPTURE_RENAME_FAILURE
-    if [[ ${HULL_CAPTURE_MODEL_SAVE_FAILURE:-} == 1 ]]; then
-      if [[ ${HULL_CAPTURE_CONFIGURED_MODEL:-} != duplicate ]]; then
-        echo 'model save failure requires the duplicate scratch catalog' >&2
-        exit 2
-      fi
-      python3 - "$DATA/hull.sqlite" <<'PYTHON'
-import sqlite3, sys
-with sqlite3.connect(sys.argv[1]) as db:
-    db.execute("UPDATE seats SET model_route_current_json = ? WHERE name = 'Builder'",
-               ('{"account":"fixture-1","model":"gpt-5.1"}',))
-    db.execute("""CREATE TRIGGER capture_model_save_failure
-        BEFORE UPDATE OF model_route_current_json ON seats
-        WHEN OLD.name = 'Builder'
-        BEGIN SELECT RAISE(ABORT, 'scratch model save failure'); END""")
-PYTHON
-    fi
-    unset HULL_CAPTURE_MODEL_SAVE_FAILURE
-    if [[ ${HULL_CAPTURE_SKILLS_DISCOVERY:-} == 1 ]]; then
-      mkdir -p "$DATA/capture-skill-repository/available"
-      printf '%s\n' '---' 'name: available' 'description: Synthetic local skill for capture' '---' 'Use only in scratch.' > "$DATA/capture-skill-repository/available/SKILL.md"
-    fi
     if [[ ${HULL_CAPTURE_SLASH_SOURCES:-} == 1 ]]; then
       mkdir -p "$DATA/.agents/commands" "$HOME_DIR/.agents/commands" \
         "$DATA/.agents/skills/review-project" "$HOME_DIR/.agents/skills/review-notes"
@@ -456,27 +324,23 @@ PYTHON
       printf '%s\n' '---' 'name: review-project' 'description: Review the project workspace' '---' 'Review the workspace.' > "$DATA/.agents/skills/review-project/SKILL.md"
       printf '%s\n' '---' 'name: review-notes' 'description: Review notes for the next meeting' '---' 'Review the notes.' > "$HOME_DIR/.agents/skills/review-notes/SKILL.md"
     fi
-    if [[ ${HULL_CAPTURE_WORK_PLAN:-} == working || ${HULL_CAPTURE_WORK_PLAN:-} == long || ${HULL_CAPTURE_WORK_PLAN:-} == error ]]; then
+    if [[ ${HULL_CAPTURE_WORK_PLAN:-} == working || ${HULL_CAPTURE_WORK_PLAN:-} == long ]]; then
       python3 - "$DATA/hull.sqlite" "$HULL_CAPTURE_WORK_PLAN" <<'PYTHON'
 import json, sqlite3, sys, uuid
 with sqlite3.connect(sys.argv[1]) as db:
     row = db.execute("SELECT todo_items_json FROM seats WHERE name = 'Builder'").fetchone()
     if not row:
         raise SystemExit("work plan fixture requires Builder")
-    if sys.argv[2] == "error":
-        plan = "{"
-    else:
-        items = json.loads(row[0])
-        items[1]["title"] = "Implement the approved work plan and validate the result across light and dark appearances"
-        items[1].pop("blocked_reason", None)
-        if sys.argv[2] == "long":
-            for index in range(1, 13):
-                items.append({**items[-1], "id": str(uuid.uuid4()), "title": f"Verify plan step {index}"})
-        plan = json.dumps(items)
-    db.execute("UPDATE seats SET todo_items_json = ? WHERE name = 'Builder'", (plan,))
+    items = json.loads(row[0])
+    items[1]["title"] = "Implement the approved work plan and validate the result across light and dark appearances"
+    items[1].pop("blocked_reason", None)
+    if sys.argv[2] == "long":
+        for index in range(1, 13):
+            items.append({**items[-1], "id": str(uuid.uuid4()), "title": f"Verify plan step {index}"})
+    db.execute("UPDATE seats SET todo_items_json = ? WHERE name = 'Builder'", (json.dumps(items),))
 PYTHON
     fi
-    if [[ ${HULL_CAPTURE_VIEWER:-} == 1 || ${HULL_CAPTURE_VIEWER:-} == unsupported || ${HULL_CAPTURE_VIEWER:-} == read-error || ${HULL_CAPTURE_VIEWER:-} == loading || ${HULL_CAPTURE_VIEWER:-} == source || ${HULL_CAPTURE_VIEWER:-} == cited || ${HULL_CAPTURE_VIEWER:-} == image || ${HULL_CAPTURE_VIEWER:-} == pdf ]]; then
+    if [[ ${HULL_CAPTURE_VIEWER:-} == 1 || ${HULL_CAPTURE_VIEWER:-} == unsupported || ${HULL_CAPTURE_VIEWER:-} == source || ${HULL_CAPTURE_VIEWER:-} == cited || ${HULL_CAPTURE_VIEWER:-} == image || ${HULL_CAPTURE_VIEWER:-} == pdf ]]; then
       python3 - "$DATA" "$HULL_CAPTURE_VIEWER" "$ROOT" <<'PYTHON'
 import json, shutil, sqlite3, sys
 from pathlib import Path
@@ -516,8 +380,7 @@ elif sys.argv[2] in ("source", "cited"):
     ))
 else:
     filename = "viewer-preview.md"
-    if sys.argv[2] not in ("read-error", "loading"):
-        (root / filename).write_text("# Project report\n\nThe viewer opens this local Markdown file beside the conversation.\n\n## Next steps\n\nReview the result with the team.\n")
+    (root / filename).write_text("# Project report\n\nThe viewer opens this local Markdown file beside the conversation.\n\n## Next steps\n\nReview the result with the team.\n")
 with sqlite3.connect(root / "hull.sqlite") as db:
     rows = db.execute("SELECT t.id, t.message_json FROM transcripts t JOIN runs r ON r.id=t.run_id JOIN seats s ON s.id=r.seat_id WHERE s.name='Builder' ORDER BY t.id").fetchall()
     for row_id, encoded in rows:
@@ -545,9 +408,9 @@ PYTHON
         sleep .05
       done
       [[ -s "$DATA/provider-routes.json" ]] || { echo 'capture: agent Stop provider did not start' >&2; exit 1; }
-    elif [[ ${HULL_CAPTURE_CONFIGURED_MODEL:-} == ready || ${HULL_CAPTURE_CONFIGURED_MODEL:-} == duplicate || ${HULL_CAPTURE_CONFIGURED_MODEL:-} == mixed ]]; then
+    elif [[ ${HULL_CAPTURE_CONFIGURED_MODEL:-} == ready || ${HULL_CAPTURE_CONFIGURED_MODEL:-} == duplicate ]]; then
       capture_mode=catalog
-      if [[ $HULL_CAPTURE_CONFIGURED_MODEL == duplicate || $HULL_CAPTURE_CONFIGURED_MODEL == mixed ]]; then
+      if [[ $HULL_CAPTURE_CONFIGURED_MODEL == duplicate ]]; then
         capture_mode=$HULL_CAPTURE_CONFIGURED_MODEL
       fi
       python3 "$HERE/agent-stop-provider.py" "$DATA" "$capture_mode" "${HULL_CAPTURE_MODEL_RESPONSE:-success}" &
@@ -565,30 +428,8 @@ PYTHON
       # Metadata is synthetic and names no saved session; model discovery rejects SIWC before credential lookup.
       printf '%s\n' '{"default_route":"capture-siwc","routes":[{"id":"capture-siwc","provider_id":"capture-siwc","provider":"openai","auth":"openai_siwc","endpoint":"https://api.openai.com/v1","model":"gpt-5-1"}]}' > "$DATA/provider-routes.json"
       printf '%s\n' '{"version":1,"profiles":{"capture-siwc":{"provider":"openai","credential_ref":"capture-missing-session"}}}' > "$DATA/provider-auth.json"
-    elif [[ ${HULL_CAPTURE_CONFIGURED_MODEL:-} == discovery-error ]]; then
-      # Reserve a valid loopback port without listening, so discovery gets a local connection error.
-      python3 - "$DATA/discovery-port" <<'PYTHON' &
-import signal, socket, sys
-from pathlib import Path
-with socket.socket() as reserved:
-    reserved.bind(("127.0.0.1", 0))
-    Path(sys.argv[1]).write_text(str(reserved.getsockname()[1]))
-    signal.pause()
-PYTHON
-      CAPTURE_PROVIDER_PID=$!
-      for attempt in {1..40}; do
-        [[ ! -s "$DATA/discovery-port" ]] || break
-        sleep .05
-      done
-      port=$(< "$DATA/discovery-port")
-      [[ $port =~ ^[0-9]+$ ]] || { echo 'capture: missing reserved discovery port' >&2; exit 1; }
-      printf '{"default_route":"capture","routes":[{"id":"capture","provider_id":"capture","provider":"chat_completions","preset":"lmstudio","endpoint":"http://127.0.0.1:%s/v1","model":"claude-haiku-4-5"}]}\n' "$port" > "$DATA/provider-routes.json"
     fi
     : > "$DATA/.hull-capture-scratch"
-    case ${HULL_CAPTURE_VOICE_PROGRESS:-} in
-      1) : > "$DATA/.hull-capture-voice-progress" ;;
-      verifying|cancelling|failed) printf %s "$HULL_CAPTURE_VOICE_PROGRESS" > "$DATA/.hull-capture-voice-progress" ;;
-    esac
     set -- --data-dir "$DATA" "${APP_ARGS[@]}"
   fi
   if [[ $MODE == recording ]]; then
@@ -622,7 +463,7 @@ PYTHON
     case "${HULL_AWAY_CAPTURE:-}" in
       long) SEED_ARGS=(--away-long-fixture) ;;
       empty) SEED_ARGS=(--away-empty-fixture) ;;
-      rows|updates|partial|failed|loading) SEED_ARGS=(--away-fixture) ;;
+      rows|updates) SEED_ARGS=(--away-fixture) ;;
     esac
     run_capture_seed "${SEED_ARGS[@]}"
     set -- --data-dir "$DATA"
@@ -631,24 +472,10 @@ PYTHON
   if [[ $MODE == shot ]]; then
     ENV_ARGS+=("HULL_CAPTURE_DATA_DIR=$DATA")
   fi
-  if [[ $MODE == shot && ${HULL_CAPTURE_LEARNED_REFRESH_FAILURE:-} == 1 ]]; then
-    ENV_ARGS+=("HULL_CAPTURE_LEARNED_REFRESH_FAILURE=1")
-  fi
-  unset HULL_CAPTURE_LEARNED_REFRESH_FAILURE
   if [[ ${HULL_CAPTURE_CONFIGURED_MODEL:-} == ready ]]; then
     ENV_ARGS+=("OPENAI_API_KEY=capture-only-dummy")
   fi
-  if [[ ${HULL_CAPTURE_VIEWER:-} == loading ]]; then
-    ENV_ARGS+=("HULL_CAPTURE_VIEWER=loading")
-  fi
-  if [[ ${HULL_CAPTURE_PROJECT_PICKER_ERROR:-} == 1 ]]; then
-    [[ $MODE == shot && ${HULL_CAPTURE_EMPTY_HULL:-} == 1 ]] || {
-      echo "capture: chooser error requires shot with HULL_CAPTURE_EMPTY_HULL=1" >&2
-      exit 2
-    }
-    ENV_ARGS+=("HULL_CAPTURE_PROJECT_PICKER_ERROR=1")
-  fi
-  for name in HULL_CAPTURE_PROJECT_HOME_STATE HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE HULL_CAPTURE_FAILED_IMAGE HULL_CAPTURE_FAILED_IMAGE_EDIT_SEEDED HULL_CAPTURE_FAILED_IMAGE_LONG_NAME HULL_CAPTURE_WORK_PLAN HULL_CAPTURE_ATTACHMENT_READ_ERROR HULL_AWAY_CAPTURE HULL_INBOX_CAPTURE_STALE HULL_VOICE_CAPTURE HULL_VOICE_CAPTURE_ELAPSED_SECONDS HULL_INCREASE_CONTRAST; do
+  for name in HULL_CAPTURE_WORK_PLAN HULL_AWAY_CAPTURE HULL_VOICE_CAPTURE HULL_VOICE_CAPTURE_ELAPSED_SECONDS HULL_INCREASE_CONTRAST; do
     if [[ $name == HULL_AWAY_CAPTURE ]]; then
       case "${HULL_AWAY_CAPTURE:-}" in
         rows|updates|empty|none|long) continue ;;
@@ -658,46 +485,12 @@ PYTHON
       ENV_ARGS+=("$name=${!name}")
     fi
   done
-  if [[ ${HULL_CAPTURE_INBOX_HISTORY_ERROR:-} == 1 ]]; then
-    [[ $MODE == shot ]] || { echo 'Inbox history error requires an offscreen scratch shot' >&2; exit 2; }
-    ENV_ARGS+=("HULL_CAPTURE_INBOX_HISTORY_ERROR=1")
-  fi
-  if [[ ${HULL_CAPTURE_INBOX_REFRESH_FAILURE:-} == 1 ]]; then
-    [[ $MODE == shot ]] || { echo 'Inbox refresh failure requires an offscreen scratch shot' >&2; exit 2; }
-    touch "$DATA/.hull-inbox-refresh-fail"
-    ENV_ARGS+=("HULL_CAPTURE_INBOX_REFRESH_FAILURE=1")
-  fi
-  if [[ ${HULL_CAPTURE_STARTUP_FAILURE:-} == 1 ]]; then
-    [[ $MODE == shot && ${HULL_CAPTURE_EMPTY_HULL:-} == 1 ]] || { echo 'Startup failure requires an offscreen empty Hull scratch shot' >&2; exit 2; }
-    ENV_ARGS+=("HULL_CAPTURE_STARTUP_FAILURE=$HULL_CAPTURE_STARTUP_FAILURE")
-  fi
-  if [[ ${HULL_CAPTURE_SWITCHER_INITIAL_ERROR:-} == 1 ]]; then
-    [[ $MODE == shot && ${HULL_CAPTURE_EMPTY_HULL:-} == 1 ]] || { echo 'Switcher initial error requires an offscreen empty Hull scratch shot' >&2; exit 2; }
-    ENV_ARGS+=("HULL_CAPTURE_SWITCHER_INITIAL_ERROR=1")
-  fi
-  if [[ ${HULL_CAPTURE_INBOX_PAGE_ERROR:-} == 1 || ${HULL_CAPTURE_INBOX_PAGE_ERROR:-} == once ]]; then
-    [[ $MODE == shot && ${HULL_AWAY_CAPTURE:-} == long ]] || { echo 'Inbox page error requires the long scratch fixture' >&2; exit 2; }
-    ENV_ARGS+=("HULL_CAPTURE_INBOX_PAGE_ERROR=$HULL_CAPTURE_INBOX_PAGE_ERROR")
-  fi
-  if [[ ${HULL_CAPTURE_AWAY_PAGE_ERROR:-} == 1 || ${HULL_CAPTURE_AWAY_PAGE_ERROR:-} == once ]]; then
-    [[ $MODE == shot && ${HULL_AWAY_CAPTURE:-} == long ]] || { echo 'Away page error requires the long scratch fixture' >&2; exit 2; }
-    ENV_ARGS+=("HULL_CAPTURE_AWAY_PAGE_ERROR=$HULL_CAPTURE_AWAY_PAGE_ERROR")
-  fi
   TMPDIR="$TMPDIR" \
     HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN="$BIN" "$HERE/capture.sh" \
     "$OUT" "$THEME" "$SIZE" "$SCEN" "${ENV_ARGS[@]}" -- "$@"
   if [[ $MODE == shot && ${SCEN##*/} == ?(host-)agent-stop.scn && ! -f "$DATA/agent-stop-request-received" ]]; then
     echo 'capture: no synthetic turn reached the loopback provider' >&2
     exit 1
-  fi
-  if [[ $MODE == shot && ${SCEN##*/} == model-picker-mixed-refusal.scn ]]; then
-    python3 - "$DATA/catalog-requests.log" <<'PYTHON'
-import collections, sys
-from pathlib import Path
-counts = collections.Counter(Path(sys.argv[1]).read_text().splitlines())
-if counts != {"healthy": 1, "denied": 1, "temporary": 2}:
-    raise SystemExit(f"unexpected catalog requests: {dict(counts)}")
-PYTHON
   fi
   ls "$OUT"/*.png
   ;;

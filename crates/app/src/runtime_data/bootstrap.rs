@@ -389,23 +389,6 @@ impl RuntimeHostData {
     }
 
     pub(crate) async fn read_user_confirmed_file(&self, path: PathBuf) -> Result<Vec<u8>, String> {
-        #[cfg(feature = "offscreen-capture")]
-        if std::env::var("HULL_OFFSCREEN_SCENARIO").is_ok()
-            && std::env::var("HULL_CAPTURE_VIEWER").as_deref() == Ok("loading")
-            && path
-                .file_name()
-                .is_some_and(|name| name == "viewer-preview.md")
-            && self.project_contexts.data_dir().is_some_and(|root| {
-                crate::offscreen_capture::is_marked_scratch(root)
-                    && path
-                        .parent()
-                        .and_then(|parent| parent.canonicalize().ok())
-                        .zip(root.canonicalize().ok())
-                        .is_some_and(|(parent, root)| parent == root)
-            })
-        {
-            std::future::pending::<()>().await;
-        }
         self.call(|runtime| async move { runtime.read_user_confirmed_file(None, path).await })
             .await
     }
@@ -814,16 +797,6 @@ impl RuntimeHostData {
         offset: usize,
         limit: usize,
     ) -> Result<ProjectListPage, ProjectLoadError> {
-        #[cfg(feature = "offscreen-capture")]
-        if offset == 0
-            && std::env::var("HULL_OFFSCREEN_SCENARIO").is_ok()
-            && std::env::var("HULL_CAPTURE_SWITCHER_INITIAL_ERROR").as_deref() == Ok("1")
-            && self
-                .data_dir()
-                .is_some_and(crate::offscreen_capture::is_marked_scratch)
-        {
-            return Err(ProjectLoadError::Busy);
-        }
         let runtime = self.runtime.clone();
         self.run_tracked_read(async move { runtime.list_projects(offset, limit).await })
             .await

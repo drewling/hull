@@ -310,11 +310,6 @@ impl AppShell {
         // This load supersedes any in flight, and reads what was waiting to be read again.
         drop(self.project_home_task.take());
         self.project_home_refresh_queued = false;
-        #[cfg(feature = "offscreen-capture")]
-        if crate::offscreen_capture::CaptureScenario::hold_project_home_loading(cx) {
-            cx.notify();
-            return;
-        }
         self.project_home_task = Some(cx.spawn(async move |this, cx| {
             if ensure_project_context && data.ensure_project_context().await.is_err() {
                 tracing::warn!("Could not open project context before loading its home");
@@ -338,10 +333,6 @@ impl AppShell {
                     if !current {
                         return;
                     }
-                    #[cfg(feature = "offscreen-capture")]
-                    let outcome = crate::offscreen_capture::CaptureScenario::project_home_outcome(
-                        outcome, cx,
-                    );
                     if let Some(results) = &shell.completed_results {
                         results.update(cx, |results, cx| {
                             results.apply_initial(&outcome.completed_work, cx);
@@ -369,11 +360,6 @@ impl AppShell {
                             .selected_index
                             .unwrap_or(0)
                             .min(shell.snapshot.seats.len().saturating_sub(1));
-                        #[cfg(feature = "offscreen-capture")]
-                        crate::offscreen_capture::CaptureScenario::initialize_project_home(
-                            shell.project_home.as_mut(),
-                            cx,
-                        );
                         cx.notify();
                     }
                     shell.sync_seat_view(window, cx);

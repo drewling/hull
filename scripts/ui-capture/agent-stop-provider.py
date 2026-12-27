@@ -6,10 +6,10 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 mode = sys.argv[2] if len(sys.argv) > 2 else "stop"
-if mode not in ("stop", "catalog", "duplicate", "mixed"):
+if mode not in ("stop", "catalog", "duplicate"):
     raise SystemExit("unknown capture provider mode")
 response = sys.argv[3] if len(sys.argv) > 3 else "success"
-if response not in ("success", "500", "401", "malformed", "slow", "slow-refresh", "large") or (mode != "catalog" and response != "success"):
+if response not in ("success", "large") or (mode != "catalog" and response != "success"):
     raise SystemExit("unknown capture model response")
 MODEL = "fixture-agent-stop" if mode == "stop" else "gpt-5.1"
 
@@ -20,26 +20,8 @@ class Provider(BaseHTTPRequestHandler):
     def do_GET(self):
         expected_auth = "Bearer capture-only-dummy" if mode == "catalog" else None
         path = self.path.split("?", 1)[0]
-        if mode == "mixed":
-            routes = {"/healthy/v1/models": "healthy", "/denied/v1/models": "denied", "/temporary/v1/models": "temporary"}
-            route_name = routes.get(path)
-            if route_name is None or self.headers.get("Authorization") is not None:
-                self.send_error(404)
-                return
-            with (root / "catalog-requests.log").open("a") as log:
-                log.write(route_name + "\n")
-            if route_name in ("denied", "temporary"):
-                self.send_error(403 if route_name == "denied" else 500)
-                return
-        elif path != "/v1/models" or self.headers.get("Authorization") != expected_auth:
+        if path != "/v1/models" or self.headers.get("Authorization") != expected_auth:
             self.send_error(404)
-            return
-        requests = getattr(self.server, "catalog_requests", 0)
-        self.server.catalog_requests = requests + 1
-        if response == "slow" or (response == "slow-refresh" and requests > 0):
-            time.sleep(30)
-        if response in ("500", "401"):
-            self.send_error(int(response))
             return
         levels = lambda *efforts: [{"effort": effort} for effort in efforts]
         models = [
@@ -48,17 +30,14 @@ class Provider(BaseHTTPRequestHandler):
         ]
         if response == "large":
             models += [{"id": f"gpt-scratch-{i:03}"} for i in range(500)]
-        payload = b"{invalid json" if response == "malformed" else json.dumps(
+        payload = json.dumps(
             {"data": [{"id": MODEL}]} if mode == "stop" else {"data": models}
         ).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
-        try:
-            self.wfile.write(payload)
-        except BrokenPipeError:
-            pass  # A delayed discovery can be cancelled before the fixture responds.
+        self.wfile.write(payload)
 
     def do_POST(self):
         if mode != "stop" or self.path != "/v1/chat/completions" or "Authorization" in self.headers:
@@ -88,13 +67,7 @@ with HTTPServer(("127.0.0.1", 0), Provider) as server:
     else:
         route["preset"] = "lmstudio"
     pending = root / "agent-stop-route.tmp"
-    if mode == "mixed":
-        routes = [
-            {**route, "id": name, "provider_id": name,
-             "endpoint": f"http://127.0.0.1:{server.server_port}/{name}/v1"}
-            for name in ("healthy", "denied", "temporary")
-        ]
-    elif mode == "duplicate":
+    if mode == "duplicate":
         routes = [
             {**route, "id": f"fixture-{index}", "provider_id": f"fixture-{index}"}
             for index in (1, 2)

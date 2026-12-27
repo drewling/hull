@@ -75,26 +75,6 @@ impl VoiceInstall {
         cx: &mut Context<Self>,
     ) -> Self {
         let state = state_on_disk(&artifact_root);
-        #[cfg(feature = "offscreen-capture")]
-        let state = artifact_root
-            .parent()
-            .filter(|root| {
-                cx.try_global::<crate::offscreen_capture::CaptureScenario>()
-                    .is_some()
-                    && crate::offscreen_capture::is_marked_scratch(root)
-            })
-            .and_then(|root| {
-                match std::fs::read(root.join(".hull-capture-voice-progress")).as_deref() {
-                    Ok(b"") => Some(InstallState::Installing(InstallPhase::Downloading {
-                        bytes: 212_000_000,
-                    })),
-                    Ok(b"verifying") => Some(InstallState::Installing(InstallPhase::Verifying)),
-                    Ok(b"cancelling") => Some(InstallState::Cancelling),
-                    Ok(b"failed") => Some(InstallState::Failed(Arc::new(()), "Not installed")),
-                    _ => None,
-                }
-            })
-            .unwrap_or(state);
         Self {
             artifact_root,
             executor,

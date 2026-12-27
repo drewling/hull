@@ -267,7 +267,7 @@ impl AwayView {
         &mut self,
         policy: Option<AwayPolicy>,
         retrying: bool,
-        _cx: &mut Context<Self>,
+        _: &mut Context<Self>,
     ) -> Option<Stage> {
         self.work = Work::Idle;
         let Some(policy) = policy else {
@@ -290,10 +290,6 @@ impl AwayView {
             self.briefing_failure = None;
         }
         self.clear_loaded();
-        #[cfg(feature = "offscreen-capture")]
-        if crate::offscreen_capture::away::initialize(self, _cx) {
-            return None;
-        }
         if present {
             self.returned = Returned::Loading;
             self.briefing_failure = None;
@@ -355,18 +351,6 @@ impl AwayView {
         self.page_refresh_required = false;
         self.page_first_new = None;
         self.briefing_failure = None;
-        #[cfg(feature = "offscreen-capture")]
-        if cx
-            .try_global::<crate::offscreen_capture::CaptureScenario>()
-            .is_some_and(|scenario| {
-                scenario.away == Some(crate::offscreen_capture::away::Scenario::Partial)
-            })
-        {
-            cx.update_global::<crate::offscreen_capture::CaptureScenario, _>(|scenario, _| {
-                scenario.away = None
-            });
-            self.fail_briefing(cx);
-        }
         self.returning = false;
         if self.open_on_return.take().is_some()
             && (!self.items.is_empty() || self.next_cursor.is_some())
