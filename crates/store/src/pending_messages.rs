@@ -1042,6 +1042,22 @@ impl Store {
         })
     }
 
+    /// Whether `from` has answered a request of `to` that no turn of `to` has read.
+    ///
+    /// # Errors
+    /// Returns an error if the read fails.
+    pub fn reply_is_waiting(&self, to: SeatId, from: SeatId) -> Result<bool, StoreError> {
+        self.with_connection(|connection| {
+            Ok(connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pending_messages reply
+                     JOIN tasks request ON request.reply_message_id=reply.id
+                     WHERE reply.seat_id=?1 AND reply.from_seat=?2 AND reply.claimed_run IS NULL)",
+                params![to.to_string(), from.to_string()],
+                |row| row.get(0),
+            )?)
+        })
+    }
+
     /// Reads a seat's name and its project's name (None for the Hull lead), which label the
     /// sender of a message.
     ///

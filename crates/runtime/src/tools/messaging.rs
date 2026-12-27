@@ -21,6 +21,8 @@ pub(crate) enum SendMessageFailure {
     SelfTarget,
     /// The mission is not one of the recipient's project.
     Scope,
+    /// The recipient's answer is waiting for the sender, which may be asking for it again.
+    ReplyWaiting,
 }
 
 impl From<RuntimeError> for SendMessageFailure {
@@ -336,6 +338,12 @@ pub(crate) async fn send_message(
             "invalid_scope",
             "`mission_id` must name an existing mission of the recipient's project.",
         ),
+        Err(SendMessageFailure::ReplyWaiting) => tool_error(
+            "reply_waiting",
+            format!(
+                "Nothing was sent: {to} has answered you and you have not read it yet. It reaches you next. Send again only for what that answer does not cover."
+            ),
+        ),
     }
 }
 
@@ -480,6 +488,13 @@ impl Runtime {
         // Opening a project drains its saved messages. Do that before saving this one.
         if let Some(project) = project {
             self.prepare_seat_project(project).await?;
+        }
+        if matches!((&settles, &sender_run), (Settle::No, Some(_)))
+            && self
+                .store_call(move |store| store.reply_is_waiting(from_seat, seat))
+                .await?
+        {
+            return Err(SendMessageFailure::ReplyWaiting);
         }
         let text = text + &self.worktree_note(from_seat).await?;
         let continuation = match &settles {
