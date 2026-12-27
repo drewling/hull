@@ -18,9 +18,9 @@ use tokio_util::sync::CancellationToken;
 const MODEL_ARCHIVE_URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2";
 const MODEL_ARCHIVE_DIRECTORY: &str = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8";
 /// Size in bytes of the pinned model archive, the download progress total.
-pub const MODEL_DOWNLOAD_BYTES: u64 = 487_211_443;
+pub const MODEL_DOWNLOAD_BYTES: u64 = 488_140_948;
 const MODEL_ARCHIVE_SHA256: &str =
-    "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9";
+    "45894326b0394a80b928be7f80dad937e94275acd0ebbd8de356c95f4d539f9d";
 const VOICE_DIRECTORY: &str = "voice";
 const MODEL_DIRECTORY: &str = "parakeet-v3-int8";
 pub(crate) const MODEL_FILES: [&str; 4] = [
@@ -29,6 +29,10 @@ pub(crate) const MODEL_FILES: [&str; 4] = [
     "joiner.int8.onnx",
     "tokens.txt",
 ];
+/// The encoder's weights, which the pinned archive stores beside it. A model installed from the
+/// earlier archive holds them inside the encoder, so it is complete without this file.
+const ENCODER_WEIGHTS: &str = "encoder.int8.weights";
+const WEIGHTED_MODEL_MARKER: &str = ".hull-encoder-weights";
 const ATTRIBUTION: &str = "Parakeet TDT 0.6B v3 int8 by NVIDIA. Licensed under CC BY 4.0.\nSource: https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3\nLicense: https://creativecommons.org/licenses/by/4.0/\n";
 
 /// Where the model lives under the app's artifact root.
@@ -48,8 +52,8 @@ pub fn model_installed(artifact_root: &Path) -> bool {
 pub enum InstallPhase {
     /// Archive bytes received so far, never more than the pinned archive size.
     Downloading { bytes: u64 },
-    /// Everything after the download: the saved archive is hashed again, unpacked and moved into
-    /// place. None of those steps reports progress, so show this as indeterminate.
+    /// Everything after the download: the archive is unpacked and moved into place. Neither step
+    /// reports progress, so show this as indeterminate.
     Verifying,
 }
 
@@ -57,13 +61,12 @@ pub enum InstallPhase {
 ///
 /// This network operation runs only on an explicit user action (`hull voice install` or the Voice
 /// settings page), never automatically. It never accesses the microphone. An existing complete model
-/// is left untouched; an incomplete Hull-managed one is replaced only after the new one is
-/// downloaded and verified. `progress` receives each `InstallPhase` as the install moves through it.
+/// is left untouched; anything else in its place is replaced only after the new one is downloaded
+/// and verified. `progress` receives each `InstallPhase` as the install moves through it.
 ///
 /// # Errors
 /// Returns an error if downloading, checksum validation, safe extraction, or promotion fails,
-/// if the supplied cancellation token is canceled, or (`IncompleteInstallation`) if the model
-/// location is a symlink, a plain file or a folder Hull cannot confirm it wrote; those are left as is.
+/// or if the supplied cancellation token is canceled.
 pub async fn install_voice_model(
     artifact_root: &Path,
     cancellation: CancellationToken,
@@ -74,7 +77,7 @@ pub async fn install_voice_model(
     }
     let voice_root = artifact_root.join(VOICE_DIRECTORY);
     let destination = model_directory(artifact_root);
-    if model_already_installed(&destination)? {
+    if model_files_are_complete(&destination) {
         return Ok(false);
     }
     fs::create_dir_all(&voice_root)?;
@@ -111,162 +114,36 @@ pub async fn install_voice_model(
     }
 
     let staging = TempDir::new_in(&voice_root)?;
-    let staging = extract_to_staging(
-        archive_path,
-        staging,
-        cancellation.clone(),
-        MODEL_ARCHIVE_SHA256,
-        MODEL_DOWNLOAD_BYTES,
-    )
-    .await?;
+    let staging = extract_to_staging(archive_path, staging, cancellation.clone()).await?;
     if cancellation.is_cancelled() {
         return Err(VoiceError::Cancelled);
     }
-    promote_verified_model(staging.path(), &destination, &voice_root)
+    promote_verified_model(staging.path(), &destination, &voice_root)?;
+    Ok(true)
 }
 
-/// Whether a complete model is already in place. Refuses, before any download, a location Hull
-/// must not replace (a link, a plain file or files it did not write).
-fn model_already_installed(destination: &Path) -> Result<bool, VoiceError> {
-    match fs::symlink_metadata(destination) {
-        Ok(metadata) if !metadata.file_type().is_dir() => Err(VoiceError::IncompleteInstallation),
-        Ok(_) => match inspect_model(destination)? {
-            ModelState::Complete => Ok(true),
-            ModelState::Foreign => Err(VoiceError::IncompleteInstallation),
-            ModelState::IncompleteManaged => Ok(false),
-        },
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error.into()),
-    }
-}
-
-/// Puts the verified model in place. Returns whether this call installed it.
+/// Moves whatever is where the model belongs aside and renames the verified one into its place.
+/// The old one is deleted only once the new one is there, and put back if it cannot get there.
 fn promote_verified_model(
     staging: &Path,
     destination: &Path,
     voice_root: &Path,
-) -> Result<bool, VoiceError> {
-    match fs::symlink_metadata(destination) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            fs::rename(staging, destination)?;
-            Ok(true)
-        }
-        Err(error) => Err(error.into()),
-        Ok(metadata) if !metadata.file_type().is_dir() => Err(VoiceError::IncompleteInstallation),
-        Ok(_) => match inspect_model(destination)? {
-            ModelState::Complete => Ok(false),
-            ModelState::Foreign => Err(VoiceError::IncompleteInstallation),
-            ModelState::IncompleteManaged => {
-                replace_incomplete_model(staging, destination, voice_root)
-            }
-        },
-    }
-}
-
-/// What is in a model directory. Anything that cannot be read is an error, never "incomplete".
-#[derive(Debug, PartialEq)]
-pub enum ModelState {
-    Complete,
-    /// Missing or empty model files, with Hull's own file names and Hull's own NOTICE.txt (or nothing
-    /// at all), so Hull can tell it wrote them and may replace them.
-    IncompleteManaged,
-    /// Anything else: directories, links, other names, or model-named files with no Hull NOTICE.txt.
-    /// Hull cannot show it wrote these, so it never replaces them.
-    Foreign,
-}
-
-/// The state of the model folder under `artifact_root`, or `None` when there is no folder. A folder
-/// that cannot be read counts as `Foreign`, so the card never offers to replace what it cannot see.
-pub fn model_state(artifact_root: &Path) -> Option<ModelState> {
-    let directory = model_directory(artifact_root);
-    match fs::symlink_metadata(&directory) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(_) => Some(ModelState::Foreign),
-        Ok(_) => Some(inspect_model(&directory).unwrap_or(ModelState::Foreign)),
-    }
-}
-
-fn inspect_model(directory: &Path) -> io::Result<ModelState> {
-    // A link is never followed: read_dir would otherwise list whatever it points at, so a
-    // directory swapped for a link since the last check could look like a managed model.
-    if !fs::symlink_metadata(directory)?.file_type().is_dir() {
-        return Ok(ModelState::Foreign);
-    }
-    let (mut entries, mut hull_notice) = (0, false);
-    for entry in fs::read_dir(directory)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        let name = name.to_str().unwrap_or_default();
-        if !(MODEL_FILES.contains(&name) || name == "NOTICE.txt") || !entry.file_type()?.is_file() {
-            return Ok(ModelState::Foreign);
-        }
-        entries += 1;
-        if name == "NOTICE.txt" {
-            hull_notice = fs::read(entry.path())? == ATTRIBUTION.as_bytes();
-        }
-    }
-    if model_files_are_complete(directory) {
-        Ok(ModelState::Complete)
-    } else if entries == 0 || hull_notice {
-        Ok(ModelState::IncompleteManaged)
-    } else {
-        Ok(ModelState::Foreign)
-    }
-}
-
-/// Moves the old directory aside in one atomic step and inspects what actually moved, because
-/// another installer may have completed it since the last check. The aside directory is kept, not
-/// a temporary that deletes itself, so no early return can delete anything: it is removed only
-/// when it is verified to hold nothing but incomplete managed files, and every other outcome
-/// (complete, unmanaged, unreadable) moves it straight back.
-fn replace_incomplete_model(
-    staging: &Path,
-    destination: &Path,
-    voice_root: &Path,
-) -> Result<bool, VoiceError> {
+) -> Result<(), VoiceError> {
+    // Kept, not a `TempDir` that deletes itself: no early return may delete the old folder.
     let aside = TempDir::new_in(voice_root)?.keep();
-    if let Err(error) = fs::rename(destination, &aside) {
-        fs::remove_dir(&aside).ok(); // only our own empty placeholder
-        return Err(error.into());
-    }
-    let outcome = match inspect_model(&aside) {
-        Ok(ModelState::IncompleteManaged) => None,
-        Ok(ModelState::Complete) => Some(Ok(false)),
-        Ok(ModelState::Foreign) => Some(Err(VoiceError::IncompleteInstallation)),
-        Err(error) => Some(Err(error.into())),
+    let old = aside.join(MODEL_DIRECTORY);
+    let moved = match fs::rename(destination, &old) {
+        Ok(()) => fs::rename(staging, destination)
+            .or_else(|error| fs::rename(&old, destination).and(Err(error))),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => fs::rename(staging, destination),
+        Err(error) => Err(error),
     };
-    if let Some(result) = outcome {
-        restore_aside(&aside, destination)?;
-        return result;
+    if moved.is_ok() {
+        fs::remove_dir_all(&aside).ok(); // a leftover only costs disk space
+    } else {
+        fs::remove_dir(&aside).ok(); // refuses to remove a folder that still holds the old model
     }
-    settle_replacement(staging, destination, &aside)
-}
-
-/// Last step once the old directory is verified as incomplete managed files only.
-fn settle_replacement(
-    staging: &Path,
-    destination: &Path,
-    aside: &Path,
-) -> Result<bool, VoiceError> {
-    if let Err(error) = fs::rename(staging, destination) {
-        if matches!(inspect_model(destination), Ok(ModelState::Complete)) {
-            // Another installer finished first. What we moved aside is verified incomplete managed
-            // files, so it is safe to drop; if that fails it only costs disk space.
-            fs::remove_dir_all(aside).ok();
-            return Ok(false);
-        }
-        restore_aside(aside, destination)?;
-        return Err(error.into());
-    }
-    // Same verified leftover: a failed removal is not an installation failure.
-    fs::remove_dir_all(aside).ok();
-    Ok(true)
-}
-
-/// Puts the moved directory back. If that fails the directory stays where it is, kept, and the
-/// error names it, so the caller never reports success or loses the location.
-fn restore_aside(aside: &Path, destination: &Path) -> Result<(), VoiceError> {
-    fs::rename(aside, destination).map_err(|_| VoiceError::FolderKept(aside.to_path_buf()))
+    Ok(moved?)
 }
 
 /// Reports cumulative bytes as chunks arrive, so the caller can show "N of total". The count never
@@ -297,6 +174,9 @@ fn model_files_are_complete(directory: &Path) -> bool {
             fs::symlink_metadata(directory.join(name))
                 .is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0)
         })
+        && (!directory.join(WEIGHTED_MODEL_MARKER).exists()
+            || fs::symlink_metadata(directory.join(ENCODER_WEIGHTS))
+                .is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0))
 }
 
 async fn write_archive_stream<S, B, E>(
@@ -346,22 +226,14 @@ async fn extract_to_staging(
     archive_path: PathBuf,
     staging: TempDir,
     cancellation: CancellationToken,
-    expected_digest: &str,
-    expected_size: u64,
 ) -> Result<TempDir, VoiceError> {
-    let expected_digest = expected_digest.to_owned();
     tokio::task::spawn_blocking(move || {
-        extract_archive(
-            &archive_path,
-            staging.path(),
-            &expected_digest,
-            expected_size,
-            &cancellation,
-        )?;
+        extract_archive(&archive_path, staging.path(), &cancellation)?;
         if !model_files_are_complete(staging.path()) {
             return Err(VoiceError::InvalidArchive);
         }
         fs::write(staging.path().join("NOTICE.txt"), ATTRIBUTION)?;
+        fs::write(staging.path().join(WEIGHTED_MODEL_MARKER), [])?;
         Ok(staging)
     })
     .await?
@@ -370,15 +242,13 @@ async fn extract_to_staging(
 fn extract_archive(
     archive_path: &Path,
     destination: &Path,
-    expected_digest: &str,
-    expected_size: u64,
     cancellation: &CancellationToken,
 ) -> Result<(), VoiceError> {
-    verify_archive_digest(archive_path, expected_digest, expected_size, cancellation)?;
     let archive_file = File::open(archive_path)?;
     let mut archive = Archive::new(BzDecoder::new(archive_file));
     let entries = archive.entries().map_err(|_| VoiceError::InvalidArchive)?;
-    let mut found: Vec<&str> = Vec::with_capacity(MODEL_FILES.len());
+    let wanted = || MODEL_FILES.into_iter().chain([ENCODER_WEIGHTS]);
+    let mut found: Vec<&str> = Vec::with_capacity(wanted().count());
 
     for entry in entries {
         if cancellation.is_cancelled() {
@@ -400,7 +270,7 @@ fn extract_archive(
         if components.next().is_some() {
             continue;
         }
-        let Some(&output_name) = MODEL_FILES.iter().find(|expected| name == **expected) else {
+        let Some(output_name) = wanted().find(|expected| name == *expected) else {
             continue;
         };
         if !entry.header().entry_type().is_file() || found.contains(&output_name) {
@@ -420,44 +290,10 @@ fn extract_archive(
         output.sync_all()?;
         found.push(output_name);
     }
-    if MODEL_FILES.iter().all(|expected| found.contains(expected)) {
+    if wanted().all(|expected| found.contains(&expected)) {
         Ok(())
     } else {
         Err(VoiceError::InvalidArchive)
-    }
-}
-
-fn verify_archive_digest(
-    archive_path: &Path,
-    expected_digest: &str,
-    expected_size: u64,
-    cancellation: &CancellationToken,
-) -> Result<(), VoiceError> {
-    let mut file = File::open(archive_path)?;
-    let mut hasher = Sha256::new();
-    let mut buffer = vec![0_u8; 64 * 1024].into_boxed_slice();
-    let mut size = 0_u64;
-    loop {
-        if cancellation.is_cancelled() {
-            return Err(VoiceError::Cancelled);
-        }
-        let count = file.read(&mut buffer)?;
-        if count == 0 {
-            break;
-        }
-        size = size
-            .checked_add(u64::try_from(count).map_err(|_| VoiceError::ChecksumMismatch)?)
-            .ok_or(VoiceError::ChecksumMismatch)?;
-        if size > expected_size {
-            return Err(VoiceError::ChecksumMismatch);
-        }
-        let chunk = buffer.get(..count).ok_or(VoiceError::ChecksumMismatch)?;
-        hasher.update(chunk);
-    }
-    if size == expected_size && digest_hex(hasher.finalize()) == expected_digest {
-        Ok(())
-    } else {
-        Err(VoiceError::ChecksumMismatch)
     }
 }
 

@@ -1,12 +1,11 @@
 //! Stable conversation controls and truthful in-flight status.
 
-use std::sync::Arc;
-
 use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
 use gpui::{Context, div, prelude::*, px};
 use gpui_component::{FocusableExt as _, Icon, IconName};
 
 use super::TranscriptView;
+use crate::toast_stack::{Failure, Notice, Retry, defer_toast, sync_error_toast};
 const TRANSCRIPT_STATUS_ROW_HEIGHT: f32 = 36.0;
 const FOLLOW_LATEST_WIDTH: f32 = 126.0;
 
@@ -19,76 +18,46 @@ impl TranscriptView {
     }
 
     pub(super) fn sync_error_toast(&self, cx: &mut Context<Self>) {
-        let window = self.window;
-        let weak = cx.weak_entity();
-        cx.defer(move |cx| {
-            window
-                .update(cx, |_, window, cx| {
-                    weak.update(cx, |view, cx| view.show_error_toast(window, cx))
-                        .ok();
-                })
-                .ok();
+        defer_toast(self.window, cx, |view, window, cx| {
+            view.show_error_toast(window, cx)
         });
     }
 
     fn show_error_toast(&self, window: &mut gpui::Window, cx: &mut Context<Self>) {
-        use crate::toast_stack::ToastWindowExt as _;
-        let key = ("transcript-history", cx.entity_id());
-        window.remove_toast1::<Self>(key, cx);
-        let Some(error) = self.error else { return };
-        if !self.active
-            || !self.history_lookup_allowed
-            || self
-                .dismissed_error
-                .as_ref()
-                .is_some_and(|id| Arc::ptr_eq(id, &self.error_owner))
-        {
-            return;
-        }
-        let (target, run, identity) = (self.target, self.run, self.error_owner.clone());
-        let dismissed = identity.clone();
-        let weak = cx.weak_entity();
-        let dismiss = weak.clone();
-        window.push_toast(
-            crate::toast_stack::Notice::error()
-                .id1::<Self>(key)
-                .message(error)
-                .with_dismiss("transcript-error-dismiss")
-                .on_dismiss(move |_, cx| {
-                    dismiss
-                        .update(cx, |view, _| {
-                            if Arc::ptr_eq(&view.error_owner, &dismissed) {
-                                view.dismissed_error = Some(dismissed.clone());
-                            }
-                        })
-                        .ok();
-                })
-                .action(move |_, _| {
-                    let weak = weak.clone();
-                    let identity = identity.clone();
-                    crate::components::toast_retry("transcript-retry-page").on_click(
-                        move |event, window, cx| {
-                            weak.update(cx, |view, cx| {
-                                if !view.active
-                                    || view.target != target
-                                    || view.run != run
-                                    || view.error != Some(error)
-                                    || !Arc::ptr_eq(&view.error_owner, &identity)
-                                {
-                                    return;
-                                }
-                                let keyboard_owned = matches!(event, gpui::ClickEvent::Keyboard(_));
-                                view.retry_load(cx);
-                                if keyboard_owned && view.error.is_none() {
-                                    view.toolbar_focus.focus(window, cx);
-                                }
-                            })
-                            .ok();
-                        },
-                    )
-                }),
+        let (target, run, error) = (self.target, self.run, self.error);
+        sync_error_toast(
+            window,
             cx,
+            Notice::error()
+                .id1::<Self>(("transcript-history", cx.entity_id()))
+                .message(error.unwrap_or_default())
+                .with_dismiss("transcript-error-dismiss"),
+            self.current_error()
+                .filter(|_| self.active && self.history_lookup_allowed)
+                .cloned(),
+            |view, _| view.current_error().cloned(),
+            Some(Retry::new(
+                || crate::components::toast_retry("transcript-retry-page"),
+                move |view: &mut Self, event, window, cx| {
+                    if !view.active
+                        || view.target != target
+                        || view.run != run
+                        || view.error != error
+                    {
+                        return;
+                    }
+                    let keyboard_owned = matches!(event, gpui::ClickEvent::Keyboard(_));
+                    view.retry_load(cx);
+                    if keyboard_owned && view.error.is_none() {
+                        view.toolbar_focus.focus(window, cx);
+                    }
+                },
+            )),
         );
+    }
+
+    fn current_error(&self) -> Option<&Failure> {
+        self.error.map(|_| &self.error_owner)
     }
 
     pub(super) fn render_toolbar(&self, cx: &mut Context<Self>) -> gpui::Div {

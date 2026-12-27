@@ -76,7 +76,6 @@ async fn send_message_rejects_before_delivery_and_receipts_the_resolved_project(
     for arguments in [
         serde_json::json!({"project_id": ProjectId::new(), "text":"Investigate"}),
         serde_json::json!({"project_id": ProjectId::new(), "to":"Worker", "text":"Investigate"}),
-        serde_json::json!({"project_id": ProjectId::new(), "seat_id": SeatId::new(), "text":"Investigate"}),
     ] {
         assert!(matches!(
             send_message(&context, arguments).await,
@@ -113,14 +112,13 @@ async fn send_message_rejects_before_delivery_and_receipts_the_resolved_project(
         })
         .await
         .unwrap();
-    for seat in [SeatId::new(), foreign] {
+    for name in ["Nobody", "Private"] {
         let arguments =
-            serde_json::json!({"project_id": project, "seat_id": seat, "text":"Investigate"});
+            serde_json::json!({"project_id": project, "to": name, "text":"Investigate"});
         assert!(matches!(
             send_message(&context, arguments).await,
             ToolOutcome::Error { ref code, ref message }
-                if code == "unknown_recipient" && message.contains("seat_id")
-                    && message.contains("project.list_seats") && !message.contains("Private")
+                if code == "unknown_recipient"
         ));
     }
     runtime
@@ -134,7 +132,7 @@ async fn send_message_rejects_before_delivery_and_receipts_the_resolved_project(
         .await
         .unwrap();
     let one_way = serde_json::json!({
-        "project_id": project, "seat_id": recipient, "text": "A one-way update", "no_reply": true,
+        "project_id": project, "to": "Garden", "text": "A one-way update", "no_reply": true,
     });
     let accepted = receipt(send_message(&context, one_way).await);
     assert_eq!(accepted["project"], project.to_string());
@@ -164,7 +162,7 @@ async fn successful_wait_for_reply_ends_the_delegator_turn_without_another_model
         "send_message",
         serde_json::json!({
             "project_id": project,
-            "seat_id": worker,
+            "to": "Worker",
             "text": "Investigate this",
             "wait_for_reply": true,
         }),
@@ -815,17 +813,15 @@ async fn until_queued(runtime: &Runtime, project: Option<ProjectId>, seat: SeatI
 }
 
 /// A busy seat holds a correction from the user and a request from a teammate. Only the user's
-/// can be taken back, whose saved copy goes with it, and the request still arrives once.
+/// can be taken back, and only until the seat reads it; its saved copy goes with it, and the
+/// request still arrives once.
 #[tokio::test]
 async fn only_the_users_queued_message_can_be_taken_back() {
     let root = tempfile::tempdir().unwrap();
     let (started, release) = gate();
     let provider = Arc::new(
-        ScriptedProvider::new(vec![text_turn("one"), text_turn("two")]).with_gate_at_call(
-            0,
-            started.clone(),
-            release.clone(),
-        ),
+        ScriptedProvider::new(vec![text_turn("one"), text_turn("two"), text_turn("three")])
+            .with_gate_at_call(0, started.clone(), release.clone()),
     );
     let ids = BusySeat::new();
     let runtime = busy_seat_runtime(root.path(), provider.clone(), ids).await;
@@ -851,7 +847,7 @@ async fn only_the_users_queued_message_can_be_taken_back() {
         .message
         .with_display_text("/staging-database".into());
     let correction_run = correction.execution.run;
-    runtime.send_to_seat(correction).await.unwrap();
+    let corrected = runtime.send_to_seat(correction).await.unwrap();
     runtime
         .queue_seat_message(
             (Some(ids.project), ids.bravo),
@@ -920,6 +916,17 @@ async fn only_the_users_queued_message_can_be_taken_back() {
         .unwrap()
         .unwrap();
     assert_eq!(taken, waiting[0].message);
+    assert!(
+        runtime
+            .take_back_seat_message(correction_run)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(matches!(
+        corrected.admitted.await.unwrap(),
+        Err(RuntimeError::RunNotActive)
+    ));
     assert_eq!(
         runtime
             .composer_draft(ids.bravo)
@@ -958,15 +965,28 @@ async fn only_the_users_queued_message_can_be_taken_back() {
         "a cancelled user message is not replayed after restart"
     );
 
+    let later = typed(ids, "also run the tests");
+    let later_run = later.execution.run;
+    let later = runtime.send_to_seat(later).await.unwrap();
     release.notify_one();
     first.wait_for_completion().await.unwrap();
+    later.admitted.await.unwrap().unwrap();
+    assert!(
+        runtime
+            .take_back_seat_message(later_run)
+            .await
+            .unwrap()
+            .is_none(),
+        "a message the seat has read cannot be taken back"
+    );
+    later.completion.await.unwrap().unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     // Alpha may have received its answer before shutdown. Count only Bravo's reads.
     let seen = heard(&provider, ids.bravo);
-    assert_eq!(seen.len(), 2);
-    assert!(seen[1].contains("check the logs"));
-    assert_eq!(seen[1].matches("Message from Alpha").count(), 1);
-    assert!(!seen.concat().contains("staging database"));
+    let last = seen.last().unwrap();
+    assert!(last.contains("check the logs") && last.contains("also run the tests"));
+    assert_eq!(last.matches("Message from Alpha").count(), 1);
+    assert!(!seen.concat().contains("database playbook"));
 }
 
 #[tokio::test]

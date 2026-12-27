@@ -1,4 +1,3 @@
-use super::super::evidence_rows;
 use crate::{ProjectId, StoreError, TaskId};
 use hull_core::{
     ArtifactRef, WORK_OUTCOME_EVIDENCE_PAGE_SIZE, WORK_OUTCOME_TEXT_PAGE_BYTES,
@@ -231,8 +230,16 @@ fn declaration_for(
         ));
     }
     let text_bytes = nonnegative_count(text_bytes)?;
-    let total_evidence = evidence_rows::count(transaction, task, kind)?;
-    let evidence = evidence_rows::read_page(transaction, task, kind, page.offset, page.limit)?;
+    let mut evidence = crate::work_snapshot::load_outcome_evidence(transaction, task)?;
+    let total_evidence = u64::try_from(evidence.len()).map_err(|source| {
+        StoreError::caused(
+            StoreError::Read(crate::ReadErrorKind::LimitExceeded),
+            source,
+        )
+    })?;
+    evidence
+        .drain(..usize::try_from(page.offset).map_or(evidence.len(), |n| n.min(evidence.len())));
+    evidence.truncate(page.limit);
     Ok(Declaration {
         row_id: header.row_id,
         kind,

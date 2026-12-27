@@ -22,7 +22,6 @@ CREATE TABLE decisions(
     blocker_task_id TEXT,
     blocker_owner_id TEXT,
     away_triage_json TEXT CHECK(away_triage_json IS NULL OR json_valid(away_triage_json)),
-    ambiguous_triage_json TEXT NOT NULL CHECK(json_valid(ambiguous_triage_json)),
     answer_command_json TEXT CHECK(answer_command_json IS NULL OR json_valid(answer_command_json)),
     about_seat_id TEXT,
     -- Why an answer will never reach the seat that asked.
@@ -198,7 +197,6 @@ CREATE TABLE seats(
     -- GOAL 19: the seat's own Git worktree (absolute path); NULL works in the project root.
     checkout_path TEXT,
     context_start_id INTEGER NOT NULL DEFAULT 0,
-    max_rounds INTEGER CHECK(max_rounds IS NULL OR max_rounds >= 0),
     todo_revision INTEGER NOT NULL DEFAULT 0 CHECK(todo_revision >= 0),
     todo_items_json TEXT NOT NULL DEFAULT '[]',
     todo_source_task_id TEXT REFERENCES tasks(id),
@@ -269,13 +267,6 @@ CREATE TABLE tasks(
     CHECK((outcome_revision IS NULL AND outcome_source_task_id IS NULL AND outcome_result IS NULL AND outcome_actor_json IS NULL AND outcome_declared_at IS NULL ) OR (outcome_revision IS NOT NULL AND outcome_source_task_id IS NOT NULL AND outcome_result IS NOT NULL AND outcome_actor_json IS NOT NULL AND outcome_declared_at IS NOT NULL )),
     CHECK((cancellation_revision IS NULL AND cancellation_source_task_id IS NULL AND cancellation_source_run_id IS NULL AND cancellation_source_attempt IS NULL AND cancellation_reason IS NULL AND cancellation_actor_json IS NULL AND cancellation_declared_at IS NULL ) OR (cancellation_revision IS NOT NULL AND cancellation_source_task_id IS NOT NULL AND cancellation_source_run_id IS NOT NULL AND cancellation_source_attempt IS NOT NULL AND cancellation_reason IS NOT NULL AND cancellation_actor_json IS NOT NULL AND cancellation_declared_at IS NOT NULL ))
 );
-CREATE TABLE task_outcome_evidence(
-    task_id TEXT NOT NULL REFERENCES tasks(id),
-    kind TEXT NOT NULL CHECK(kind IN ('completion','cancellation')),
-    ordinal INTEGER NOT NULL CHECK(ordinal >= 0),
-    artifact_json TEXT NOT NULL CHECK(json_valid(artifact_json)),
-    PRIMARY KEY(task_id,kind,ordinal)
-) WITHOUT ROWID;
 CREATE TABLE run_final_replies(
     run_id TEXT PRIMARY KEY REFERENCES runs(id),
     message_id TEXT NOT NULL,

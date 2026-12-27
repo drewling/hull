@@ -11,22 +11,6 @@ use std::{io::Write as _, path::PathBuf, time::Duration};
 
 pub(crate) mod voice;
 
-pub(crate) fn is_marked_scratch(root: &std::path::Path) -> bool {
-    let (Ok(scratch), Ok(data)) = (
-        std::fs::canonicalize(std::env::temp_dir()),
-        std::fs::canonicalize(root),
-    ) else {
-        return false;
-    };
-    let marked = std::fs::symlink_metadata(data.join(".hull-capture-scratch"))
-        .is_ok_and(|metadata| metadata.is_file());
-    let named = data
-        .file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| name.starts_with("hull-shot."));
-    data != scratch && data.starts_with(scratch) && marked && named
-}
-
 use gpui::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, KeyUpEvent, Keystroke, Modifiers, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, ScrollDelta, ScrollEvent,
@@ -52,7 +36,6 @@ pub struct OffscreenCapture {
 pub(crate) struct CaptureScenario {
     pub voice: Option<crate::voice_controls::VoiceControlState>,
     pub voice_elapsed_seconds: u64,
-    pub voice_recording_draft: bool,
     pub appearance: crate::theme::AppearanceOverrides,
 }
 
@@ -110,13 +93,10 @@ impl OffscreenCapture {
             voice: match voice_capture.as_deref() {
                 Ok("ready") => Some(crate::voice_controls::VoiceControlState::Ready),
                 Ok("starting") => Some(crate::voice_controls::VoiceControlState::Starting),
-                Ok("recording" | "recording-draft") => {
-                    Some(crate::voice_controls::VoiceControlState::Recording)
-                }
+                Ok("recording") => Some(crate::voice_controls::VoiceControlState::Recording),
                 Ok("transcribing") => Some(crate::voice_controls::VoiceControlState::Transcribing),
                 _ => None,
             },
-            voice_recording_draft: voice_capture.as_deref() == Ok("recording-draft"),
             voice_elapsed_seconds: std::env::var("HULL_VOICE_CAPTURE_ELAPSED_SECONDS")
                 .ok()
                 .and_then(|value| value.parse().ok())

@@ -15,7 +15,7 @@ use objc2_app_kit::NSWorkspace;
 
 use hull_core::{CommandId, ProjectId};
 
-use crate::sidebar::{SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH};
+use crate::sidebar::SIDEBAR_WIDTH;
 use crate::{
     launch::AppLaunch,
     palette::CommandPalette,
@@ -49,7 +49,7 @@ mod startup_tests;
 mod widgets;
 use crate::sidebar::Sidebar;
 use helpers::{
-    DetailLayout, ShellLayout, WideFocusTarget, consume_palette_enter_key_up, focus_narrow_detail,
+    ShellLayout, WideFocusTarget, consume_palette_enter_key_up, focus_narrow_detail,
     focus_roster_seat, move_narrow_focus_for_tab, roster_handles_vertical_navigation,
     selected_seat_position, set_keyboard_navigation_active, sidebar_is_visible, step_roster_index,
     step_wide_focus_target, toggle_sidebar_state, watch_contrast_preference,
@@ -130,8 +130,6 @@ pub struct AppShell {
     /// Show the project's files once the lead chat opens.
     pending_lead_files: bool,
     pending_palette_draft: Option<Rc<crate::palette::PaletteDraft>>,
-    lead_read_failure: Option<Rc<project_events::LeadReadFailure>>,
-    lead_read_retry_task: Option<(Rc<()>, Task<()>)>,
     destination: AppDestination,
     settings_return: Option<SettingsReturnState>,
     snapshot: SeatRoster,
@@ -203,9 +201,6 @@ pub struct AppShell {
     project_home_task: Option<Task<()>>,
     /// A change arrived during that load, so one more follows it.
     project_home_refresh_queued: bool,
-    project_metadata_task: Option<(ProjectSelection, Task<()>)>,
-    project_mission_tree_task: Option<(ProjectSelection, Task<()>)>,
-    project_seats_task: Option<(ProjectSelection, Task<()>)>,
     completed_results: Option<gpui::Entity<completed_results::CompletedResults>>,
     completed_results_subscription: Option<gpui::Subscription>,
     completed_results_observation: Option<gpui::Subscription>,
@@ -572,8 +567,6 @@ impl AppShell {
             pending_lead_command: None,
             pending_lead_files: false,
             pending_palette_draft: None,
-            lead_read_failure: None,
-            lead_read_retry_task: None,
             destination,
             settings_return: None,
             snapshot,
@@ -634,9 +627,6 @@ impl AppShell {
             project_home: None,
             project_home_task: None,
             project_home_refresh_queued: false,
-            project_metadata_task: None,
-            project_mission_tree_task: None,
-            project_seats_task: None,
             completed_results: None,
             completed_results_subscription: None,
             completed_results_observation: None,
@@ -844,7 +834,7 @@ impl AppShell {
         cx.notify();
     }
 
-    fn toggle_sidebar_with_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn toggle_roster_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let narrow = window.bounds().size.width < px(crate::theme::NARROW_WINDOW_BREAKPOINT);
         let hiding = if narrow {
             self.ui.roster.sidebar_overlay
@@ -878,7 +868,7 @@ impl AppShell {
         if self.palette_is_open(cx) {
             self.close_palette(window, cx);
         }
-        self.toggle_sidebar_with_focus(window, cx);
+        self.toggle_roster_sidebar(window, cx);
     }
 
     fn select_next_seat_needing_you(

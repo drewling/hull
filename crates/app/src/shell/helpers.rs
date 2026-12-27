@@ -41,13 +41,6 @@ pub(super) enum WideFocusTarget {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct DetailLayout {
-    pub(super) name_limit: usize,
-    pub(super) rail_mode: bool,
-    pub(super) sidebar_visible: bool,
-}
-
-#[derive(Clone, Copy)]
 pub(super) struct ShellLayout {
     pub(super) narrow: bool,
     pub(super) sidebar_visible: bool,

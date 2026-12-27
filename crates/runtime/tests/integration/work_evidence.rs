@@ -132,7 +132,7 @@ async fn ordinary_final_evidence_rejects_a_symlinked_reference() {
         ProjectRelativePath::new(format!("{project}/work-evidence/linked/evidence.json")).unwrap();
     let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
     connection.execute(
-        "UPDATE task_outcome_evidence SET artifact_json=?1 WHERE task_id=?2 AND kind='completion' AND ordinal=0",
+        "UPDATE tasks SET evidence_json=json_set(evidence_json,'$[0].artifact',json(?1)) WHERE id=?2",
         rusqlite::params![serde_json::to_string(&artifact).unwrap(), task.to_string()],
     ).unwrap();
     let selection = WorkEvidenceArtifactSelection {

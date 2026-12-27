@@ -13,7 +13,6 @@ on:
       - "website/**"
       - ".config/**"
       - ".github/**"
-      - "scripts/check.baseline"
       - "scripts/check-design"
       - "scripts/check_design_layout.py"
   workflow_dispatch:

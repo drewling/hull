@@ -29,6 +29,7 @@ struct KeymapFileErrorToast;
 
 impl SettingsView {
     pub(super) fn schedule_keymap_error_toast(cx: &mut Context<Self>) {
+        // The view does not know its window handle until it is built.
         let view = cx.weak_entity();
         cx.defer(move |cx| {
             if let Some(view) = view.upgrade() {
@@ -117,7 +118,7 @@ impl SettingsView {
             .when_some(
                 self.shortcut_save_failure
                     .clone()
-                    .filter(|failure| failure.dismissed.get()),
+                    .filter(|failure| failure.dismissed()),
                 |content, failure| {
                     content.child(
                         crate::components::action_button(

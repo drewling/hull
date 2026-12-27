@@ -68,28 +68,7 @@ pub struct GitHubSkillScan {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GitHubSkillScanStatus {
     Complete,
-    Incomplete(GitHubSkillScanIssue),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum GitHubSkillScanIssue {
-    SourceNotAdded,
-    NotFoundOrUnavailable,
-    AccessDenied,
-    RateLimited,
-    ServiceUnavailable,
-    NetworkUnavailable,
-    RequestTimedOut,
-    InvalidResponse,
-    ResponseTooLarge,
-    TreeTruncated,
-    SkillEntryLimitExceeded,
-    MetadataLimitExceeded,
-    UnsafeRepositoryPath,
-    SkillDefinitionInvalid,
-    UnsafePackage,
-    PackageLimitExceeded,
-    BlobMismatch,
+    Incomplete(GitHubSkillIssue),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -168,7 +147,7 @@ pub enum GitHubSkillInstallPreviewOutcome {
         source_root: PathBuf,
         target_path: PathBuf,
     },
-    Rejected(GitHubSkillInstallIssue),
+    Rejected(GitHubSkillIssue),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -182,7 +161,7 @@ pub enum GitHubSkillInstallOutcome {
     Conflict {
         path: PathBuf,
     },
-    Rejected(GitHubSkillInstallIssue),
+    Rejected(GitHubSkillIssue),
 }
 
 /// Where an installed skill came from, recorded when Hull installed it from GitHub.
@@ -199,7 +178,7 @@ pub enum GitHubSkillUpdateCheck {
     /// The installed skill directory matches the default branch head.
     UpToDate,
     Available(Box<GitHubSkillUpdate>),
-    Failed(GitHubSkillInstallIssue),
+    Failed(GitHubSkillIssue),
 }
 
 /// A newer revision found by a check. Passing it back to Runtime is the only way to update.
@@ -252,11 +231,11 @@ pub enum GitHubSkillUpdateOutcome {
     },
     /// The installed copy was edited and was left unchanged.
     LocalChanges,
-    Rejected(GitHubSkillInstallIssue),
+    Rejected(GitHubSkillIssue),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum GitHubSkillInstallIssue {
+pub enum GitHubSkillIssue {
     SourceNotAdded,
     CandidateChanged,
     RepositoryUnavailable,

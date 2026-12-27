@@ -39,37 +39,6 @@ pub enum RevocationOutcome {
     NotConfirmed,
 }
 
-/// Hull-owned `OpenAI` `ChatGPT` plan credentials in the Hull credential file.
-///
-/// The record is one entry per registered `OpenAI` client ID. It includes
-/// the client ID, validated account identity, OAuth tokens and expiry.
-#[derive(Clone)]
-pub struct FileOpenAiSiwcStore {
-    file: CredentialFile,
-}
-
-impl FileOpenAiSiwcStore {
-    fn new(data_dir: &Path) -> Self {
-        Self {
-            file: CredentialFile::new(data_dir, CREDENTIAL_NAMESPACE),
-        }
-    }
-
-    fn load_profile(&self, reference: &CredentialRef) -> Result<Option<StoredProfile>, OAuthError> {
-        self.file.load(&profile_account(reference))
-    }
-
-    async fn lock(&self) -> Result<CredentialLock, OAuthError> {
-        self.file.lock().await
-    }
-}
-
-impl fmt::Debug for FileOpenAiSiwcStore {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("FileOpenAiSiwcStore([REDACTED])")
-    }
-}
-
 fn profile_account(reference: &CredentialRef) -> String {
     format!("profile:{}", reference.as_str())
 }
@@ -82,7 +51,9 @@ pub struct OpenAiSiwcSessionManager {
 
 struct ManagerInner {
     client: Client,
-    store: FileOpenAiSiwcStore,
+    /// One profile per registered `OpenAI` client ID: that ID, the validated account identity,
+    /// OAuth tokens and expiry.
+    store: CredentialFile,
     endpoints: Endpoints,
 }
 
@@ -115,7 +86,7 @@ impl OpenAiSiwcSessionManager {
     /// # Errors
     /// Returns an error when the HTTP client cannot be initialized.
     pub fn new(data_dir: &Path) -> Result<Self, OAuthError> {
-        let store = FileOpenAiSiwcStore::new(data_dir);
+        let store = CredentialFile::new(data_dir, CREDENTIAL_NAMESPACE);
         let client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
@@ -553,7 +524,7 @@ impl OpenAiSiwcSessionManager {
     ) -> Result<Option<StoredProfile>, OAuthError> {
         let store = self.inner.store.clone();
         let reference = reference.clone();
-        tokio::task::spawn_blocking(move || store.load_profile(&reference))
+        tokio::task::spawn_blocking(move || store.load(&profile_account(&reference)))
             .await
             .map_err(OAuthError::with_source)?
     }

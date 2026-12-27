@@ -7,6 +7,12 @@ use super::{
 use crate::palette::PaletteResultId;
 use crate::sidebar::Sidebar;
 
+/// Whether `event` is the user's chord for `id`.
+fn pressed(event: &gpui::KeyDownEvent, id: ActionId, cx: &gpui::App) -> bool {
+    cx.try_global::<KeymapState>()
+        .is_some_and(|state| keymap::matches_state(event, id, state))
+}
+
 impl AppShell {
     pub(super) fn handle_key_down(
         &mut self,
@@ -185,25 +191,16 @@ impl AppShell {
             return true;
         }
 
-        if cx
-            .try_global::<KeymapState>()
-            .is_some_and(|state| keymap::matches_state(event, ActionId::OpenCommandPalette, state))
-        {
+        if pressed(event, ActionId::OpenCommandPalette, cx) {
             self.toggle_palette(window, cx);
             return true;
         }
-        if cx
-            .try_global::<KeymapState>()
-            .is_some_and(|state| keymap::matches_state(event, ActionId::OpenHull, state))
-            && !event.is_held
-        {
+        if pressed(event, ActionId::OpenHull, cx) && !event.is_held {
             self.open_hull_conversation(window, cx);
             window.prevent_default();
             return true;
         }
-        if cx
-            .try_global::<KeymapState>()
-            .is_some_and(|state| keymap::matches_state(event, ActionId::SwitchProject, state))
+        if pressed(event, ActionId::SwitchProject, cx)
             && !event.is_held
             && !self.palette_is_open(cx)
         {
@@ -213,27 +210,19 @@ impl AppShell {
             return true;
         }
         if !self.palette_is_open(cx)
-            && cx
-                .try_global::<KeymapState>()
-                .is_some_and(|state| keymap::matches_state(event, ActionId::ToggleSidebar, state))
+            && pressed(event, ActionId::ToggleSidebar, cx)
             && !event.is_held
         {
             self.toggle_roster_sidebar(window, cx);
             window.prevent_default();
             return true;
         }
-        if cx
-            .try_global::<KeymapState>()
-            .is_some_and(|state| keymap::matches_state(event, ActionId::NewWork, state))
-            && !event.is_held
-        {
+        if pressed(event, ActionId::NewWork, cx) && !event.is_held {
             self.open_lead_chat(window, cx);
             window.prevent_default();
             return true;
         }
-        if cx
-            .try_global::<KeymapState>()
-            .is_some_and(|state| keymap::matches_state(event, ActionId::StopTeam, state))
+        if pressed(event, ActionId::StopTeam, cx)
             && !event.is_held
             && matches!(
                 self.stop_team_state(),
@@ -244,9 +233,7 @@ impl AppShell {
             window.prevent_default();
             return true;
         }
-        if cx
-            .try_global::<KeymapState>()
-            .is_some_and(|state| keymap::matches_state(event, ActionId::ToggleTeamChats, state))
+        if pressed(event, ActionId::ToggleTeamChats, cx)
             && !event.is_held
             && self.active_seat_view(cx).is_some()
         {
@@ -254,11 +241,7 @@ impl AppShell {
             window.prevent_default();
             return true;
         }
-        if cx
-            .try_global::<KeymapState>()
-            .is_some_and(|state| keymap::matches_state(event, ActionId::OpenSettings, state))
-            && !event.is_held
-        {
+        if pressed(event, ActionId::OpenSettings, cx) && !event.is_held {
             self.open_settings(window, cx);
             window.prevent_default();
             return true;
@@ -346,12 +329,9 @@ impl AppShell {
         {
             return false;
         }
-        let Some(keymap) = cx.try_global::<KeymapState>() else {
-            return false;
-        };
-        let direction = if keymap::matches_state(event, ActionId::NextProjectHomeRow, keymap) {
+        let direction = if pressed(event, ActionId::NextProjectHomeRow, cx) {
             Some(1isize)
-        } else if keymap::matches_state(event, ActionId::PreviousProjectHomeRow, keymap) {
+        } else if pressed(event, ActionId::PreviousProjectHomeRow, cx) {
             Some(-1)
         } else {
             None
@@ -374,7 +354,7 @@ impl AppShell {
             });
         }
 
-        if !keymap::matches_state(event, ActionId::OpenProjectHomeRow, keymap) {
+        if !pressed(event, ActionId::OpenProjectHomeRow, cx) {
             return false;
         }
         let opened = self
@@ -413,11 +393,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if event.is_held
-            || !cx.try_global::<KeymapState>().is_some_and(|state| {
-                keymap::matches_state(event, ActionId::OpenAwayBriefing, state)
-            })
-        {
+        if event.is_held || !pressed(event, ActionId::OpenAwayBriefing, cx) {
             return false;
         }
         self.open_away_briefing(window, cx);
@@ -431,11 +407,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if event.is_held
-            || !cx
-                .try_global::<KeymapState>()
-                .is_some_and(|state| keymap::matches_state(event, ActionId::OpenInbox, state))
-        {
+        if event.is_held || !pressed(event, ActionId::OpenInbox, cx) {
             return false;
         }
         self.enter_inbox(window, cx);
@@ -453,11 +425,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if event.is_held
-            || !cx.try_global::<KeymapState>().is_some_and(|state| {
-                keymap::matches_state(event, ActionId::OpenProjectFolder, state)
-            })
-        {
+        if event.is_held || !pressed(event, ActionId::OpenProjectFolder, cx) {
             return false;
         }
         self.create_project_from_picker(cx);
@@ -478,10 +446,6 @@ impl AppShell {
             window.prevent_default();
             cx.stop_propagation();
         }
-    }
-
-    pub(super) fn toggle_roster_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.toggle_sidebar_with_focus(window, cx);
     }
 
     pub(super) fn move_roster_selection(

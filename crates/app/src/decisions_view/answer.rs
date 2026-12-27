@@ -326,7 +326,7 @@ impl DecisionsView {
                 self.state.selected,
                 self.direct_decision_target,
             );
-            self.retry_detail_read(target, &error, self.detail_read_dismissed, cx);
+            self.retry_detail_read(target, &error, cx);
         } else {
             self.retry_read(cx);
         }

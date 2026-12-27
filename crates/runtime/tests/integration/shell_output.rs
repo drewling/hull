@@ -993,73 +993,55 @@ async fn a_failed_login_shell_capture_heals_on_the_next_demand() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+/// The turn that set the timer may end with a reply or fail; the command still wakes Hull chat.
 #[tokio::test]
-async fn hull_chat_timer_wakes_it_after_the_turn_ends() {
-    let root = tempfile::tempdir().unwrap();
-    let project = ProjectId::new();
-    let seen = Arc::new(Mutex::new(String::new()));
-    let recorded = seen.clone();
-    let provider = Arc::new(
-        ScriptedProvider::new(Vec::new())
-            .with_responder(move |call, messages| match call {
-                0 => shell(json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"sleep 1"})),
-                1 => text_turn("I'll check back when the timer ends"),
-                _ => {
-                    *recorded.lock().unwrap() = messages.last().map(message_text).unwrap_or_default();
-                    text_turn("Timer done")
-                }
-            }),
-    );
-    let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
-
-    crate::tell_seat(&runtime, runtime.hull_seat_id(), RunId::new(), "Run shell").await;
-    assert_eq!(provider.request_count(), 2, "Hull chat is idle");
-    crate::eventually(Duration::from_secs(30), "Hull chat must wake", || {
-        provider.request_count() == 3
-    })
-    .await;
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-
-    let seen = seen.lock().unwrap();
-    assert!(
-        seen.contains("status completed") && seen.contains("exit code 0"),
-        "{seen}"
-    );
-    assert_eq!(provider.request_count(), 3, "the wake arrives once");
-}
-
-#[tokio::test]
-async fn a_failed_hull_turn_is_still_woken_by_its_command() {
-    let root = tempfile::tempdir().unwrap();
-    let project = ProjectId::new();
-    let provider = Arc::new(
-        ScriptedProvider::new(Vec::new())
-            .with_responder(move |call, _| match call {
-                0 => shell(json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"sleep 1"})),
-                1 => vec![Err(hull_providers::ProviderError::Authentication)],
-                _ => text_turn("Timer done"),
-            }),
-    );
-    let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
-    let handle = runtime
-        .send_to_seat(DeliverSeatMessageInput {
-            steer_busy: false,
-            seat: runtime.hull_seat_id(),
-            message: Message::from_text(Role::User, "Run shell"),
-            execution: SeatMessageExecution {
-                run: RunId::new(),
-                work: None,
-                max_output_tokens: None,
-            },
+async fn hull_chat_timer_wakes_it_after_its_turn_ends_or_fails() {
+    for fails in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let project = ProjectId::new();
+        let seen = Arc::new(Mutex::new(String::new()));
+        let recorded = seen.clone();
+        let provider = Arc::new(
+            ScriptedProvider::new(Vec::new())
+                .with_responder(move |call, messages| match call {
+                    0 => shell(json!({"project_id":project,"action":"start","wake_on_exit":true,"command":"sleep 1"})),
+                    1 if fails => vec![Err(hull_providers::ProviderError::Authentication)],
+                    1 => text_turn("I'll check back when the timer ends"),
+                    _ => {
+                        *recorded.lock().unwrap() = messages.last().map(message_text).unwrap_or_default();
+                        text_turn("Timer done")
+                    }
+                }),
+        );
+        let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
+        let handle = runtime
+            .send_to_seat(DeliverSeatMessageInput {
+                steer_busy: false,
+                seat: runtime.hull_seat_id(),
+                message: Message::from_text(Role::User, "Run shell"),
+                execution: SeatMessageExecution {
+                    run: RunId::new(),
+                    work: None,
+                    max_output_tokens: None,
+                },
+            })
+            .await
+            .unwrap();
+        assert_eq!(handle.wait_for_completion().await.is_err(), fails);
+        assert_eq!(provider.request_count(), 2, "Hull chat is idle");
+        crate::eventually(Duration::from_secs(30), "Hull chat must wake", || {
+            provider.request_count() == 3
         })
-        .await
-        .unwrap();
-    assert!(handle.wait_for_completion().await.is_err());
-    crate::eventually(Duration::from_secs(30), "Hull chat must wake", || {
-        provider.request_count() == 3
-    })
-    .await;
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        .await;
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+
+        let seen = seen.lock().unwrap();
+        assert!(
+            seen.contains("status completed") && seen.contains("exit code 0"),
+            "{seen}"
+        );
+        assert_eq!(provider.request_count(), 3, "the wake arrives once");
+    }
 }
 
 #[tokio::test]

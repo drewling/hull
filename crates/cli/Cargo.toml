@@ -9,14 +9,6 @@ license.workspace = true
 name = "hull"
 path = "src/main.rs"
 
-[[example]]
-name = "footprint"
-path = "examples/footprint/main.rs"
-test = true
-
-[features]
-dev-env = []
-
 [dependencies]
 hull-core = { path = "../core" }
 jiff.workspace = true

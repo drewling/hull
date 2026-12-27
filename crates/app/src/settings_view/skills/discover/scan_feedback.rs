@@ -1,7 +1,5 @@
-use std::rc::Rc;
-
 use super::*;
-use crate::toast_stack::{Notice, ToastWindowExt as _};
+use crate::toast_stack::{Failure, Notice, ToastWindowExt as _, defer_toast, sync_error_toast};
 use hull_runtime::skills::discovery::GitHubSkillScanStatus;
 
 pub(super) async fn scan(
@@ -16,7 +14,7 @@ pub(super) async fn scan(
 
 pub(super) fn render_read_retry(
     view: &DiscoverSkillsView,
-    identity: Rc<()>,
+    identity: Failure,
     cx: &mut Context<DiscoverSkillsView>,
 ) -> impl gpui::IntoElement {
     let weak = cx.weak_entity();
@@ -46,53 +44,28 @@ impl SkillsView {
         &self,
         cx: &mut Context<Self>,
     ) {
-        let window = self.window_handle;
-        let weak = cx.weak_entity();
-        cx.defer(move |cx| {
-            window
-                .update(cx, |_, window, cx| {
-                    weak.update(cx, |view, cx| view.show_discover_read_toast(window, cx))
-                        .ok();
-                })
-                .ok();
+        defer_toast(self.window_handle, cx, |view, window, cx| {
+            let failure = view
+                .discover
+                .as_ref()
+                .filter(|_| view.active)
+                .and_then(|discover| discover.read(cx).read_error.clone());
+            sync_error_toast(
+                window,
+                cx,
+                Notice::error()
+                    .id1::<Self>(("discover-read", cx.entity_id()))
+                    .message("Couldn’t load skill repositories.")
+                    .with_dismiss("discover-read-dismiss"),
+                failure,
+                |view, cx| {
+                    view.discover
+                        .as_ref()
+                        .and_then(|discover| discover.read(cx).read_error.clone())
+                },
+                None,
+            );
         });
-    }
-
-    fn show_discover_read_toast(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let key = ("discover-read", cx.entity_id());
-        window.remove_toast1::<Self>(key, cx);
-        let Some(discover) = self.discover.as_ref().filter(|_| self.active) else {
-            return;
-        };
-        let Some(identity) = discover.read(cx).read_error.clone() else {
-            return;
-        };
-        if discover
-            .read(cx)
-            .dismissed_read_error
-            .as_ref()
-            .is_some_and(|dismissed| Rc::ptr_eq(dismissed, &identity))
-        {
-            return;
-        }
-        let dismiss = discover.downgrade();
-        let dismissed = identity.clone();
-        window.push_toast(
-            Notice::error()
-                .id1::<Self>(key)
-                .message("Couldn’t load skill repositories.")
-                .with_dismiss("discover-read-dismiss")
-                .on_dismiss(move |_, cx| {
-                    dismiss
-                        .update(cx, |discover, _| {
-                            if discover.is_current_read_error(&dismissed) {
-                                discover.dismissed_read_error = Some(dismissed.clone());
-                            }
-                        })
-                        .ok();
-                }),
-            cx,
-        );
     }
 }
 

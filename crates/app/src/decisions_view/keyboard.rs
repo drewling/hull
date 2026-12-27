@@ -94,12 +94,7 @@ impl DecisionsView {
             InboxKeyRoute::LocalChoice => detail::handle_choice_key(self, event, window, cx),
             InboxKeyRoute::PassThrough => false,
             InboxKeyRoute::Fallback => {
-                let action = if matches!(key.as_str(), "j" | "k" | "h" | "enter") {
-                    InboxKeyAction::Unhandled
-                } else {
-                    inbox_key_action(&key)
-                };
-                self.dispatch_inbox_action(action, window, cx)
+                self.dispatch_inbox_action(inbox_key_action(&key), window, cx)
             }
         }
     }

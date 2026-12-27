@@ -6,8 +6,7 @@ use gpui::{AnyElement, Context, KeyDownEvent, SharedString, Window, div, prelude
 use gpui_component::{ActiveTheme as _, Disableable as _, FocusableExt as _};
 use gpui_kit::base::spring;
 
-/// The empty track, for a switch whose view cannot be shown yet.
-pub(crate) fn segmented_track(cx: &gpui::App) -> gpui::Div {
+fn segmented_track(cx: &gpui::App) -> gpui::Div {
     let theme = cx.hull_theme();
     let height = CONTROL_HEIGHT_SM + spacing::XXS * 2.;
     div()

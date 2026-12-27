@@ -19,10 +19,6 @@ pub struct DecisionSnapshot {
     /// Missing on older decisions whose earlier Away handling cannot be attributed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub away_triage: Option<AwayTriage>,
-    /// IDs an earlier Hull superseded without removing their pending rows; those rows stay
-    /// undelivered. Nothing adds to the list now.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub ambiguous_triage_messages: Vec<MessageId>,
 }
 
 /// Durable ownership of the latest Away triage attempt for a decision.
@@ -32,10 +28,7 @@ pub enum AwayTriage {
     /// The question is eligible for a future Away triage claim.
     Ready,
     /// The message and claim were saved atomically. A claimed question is never claimed again.
-    Claimed {
-        message: MessageId,
-        message_fingerprint: [u8; 32],
-    },
+    Claimed { message: MessageId },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

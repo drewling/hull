@@ -2,7 +2,6 @@
 
 mod catalog;
 mod provider;
-mod rate_limit;
 mod route;
 mod route_config;
 mod route_resolver;
@@ -19,8 +18,8 @@ pub use catalog::{
 };
 pub use provider::{
     ImageLimits, ModelListCompleteness, Provider, ProviderEffort, ProviderError, ProviderEvent,
-    ProviderFuture, ProviderModel, ProviderModelList, ProviderRateLimitWindow, ProviderRequest,
-    ProviderSearchResult, ProviderSpeed, ProviderStream, RateLimitWindowKind,
+    ProviderFuture, ProviderModel, ProviderModelList, ProviderRequest, ProviderSearchResult,
+    ProviderSpeed, ProviderStream,
 };
 pub(crate) use route::parse_retry_after;
 pub use route::{CredentialRef, FailureKind, ProviderId, Route, RouteId};
@@ -29,7 +28,7 @@ pub use route_config::{
     DEFAULT_OPENROUTER_API_ENDPOINT, DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS, ProviderKind, RouteAuth,
     RouteEntry, RouteFile, loopback_endpoint, valid_endpoint,
 };
-pub use route_resolver::{RouteSession, resolve_model_discovery_probe, resolve_route};
+pub use route_resolver::{resolve_model_discovery_probe, resolve_route};
 pub(crate) use sse::SseDecoder;
 #[cfg(feature = "test-support")]
 pub mod testing {

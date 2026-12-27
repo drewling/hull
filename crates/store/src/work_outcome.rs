@@ -1,5 +1,4 @@
 mod cancellation;
-pub(crate) mod evidence_rows;
 mod paging;
 pub(crate) use paging::decode_text_page;
 
@@ -99,12 +98,6 @@ pub(crate) fn persist_declaration(
 ) -> Result<(), StoreError> {
     let revision = increment_work_revision(transaction, declaration.task)?;
     let declared_at = Timestamp::now();
-    evidence_rows::insert(
-        transaction,
-        declaration.task,
-        hull_core::WorkOutcomeKind::Completion,
-        &declaration.evidence,
-    )?;
     transaction.execute(
         "UPDATE tasks SET outcome_revision=?2,outcome_source_task_id=?1,outcome_result=?3,outcome_actor_json=?4,outcome_declared_at=?5,outcome_path_context=?6,state='completed' WHERE id=?1",
         params![

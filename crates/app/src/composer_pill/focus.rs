@@ -2,38 +2,13 @@ use super::*;
 use crate::voice_controls::VoiceControlState;
 use gpui_component::input::{IndentInline, OutdentInline};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum ModelFocusTarget {
-    Picker,
-    ProviderSettings,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum UnavailablePickerPolicy {
-    PreferProviderSettings,
-    KeepPicker,
-}
-
-pub(super) fn model_focus_target(
-    state: ModelChipState,
-    has_model_menu: bool,
-    has_provider_settings: bool,
-    unavailable_picker_policy: UnavailablePickerPolicy,
-) -> Option<ModelFocusTarget> {
-    if state == ModelChipState::Unavailable {
-        if has_model_menu
-            && (unavailable_picker_policy == UnavailablePickerPolicy::KeepPicker
-                || !has_provider_settings)
-        {
-            Some(ModelFocusTarget::Picker)
-        } else {
-            has_provider_settings.then_some(ModelFocusTarget::ProviderSettings)
-        }
-    } else if matches!(state, ModelChipState::Ready | ModelChipState::Quiet) && has_model_menu {
-        Some(ModelFocusTarget::Picker)
-    } else {
-        None
-    }
+/// Whether the model chip can take focus and open its menu.
+pub(super) fn model_chip_focusable(state: ModelChipState, has_model_menu: bool) -> bool {
+    has_model_menu
+        && matches!(
+            state,
+            ModelChipState::Unavailable | ModelChipState::Ready | ModelChipState::Quiet
+        )
 }
 
 fn move_composer_focus(order: &[FocusHandle], backwards: bool, window: &mut Window, cx: &mut App) {
@@ -72,28 +47,19 @@ impl Composer {
         self.focus.attach_file.focus(window, cx);
     }
 
-    pub(super) fn unavailable_picker_policy(&self) -> UnavailablePickerPolicy {
-        if self.status.model_chip_state == ModelChipState::Unavailable
+    /// An unavailable model with a Connect action shows a quiet chip.
+    pub(super) fn quiet_model_chip(&self) -> bool {
+        self.status.model_chip_state == ModelChipState::Unavailable
             && self.status.recovery_notice.as_ref().is_some_and(|notice| {
                 notice
                     .actions
                     .iter()
                     .any(|label| label.starts_with("Connect "))
             })
-        {
-            UnavailablePickerPolicy::KeepPicker
-        } else {
-            UnavailablePickerPolicy::PreferProviderSettings
-        }
     }
 
-    pub(super) fn model_focus_target(&self) -> Option<ModelFocusTarget> {
-        model_focus_target(
-            self.status.model_chip_state,
-            self.config.show_model_chip,
-            self.config.provider_sign_in,
-            self.unavailable_picker_policy(),
-        )
+    pub(super) fn model_focusable(&self) -> bool {
+        model_chip_focusable(self.status.model_chip_state, self.config.show_model_chip)
     }
 
     pub(super) fn focus_order(
@@ -121,12 +87,8 @@ impl Composer {
         if !status.attachment_busy && !status.sending {
             order.push(handles.attach_file.clone());
         }
-        match self.model_focus_target() {
-            Some(ModelFocusTarget::Picker) => order.push(handles.model.clone()),
-            Some(ModelFocusTarget::ProviderSettings) => {
-                order.push(handles.provider_settings.clone());
-            }
-            None => {}
+        if self.model_focusable() {
+            order.push(handles.model.clone());
         }
         if status.effort.is_some() && !status.effort_saving && !status.sending {
             order.push(handles.effort.clone());

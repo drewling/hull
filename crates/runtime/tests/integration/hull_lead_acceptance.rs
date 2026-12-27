@@ -784,11 +784,7 @@ fn seed_scoped_recipients(
         .unwrap();
 }
 
-fn scoped_message_provider(
-    project: ProjectId,
-    other: ProjectId,
-    worker: SeatId,
-) -> Arc<ScriptedProvider> {
+fn scoped_message_provider(project: ProjectId, other: ProjectId) -> Arc<ScriptedProvider> {
     Arc::new(ScriptedProvider::new(vec![
         tool_turn(
             "bad-lead",
@@ -799,11 +795,6 @@ fn scoped_message_provider(
             "bad-project",
             "send_message",
             serde_json::json!({"project_id":"private", "to":"Planter", "text":"Skip"}),
-        ),
-        tool_turn(
-            "bad-seat",
-            "send_message",
-            serde_json::json!({"project_id":project, "seat_id":"private", "text":"Skip"}),
         ),
         tool_turn(
             "unknown",
@@ -830,11 +821,6 @@ fn scoped_message_provider(
             "send_message",
             serde_json::json!({"project_id": other, "to": "Lead", "text": "Do not send"}),
         ),
-        tool_turn(
-            "mixed",
-            "send_message",
-            serde_json::json!({"project_id": project, "seat_id": worker, "to": "Planter", "text": "Do not send"}),
-        ),
         text_turn("Done"),
     ]))
 }
@@ -843,7 +829,7 @@ fn scoped_message_provider(
 async fn project_scoped_message_names_do_not_cross_projects_or_guess() {
     let root = tempfile::tempdir().unwrap();
     let (project, other, worker) = (ProjectId::new(), ProjectId::new(), SeatId::new());
-    let hull_provider = scoped_message_provider(project, other, worker);
+    let hull_provider = scoped_message_provider(project, other);
     let lead_provider = Arc::new(ScriptedProvider::new(vec![text_turn("Watering")]));
     seed_scoped_recipients(root.path(), project, other, worker);
     let garden = garden_with_project(project, root.path(), hull_provider, lead_provider).await;
@@ -875,24 +861,14 @@ async fn project_scoped_message_names_do_not_cross_projects_or_guess() {
     }
     assert_eq!(lead_provider.request_count(), 1);
     hull_provider.requests(|requests| {
-        let schema = requests[0]
-            .tools
-            .iter()
-            .find(|tool| tool.name == "send_message")
-            .unwrap()
-            .schema
-            .to_string();
-        assert!(schema.contains("either to (the seat name) or seat_id"));
         for (index, expected) in [
             (1, "`project_id` from list_projects"),
             (2, "`project_id` from list_projects"),
-            (3, "`seat_id` from project.list_seats"),
-            (4, "unknown_project"),
-            (5, "Message accepted for delivery"),
+            (3, "unknown_project"),
+            (4, "Message accepted for delivery"),
+            (5, "unknown_recipient"),
             (6, "unknown_recipient"),
             (7, "unknown_recipient"),
-            (8, "unknown_recipient"),
-            (9, "invalid_message"),
         ] {
             let result = requests[index]
                 .messages

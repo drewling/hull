@@ -100,12 +100,9 @@ pub(crate) struct ProjectHomeModel {
     pub project: ProjectId,
     pub fallback_name: String,
     pub metadata: ProjectHomeSection<ProjectRecord>,
-    pub metadata_read: ProjectSelection,
     pub archived: Option<bool>,
     pub mission_tree: ProjectHomeSection<ProjectMissionSnapshot>,
-    pub mission_tree_read: ProjectSelection,
     pub active_work: ProjectHomeSection<ProjectActiveWorkSnapshot>,
-    pub active_work_read: ProjectSelection,
     pub folder_issue: Option<ProjectRecoveryIssue>,
     pub recovery_issue: Option<ProjectRecoveryIssue>,
     pub team_file_rejected: bool,
@@ -117,7 +114,6 @@ pub(crate) struct ProjectHomeModel {
     pub root_recovery_result: Option<ProjectRootRecoveryOutcome>,
     pub lead_designation: ProjectHomeSection<ProjectLeadDesignation>,
     pub seats: ProjectHomeSection<Vec<ProjectHomeSeat>>,
-    pub seats_read: ProjectSelection,
     pub needs_you: ProjectHomeSection<Vec<hull_core::DecisionSnapshot>>,
     pub active_work_expanded: bool,
     pub cost: Option<ProjectCostSummary>,
@@ -141,12 +137,9 @@ impl ProjectHomeModel {
             project: selection.project(),
             fallback_name: project_name.into(),
             metadata: ProjectHomeSection::Loading,
-            metadata_read: selection,
             archived: None,
             mission_tree: ProjectHomeSection::Loading,
-            mission_tree_read: selection,
             active_work: ProjectHomeSection::Loading,
-            active_work_read: selection,
             folder_issue: None,
             recovery_issue: None,
             team_file_rejected: false,
@@ -157,7 +150,6 @@ impl ProjectHomeModel {
             root_recovery_result: None,
             lead_designation: ProjectHomeSection::Loading,
             seats: ProjectHomeSection::Loading,
-            seats_read: selection,
             needs_you: ProjectHomeSection::Loading,
             active_work_expanded: false,
             cost: None,
@@ -175,10 +167,6 @@ impl ProjectHomeModel {
         }
         self.selection = selection;
         self.fallback_name = project_name.into();
-        self.metadata_read = selection;
-        self.mission_tree_read = selection;
-        self.active_work_read = selection;
-        self.seats_read = selection;
         retrying(&mut self.metadata);
         retrying(&mut self.mission_tree);
         retrying(&mut self.active_work);
@@ -308,10 +296,6 @@ impl ProjectHomeModel {
 
     fn apply_section_data(&mut self, outcome: ProjectHomeLoadOutcome) -> bool {
         root_recovery::apply(self, &outcome);
-        self.active_work_read = outcome.selection;
-        self.mission_tree_read = outcome.selection;
-        self.metadata_read = outcome.selection;
-        self.seats_read = outcome.selection;
         let ProjectHomeLoadOutcome {
             roster,
             seat_view,
@@ -423,14 +407,6 @@ impl ProjectHomeModel {
             Err(error) => ProjectHomeSection::Failed(error),
         };
         context
-    }
-
-    pub(crate) fn apply_retried_seats(
-        &mut self,
-        snapshot: SeatViewSnapshot,
-        roster: hull_core::ProjectRoster,
-    ) {
-        self.apply_seat_view_projection(Ok(snapshot), &SeatRosterContext::from_roster(&roster));
     }
 
     fn apply_seat_view_projection(

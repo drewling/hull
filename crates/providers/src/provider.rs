@@ -58,36 +58,6 @@ pub type ProviderFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// A provider response stream. Events are emitted only after their wire event is complete.
 pub type ProviderStream = Pin<Box<dyn Stream<Item = Result<ProviderEvent, ProviderError>> + Send>>;
 
-/// Documented request or token rate window observed on an OAuth model response.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum RateLimitWindowKind {
-    Requests,
-    Tokens,
-    InputTokens,
-    OutputTokens,
-}
-
-impl RateLimitWindowKind {
-    /// User-facing label that explicitly identifies this as a request rate limit, not a plan cap.
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Requests => "request rate limit",
-            Self::Tokens => "token rate limit",
-            Self::InputTokens => "input token rate limit",
-            Self::OutputTokens => "output token rate limit",
-        }
-    }
-}
-
-/// A provider-reported rate window. Missing or invalid headers are represented as unknown values.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ProviderRateLimitWindow {
-    pub kind: RateLimitWindowKind,
-    pub used_fraction: Option<f32>,
-    pub resets_at_unix_seconds: Option<u64>,
-}
-
 /// A source returned by a provider's native web-search service.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProviderSearchResult {
@@ -334,7 +304,6 @@ pub enum ProviderEvent {
         arguments: serde_json::Value,
     },
     Usage(TokenUsage),
-    RateLimitWindow(ProviderRateLimitWindow),
     Completed,
     Incomplete,
 }
@@ -728,11 +697,6 @@ pub trait Provider: Send + Sync {
     /// request has been sent.
     fn preflight_route(&self, _route: &Route) -> Result<(), ProviderError> {
         Ok(())
-    }
-
-    /// Window kinds this OAuth route can report. `None` means the route is not OAuth-backed.
-    fn oauth_rate_limit_window_kinds(&self, _route: &Route) -> Option<Vec<RateLimitWindowKind>> {
-        None
     }
 
     /// Lists models exposed by this configured route and reports only guaranteed pagination

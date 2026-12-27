@@ -17,7 +17,7 @@ use gpui_component::{
     tooltip::Tooltip,
 };
 use gpui_kit::TestSupportExt as _;
-use hull_runtime::skills::discovery::{GitHubSkillCandidate, GitHubSkillInstallIssue};
+use hull_runtime::skills::discovery::{GitHubSkillCandidate, GitHubSkillIssue};
 use hull_runtime::{SkillSourceScope, SkillSourceView};
 use std::{cell::Cell, rc::Rc};
 
@@ -587,35 +587,35 @@ fn install_state_message(state: &CandidateInstallState) -> String {
 }
 
 pub(in crate::settings_view::skills) fn install_issue_message(
-    issue: GitHubSkillInstallIssue,
+    issue: GitHubSkillIssue,
 ) -> &'static str {
     match issue {
-        GitHubSkillInstallIssue::SourceNotAdded => {
+        GitHubSkillIssue::SourceNotAdded => {
             "This repository was removed. Refresh this page before adding."
         }
-        GitHubSkillInstallIssue::CandidateChanged => {
+        GitHubSkillIssue::CandidateChanged => {
             "This skill changed since the last scan. Scan the repository again."
         }
-        GitHubSkillInstallIssue::RepositoryUnavailable => "The GitHub repository is unavailable.",
-        GitHubSkillInstallIssue::AccessDenied => "GitHub denied access to this repository.",
-        GitHubSkillInstallIssue::RateLimited => "GitHub is limiting requests. Try again later.",
-        GitHubSkillInstallIssue::NetworkUnavailable => "The network is unavailable.",
-        GitHubSkillInstallIssue::RequestTimedOut => "The GitHub request timed out.",
-        GitHubSkillInstallIssue::InvalidResponse => "GitHub returned an invalid response.",
-        GitHubSkillInstallIssue::ResponseTooLarge => "This skill is too large to download.",
-        GitHubSkillInstallIssue::TreeTruncated => "GitHub didn’t return the whole repository.",
-        GitHubSkillInstallIssue::UnsafePackage => "This skill has unsafe file paths.",
-        GitHubSkillInstallIssue::PackageLimitExceeded => "This skill is too large to add.",
-        GitHubSkillInstallIssue::DestinationUnavailable => {
+        GitHubSkillIssue::RepositoryUnavailable => "The GitHub repository is unavailable.",
+        GitHubSkillIssue::AccessDenied => "GitHub denied access to this repository.",
+        GitHubSkillIssue::RateLimited => "GitHub is limiting requests. Try again later.",
+        GitHubSkillIssue::NetworkUnavailable => "The network is unavailable.",
+        GitHubSkillIssue::RequestTimedOut => "The GitHub request timed out.",
+        GitHubSkillIssue::InvalidResponse => "GitHub returned an invalid response.",
+        GitHubSkillIssue::ResponseTooLarge => "This skill is too large to download.",
+        GitHubSkillIssue::TreeTruncated => "GitHub didn’t return the whole repository.",
+        GitHubSkillIssue::UnsafePackage => "This skill has unsafe file paths.",
+        GitHubSkillIssue::PackageLimitExceeded => "This skill is too large to add.",
+        GitHubSkillIssue::DestinationUnavailable => {
             "Destination unavailable. Choose another destination or check the selected Skills folder."
         }
-        GitHubSkillInstallIssue::DestinationChanged => {
+        GitHubSkillIssue::DestinationChanged => {
             "The destination changed. Choose a destination and preview again."
         }
-        GitHubSkillInstallIssue::AtomicNoReplaceUnsupported => {
+        GitHubSkillIssue::AtomicNoReplaceUnsupported => {
             "This disk can’t add a skill without the risk of replacing files."
         }
-        GitHubSkillInstallIssue::FilesystemFailure => {
+        GitHubSkillIssue::FilesystemFailure => {
             "Hull could not safely write the skill to this destination."
         }
     }

@@ -1,17 +1,14 @@
 use super::{GitHubSkillCandidate, github, github::VerifiedSkillPackage};
 use std::{
     collections::HashSet,
-    fs::{self, File, OpenOptions, Permissions},
+    fs::{self, DirBuilder, File, OpenOptions, Permissions},
     io::{self, Write},
     os::{
-        fd::{AsRawFd, FromRawFd},
-        unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+        fd::AsRawFd,
+        unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     },
     path::{Path, PathBuf},
 };
-
-const DIRECTORY_MODE: libc::mode_t = 0o755;
-const STAGING_MODE: libc::mode_t = 0o700;
 
 pub(crate) struct PackageFile {
     pub(crate) relative_path: String,
@@ -75,16 +72,20 @@ pub(crate) fn install_package(
     if DirectoryIdentity::from_metadata(&root_metadata) != expected_root {
         return Err(PackageInstallError::DestinationChanged);
     }
-    let stage_name = format!(".hull-skill-install-{}", uuid::Uuid::now_v7());
-    let stage_name =
-        std::ffi::CString::new(stage_name).map_err(|_| PackageInstallError::FilesystemFailure)?;
-    let mut stage = create_stage(root, stage_name)?;
-    for file in package.files {
-        stage.write_file(&file)?;
-    }
-    stage.sync_directories()?;
-    revalidate_destination(destination_root, &stage.root, &root_metadata)?;
-    match rename_stage(&stage.root, &stage.stage_name, &target_name, install_target) {
+    // Private until it is renamed into place; dropping it removes a failed install.
+    let stage = tempfile::Builder::new()
+        .prefix(crate::skills::RESERVED_STAGING_DIRECTORY_PREFIX)
+        .permissions(Permissions::from_mode(0o700))
+        .tempdir_in(destination_root)
+        .map_err(|_| PackageInstallError::FilesystemFailure)?;
+    write_package(stage.path(), package)?;
+    revalidate_destination(destination_root, &root, &root_metadata)?;
+    let stage_name = stage
+        .path()
+        .file_name()
+        .and_then(|name| std::ffi::CString::new(name.as_encoded_bytes()).ok())
+        .ok_or(PackageInstallError::FilesystemFailure)?;
+    match rename_stage(&root, &stage_name, &target_name, install_target) {
         Ok(()) => {}
         Err(RenameFailure::Conflict) => {
             return Err(match install_target {
@@ -97,155 +98,76 @@ pub(crate) fn install_package(
         }
         Err(RenameFailure::Io) => return Err(PackageInstallError::FilesystemFailure),
     }
-    stage.commit();
-    if install_target == InstallTarget::Replace {
-        // The swap left the previous copy under the private staging name.
-        let previous = destination_root.join(stage.stage_name.to_string_lossy().as_ref());
-        if let Err(error) = fs::remove_dir_all(&previous) {
-            tracing::warn!(%error, path = %previous.display(), "updated skill but could not remove its previous copy");
-        }
+    // The stage moved, or the swap left the previous copy under its name.
+    let previous = stage.keep();
+    if install_target == InstallTarget::Replace
+        && let Err(error) = fs::remove_dir_all(&previous)
+    {
+        tracing::warn!(%error, path = %previous.display(), "updated skill but could not remove its previous copy");
     }
-    if let Err(error) = stage.root.sync_all() {
+    if let Err(error) = root.sync_all() {
         tracing::warn!(%error, "installed skill directory but could not sync its parent");
     }
     Ok(target_path)
 }
 
-struct StagingDirectory {
-    root: File,
-    stage_fd: File,
-    stage_name: std::ffi::CString,
-    created_files: Vec<Vec<String>>,
-    created_directories: Vec<Vec<String>>,
-    directory_set: HashSet<String>,
-    committed: bool,
-}
-
-impl StagingDirectory {
-    fn write_file(&mut self, package_file: &PackageFile) -> Result<(), PackageInstallError> {
-        if !github::safe_git_path(&package_file.relative_path) {
+/// Writes and syncs every file, then every directory, into the empty stage.
+fn write_package(stage: &Path, package: VerifiedSkillPackage) -> Result<(), PackageInstallError> {
+    let mut directories = Vec::new();
+    let mut seen = HashSet::new();
+    for file in package.files {
+        if !github::safe_git_path(&file.relative_path) {
             return Err(PackageInstallError::UnsafePackage);
         }
-        let components: Vec<String> = package_file
-            .relative_path
-            .split('/')
-            .map(str::to_owned)
+        let mut parents: Vec<_> = Path::new(&file.relative_path)
+            .ancestors()
+            .skip(1)
+            .filter(|parent| !parent.as_os_str().is_empty())
             .collect();
-        let (file_name, parent_components) = components
-            .split_last()
-            .ok_or(PackageInstallError::UnsafePackage)?;
-        let parent = self.open_or_create_parent(parent_components)?;
-        let file_name = std::ffi::CString::new(file_name.as_str())
-            .map_err(|_| PackageInstallError::UnsafePackage)?;
-        // SAFETY: `parent` is an owned directory descriptor and `file_name` is NUL-terminated.
-        let descriptor = unsafe {
-            libc::openat(
-                parent.as_raw_fd(),
-                file_name.as_ptr(),
-                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-                0o600,
-            )
-        };
-        if descriptor < 0 {
-            return Err(PackageInstallError::FilesystemFailure);
-        }
-        self.created_files.push(components);
-        // SAFETY: `descriptor` was returned by `openat` and ownership is transferred exactly once.
-        let mut file = unsafe { File::from_raw_fd(descriptor) };
-        file.write_all(&package_file.bytes)
-            .map_err(|_| PackageInstallError::FilesystemFailure)?;
-        file.set_permissions(Permissions::from_mode(if package_file.executable {
-            0o755
-        } else {
-            0o644
-        }))
-        .map_err(|_| PackageInstallError::FilesystemFailure)?;
-        file.sync_all()
-            .map_err(|_| PackageInstallError::FilesystemFailure)
-    }
-
-    fn open_or_create_parent(
-        &mut self,
-        components: &[String],
-    ) -> Result<File, PackageInstallError> {
-        let mut current = self
-            .stage_fd
-            .try_clone()
-            .map_err(|_| PackageInstallError::FilesystemFailure)?;
-        let mut relative = Vec::new();
-        for component in components {
-            relative.push(component.clone());
-            let key = relative.join("/");
-            let name = std::ffi::CString::new(component.as_str())
-                .map_err(|_| PackageInstallError::UnsafePackage)?;
-            if !self.directory_set.contains(&key) {
-                // SAFETY: `current` is an owned directory descriptor and `name` is NUL-terminated.
-                let result =
-                    unsafe { libc::mkdirat(current.as_raw_fd(), name.as_ptr(), DIRECTORY_MODE) };
-                if result == 0 {
-                    self.directory_set.insert(key);
-                    self.created_directories.push(relative.clone());
-                } else if io::Error::last_os_error().raw_os_error() == Some(libc::EEXIST) {
-                    return Err(PackageInstallError::UnsafePackage);
-                } else {
-                    return Err(PackageInstallError::FilesystemFailure);
-                }
+        parents.reverse();
+        for parent in parents {
+            let directory = stage.join(parent);
+            if seen.insert(directory.clone()) {
+                // A name the volume treats as one already made is refused, not merged.
+                DirBuilder::new()
+                    .mode(0o755)
+                    .create(&directory)
+                    .map_err(|error| match error.kind() {
+                        io::ErrorKind::AlreadyExists => PackageInstallError::UnsafePackage,
+                        _ => PackageInstallError::FilesystemFailure,
+                    })?;
+                directories.push(directory);
             }
-            current = open_directory_at(&current, &name)
-                .map_err(|_| PackageInstallError::UnsafePackage)?;
         }
-        Ok(current)
+        write_file(&stage.join(&file.relative_path), &file)
+            .map_err(|_| PackageInstallError::FilesystemFailure)?;
     }
-
-    fn sync_directories(&self) -> Result<(), PackageInstallError> {
-        for path in self.created_directories.iter().rev() {
-            let directory = open_relative_directory(&self.stage_fd, path)
-                .map_err(|_| PackageInstallError::FilesystemFailure)?;
-            directory
-                .sync_all()
-                .map_err(|_| PackageInstallError::FilesystemFailure)?;
-        }
-        self.stage_fd
-            .sync_all()
-            .map_err(|_| PackageInstallError::FilesystemFailure)
+    for directory in directories
+        .iter()
+        .rev()
+        .map(PathBuf::as_path)
+        .chain([stage])
+    {
+        File::open(directory)
+            .and_then(|directory| directory.sync_all())
+            .map_err(|_| PackageInstallError::FilesystemFailure)?;
     }
-
-    fn commit(&mut self) {
-        self.committed = true;
-    }
-
-    fn cleanup(&self) -> io::Result<()> {
-        for path in self.created_files.iter().rev() {
-            remove_relative_entry(&self.stage_fd, path, false)?;
-        }
-        for path in self.created_directories.iter().rev() {
-            remove_relative_entry(&self.stage_fd, path, true)?;
-        }
-        let stage_name = self.stage_name.as_c_str();
-        // SAFETY: `root` is an owned directory descriptor and the stage name has no NUL bytes.
-        let result = unsafe {
-            libc::unlinkat(
-                self.root.as_raw_fd(),
-                stage_name.as_ptr(),
-                libc::AT_REMOVEDIR,
-            )
-        };
-        if result == 0 {
-            Ok(())
-        } else {
-            Err(io::Error::last_os_error())
-        }
-    }
+    Ok(())
 }
 
-impl Drop for StagingDirectory {
-    fn drop(&mut self) {
-        if !self.committed
-            && let Err(error) = self.cleanup()
-        {
-            tracing::warn!(%error, "could not clean failed skill installation staging directory");
-        }
-    }
+fn write_file(path: &Path, package_file: &PackageFile) -> io::Result<()> {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?;
+    file.write_all(&package_file.bytes)?;
+    file.set_permissions(Permissions::from_mode(if package_file.executable {
+        0o755
+    } else {
+        0o644
+    }))?;
+    file.sync_all()
 }
 
 fn open_destination_root(path: &Path) -> Result<File, PackageInstallError> {
@@ -309,89 +231,6 @@ pub(crate) fn inspect_install_target(
         Ok((identity, false))
     } else {
         Err(PackageInstallError::FilesystemFailure)
-    }
-}
-
-fn create_stage(
-    root: File,
-    stage_name: std::ffi::CString,
-) -> Result<StagingDirectory, PackageInstallError> {
-    // SAFETY: `root` is an owned directory descriptor and `stage_name` is NUL-terminated.
-    let result = unsafe { libc::mkdirat(root.as_raw_fd(), stage_name.as_ptr(), STAGING_MODE) };
-    if result != 0 {
-        return Err(PackageInstallError::FilesystemFailure);
-    }
-    let stage_fd = match open_directory_at(&root, stage_name.as_c_str()) {
-        Ok(directory) => directory,
-        Err(_) => {
-            // SAFETY: The just-created child is addressed relative to the same open parent.
-            if unsafe { libc::unlinkat(root.as_raw_fd(), stage_name.as_ptr(), libc::AT_REMOVEDIR) }
-                != 0
-            {
-                tracing::warn!(
-                    error = %io::Error::last_os_error(),
-                    "could not remove failed skill install staging directory"
-                );
-            }
-            return Err(PackageInstallError::FilesystemFailure);
-        }
-    };
-    Ok(StagingDirectory {
-        root,
-        stage_fd,
-        stage_name,
-        created_files: Vec::new(),
-        created_directories: Vec::new(),
-        directory_set: HashSet::new(),
-        committed: false,
-    })
-}
-
-fn open_directory_at(parent: &File, name: &std::ffi::CStr) -> io::Result<File> {
-    // SAFETY: `parent` is an owned directory descriptor and `name` is NUL-terminated.
-    let descriptor = unsafe {
-        libc::openat(
-            parent.as_raw_fd(),
-            name.as_ptr(),
-            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-        )
-    };
-    if descriptor < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: `descriptor` was returned by `openat` and ownership is transferred exactly once.
-    Ok(unsafe { File::from_raw_fd(descriptor) })
-}
-
-fn open_relative_directory(root: &File, path: &[String]) -> io::Result<File> {
-    let mut current = root.try_clone()?;
-    for component in path {
-        let name = std::ffi::CString::new(component.as_str())
-            .map_err(|_| io::Error::other("invalid path component"))?;
-        current = open_directory_at(&current, name.as_c_str())?;
-    }
-    Ok(current)
-}
-
-fn remove_relative_entry(root: &File, path: &[String], directory: bool) -> io::Result<()> {
-    let (name, parent_path) = path
-        .split_last()
-        .ok_or_else(|| io::Error::other("empty staging path"))?;
-    let parent = open_relative_directory(root, parent_path)?;
-    let name = std::ffi::CString::new(name.as_str())
-        .map_err(|_| io::Error::other("invalid staging path"))?;
-    // SAFETY: `parent` is an owned directory descriptor and `name` is NUL-terminated.
-    let result = unsafe {
-        libc::unlinkat(
-            parent.as_raw_fd(),
-            name.as_ptr(),
-            if directory { libc::AT_REMOVEDIR } else { 0 },
-        )
-    };
-    if result == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
     }
 }
 

@@ -188,7 +188,7 @@ impl Runtime {
             if active.contains_key(&run) {
                 None
             } else {
-                let Some(saved) = self.queued_pending_message_id(run, false)? else {
+                let Some(saved) = self.queued_pending_message_id(run)? else {
                     return Ok(false);
                 };
                 Some(saved)
@@ -459,7 +459,6 @@ impl Runtime {
     fn queued_pending_message_id(
         &self,
         run: RunId,
-        user_only: bool,
     ) -> Result<Option<Option<hull_core::MessageId>>, RuntimeError> {
         let queues = self
             .inner
@@ -470,9 +469,7 @@ impl Runtime {
             queue
                 .messages
                 .iter()
-                .find(|message| {
-                    message.input.execution.run == run && (!user_only || from_user(message))
-                })
+                .find(|message| message.input.execution.run == run)
                 .map(|message| message.pending_message.as_ref().map(|pending| pending.id))
         }))
     }

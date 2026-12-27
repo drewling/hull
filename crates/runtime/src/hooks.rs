@@ -37,7 +37,6 @@ use std::{
     collections::{HashMap, hash_map::Entry},
     fs,
     path::{Path, PathBuf},
-    sync::{Mutex, PoisonError},
     time::Duration,
 };
 
@@ -403,72 +402,8 @@ fn hook_files(paths: &HookConfigPaths) -> Vec<(HookSource, PathBuf)> {
     files
 }
 
-#[derive(Default)]
-pub(crate) struct HookConfigCache {
-    entries: HashMap<Vec<(HookSource, PathBuf)>, CachedHookConfig>,
-}
-
-struct CachedHookConfig {
-    stamps: Vec<Option<FileStamp>>,
-    config: HookConfig,
-}
-
-#[derive(PartialEq, Eq)]
-struct FileStamp {
-    device: u64,
-    inode: u64,
-    size: u64,
-    modified: (i64, i64),
-    changed: (i64, i64),
-    mode: u32,
-}
-
-impl HookConfigCache {
-    /// Never holds the cache while reading: a file that will not open must not hold up others.
-    pub(crate) fn load(cache: &Mutex<Self>, paths: &HookConfigPaths) -> HookConfig {
-        use std::os::unix::fs::MetadataExt;
-        let files = hook_files(paths);
-        let stamps: Option<Vec<_>> = files
-            .iter()
-            .map(|(_, path)| match fs::metadata(path) {
-                Ok(meta) => Some(Some(FileStamp {
-                    device: meta.dev(),
-                    inode: meta.ino(),
-                    size: meta.size(),
-                    modified: (meta.mtime(), meta.mtime_nsec()),
-                    changed: (meta.ctime(), meta.ctime_nsec()),
-                    mode: meta.mode(),
-                })),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(None),
-                Err(_) => None,
-            })
-            .collect();
-        let lock = || cache.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(stamps) = &stamps
-            && let Some(cached) = lock().entries.get(&files)
-            && &cached.stamps == stamps
-        {
-            return cached.config.clone();
-        }
-        let config = load_hook_files(&files);
-        if let Some(stamps) = stamps
-            && !config
-                .diagnostics
-                .iter()
-                .any(|diagnostic| diagnostic.issue == HookIssue::Unreadable)
-        {
-            lock().entries.insert(
-                files,
-                CachedHookConfig {
-                    stamps,
-                    config: config.clone(),
-                },
-            );
-        } else {
-            lock().entries.remove(&files);
-        }
-        config
-    }
+pub(crate) fn load_hook_config(paths: &HookConfigPaths) -> HookConfig {
+    load_hook_files(&hook_files(paths))
 }
 
 pub(crate) fn project_hooks(paths: &HookConfigPaths, mut config: HookConfig) -> ProjectHooks {

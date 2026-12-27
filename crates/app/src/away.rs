@@ -15,7 +15,6 @@ use footer::{AwayBriefingState, AwayFooterState, AwayFooterStatus};
 const AWAY_BADGE_WIDTH: f32 = 112.0;
 
 pub(crate) mod footer;
-mod paging;
 mod rendering;
 mod requests;
 
@@ -70,14 +69,11 @@ pub(crate) fn status_badge(leaving: bool, cx: &gpui::App) -> impl IntoElement {
         )
 }
 
-pub(crate) struct AwayPageNotice;
-
 /// What the shell does for the view: show it, close it, or open what a row points at.
 pub(crate) enum AwayEvent {
     ShowBriefing,
     Dismissed,
     BriefingFailed(Rc<()>),
-    BriefingPageFailed(Rc<()>),
     OpenDecision {
         project: Option<ProjectId>,
         decision: DecisionId,
@@ -118,15 +114,6 @@ pub(crate) struct AwayView {
     briefing_loaded: bool,
     pub(crate) items: Vec<BriefingItem>,
     briefing_loading: bool,
-    next_cursor: Option<String>,
-    page_loading: bool,
-    page_failure: Option<Rc<()>>,
-    page_failure_dismissed: bool,
-    page_refresh_required: bool,
-    page_first_new: Option<String>,
-    page_identity: Rc<()>,
-    page_focus: Option<gpui::FocusHandle>,
-    page_focus_request: Option<tokio_util::sync::CancellationToken>,
     pub(crate) briefing_failure: Option<Rc<()>>,
     /// The user asked to return; cleared when they navigate elsewhere before the return lands.
     returning: bool,
@@ -168,11 +155,6 @@ impl AwayView {
         use crate::toast_stack::ToastWindowExt as _;
 
         self.focus_done_pending = true;
-        if let Some(failure) = &self.page_failure
-            && !self.page_failure_dismissed
-        {
-            cx.emit(AwayEvent::BriefingPageFailed(failure.clone()));
-        }
         if let Some(failure) = &self.briefing_failure
             && !window.has_toast::<Self>(cx)
         {
@@ -189,12 +171,8 @@ impl AwayView {
     }
 
     pub(crate) fn leave_briefing(&mut self) {
-        self.page_identity = Rc::new(());
         self.focus_done_pending = false;
         if let Some(request) = self.done_focus_request.take() {
-            request.cancel();
-        }
-        if let Some(request) = self.page_focus_request.take() {
             request.cancel();
         }
     }
@@ -261,12 +239,6 @@ impl AwayView {
     fn clear_loaded(&mut self) {
         self.interval = None;
         self.briefing_loaded = false;
-        self.next_cursor = None;
-        self.page_loading = false;
-        self.page_failure = None;
-        self.page_refresh_required = false;
-        self.page_first_new = None;
-        self.page_identity = Rc::new(());
         self.items.clear();
     }
 

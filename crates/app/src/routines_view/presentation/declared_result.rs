@@ -6,10 +6,8 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, px,
 };
 
-use super::super::{
-    DeclaredResultAction, DeclaredResultDetail, DeclaredResultLoad, DeclaredResultPageError,
-    DeclaredResultPages, DeclaredResultValue, RoutinesView,
-};
+use super::super::{DeclaredResultDetail, DeclaredResultLoad, RoutinesView};
+use crate::runtime_data::ReportError;
 
 pub(super) fn render_declared_result_detail(
     routine: hull_core::RoutineId,
@@ -54,7 +52,7 @@ fn render_declared_result_body(
         DeclaredResultLoad::Loading => {
             loading_status("routine-result-loading", "Loading result…", cx).into_any_element()
         }
-        DeclaredResultLoad::Loaded(Err(failure)) => {
+        DeclaredResultLoad::Loaded(Err(failure)) if **failure == ReportError::Request => {
             let failure = failure.clone();
             let retry_id = gpui::ElementId::from(format!("routine-result-retry-{routine}"));
             error_state_with_button(
@@ -66,12 +64,8 @@ fn render_declared_result_body(
                     .on_click(cx.listener(move |this, event, window, cx| {
                         let keyboard_owned = matches!(event, gpui::ClickEvent::Keyboard(_))
                             && this.declared_result_focus.contains_focused(window, cx);
-                        if this.activate_declared_result_action(
-                            routine,
-                            last_run,
-                            (&DeclaredResultAction::RetryFirstPage, Some(&failure)),
-                            cx,
-                        ) && keyboard_owned
+                        if this.reload_declared_result(routine, last_run, &failure, cx)
+                            && keyboard_owned
                             && this.declared_result.as_ref().is_some_and(|detail| {
                                 detail.routine == routine
                                     && detail.last_run == last_run
@@ -86,122 +80,57 @@ fn render_declared_result_body(
             .text_size(px(META_SIZE))
             .into_any_element()
         }
-        DeclaredResultLoad::Loaded(Ok(pages)) => {
-            render_declared_result_pages(routine, last_run, pages, cx)
-        }
-    }
-}
-
-fn render_declared_result_pages(
-    routine: hull_core::RoutineId,
-    last_run: hull_core::RoutineLastRun,
-    pages: &DeclaredResultPages,
-    cx: &mut Context<RoutinesView>,
-) -> gpui::AnyElement {
-    let mut content = render_declared_result_value(routine, &pages.value, cx);
-    if pages.loading_more {
-        content = content.child(result_status("Loading next result page…", false, cx));
-    } else if let Some(error) = pages.error.as_deref() {
-        let message = match error {
-            DeclaredResultPageError::Request => {
-                "Couldn't load the next page. Loaded result content is preserved."
-            }
-            DeclaredResultPageError::Changed => {
-                "This result changed. Reload to view the current result."
-            }
-        };
-        content = content.child(result_status(message, true, cx));
-    } else if pages.next_cursor.is_some() {
-        content = content.child(result_status("More result pages are available.", false, cx));
-    }
-    if u64::try_from(pages.evidence.len()).is_ok_and(|count| count < pages.total_evidence) {
-        content = content.child(result_status(
-            &format!(
-                "Evidence references loaded: {} of {}.",
-                pages.evidence.len(),
-                pages.total_evidence
-            ),
-            false,
-            cx,
-        ));
-    }
-    if let Some(action) = pages.action() {
-        let failure = pages.error.clone();
-        content = content.child(
-            action_button(
-                format!("routine-result-page-{routine}"),
-                ActionVariant::Default,
-                ActionSize::Small,
-            )
-            .label(action.label())
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.activate_declared_result_action(
-                    routine,
-                    last_run,
-                    (&action, failure.as_ref()),
+        DeclaredResultLoad::Loaded(Err(failure)) if **failure == ReportError::Changed => {
+            let failure = failure.clone();
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::XS))
+                .child(result_status(
+                    "This result changed. Reload to view the current result.",
                     cx,
-                );
-            })),
-        );
-    }
-    content.into_any_element()
-}
-
-fn render_declared_result_value(
-    routine: hull_core::RoutineId,
-    value: &DeclaredResultValue,
-    cx: &mut Context<RoutinesView>,
-) -> gpui::Div {
-    let theme = cx.hull_theme();
-    let mut content = div().w_full().flex().flex_col().gap(px(spacing::XS));
-    match value {
-        DeclaredResultValue::Text(text) if !text.is_empty() => {
-            content = content.child(
-                div()
-                    .id(format!("routine-result-text-{routine}"))
-                    .role(gpui::Role::Label)
-                    .aria_label(text.clone())
-                    .text_size(px(crate::theme::BODY_SIZE))
-                    .line_height(px(crate::theme::RELAXED_LINE_HEIGHT))
-                    .text_color(theme.text)
-                    .child(text.clone()),
-            );
+                ))
+                .child(
+                    action_button(
+                        format!("routine-result-page-{routine}"),
+                        ActionVariant::Default,
+                        ActionSize::Small,
+                    )
+                    .label("Reload result")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.reload_declared_result(routine, last_run, &failure, cx);
+                    })),
+                )
+                .into_any_element()
         }
-        DeclaredResultValue::Text(_) => {
-            content = content.child(muted_note("No result text is available.", cx));
+        DeclaredResultLoad::Loaded(Err(_)) => {
+            muted_note("No result is linked to this run.", cx).into_any_element()
         }
-        DeclaredResultValue::NoDeclaration => {
-            content = content.child(muted_note("No declared result for this run.", cx));
+        DeclaredResultLoad::Loaded(Ok(Some(text))) if !text.is_empty() => div()
+            .id(format!("routine-result-text-{routine}"))
+            .role(gpui::Role::Label)
+            .aria_label(text.clone())
+            .text_size(px(crate::theme::BODY_SIZE))
+            .line_height(px(crate::theme::RELAXED_LINE_HEIGHT))
+            .text_color(cx.hull_theme().text)
+            .child(text.clone())
+            .into_any_element(),
+        DeclaredResultLoad::Loaded(Ok(Some(_))) => {
+            muted_note("No result text is available.", cx).into_any_element()
         }
-        DeclaredResultValue::DifferentSource | DeclaredResultValue::BindingMismatch => {
-            content = content.child(muted_note("No result is linked to this run.", cx));
-        }
-    }
-    content
-}
-
-impl DeclaredResultAction {
-    fn label(&self) -> &'static str {
-        match self {
-            Self::LoadNext(_) => "Load next result page",
-            Self::RetryNext(_) => "Retry next page",
-            Self::Reload => "Reload result",
-            Self::RetryFirstPage => "Retry",
+        DeclaredResultLoad::Loaded(Ok(None)) => {
+            muted_note("No declared result for this run.", cx).into_any_element()
         }
     }
 }
 
-fn result_status(message: &str, error: bool, cx: &mut Context<RoutinesView>) -> gpui::AnyElement {
-    let theme = cx.hull_theme();
+fn result_status(message: &'static str, cx: &mut Context<RoutinesView>) -> gpui::AnyElement {
     div()
-        .id(format!("routine-result-status-{message}"))
+        .id("routine-result-status")
         .role(gpui::Role::Status)
         .text_size(px(META_SIZE))
-        .text_color(if error {
-            theme.status_error
-        } else {
-            theme.text_muted
-        })
-        .child(message.to_owned())
+        .text_color(cx.hull_theme().status_error)
+        .child(message)
         .into_any_element()
 }

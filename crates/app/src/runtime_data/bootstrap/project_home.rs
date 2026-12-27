@@ -102,7 +102,7 @@ impl RuntimeProjectData {
     }
 
     /// Reads one authorized work-outcome page for explicit result-detail requests.
-    pub async fn work_outcome_page(
+    pub(crate) async fn work_outcome_page(
         &self,
         task: hull_core::TaskId,
         cursor: Option<WorkOutcomeCursor>,
@@ -131,74 +131,6 @@ impl RuntimeProjectData {
             .await
             .map_err(ProjectLoadError::from)?
             .map_err(ProjectLoadError::from)
-    }
-
-    pub async fn load_project_metadata(
-        &self,
-    ) -> Result<hull_core::ProjectRecord, ProjectLoadError> {
-        let runtime = self.runtime.clone();
-        let project = self.project;
-        let roster = self
-            .tracker
-            .run_read(&self.executor, async move {
-                runtime
-                    .project_roster(project, super::PROJECT_SEAT_LIMIT)
-                    .await
-            })
-            .await
-            .map_err(ProjectLoadError::from)?
-            .map_err(ProjectLoadError::from)?;
-        if roster.project.id != project {
-            return Err(ProjectLoadError::Busy);
-        }
-        Ok(roster.project)
-    }
-
-    pub async fn load_project_home_seats(
-        &self,
-    ) -> Result<(SeatViewSnapshot, ProjectRoster), ProjectLoadError> {
-        let runtime = self.runtime.clone();
-        let project = self.project;
-        let (snapshot, roster) = self
-            .tracker
-            .run_read(&self.executor, async move {
-                let snapshot = runtime
-                    .seat_view_snapshot(project, super::PROJECT_SEAT_LIMIT)
-                    .await?;
-                let roster = runtime
-                    .project_roster(project, super::PROJECT_SEAT_LIMIT)
-                    .await?;
-                Ok::<_, hull_runtime::RuntimeError>((snapshot, roster))
-            })
-            .await
-            .map_err(ProjectLoadError::from)?
-            .map_err(ProjectLoadError::from)?;
-        if snapshot.project != project
-            || roster.project.id != project
-            || snapshot.seats.iter().any(|seat| seat.project != project)
-        {
-            return Err(ProjectLoadError::Busy);
-        }
-        Ok((snapshot, roster))
-    }
-
-    pub async fn load_project_mission_tree(
-        &self,
-    ) -> Result<ProjectMissionSnapshot, ProjectLoadError> {
-        let runtime = self.runtime.clone();
-        let project = self.project;
-        let snapshot = self
-            .tracker
-            .run_read(&self.executor, async move {
-                runtime.project_mission_snapshot(project).await
-            })
-            .await
-            .map_err(ProjectLoadError::from)?
-            .map_err(ProjectLoadError::from)?;
-        if snapshot.project != project {
-            return Err(ProjectLoadError::Busy);
-        }
-        Ok(snapshot)
     }
 
     /// Loads metadata, seat usage/status, and actionable decisions independently through the

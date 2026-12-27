@@ -183,7 +183,7 @@ impl Runtime {
         if !added {
             return Ok(GitHubSkillScan {
                 repository: discovery::github::source_view(repository),
-                status: GitHubSkillScanStatus::Incomplete(GitHubSkillScanIssue::SourceNotAdded),
+                status: GitHubSkillScanStatus::Incomplete(GitHubSkillIssue::SourceNotAdded),
                 candidates: Vec::new(),
             });
         }

@@ -23,7 +23,7 @@ def worker():
                             env={**os.environ, "HULL_SEAT_NAME": "Review\u202eer\n"})
 
 
-def exercise(panel, first, second, directory):
+def exercise(panel, first, second):
     ids = itertools.count()
     window = dict(pid=panel.pid, window_id=int(read(panel)))
     # A new window is a little wider for a moment, and a screenshot of that size would not take clicks.
@@ -41,15 +41,14 @@ def exercise(panel, first, second, directory):
         assert reply["isError"] == reject, (tool, reply["content"][:1] if reject else str(reply)[:240])
         return reply.get("structuredContent", {})
 
-    call("start_session", cursor_motion=dict(style="comet_swoop", arc_flow=-0.5,
-         start_handle=0.1, end_handle=0.8))
-    call("start_session", cursor_motion=dict(spring=0.6))
+    call("start_session", cursor_motion=dict(glide_duration_ms=120))
+    call("start_session", cursor_motion=dict(dwell_after_click_ms=1))
     cursor = call("get_agent_cursor_state")
-    assert cursor["motion"]["arc_flow"] == -0.5
+    assert cursor["motion"] == dict(glide_duration_ms=120, dwell_after_click_ms=1)
     # Hull names the seat; the session name is not the label, and it arrives as plain text.
     assert cursor["label"] == "Reviewer" and cursor["theme_id"] == "orange"
-    call("start_session", cursor_motion=dict(spring=0), reject=True)
-    assert call("get_agent_cursor_state")["motion"]["spring"] == 0.6
+    call("start_session", cursor_motion=dict(glide_duration_ms=-1), reject=True)
+    assert call("get_agent_cursor_state")["motion"]["glide_duration_ms"] == 120
     assert "capture_id" not in call("get_window_state", **window)
     state = call("get_window_state", **window, include_screenshot=True)
     text = next(e for e in state["tree"] if e.get("title") == "Paced text")
@@ -138,21 +137,6 @@ def exercise(panel, first, second, directory):
     icons = [region for region in regions["regions"] if region["kind"] == "icon_candidate"]
     rectangles = [region for region in regions["regions"] if region["kind"] == "rectangle"]
     assert min(icon["bounds"]["x"] for icon in icons) < max(rectangle["bounds"]["x"] for rectangle in rectangles)
-    folder = str(directory / "recording")
-    call("start_recording", output_dir=folder)
-    call("click", **window, element_token=button["element_token"])
-    assert read(panel) == "Clear"
-    call("stop_recording")
-    assert call("replay_trajectory", dir=folder)["steps"][0]["status"] == "ok"
-    assert read(panel) == "Clear"
-    call("start_recording", scope="run", output_dir=str(directory / "shared"), state_timeout_ms=500)
-    call("run_steps", session="Maple", **window,
-         steps=[{"tool": "click", "args": {"name": "Oak", "role": "button"}}])
-    assert read(panel) == "Oak"
-    call("end_session", session="Maple")
-    assert call("get_recording_state")["next_turn"] == 2
-    call("stop_recording")
-    assert (directory / "shared/turn-00001/after.png").exists()
     call("start_session", cursor_theme=dict(theme_id="blue", reduced_motion="on"))
     call("run_steps", **window, steps=batch)
     assert read(panel) == "Pear" and read(panel) == "Elm"
@@ -170,7 +154,7 @@ with tempfile.TemporaryDirectory() as folder:
     panel = subprocess.Popen([binary], stdout=subprocess.PIPE, bufsize=0)
     first, second = worker(), worker()
     try:
-        exercise(panel, first, second, directory)
+        exercise(panel, first, second)
     finally:
         for process in (first, second, panel):
             if process.poll() is None:

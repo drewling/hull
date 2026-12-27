@@ -288,8 +288,8 @@ mod tests {
                 ] {
                     connection.execute(
                         "INSERT INTO decisions(project_id,decision_id,requester_seat_id,urgency,created_at,state,revision,
-                           blocked_json,question_kind,question,response_options_json,evidence_json,review_links_json,ambiguous_triage_json)
-                         VALUES(NULL,?1,?2,?3,?4,'open',1,?5,'choose','Question','[]','[]','[]','[]')",
+                           blocked_json,question_kind,question,response_options_json,evidence_json,review_links_json)
+                         VALUES(NULL,?1,?2,?3,?4,'open',1,?5,'choose','Question','[]','[]','[]')",
                         params![id.to_string(), hull_core::SeatId::HULL_LEAD.to_string(), urgency, Timestamp::now().to_string(), blocked_json],
                     )?;
                 }

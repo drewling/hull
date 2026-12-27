@@ -14,6 +14,7 @@ use hull_runtime::{HostMcpRecordedStatus, HostMcpSummary};
 use std::{collections::HashMap, rc::Rc};
 use tokio_util::sync::CancellationToken;
 
+use crate::toast_stack::{Failure, Notice, Retry, defer_toast, sync_error_toast};
 use crate::{
     components::{
         ActionSize, ActionVariant, action_button, empty_state, loading_status, muted_note,
@@ -64,8 +65,7 @@ pub(super) struct McpSettingsView {
     busy: bool,
     error: Option<String>,
     error_id: Rc<()>,
-    read_error: Option<Rc<()>>,
-    read_dismissed: bool,
+    read_error: Option<Failure>,
     active: bool,
     window: gpui::AnyWindowHandle,
     editor: Option<editor::McpEditor>,
@@ -101,7 +101,6 @@ impl McpSettingsView {
             error: None,
             error_id: Rc::new(()),
             read_error: None,
-            read_dismissed: false,
             active: false,
             window: window.window_handle(),
             editor: None,
@@ -141,7 +140,6 @@ impl McpSettingsView {
             self.busy = false;
             self.error = None;
             self.read_error = None;
-            self.read_dismissed = false;
             self.sync_read_toast(cx);
             self.editor = None;
         }
@@ -164,7 +162,6 @@ impl McpSettingsView {
             return;
         };
         self.read_error = None;
-        self.read_dismissed = false;
         self.icons_task.take();
         self.testing = None;
         self.test_results.clear();
@@ -184,8 +181,7 @@ impl McpSettingsView {
                 match result {
                     Ok(servers) => view.servers = Some(servers),
                     Err(_) => {
-                        view.read_error = Some(Rc::new(()));
-                        view.read_dismissed = false;
+                        view.read_error = Some(Failure::default());
                         view.sync_read_toast(cx);
                     }
                 }
@@ -221,73 +217,26 @@ impl McpSettingsView {
     }
 
     fn sync_read_toast(&self, cx: &mut Context<Self>) {
-        let view = cx.weak_entity();
-        let window = self.window;
-        cx.defer(move |cx| {
-            window
-                .update(cx, |_, window, cx| {
-                    view.update(cx, |view, cx| view.show_read_toast(window, cx))
-                        .ok();
-                })
-                .ok();
+        defer_toast(self.window, cx, |view, window, cx| {
+            sync_error_toast(
+                window,
+                cx,
+                Notice::error()
+                    .id1::<Self>(("mcp-read", cx.entity_id()))
+                    .message("Couldn’t load MCP servers.")
+                    .with_dismiss("mcp-read-dismiss"),
+                view.read_error.clone().filter(|_| view.active),
+                |view, _| view.read_error.clone(),
+                Some(Retry::new(
+                    || crate::components::toast_retry("mcp-read-retry"),
+                    |view: &mut Self, _, _, cx| {
+                        if view.active && !view.busy && view.task.is_none() {
+                            view.refresh(cx);
+                        }
+                    },
+                )),
+            );
         });
-    }
-
-    fn show_read_toast(&self, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::toast_stack::ToastWindowExt as _;
-        let key = ("mcp-read", cx.entity_id());
-        window.remove_toast1::<Self>(key, cx);
-        let Some(failure) = self
-            .read_error
-            .clone()
-            .filter(|_| self.active && !self.read_dismissed)
-        else {
-            return;
-        };
-        let dismiss_view = cx.weak_entity();
-        let dismiss_failure = failure.clone();
-        let retry_view = cx.weak_entity();
-        window.push_toast(
-            crate::toast_stack::Notice::error()
-                .id1::<Self>(key)
-                .message("Couldn’t load MCP servers.")
-                .with_dismiss("mcp-read-dismiss")
-                .on_dismiss(move |_, cx| {
-                    dismiss_view
-                        .update(cx, |view, cx| {
-                            if view
-                                .read_error
-                                .as_ref()
-                                .is_some_and(|live| Rc::ptr_eq(live, &dismiss_failure))
-                            {
-                                view.read_dismissed = true;
-                                cx.notify();
-                            }
-                        })
-                        .ok();
-                })
-                .action(move |_, _| {
-                    let view = retry_view.clone();
-                    let failure = failure.clone();
-                    crate::components::toast_retry("mcp-read-retry").on_click(move |_, _, cx| {
-                        view.update(cx, |view, cx| {
-                            if view.active
-                                && !view.read_dismissed
-                                && !view.busy
-                                && view.task.is_none()
-                                && view
-                                    .read_error
-                                    .as_ref()
-                                    .is_some_and(|live| Rc::ptr_eq(live, &failure))
-                            {
-                                view.refresh(cx);
-                            }
-                        })
-                        .ok();
-                    })
-                }),
-            cx,
-        );
     }
 
     /// The "Hull MCP server" switch and, when on and asked for, the configuration another app pastes in.
@@ -638,22 +587,29 @@ impl Render for McpSettingsView {
             })
             .child(self.render_servers(cx))
             .child(self.render_hull_server(cx))
-            .when(self.read_error.is_some() && self.read_dismissed, |body| {
-                body.child(
-                    action_button(
-                        "mcp-read-reload",
-                        ActionVariant::Default,
-                        ActionSize::Default,
+            .when(
+                self.read_error.as_ref().is_some_and(Failure::dismissed),
+                |body| {
+                    body.child(
+                        action_button(
+                            "mcp-read-reload",
+                            ActionVariant::Default,
+                            ActionSize::Default,
+                        )
+                        .label("Reload MCP servers")
+                        .disabled(self.busy || self.task.is_some())
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            if view.active
+                                && view.read_error.as_ref().is_some_and(Failure::dismissed)
+                                && !view.busy
+                                && view.task.is_none()
+                            {
+                                view.refresh(cx);
+                            }
+                        })),
                     )
-                    .label("Reload MCP servers")
-                    .disabled(self.busy || self.task.is_some())
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        if view.active && view.read_dismissed && !view.busy && view.task.is_none() {
-                            view.refresh(cx);
-                        }
-                    })),
-                )
-            })
+                },
+            )
             .when_some(
                 self.error.as_ref().filter(|_| self.editor.is_none()),
                 |body, error| {

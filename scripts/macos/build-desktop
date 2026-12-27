@@ -10,6 +10,5 @@ tools = [tool for part in ['desktop','input','capture','session'] for tool in js
 assert len({tool['name'] for tool in tools}) == len(tools)
 pathlib.Path(sys.argv[1]).write_text('let catalogJSON = ###"' + json.dumps(tools, separators=(',', ':')) + '"###\n')
 PY
-xcrun clang -fobjc-arc -mmacosx-version-min=26.0 -c crates/desktop/CaptureDisplay.m -o "$work/display.o"
 xcrun swiftc -swift-version 5 -O -target arm64-apple-macosx26.0 \
-  "$work/Catalog.swift" crates/desktop/*.swift "$work/display.o" -o "$1/hull-desktop"
+  "$work/Catalog.swift" crates/desktop/*.swift -o "$1/hull-desktop"

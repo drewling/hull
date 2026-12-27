@@ -1,9 +1,10 @@
 use crate::runtime_data::RuntimeHostData;
+use crate::toast_stack::{Failure, Notice, Retry, defer_toast, sync_error_toast};
 use gpui::{AppContext, Context, Entity, Window};
 use gpui_component::input::{InputEvent, InputState};
 use hull_core::ProjectId;
 use hull_runtime::skills::discovery::{
-    GitHubSkillInstallIssue, GitHubSkillUpdate, GitHubSkillUpdateCheck, GitHubSkillUpdateOutcome,
+    GitHubSkillIssue, GitHubSkillUpdate, GitHubSkillUpdateCheck, GitHubSkillUpdateOutcome,
 };
 use hull_runtime::skills::{SkillDefinitionIdentity, SkillSourceId};
 use hull_runtime::{
@@ -82,10 +83,10 @@ pub(super) struct SkillsView {
     detail: Option<SkillDetail>,
     updates: HashMap<SkillDefinitionIdentity, SkillUpdateState>,
     update_tasks: HashMap<SkillDefinitionIdentity, gpui::Task<()>>,
-    toggle_retry: Option<Rc<SkillToggleFailure>>,
+    toggle_retry: Option<Failure<SkillToggleFailure>>,
     discover: Option<Entity<discover::DiscoverSkillsView>>,
     agent_install_enabled: Option<bool>,
-    agent_install_error: Option<Rc<str>>,
+    agent_install_error: Option<Failure<&'static str>>,
     agent_install_retry: Option<bool>,
     agent_install_busy: bool,
     agent_install_read_task: Option<gpui::Task<()>>,
@@ -323,39 +324,28 @@ impl SkillsView {
     }
 
     fn sync_agent_install_toast(&self, cx: &mut Context<Self>) {
-        let window = self.window_handle;
-        let weak = cx.weak_entity();
-        cx.defer(move |cx| {
-            window
-                .update(cx, |_, window, cx| {
-                    weak.update(cx, |view, cx| view.show_agent_install_toast(window, cx))
-                        .ok();
-                })
-                .ok();
+        defer_toast(self.window_handle, cx, |view, window, cx| {
+            let failure = view
+                .agent_install_error
+                .clone()
+                .filter(|_| view.active && view.discover.is_none());
+            let message = failure.as_ref().map_or("", |failure| **failure);
+            sync_error_toast(
+                window,
+                cx,
+                Notice::error()
+                    .id1::<Self>(("skill-install-setting", cx.entity_id()))
+                    .message(message),
+                failure,
+                |view, _| view.agent_install_error.clone(),
+                None,
+            );
         });
-    }
-
-    fn show_agent_install_toast(&self, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::toast_stack::ToastWindowExt as _;
-        let key = ("skill-install-setting", cx.entity_id());
-        window.remove_toast1::<Self>(key, cx);
-        if !self.active || self.discover.is_some() {
-            return;
-        }
-        let Some(failure) = self.agent_install_error.clone() else {
-            return;
-        };
-        window.push_toast(
-            crate::toast_stack::Notice::error()
-                .id1::<Self>(key)
-                .message(failure.to_string()),
-            cx,
-        );
     }
 
     fn retry_agent_install_setting(
         &mut self,
-        failure: &Rc<str>,
+        failure: &Failure<&'static str>,
         host: &Option<RuntimeHostData>,
         retry_value: Option<bool>,
         cx: &mut Context<Self>,
@@ -365,10 +355,7 @@ impl SkillsView {
             || self.agent_install_busy
             || self.agent_install_read_task.is_some()
             || self.agent_install_retry != retry_value
-            || !self
-                .agent_install_error
-                .as_ref()
-                .is_some_and(|current| Rc::ptr_eq(current, failure))
+            || self.agent_install_error.as_ref() != Some(failure)
             || !self
                 .data
                 .as_ref()
@@ -413,7 +400,7 @@ impl SkillsView {
                     Err(_) => {
                         view.agent_install_enabled = None;
                         view.agent_install_retry = None;
-                        view.agent_install_error = Some("Couldn’t load the setting.".into());
+                        view.agent_install_error = Some(Failure::new("Couldn’t load the setting."));
                     }
                 }
                 view.sync_agent_install_toast(cx);
@@ -454,7 +441,7 @@ impl SkillsView {
                     }
                     Err(_) => {
                         view.agent_install_retry = Some(enabled);
-                        view.agent_install_error = Some("Couldn’t save the setting.".into());
+                        view.agent_install_error = Some(Failure::new("Couldn’t save the setting."));
                     }
                 }
                 view.sync_agent_install_toast(cx);
@@ -503,7 +490,7 @@ impl SkillsView {
                         return;
                     }
                     if result.is_err() {
-                        let failure = Rc::new(SkillToggleFailure {
+                        let failure = Failure::new(SkillToggleFailure {
                             target: retry,
                             enabled,
                         });
@@ -522,47 +509,35 @@ impl SkillsView {
 
     fn show_toggle_error(
         &self,
-        failure: Rc<SkillToggleFailure>,
+        failure: Failure<SkillToggleFailure>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use crate::toast_stack::ToastWindowExt as _;
-        let weak = cx.weak_entity();
         let project = self.project;
         let host = self.data.clone();
-        window.push_toast(
-            crate::toast_stack::Notice::error()
-                .id::<SkillToggleToast>()
-                .message("Couldn’t save the skill setting.")
-                .action(move |_, _| {
-                    let weak = weak.clone();
-                    let failure = failure.clone();
-                    let host = host.clone();
-                    crate::components::toast_retry("retry-skill-enabled").on_click(
-                        move |_, window, cx| {
-                            weak.update(cx, |view, cx| {
-                                if view.project == project
-                                    && view.data.as_ref().zip(host.as_ref()).is_some_and(
-                                        |(current, rendered)| current.same_host(rendered),
-                                    )
-                                    && view
-                                        .toggle_retry
-                                        .as_ref()
-                                        .is_some_and(|current| Rc::ptr_eq(current, &failure))
-                                {
-                                    view.set_enabled(
-                                        failure.target.clone(),
-                                        failure.enabled,
-                                        window,
-                                        cx,
-                                    );
-                                }
-                            })
-                            .ok();
-                        },
-                    )
-                }),
+        let retry = failure.clone();
+        sync_error_toast(
+            window,
             cx,
+            Notice::error()
+                .id::<SkillToggleToast>()
+                .message("Couldn’t save the skill setting."),
+            Some(failure),
+            |view, _| view.toggle_retry.clone(),
+            Some(Retry::new(
+                || crate::components::toast_retry("retry-skill-enabled"),
+                move |view: &mut Self, _, window, cx| {
+                    if view.project == project
+                        && view
+                            .data
+                            .as_ref()
+                            .zip(host.as_ref())
+                            .is_some_and(|(current, rendered)| current.same_host(rendered))
+                    {
+                        view.set_enabled(retry.target.clone(), retry.enabled, window, cx);
+                    }
+                },
+            )),
         );
     }
 
@@ -905,12 +880,12 @@ impl SkillsView {
     }
 }
 
-fn update_issue_message(issue: GitHubSkillInstallIssue) -> &'static str {
+fn update_issue_message(issue: GitHubSkillIssue) -> &'static str {
     match issue {
-        GitHubSkillInstallIssue::CandidateChanged => {
+        GitHubSkillIssue::CandidateChanged => {
             "The skill changed on GitHub while Hull was checking, or it was moved or removed."
         }
-        GitHubSkillInstallIssue::RequestTimedOut => "GitHub didn’t respond.",
+        GitHubSkillIssue::RequestTimedOut => "GitHub didn’t respond.",
         issue => discover::install_issue_message(issue),
     }
 }

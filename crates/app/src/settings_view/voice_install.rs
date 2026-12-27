@@ -13,14 +13,14 @@ use tokio_util::sync::CancellationToken;
 
 use crate::components::{settings_row_shell, settings_row_text};
 use crate::theme::{ActiveHullTheme as _, LABEL_SIZE, META_SIZE, spacing};
-use crate::toast_stack::{Notice, ToastWindowExt as _};
+use crate::toast_stack::{Failure, Notice, Retry, defer_toast, sync_error_toast};
 
 /// The action button's id. Its focus handle is the button's own, found again under this id.
 const ACTION_ID: &str = "voice-model-action";
 
 const PROGRESS_WIDTH: f32 = 380.0;
 
-/// Decimal megabytes, as the approved frames show them (487,211,443 bytes is 487 MB).
+/// Decimal megabytes, as the approved frames show them (488,140,948 bytes is 488 MB).
 const BYTES_PER_MEGABYTE: u64 = 1_000_000;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -29,11 +29,8 @@ pub(super) enum InstallState {
     Installing(InstallPhase),
     /// A stop was requested; the install only counts as stopped once it has actually returned.
     Cancelling,
-    Failed(Arc<()>, &'static str),
-    FolderKept(PathBuf),
+    Failed(Failure, &'static str),
     Incomplete,
-    /// The model location is a link, a plain file or a folder whose ownership Hull cannot confirm: left untouched.
-    Blocked,
     Installed,
 }
 
@@ -43,7 +40,6 @@ pub(super) struct VoiceInstall {
     state: InstallState,
     window: AnyWindowHandle,
     active: Option<Arc<()>>,
-    failure_dismissed: bool,
     cancellation: Option<CancellationToken>,
     task: Option<Task<()>>,
     /// The row itself, not a tab stop. The button keeps its focus handle to itself, so focus is put
@@ -53,17 +49,15 @@ pub(super) struct VoiceInstall {
     pub(super) restore_focus: bool,
 }
 
-/// Where the row stands from what is on disk. Only a folder Hull can show it wrote is offered for
-/// replacement, and only when the person presses Download again, never on render; any other folder is
-/// shown as left untouched from the start.
+/// Where the row stands from what is on disk. Anything incomplete is replaced only when the person
+/// presses Download again, never on render.
 fn state_on_disk(artifact_root: &std::path::Path) -> InstallState {
     if hull_voice::model_installed(artifact_root) {
-        return InstallState::Installed;
-    }
-    match hull_voice::model_state(artifact_root) {
-        None => InstallState::NotInstalled,
-        Some(hull_voice::ModelState::IncompleteManaged) => InstallState::Incomplete,
-        Some(_) => InstallState::Blocked,
+        InstallState::Installed
+    } else if std::fs::symlink_metadata(hull_voice::model_directory(artifact_root)).is_ok() {
+        InstallState::Incomplete
+    } else {
+        InstallState::NotInstalled
     }
 }
 
@@ -81,7 +75,6 @@ impl VoiceInstall {
             state,
             window,
             active: None,
-            failure_dismissed: false,
             cancellation: None,
             task: None,
             focus_anchor: cx.focus_handle(),
@@ -153,13 +146,13 @@ impl VoiceInstall {
             }
         } else if match (rendered_state, &self.state) {
             (InstallState::Failed(rendered, _), InstallState::Failed(current, _)) => {
-                self.failure_dismissed
+                current.dismissed()
                     && self
                         .active
                         .as_ref()
                         .zip(rendered_visit)
                         .is_some_and(|(active, visit)| Arc::ptr_eq(active, visit))
-                    && Arc::ptr_eq(rendered, current)
+                    && rendered == current
             }
             (InstallState::Failed(..), _) | (_, InstallState::Failed(..)) => false,
             (rendered, current) => rendered == current,
@@ -204,8 +197,6 @@ impl VoiceInstall {
             // A stop is not an error: the row goes back to where it began, which is what is on disk
             // (a stopped replacement leaves the incomplete model exactly as it was).
             Ok(Err(VoiceError::Cancelled)) => state_on_disk(&self.artifact_root),
-            Ok(Err(VoiceError::IncompleteInstallation)) => InstallState::Blocked,
-            Ok(Err(VoiceError::FolderKept(path))) => InstallState::FolderKept(path.clone()),
             // Error values can carry local paths or request URLs, so do not log them.
             Ok(Err(_)) => {
                 tracing::warn!("voice model install failed");
@@ -219,7 +210,6 @@ impl VoiceInstall {
                 self.failed_state()
             }
         };
-        self.failure_dismissed = false;
         if matches!(self.state, InstallState::Failed(..)) {
             self.sync_failure_toast(cx);
         }
@@ -227,18 +217,12 @@ impl VoiceInstall {
     }
 
     fn failed_state(&self) -> InstallState {
-        use hull_voice::ModelState;
-        let status = if hull_voice::model_installed(&self.artifact_root) {
-            "Downloaded"
-        } else {
-            match hull_voice::model_state(&self.artifact_root) {
-                None => "Not installed",
-                Some(ModelState::IncompleteManaged) => "Installation incomplete",
-                Some(ModelState::Foreign) => "Model folder unavailable",
-                Some(ModelState::Complete) => "Downloaded",
-            }
+        let status = match state_on_disk(&self.artifact_root) {
+            InstallState::Installed => "Downloaded",
+            InstallState::Incomplete => "Installation incomplete",
+            _ => "Not installed",
         };
-        InstallState::Failed(Arc::new(()), status)
+        InstallState::Failed(Failure::default(), status)
     }
 
     pub(super) fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
@@ -251,62 +235,44 @@ impl VoiceInstall {
     }
 
     fn sync_failure_toast(&self, cx: &mut Context<Self>) {
-        let view = cx.weak_entity();
-        let handle = self.window;
-        cx.defer(move |cx| {
-            drop(handle.update(cx, |_, window, cx| {
-                drop(view.update(cx, |view, cx| view.show_failure_toast(window, cx)));
-            }));
+        defer_toast(self.window, cx, |view, window, cx| {
+            view.show_failure_toast(window, cx)
         });
     }
 
-    fn is_displayed_failure(&self, page: &Arc<()>, failure: &Arc<()>) -> bool {
-        !self.failure_dismissed
-            && self
-                .active
-                .as_ref()
-                .is_some_and(|active| Arc::ptr_eq(active, page))
-            && matches!(&self.state, InstallState::Failed(current, _) if Arc::ptr_eq(current, failure))
+    fn current_failure(&self) -> Option<&Failure> {
+        match &self.state {
+            InstallState::Failed(failure, _) => Some(failure),
+            _ => None,
+        }
     }
 
     fn show_failure_toast(&self, window: &Window, cx: &mut Context<Self>) {
-        let key = ("voice-install-failure", cx.entity_id());
-        let (Some(page), InstallState::Failed(failure, _), false) =
-            (&self.active, &self.state, self.failure_dismissed)
-        else {
-            window.remove_toast1::<Self>(key, cx);
-            return;
-        };
-        let view = cx.weak_entity();
-        let dismiss_view = view.clone();
-        let (page, failure) = (page.clone(), failure.clone());
-        let (dismiss_page, dismiss_failure) = (page.clone(), failure.clone());
-        window.push_toast(
-            Notice::error()
-                .id1::<Self>(key)
-                .message("Couldn’t install voice model.")
-                .with_dismiss("dismiss-voice-install-failure")
-                .on_dismiss(move |_, cx| {
-                    drop(dismiss_view.update(cx, |view, cx| {
-                        if view.is_displayed_failure(&dismiss_page, &dismiss_failure) {
-                            view.failure_dismissed = true;
-                            cx.notify();
-                        }
-                    }));
-                })
-                .action(move |_, _| {
-                    let (view, page, failure) = (view.clone(), page.clone(), failure.clone());
-                    crate::components::toast_retry("retry-voice-install-failure").on_click(
-                        move |_, _, cx| {
-                            drop(view.update(cx, |view, cx| {
-                                if view.is_displayed_failure(&page, &failure) {
-                                    view.start(cx);
-                                }
-                            }));
-                        },
-                    )
-                }),
+        let failure = self.active.as_ref().and(self.current_failure()).cloned();
+        let page = self.active.clone();
+        sync_error_toast(
+            window,
             cx,
+            Notice::error()
+                .id1::<Self>(("voice-install-failure", cx.entity_id()))
+                .message("Couldn’t install voice model.")
+                .with_dismiss("dismiss-voice-install-failure"),
+            failure,
+            |view, _| view.current_failure().cloned(),
+            Some(Retry::new(
+                || crate::components::toast_retry("retry-voice-install-failure"),
+                move |view: &mut Self, _, _, cx| {
+                    // A toast from an earlier visit to the page does nothing.
+                    if view
+                        .active
+                        .as_ref()
+                        .zip(page.as_ref())
+                        .is_some_and(|(active, page)| Arc::ptr_eq(active, page))
+                    {
+                        view.start(cx);
+                    }
+                },
+            )),
         );
     }
 
@@ -315,7 +281,7 @@ impl VoiceInstall {
         match self.state {
             InstallState::NotInstalled => (
                 "Not installed",
-                "487 MB download".into(),
+                "488 MB download".into(),
                 Some("Download voice model"),
             ),
             InstallState::Installing(InstallPhase::Downloading { bytes }) => (
@@ -336,31 +302,17 @@ impl VoiceInstall {
             InstallState::Failed(_, status) => (
                 status,
                 String::new(),
-                self.failure_dismissed.then_some("Retry voice install"),
-            ),
-            InstallState::FolderKept(ref path) => (
-                "Model folder kept",
-                format!(
-                    "Hull could not restore the previous folder. It remains at {}. Check it before trying again.",
-                    super::safe_path_text(path)
-                ),
-                None,
+                self.current_failure()
+                    .is_some_and(Failure::dismissed)
+                    .then_some("Retry voice install"),
             ),
             InstallState::Incomplete => (
                 "Model incomplete",
-                "The voice model folder is empty or incomplete. Downloading again replaces it.".into(),
+                "The voice model folder is empty or incomplete. Downloading again replaces it."
+                    .into(),
                 Some("Download again"),
             ),
-            InstallState::Blocked => (
-                "Model folder left untouched",
-                "Hull could not confirm it can safely replace this folder. Move it away, then reopen this page.".into(),
-                None,
-            ),
-            InstallState::Installed => (
-                "Downloaded",
-                String::new(),
-                None,
-            ),
+            InstallState::Installed => ("Downloaded", String::new(), None),
         }
     }
 }

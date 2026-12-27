@@ -2,11 +2,10 @@ use super::tools::{close_logged, connect_mcp_servers};
 use super::{
     ActiveRun, ContentHash, McpServerFailure, McpServerRegistration, McpSession,
     ProjectHostContext, ProjectId, ProjectTeamDefinitionIssueKind, ProviderRegistration,
-    QueuedSeatMessages, Route, RouteId, RouteRegistry, RunId, Runtime, RuntimeChange, RuntimeError,
-    SeatId, SeatKey, ShellEnvironmentState, Store, ToolBackend, ToolRegistration, ask_user, hooks,
-    project_edit, project_root, shell, todo, tool_activity,
+    QueuedSeatMessages, Route, RouteRegistry, RunId, Runtime, RuntimeChange, RuntimeError, SeatId,
+    SeatKey, ShellEnvironmentState, Store, ToolRegistration, ask_user, hooks, project_edit,
+    project_root, shell, todo, tool_activity,
 };
-use hull_providers::ProviderRateLimitWindow;
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
@@ -22,7 +21,6 @@ pub(super) struct RuntimeInner {
     pub(super) data_dir: Option<PathBuf>,
     pub(super) shell_environment: ShellEnvironmentState,
     pub(super) hook_config_paths: Option<hooks::HookConfigPaths>,
-    pub(super) hook_config_cache: Arc<Mutex<hooks::HookConfigCache>>,
     /// Each seat chat's `SessionStart` context; None once the chat was cleared.
     pub(super) session_starts: Mutex<HashMap<SeatId, Option<crate::hook_runtime::SessionContext>>>,
     pub(super) host_project: Mutex<Option<ProjectId>>,
@@ -38,7 +36,6 @@ pub(super) struct RuntimeInner {
             crate::skills::discovery::GitHubSkillCandidate,
         >,
     >,
-    pub(super) provider_rate_limits: Mutex<HashMap<RouteId, Vec<ProviderRateLimitWindow>>>,
     /// The latest usage reading per seat and the run it came from.
     pub(super) context_usage: Mutex<HashMap<SeatId, (RunId, crate::ContextUsageState)>>,
     pub(super) compactions: Mutex<HashMap<SeatId, Arc<crate::manual_compaction::CompactionEntry>>>,
@@ -441,7 +438,6 @@ impl Runtime {
                 .map_err(|_| RuntimeError::InvalidToolRegistration)?;
             let name = schema.name.clone();
             let key = (tool.project_scope(), name.clone());
-            let mcp_tool = matches!(&tool.backend, ToolBackend::Mcp { .. });
             if name.trim().is_empty()
                 || matches!(
                     name.as_str(),
@@ -469,7 +465,6 @@ impl Runtime {
                 || schema.version == 0
                 || schema.schema_hash != ContentHash::sha256(&schema_bytes)
                 || !schema.schema.is_object()
-                || (!mcp_tool && !super::tool_schema::supported_host_tool_schema(&schema.schema))
                 || tool_map.insert(key, tool).is_some()
             {
                 return Err(RuntimeError::InvalidToolRegistration);
@@ -483,7 +478,6 @@ impl Runtime {
                 data_dir,
                 shell_environment,
                 hook_config_paths,
-                hook_config_cache: Arc::default(),
                 session_starts: Mutex::default(),
                 host_project: Mutex::new(None),
                 route_registry: RwLock::new(super::RouteRegistry {
@@ -498,7 +492,6 @@ impl Runtime {
                 user_profile_rewrite_gate: AsyncMutex::new(None),
                 skill_config_lock: Arc::new(Mutex::new(())),
                 discovered_github_skills: RwLock::new(HashMap::new()),
-                provider_rate_limits: Mutex::new(HashMap::new()),
                 context_usage: Mutex::new(HashMap::new()),
                 compactions: Mutex::new(HashMap::new()),
                 displayed_todo_revisions: Mutex::new(HashMap::new()),

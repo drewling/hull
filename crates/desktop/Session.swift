@@ -9,17 +9,13 @@ private func setExecutionLimit(
 @_silgen_name("JSContextGroupClearExecutionTimeLimit")
 private func clearExecutionLimit(_ group: JSContextGroupRef)
 
-/// The tools a batch may run and a recording keeps.
-let inputActions: Set<String> = [
-  "click", "set_value", "type_text", "press_key", "scroll", "drag", "move_cursor",
-]
-
 final class Sessions {
   private var desktops: [String: Desktop] = [:]
   private var ended = Set<String>()
-  private var recordings: [String: Recording] = [:]
-  private var runRecorder: String?
-  private let actions = inputActions
+  /// The tools a batch may run.
+  private let actions: Set<String> = [
+    "click", "set_value", "type_text", "press_key", "scroll", "drag", "move_cursor",
+  ]
 
   func call(_ name: String, _ args: [String: Any]) throws -> [String: Any] {
     let session = args["session"] as? String ?? "default"
@@ -35,45 +31,14 @@ final class Sessions {
       return ["session": session, "status": "active"]
     }
     if name == "end_session" {
-      defer {
-        desktops.removeValue(forKey: session)
-        recordings.removeValue(forKey: session)
-        if runRecorder == session { runRecorder = nil }
-        ended.insert(session)
-      }
-      if let desktop = desktops[session], let recording = recordings[session] {
-        _ = try recording.call("stop_recording", [:], desktop: desktop)
-      }
+      desktops.removeValue(forKey: session)
+      ended.insert(session)
       return ["session": session, "status": "ended"]
     }
     if ended.contains(session) { throw ToolError("Session ended; call start_session to revive it") }
     let desktop = getDesktop(session)
-    let recording = recordings[runRecorder ?? session] ?? Recording()
-    if name == "start_recording" {
-      let scope = args["scope"] as? String ?? "session"
-      guard ["run", "session"].contains(scope) else { throw ToolError("Use session or run scope") }
-      guard runRecorder == nil, scope != "run" || recordings.isEmpty else {
-        throw ToolError("Stop overlapping recordings before starting a run recording")
-      }
-      let result = try recording.call(name, args, desktop: desktop)
-      recordings[session] = recording
-      if scope == "run" { runRecorder = session }
-      return result
-    }
-    if name == "stop_recording" {
-      if let runRecorder, runRecorder != session {
-        throw ToolError("Stop the run recording from the session that started it")
-      }
-      runRecorder = nil
-      recordings.removeValue(forKey: session)
-    }
-    if name == "run_steps" { return try runSteps(desktop, recording, args) }
-    if ["stop_recording", "get_recording_state", "replay_trajectory"].contains(
-      name)
-    {
-      return try recording.call(name, args, desktop: desktop)
-    }
-    return try recording.action(name, args, desktop: desktop)
+    if name == "run_steps" { return try runSteps(desktop, args) }
+    return try desktop.call(name, args)
   }
 
   private func getDesktop(_ session: String) -> Desktop {
@@ -216,9 +181,7 @@ final class Sessions {
     }
   }
 
-  private func runSteps(_ desktop: Desktop, _ recording: Recording, _ args: [String: Any]) throws
-    -> [String: Any]
-  {
+  private func runSteps(_ desktop: Desktop, _ args: [String: Any]) throws -> [String: Any] {
     guard let steps = args["steps"] as? [[String: Any]], !steps.isEmpty else {
       throw ToolError("steps must contain actions")
     }
@@ -263,7 +226,7 @@ final class Sessions {
         }
         try resolveTarget(desktop, &input)
         last = input
-        let result = try recording.action(tool, input, desktop: desktop)
+        let result = try desktop.call(tool, input)
         if let expectations = step["expect"] as? [[String: Any]] {
           for predicate in expectations {
             try check(

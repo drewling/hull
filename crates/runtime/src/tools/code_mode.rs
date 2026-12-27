@@ -331,8 +331,6 @@ pub(super) async fn execute(
 struct CallLog {
     started: Vec<String>,
     refused: usize,
-    /// Says which team files the calls wrote.
-    team_files: Vec<String>,
 }
 
 /// The calls made so far, one per line, or nothing when the script made none.
@@ -345,7 +343,7 @@ fn call_summary(calls: &Mutex<CallLog>) -> String {
         .count()
         + calls.refused;
     let total = calls.started.len() + calls.refused;
-    let mut summary = if total == 0 {
+    if total == 0 {
         String::new()
     } else if unsuccessful == 0 {
         format!("\nTool calls:\n{}", calls.started.join("\n"))
@@ -363,12 +361,7 @@ fn call_summary(calls: &Mutex<CallLog>) -> String {
                 )
             },
         )
-    };
-    for note in &calls.team_files {
-        summary.push('\n');
-        summary.push_str(note);
     }
-    summary
 }
 
 fn refused_call_outcome(calls: &Mutex<CallLog>, output: &str) -> Option<ToolOutcome> {
@@ -376,8 +369,8 @@ fn refused_call_outcome(calls: &Mutex<CallLog>, output: &str) -> Option<ToolOutc
     (refused > 0).then(|| tool_error("tool_limit", format!("{output}{}", call_summary(calls))))
 }
 
-/// A nested call's result for the script, its status, its images and any team file note.
-type NestedResult = Result<(String, &'static str, Vec<ContentBlock>, Option<String>), String>;
+/// A nested call's result for the script, its status and its images.
+type NestedResult = Result<(String, &'static str, Vec<ContentBlock>), String>;
 
 /// A call that was started, or the answer to one that was not.
 type Started = Result<(usize, tokio::task::JoinHandle<NestedResult>), String>;
@@ -494,17 +487,12 @@ impl NestedCalls {
     fn record(&self, index: usize, name: &str, result: NestedResult) -> Result<String, String> {
         // Only the script's own time counts; each call has its own limit.
         self.deadline.set(Instant::now() + TOOL_RESULT_LIMIT);
-        let status = result.as_ref().map_or("unknown", |(_, status, ..)| *status);
+        let status = result.as_ref().map_or("unknown", |(_, status, _)| *status);
         let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(entry) = calls.started.get_mut(index) {
             *entry = format!("{name}: {status}");
         }
-        result.map(|(output, _, nested, team_file)| {
-            if let Some(note) = team_file
-                && !calls.team_files.contains(&note)
-            {
-                calls.team_files.push(note);
-            }
+        result.map(|(output, _, nested)| {
             let mut returned = self.returned.borrow_mut();
             for image in nested {
                 if !returned.contains(&image) {
@@ -591,15 +579,14 @@ async fn invoke(
         .with_provider_call_id(provider_id);
     let runtime = context.runtime.clone();
     // Boxed, as in `run_tool`: the watch would otherwise copy a large future onto the stack.
-    let (ran, team_file) =
-        crate::team_definition_file::watch_team_file_write(Box::pin(runtime.run_tool_call(
-            context,
-            call,
-            cancellation.clone(),
-            native_search,
-            Record::Script,
-        )))
-        .await;
+    let ran = Box::pin(runtime.run_tool_call(
+        context,
+        call,
+        cancellation.clone(),
+        native_search,
+        Record::Script,
+    ))
+    .await;
     let ran = match ran {
         Ok(ran) => ran,
         Err(error) => {
@@ -635,16 +622,8 @@ async fn invoke(
         ToolOutcome::Cancelled => "cancelled",
     };
     let images = images_from(outcome);
-    let team_file = team_file.filter(|_| status == "success");
     serde_json::to_string(outcome)
-        .map(|output| {
-            (
-                bounded_result(output, outcome, status),
-                status,
-                images,
-                team_file,
-            )
-        })
+        .map(|output| (bounded_result(output, outcome, status), status, images))
         .map_err(|error| error.to_string())
 }
 
@@ -724,47 +703,6 @@ fn capped_output(mut output: String, reserved_bytes: usize) -> String {
     output
 }
 
-/// What to call instead of a name the script's `tools` does not have, such as
-/// `project__read_file` for `project.read_file`.
-fn unlisted_tool(name: &str, listed: &[String]) -> String {
-    let advice = listed_spelling(name, listed)
-        .unwrap_or_else(|| "Object.keys(tools) lists the names you can call.".into());
-    format!("The script read tools[{name:?}], which is not a tool here. {advice}")
-}
-
-/// How to call the tool `name` misspells, if it names one.
-fn listed_spelling(name: &str, listed: &[String]) -> Option<String> {
-    let spelling = |name: &str| {
-        name.chars()
-            .filter(char::is_ascii_alphanumeric)
-            .collect::<String>()
-            .to_ascii_lowercase()
-    };
-    let wanted = spelling(name);
-    if let Some(tool) = DIRECT_ONLY.iter().find(|tool| spelling(tool) == wanted) {
-        return Some(format!("Call {tool} directly, not from code."));
-    }
-    let tool = listed.iter().find(|tool| spelling(tool) == wanted)?;
-    Some(format!("The listed name is tools[\"{tool}\"]."))
-}
-
-/// The hint for `tools.<namespace>.<tool>`, which fails on the missing namespace. Only when the
-/// property read from it spells a real tool, so other undefined values are left alone.
-fn nested_tool(namespace: &str, error: &str, listed: &[String]) -> Option<String> {
-    let property = error
-        .split_once("cannot read property '")?
-        .1
-        .strip_suffix("' of undefined")?;
-    [format!("{namespace}.{property}"), property.to_owned()]
-        .iter()
-        .find_map(|name| {
-            let advice = listed_spelling(name, listed)?;
-            Some(format!(
-                "tools has no {namespace:?} namespace: each tool is one name. {advice}"
-            ))
-        })
-}
-
 struct RunFailure {
     message: String,
     output: String,
@@ -838,7 +776,6 @@ globalThis.image = result => {{
 }};
 globalThis.setTimeout = (callback, milliseconds = 0) => {{ __sleep(milliseconds).then(callback); }};
 const known = new Set(ALL_TOOLS);
-let __unlisted;
 const toolResult = value => {{
   const result = JSON.parse(value);
   if (result.status === 'success') result.text = result.detail.content
@@ -855,9 +792,9 @@ const toolResult = value => {{
 }};
 globalThis.tools = new Proxy(Object.create(null), {{
   get: (_, name) => {{
-    __unlisted = undefined;
     if (known.has(name)) return async args => toolResult(await __tool(name, JSON.stringify(args ?? {{}})));
-    if (typeof name === 'string') __unlisted = name;
+    // Returning or printing `tools` reads `then` and `toJSON`.
+    if (typeof name === 'string' && name !== 'then' && name !== 'toJSON') throw new Error(`no tool named ${{name.slice(0, 128)}} in code; call api(group), or call the tool directly`);
   }},
   has: (_, name) => known.has(name),
   ownKeys: () => ALL_TOOLS,
@@ -929,23 +866,7 @@ globalThis.tools = new Proxy(Object.create(null), {{
                 .map_err(|error| error.to_string())?;
             match result {
                 Ok(()) => Ok(output),
-                Err(mut message) => {
-                    // Reading an unlisted name stays undefined, so a later failed call mentions it.
-                    if let Some(line) = message.lines().next()
-                        && let Ok(name) = ctx.eval::<String, _>("__unlisted")
-                        // A property name comes from the script, so it cannot make an error large.
-                        && name.len() <= 128
-                        && let Some(hint) = if line.ends_with("not a function") {
-                            Some(unlisted_tool(&name, tools))
-                        } else {
-                            nested_tool(&name, line, tools)
-                        }
-                    {
-                        message.push('\n');
-                        message.push_str(&hint);
-                    }
-                    Err(RunFailure { message, output })
-                }
+                Err(message) => Err(RunFailure { message, output }),
             }
         })
         .await
@@ -1021,51 +942,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn code_mode_explains_a_failed_call_to_an_unlisted_name() {
-        let fail = async |code: &str| {
+    async fn code_mode_names_a_tool_that_does_not_exist() {
+        let run = async |code: &str| {
             script(code, &["project.read_file"], Vec::new(), refuse)
                 .await
                 .unwrap_or_else(|message| message)
         };
-        for (code, advice) in [
-            (
-                "await tools.project__read_file({path: 'a'})",
-                "The listed name is tools[\"project.read_file\"].",
-            ),
-            ("await tools.send_message({})", "Call send_message directly"),
-            ("await tools.fetch({})", "Object.keys(tools)"),
-        ] {
-            let message = fail(code).await;
-            assert!(
-                message.contains(advice) && message.contains("not a function"),
-                "{message}"
-            );
-        }
-        let nested = fail("await tools.project.read_file({path: 'a'})").await;
-        assert!(
-            nested.contains("no \"project\" namespace")
-                && nested.contains("tools[\"project.read_file\"]"),
-            "{nested}"
-        );
-        assert_eq!(
-            fail("return [tools.nope === undefined, 'nope' in tools]").await,
-            "[true,false]"
-        );
         for code in [
-            "const value = 1; value()",
-            "if (tools.nope) {} null.field",
-            "if (tools.nope) {} ({}).missing.field",
-            "const probe = tools.nope; const read = tools['project.read_file']; [].trim()",
+            "await tools.project__read_file({path: 'a'})",
+            "await tools.project.read_file({path: 'a'})",
         ] {
-            let message = fail(code).await;
-            assert!(!message.contains("is not a tool"), "{message}");
+            let message = run(code).await;
+            assert!(message.contains("no tool named project"), "{message}");
+            assert!(message.contains("call api(group)"), "{message}");
         }
-        let long_name = "a".repeat(129);
-        assert!(
-            !fail(&format!("await tools.{long_name}({{}})"))
-                .await
-                .contains("is not a tool")
-        );
+        assert_eq!(run("return ['nope' in tools, tools]").await, "[false,{}]");
     }
 
     #[test]

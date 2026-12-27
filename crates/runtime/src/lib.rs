@@ -160,9 +160,7 @@ pub use project_contexts::{
 pub use project_folder::{ProjectFolderAdded, ProjectFolderImport, ProjectFolderImportError};
 pub use project_home::ProjectHomeSnapshot;
 pub use project_root::{RootHealth, canonical_project_root};
-pub use prompt_context::{
-    PromptContextLayer, PromptContextSnapshot, PromptLayerKind, TokenMeasurement,
-};
+pub use prompt_context::{PromptContextLayer, PromptContextSnapshot, PromptLayerKind};
 pub use provider_connection::{
     PROVIDER_CHECK_FAILED_MESSAGE, ProviderConnectionError, ProviderConnectionOption,
     ProviderRecoveryStatus,
@@ -172,7 +170,6 @@ pub use provider_route_management::{
     ProviderRoutePreviewOutcome, ProviderRouteSetupInput, ProviderRouteSetupKind,
     ProviderRouteSnapshot, ProviderRouteSummary,
 };
-pub use provider_usage::{ProviderUsageSnapshot, ProviderUsageWindow};
 pub use runtime_error::{
     AnswerRejection, ContextSourceCause, RuntimeError, RuntimeStoreErrorKind, RuntimeStoreFailure,
 };

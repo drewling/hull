@@ -1,6 +1,6 @@
 use super::*;
-use crate::components::{ActionSize, ActionVariant, action_button, back_button};
-use crate::components::{PAGE_TITLE_TOP, page_title, segmented_control, segmented_track};
+use crate::components::back_button;
+use crate::components::{PAGE_TITLE_TOP, page_title, segmented_control};
 use crate::theme::ActiveHullTheme as _;
 
 const INBOX_COUNT_SIZE: f32 = 20.0;
@@ -112,17 +112,22 @@ fn inbox_tab_row(cx: &gpui::App) -> gpui::Div {
         .border_color(cx.hull_theme().border)
 }
 
-pub(crate) fn unavailable_inbox_header(cx: &gpui::App) -> gpui::Div {
+pub(crate) fn unavailable_inbox_header<V: 'static>(
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> gpui::Div {
+    let segments = segmented_control(
+        "inbox-tab",
+        ["Needs you", "Answered"].map(|label| (label.into(), label.into_any_element())),
+        0,
+        true,
+        |_: &mut V, _, _, _| {},
+        window,
+        cx,
+    );
     div()
         .child(DecisionsView::render_header())
-        .child(inbox_tab_row(cx).child(segmented_track(cx).children(
-            ["Needs you", "Answered"].map(|label| {
-                action_button(label, ActionVariant::Plain, ActionSize::Default)
-                    .label(label)
-                    .flex_1()
-                    .disabled(true)
-            }),
-        )))
+        .child(inbox_tab_row(cx).child(segments))
 }
 
 fn waiting_tab_label(count: crate::decisions::InboxCountState) -> String {

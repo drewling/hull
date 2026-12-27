@@ -20,16 +20,9 @@ pub(super) fn project_home_active_work(
         ProjectHomeSection::Loading => {
             Some(super::widgets::loading_active_work(cx).into_any_element())
         }
-        ProjectHomeSection::Failed(_) => Some(
-            project_home_active_work_error(
-                model.selection,
-                model.active_work_read,
-                AppDestination::ProjectHome,
-                shell,
-                cx,
-            )
-            .into_any_element(),
-        ),
+        ProjectHomeSection::Failed(_) => {
+            Some(project_home_active_work_error(model.selection, shell, cx).into_any_element())
+        }
         ProjectHomeSection::Ready(snapshot) if snapshot.items.is_empty() => None,
         ProjectHomeSection::Ready(snapshot) => {
             let rows = project_home_active_work_rows(snapshot, model, scroll, shell, window, cx);
@@ -198,38 +191,19 @@ pub(super) fn project_home_active_work_row(
     let observed_running = matches!((&model.seats, &item.observed_active_seat_ids),
         (ProjectHomeSection::Ready(seats), Ok(ids)) if seats.iter().any(|seat|
             ids.contains(&seat.view.seat) && model.seat_status(seat) == ProjectSeatStatus::Running));
-    let queued = matches!(&item.pending_obligations, Ok(pending) if pending.count > 0);
-    let status = if observed_running {
-        "Running".to_owned()
-    } else if recovery_issue.is_some() {
-        "Paused".to_owned()
-    } else if queued {
-        "Queued".to_owned()
-    } else if status_unconfirmed {
-        "Status unknown".to_owned()
-    } else if seat_statuses.contains(&ProjectSeatStatus::Waiting) {
-        "Waiting on you".to_owned()
-    } else if seat_statuses.contains(&ProjectSeatStatus::Failed) {
-        "Failed".to_owned()
-    } else if seat_statuses.contains(&ProjectSeatStatus::Interrupted) {
-        "Interrupted".to_owned()
-    } else if !seat_statuses.is_empty() && joined_seat_id(item).is_none() {
-        "Status unknown".to_owned()
+    let (status, status_color) = if observed_running {
+        ("Running".to_owned(), theme.status_running)
     } else {
-        active_work_status_label(
+        active_work_status(
             item,
             recovery_issue,
             status_unconfirmed,
             last_seen_age.as_deref(),
+            &seat_statuses,
+            theme,
         )
     };
     let cancellation_declaration = cancellation_declaration_label(item.cancellation.as_ref());
-    let status_color = match status.as_str() {
-        "Running" | "Added to current work" => theme.status_running,
-        "Waiting on you" | "Queued" | "Paused" | "Interrupted" => theme.status_waiting,
-        "Failed" => theme.status_error,
-        _ => theme.text_muted,
-    };
     let title = item.title.clone();
     let open_seat = assigned_seat_ids(item)
         .into_iter()
@@ -321,53 +295,50 @@ fn project_recovery_issue_for_item(
         .flatten()
 }
 
-fn active_work_status_label(
+/// The row's status words and colour, for a task no seat is seen running.
+fn active_work_status(
     item: &hull_runtime::ProjectActiveWorkItem,
     recovery_issue: Option<crate::runtime_data::ProjectRecoveryIssue>,
     status_unconfirmed: bool,
     last_seen_age: Option<&str>,
-) -> String {
-    let observed_running = matches!(
-        &item.observed_active_seat_ids,
-        Ok(seats) if !seats.is_empty()
-    );
-    if observed_running {
-        return "Running".to_owned();
-    }
-    if matches!(
-        &item.recorded_running_seat_ids,
-        Ok(seats) if !seats.is_empty()
-    ) {
-        return match last_seen_age {
+    seat_statuses: &[crate::project_home::ProjectSeatStatus],
+    theme: crate::theme::Theme,
+) -> (String, gpui::Rgba) {
+    use crate::project_home::ProjectSeatStatus;
+    let waiting = |label: &str| (label.to_owned(), theme.status_waiting);
+    let unknown = || ("Status unknown".to_owned(), theme.text_muted);
+    if recovery_issue.is_some() {
+        waiting("Paused")
+    } else if matches!(&item.pending_obligations, Ok(pending) if pending.count > 0) {
+        waiting("Queued")
+    } else if status_unconfirmed {
+        unknown()
+    } else if seat_statuses.contains(&ProjectSeatStatus::Waiting) {
+        waiting("Waiting on you")
+    } else if seat_statuses.contains(&ProjectSeatStatus::Failed) {
+        ("Failed".to_owned(), theme.status_error)
+    } else if seat_statuses.contains(&ProjectSeatStatus::Interrupted) {
+        waiting("Interrupted")
+    } else if !seat_statuses.is_empty() && joined_seat_id(item).is_none() {
+        unknown()
+    } else if matches!(&item.observed_active_seat_ids, Ok(seats) if !seats.is_empty()) {
+        ("Running".to_owned(), theme.status_running)
+    } else if matches!(&item.recorded_running_seat_ids, Ok(seats) if !seats.is_empty()) {
+        let label = match last_seen_age {
             Some("now") => "Running (last seen just now)".to_owned(),
             Some(age) => format!("Running (last seen {age} ago)"),
             None => "Running (last seen time unavailable)".to_owned(),
         };
-    }
-    if recovery_issue.is_some() {
-        return "Paused".to_owned();
-    }
-    if status_unconfirmed
-        || matches!(
-            item.observed_active_seat_ids,
-            Err(hull_core::ViewError::Unknown)
-                | Err(hull_core::ViewError::Unavailable)
-                | Err(hull_core::ViewError::Unsupported)
-        )
-        || item.observed_active_seat_ids_coverage != Ok(())
+        (label, theme.text_muted)
+    } else if item.observed_active_seat_ids.is_err()
+        || item.observed_active_seat_ids_coverage.is_err()
     {
-        return "Status unknown".to_owned();
+        unknown()
+    } else if joined_seat_id(item).is_some() {
+        ("Added to current work".to_owned(), theme.status_running)
+    } else {
+        unknown()
     }
-    if matches!(
-        &item.pending_obligations,
-        Ok(pending) if pending.count > 0
-    ) {
-        return "Queued".to_owned();
-    }
-    if joined_seat_id(item).is_some() {
-        return "Added to current work".to_owned();
-    }
-    "Status unknown".to_owned()
 }
 
 fn recorded_running_last_seen_age(

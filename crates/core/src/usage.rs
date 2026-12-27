@@ -122,14 +122,4 @@ impl UsageTotals {
             priced_responses: 0,
         }
     }
-
-    /// Share of prompt tokens served from cache, or `None` before any prompt tokens exist.
-    #[must_use]
-    pub fn cache_hit_percent(&self) -> Option<u64> {
-        let prompt = self
-            .input_tokens
-            .saturating_add(self.cache_read_tokens)
-            .saturating_add(self.cache_write_tokens);
-        (prompt > 0).then(|| self.cache_read_tokens.saturating_mul(100) / prompt)
-    }
 }

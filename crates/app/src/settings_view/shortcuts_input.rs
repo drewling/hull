@@ -1,10 +1,9 @@
 use gpui::{AppContext as _, Context, Focusable, Window};
-use std::{cell::Cell, rc::Rc};
 
 use crate::keymap::{self, ActionId, KeymapState};
 
 use super::{SettingsPage, SettingsView};
-use crate::toast_stack::{Notice, ToastWindowExt as _};
+use crate::toast_stack::{Failure, Notice, Retry, ToastWindowExt as _, sync_error_toast};
 
 struct ShortcutSaveToast;
 
@@ -25,7 +24,6 @@ pub(super) struct ShortcutSaveFailure {
     intent: ShortcutSaveIntent,
     base: KeymapState,
     disk: Option<KeymapDiskSnapshot>,
-    pub(super) dismissed: Cell<bool>,
 }
 
 fn keymap_disk_snapshot(path: &std::path::Path) -> Option<KeymapDiskSnapshot> {
@@ -302,85 +300,46 @@ impl SettingsView {
         if result.is_ok() {
             crate::menus::install(cx);
         } else {
-            let failure = Rc::new(ShortcutSaveFailure {
-                intent,
-                base,
-                disk,
-                dismissed: Cell::new(false),
-            });
-            self.shortcut_save_failure = Some(failure.clone());
-            self.show_shortcut_save_failure(failure, window, cx);
+            self.shortcut_save_failure =
+                Some(Failure::new(ShortcutSaveFailure { intent, base, disk }));
+            self.show_shortcut_save_failure(window, cx);
         }
         cx.notify();
     }
 
-    fn show_shortcut_save_failure(
-        &self,
-        failure: Rc<ShortcutSaveFailure>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        let view = cx.weak_entity();
-        let dismiss_view = view.clone();
-        let dismiss_failure = failure.clone();
-        window.push_toast(
+    fn show_shortcut_save_failure(&self, window: &Window, cx: &mut Context<Self>) {
+        let failure = self.shortcut_save_failure.clone();
+        let rendered = failure.clone();
+        sync_error_toast(
+            window,
+            cx,
             Notice::error()
                 .id::<ShortcutSaveToast>()
                 .message("Couldn’t save shortcut settings.")
-                .with_dismiss("dismiss-shortcut-save")
-                .on_dismiss(move |_, cx| {
-                    drop(dismiss_view.update(cx, |view, cx| {
-                        if view
-                            .shortcut_save_failure
-                            .as_ref()
-                            .is_some_and(|live| Rc::ptr_eq(live, &dismiss_failure))
-                        {
-                            dismiss_failure.dismissed.set(true);
-                            cx.notify();
+                .with_dismiss("dismiss-shortcut-save"),
+            failure,
+            |view, _| view.shortcut_save_failure.clone(),
+            rendered.map(|rendered| {
+                Retry::new(
+                    || crate::components::toast_retry("retry-shortcut-save"),
+                    move |view: &mut Self, _, window, cx| {
+                        if window.last_input_was_keyboard() {
+                            view.focus.focus(window, cx);
                         }
-                    }));
-                })
-                .action(move |_, cx| {
-                    let view = view.clone();
-                    let failure = failure.clone();
-                    let notice = cx.weak_entity();
-                    crate::components::toast_retry("retry-shortcut-save").on_click(
-                        move |_, window, cx| {
-                            drop(view.update(cx, |view, cx| {
-                                if failure.dismissed.get()
-                                    || !view
-                                        .shortcut_save_failure
-                                        .as_ref()
-                                        .is_some_and(|live| Rc::ptr_eq(live, &failure))
-                                {
-                                    return;
-                                }
-                                if window.last_input_was_keyboard() {
-                                    view.focus.focus(window, cx);
-                                }
-                                notice
-                                    .update(cx, |notice, cx| notice.dismiss(window, cx))
-                                    .ok();
-                                view.retry_shortcut_save(&failure, window, cx);
-                            }));
-                        },
-                    )
-                }),
-            cx,
+                        view.retry_shortcut_save(&rendered, window, cx);
+                    },
+                )
+            }),
         );
     }
 
     pub(super) fn retry_shortcut_save(
         &mut self,
-        failure: &Rc<ShortcutSaveFailure>,
+        failure: &Failure<ShortcutSaveFailure>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self
-            .shortcut_save_failure
-            .as_ref()
-            .is_some_and(|live| Rc::ptr_eq(live, failure))
-        {
+        if self.shortcut_save_failure.as_ref() != Some(failure) {
             return;
         }
         let current = cx.global::<KeymapState>();

@@ -2,12 +2,6 @@ import AppKit
 import ScreenCaptureKit
 import Vision
 
-@_silgen_name("hull_display_create") private func hullDisplayCreate(
-  _ name: UnsafePointer<CChar>, _ width: UInt32, _ height: UInt32, _ serial: UInt32,
-  _ id: UnsafeMutablePointer<UInt32>
-) -> UnsafeMutableRawPointer?
-@_silgen_name("hull_display_release") private func hullDisplayRelease(
-  _ display: UnsafeMutableRawPointer)
 // ScreenCaptureKit reaches a hidden window only by listing every window on the Mac, which takes
 // tens of seconds. This captures one window by number, hidden or not.
 @_silgen_name("CGSMainConnectionID") private func connectionID() -> UInt32
@@ -68,8 +62,6 @@ func awaitCapture<T>(_ operation: @escaping () async throws -> T) throws -> T {
 }
 
 final class Capture {
-  private var displays: [UInt32: UnsafeMutableRawPointer] = [:]
-  deinit { for display in displays.values { hullDisplayRelease(display) } }
   private struct Frame {
     /// Full resolution, for zoom and text recognition.
     let image: CGImage
@@ -104,11 +96,6 @@ final class Capture {
     context.draw(image, in: CGRect(x: 0, y: 0, width: context.width, height: context.height))
     guard let scaled = context.makeImage() else { throw ToolError("Screenshot scaling failed") }
     return scaled
-  }
-  private func description(_ display: CGDirectDisplayID) -> Fields {
-    var result: Fields = bounds(CGDisplayBounds(display))
-    result["display_id"] = display
-    return result
   }
   func call(_ name: String, _ args: [String: Any]) throws -> [String: Any] {
     switch name {
@@ -178,32 +165,6 @@ final class Capture {
         result["image"] = data
       }
       return result
-    case "agent_display":
-      switch args["action"] as? String {
-      case "list": return ["displays": displays.keys.sorted().map { description($0) }]
-      case "remove":
-        guard let raw = args["display_id"] as? Int, let id = UInt32(exactly: raw),
-          let display = displays.removeValue(forKey: id)
-        else { throw ToolError("display_id not found in this session") }
-        hullDisplayRelease(display)
-        return ["display_id": id, "removed": true]
-      case "create":
-        let width = args["width"] as? Int ?? 1920
-        let height = args["height"] as? Int ?? 1080
-        guard let w = UInt32(exactly: width), let h = UInt32(exactly: height), w > 0, h > 0 else {
-          throw ToolError("width and height must be positive integers")
-        }
-        var id: UInt32 = 0
-        let serial = UInt32.random(in: 1...UInt32.max)
-        guard
-          let display = (args["name"] as? String ?? "Agent Desktop").withCString({
-            hullDisplayCreate($0, w, h, serial, &id)
-          })
-        else { throw ToolError("virtual display creation failed") }
-        displays[id] = display
-        return description(id)
-      default: throw ToolError("action must be create, list, or remove")
-      }
     case "zoom":
       guard let (id, frame) = frame(of: args)
       else { throw ToolError("Screenshot this window before zooming") }

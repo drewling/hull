@@ -57,7 +57,7 @@ pub(super) fn project_home_missions(
 
 fn missions_error(model: &ProjectHomeModel, shell: &WeakEntity<AppShell>, cx: &App) -> AnyElement {
     let shell = shell.clone();
-    let (selection, read) = (model.selection, model.mission_tree_read);
+    let selection = model.selection;
     let root_blocked = !matches!(
         model.root_recovery_issue,
         None | Some(crate::runtime_data::ProjectRecoveryIssue::ContextUnavailable)
@@ -72,9 +72,7 @@ fn missions_error(model: &ProjectHomeModel, shell: &WeakEntity<AppShell>, cx: &A
     .on_click(move |_, _, cx| {
         // The view or window may already be closed.
         shell
-            .update(cx, |shell, cx| {
-                shell.retry_project_mission_tree(selection, read, cx)
-            })
+            .update(cx, |shell, cx| shell.retry_project_home(selection, cx))
             .ok();
     });
     let error = error_state_with_button(

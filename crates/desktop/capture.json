@@ -1,41 +1,5 @@
 [
   {
-    "description": "Create, list, or remove virtual displays owned by this session.",
-    "inputSchema": {
-      "additionalProperties": false,
-      "properties": {
-        "action": {
-          "enum": [
-            "create",
-            "list",
-            "remove"
-          ],
-          "type": "string"
-        },
-        "display_id": {
-          "type": "integer"
-        },
-        "height": {
-          "type": "integer"
-        },
-        "name": {
-          "type": "string"
-        },
-        "session": {
-          "type": "string"
-        },
-        "width": {
-          "type": "integer"
-        }
-      },
-      "required": [
-        "action"
-      ],
-      "type": "object"
-    },
-    "name": "agent_display"
-  },
-  {
     "description": "Capture the primary desktop as PNG or JPEG; use capture_id to parse its visual regions.",
     "inputSchema": {
       "additionalProperties": false,

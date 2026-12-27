@@ -65,7 +65,6 @@ pub(crate) struct ComposerPillFocusHandles {
     pub model: FocusHandle,
     pub effort: FocusHandle,
     pub speed: FocusHandle,
-    pub provider_settings: FocusHandle,
     pub model_chip_state: Rc<Cell<ModelChipState>>,
     pub voice: FocusHandle,
     pub context_usage: FocusHandle,
@@ -169,7 +168,6 @@ pub(crate) struct ComposerConfig {
     pub show_routine: bool,
     pub show_schedule: bool,
     pub show_model_chip: bool,
-    pub provider_sign_in: bool,
 }
 
 /// The composer card's treatment: only the Hull chat has the gradient outline and glow, which is soft at
@@ -303,7 +301,6 @@ impl Composer {
             model: cx.focus_handle(),
             effort: cx.focus_handle(),
             speed: cx.focus_handle(),
-            provider_settings: cx.focus_handle(),
             model_chip_state: Rc::new(Cell::new(ModelChipState::Quiet)),
             voice: cx.focus_handle(),
             context_usage: cx.focus_handle(),

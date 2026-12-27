@@ -228,8 +228,8 @@ fn insert_snapshot(
         hull_core::DecisionQuestionKind::ResolveBlock => "resolve_block",
     };
     transaction.execute(
-        "INSERT INTO decisions(project_id,decision_id,requester_seat_id,source_run_id,source_attempt,source_message_id,source_call_id,urgency,created_at,state,revision,mission_id,origin_task_id,blocked_json,question_kind,question,response_options_json,evidence_json,proposal_json,review_links_json,blocker_task_id,blocker_owner_id,away_triage_json,ambiguous_triage_json)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24)",
+        "INSERT INTO decisions(project_id,decision_id,requester_seat_id,source_run_id,source_attempt,source_message_id,source_call_id,urgency,created_at,state,revision,mission_id,origin_task_id,blocked_json,question_kind,question,response_options_json,evidence_json,proposal_json,review_links_json,blocker_task_id,blocker_owner_id,away_triage_json)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23)",
         params![
             request.scope.project().map(|project| project.to_string()),
             request.id.to_string(),
@@ -254,7 +254,6 @@ fn insert_snapshot(
             snapshot.blocker_pin.map(|pin| pin.task.to_string()),
             snapshot.blocker_pin.map(|pin| pin.owner.to_string()),
             snapshot.away_triage.as_ref().map(serde_json::to_string).transpose()?,
-            serde_json::to_string(&snapshot.ambiguous_triage_messages)?,
         ],
     )?;
     Ok(())
@@ -388,7 +387,6 @@ pub(crate) fn read_decision_snapshot(row: &Row<'_>) -> Result<DecisionSnapshot, 
         blocker_pin,
         source: decision_source(row)?,
         away_triage: away.map(|json| serde_json::from_str(&json)).transpose()?,
-        ambiguous_triage_messages: json_column(row, "ambiguous_triage_json")?,
     })
 }
 

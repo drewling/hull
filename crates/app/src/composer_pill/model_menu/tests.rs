@@ -53,7 +53,6 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
                 show_routine: false,
                 show_schedule: false,
                 show_model_chip: true,
-                provider_sign_in: true,
             },
             editor,
             None,

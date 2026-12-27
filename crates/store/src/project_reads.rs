@@ -22,64 +22,6 @@ impl Store {
         })
     }
 
-    /// Reads one live keyset page of active work for an unarchived project.
-    ///
-    /// Caller authority, project visibility and task rows share one snapshot. Pages are separate
-    /// reads; concurrent changes can affect later pages. Titles are limited to 256 characters.
-    ///
-    /// # Errors
-    /// Returns an error for an invalid live caller, unavailable project, invalid limit, or malformed data.
-    pub fn active_project_work_page(
-        &self,
-        project: ProjectId,
-        after: Option<TaskId>,
-        limit: usize,
-        caller: (RunId, AttemptId, SeatId),
-    ) -> Result<hull_core::ProjectActiveWorkListPage, StoreError> {
-        if limit == 0 || limit > 100 {
-            return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
-        }
-        self.with_connection(|connection| {
-            let transaction = connection.unchecked_transaction()?;
-            validate_project_target(&transaction, project, caller)?;
-            let mut statement = transaction.prepare(
-                "SELECT t.rowid,t.id,octet_length(t.title),t.owner,t.state,
-                   EXISTS(SELECT 1 FROM runs r WHERE r.project_id=t.project_id AND r.task_id=t.id AND r.state='running') AS recorded_running
-                 FROM tasks t WHERE t.project_id=?1 AND t.id>COALESCE(?2,'')
-                   AND (EXISTS(SELECT 1 FROM pending_messages p WHERE p.task_id=t.id AND p.claimed_run IS NULL)
-                        OR (t.owner IS NOT NULL AND t.state='pending'
-                            AND NOT EXISTS(SELECT 1 FROM runs r WHERE r.task_id=t.id))
-                        OR recorded_running)
-                 ORDER BY t.id LIMIT ?3",
-            )?;
-            let rows = statement.query_map(params![project.to_string(), after.map(|id| id.to_string()),
-                i64::try_from(limit + 1).map_err(|source| StoreError::caused(StoreError::Read(crate::ReadErrorKind::LimitExceeded), source))?], |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?,
-                    row.get::<_, Option<String>>(3)?, row.get::<_, String>(4)?, row.get::<_, bool>(5)?))
-            })?;
-            let mut items = Vec::new();
-            for row in rows {
-                let (row_id, id, title_bytes, owner, state, recorded_running) = row?;
-                let owner = owner.map(|value| parse_id(&value)).transpose()?;
-                let (prefix, _) = crate::project_completed_work::read_preview(&transaction, row_id, "title", title_bytes, 257)?;
-                let mut characters = prefix.chars();
-                let title = characters.by_ref().take(256).collect();
-                let title_truncated = characters.next().is_some();
-                items.push(hull_core::ProjectActiveWorkListItem {
-                    task: parse_id(&id)?, title, title_truncated,
-                    owner,
-                    state: super::parse_task_state(&state)?, recorded_running,
-                });
-            }
-            drop(statement);
-            let has_more = items.len() > limit;
-            items.truncate(limit);
-            let next_after = if has_more { items.last().map(|item| item.task) } else { None };
-            transaction.commit()?;
-            Ok(hull_core::ProjectActiveWorkListPage { project, items, next_after })
-        })
-    }
-
     /// Reads a bounded live keyset page of authoritative project tasks and a total count.
     ///
     /// Pages reflect separate transactions; concurrent changes can change later pages.

@@ -23,13 +23,6 @@ pub(super) fn active_work_seat_freshness(
 }
 
 pub(super) fn carry_active_work_seat_facts(
-    incoming: &mut ProjectActiveWorkSnapshot,
-    current: &ProjectActiveWorkSnapshot,
-) {
-    copy_active_work_seat_facts(incoming, current);
-}
-
-fn copy_active_work_seat_facts(
     target: &mut ProjectActiveWorkSnapshot,
     source: &ProjectActiveWorkSnapshot,
 ) {

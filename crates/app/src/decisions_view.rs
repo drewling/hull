@@ -220,8 +220,7 @@ pub(crate) struct DecisionsView {
     detail_active: bool,
     /// Something changed while the Inbox was hidden, so its rows are read again when it shows.
     reload_pending: bool,
-    detail_read_error: Option<Rc<str>>,
-    detail_read_dismissed: bool,
+    detail_read_error: Option<crate::toast_stack::Failure>,
     direct_decision_target: Option<(Option<ProjectId>, DecisionId)>,
     direct_decision_projects: Vec<ProjectId>,
     direct_decision_task: Option<Task<()>>,
@@ -490,7 +489,6 @@ impl DecisionsView {
             detail_active: true,
             reload_pending: false,
             detail_read_error: None,
-            detail_read_dismissed: false,
             direct_decision_target: None,
             direct_decision_projects: Vec::new(),
             direct_decision_task: None,

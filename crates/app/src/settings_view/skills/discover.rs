@@ -1,11 +1,12 @@
 use super::super::is_safe_display_character;
 pub(super) use super::super::safe_path_text;
 use super::*;
+use crate::toast_stack::Failure;
 use gpui::{AppContext, Context, Entity, WeakEntity, Window};
 use gpui_component::input::{InputEvent, InputState};
 use hull_runtime::skills::discovery::{
-    GitHubSkillCandidate, GitHubSkillDestination, GitHubSkillInstallIssue,
-    GitHubSkillInstallOutcome, GitHubSkillInstallPreview, GitHubSkillInstallPreviewOutcome,
+    GitHubSkillCandidate, GitHubSkillDestination, GitHubSkillInstallOutcome,
+    GitHubSkillInstallPreview, GitHubSkillInstallPreviewOutcome, GitHubSkillIssue,
     GitHubSkillRepositories, GitHubSkillRepository, GitHubSkillRepositoryAddOutcome,
     GitHubSkillRepositoryId, GitHubSkillRepositoryRemoveOutcome, GitHubSkillScan,
 };
@@ -32,8 +33,8 @@ enum CandidateInstallState {
         target_path: PathBuf,
     },
     Conflict(PathBuf),
-    PreviewRejected(GitHubSkillInstallIssue),
-    InstallRejected(GitHubSkillInstallIssue),
+    PreviewRejected(GitHubSkillIssue),
+    InstallRejected(GitHubSkillIssue),
     Installing(PathBuf),
     Installed(PathBuf),
     Failed(String),
@@ -61,8 +62,7 @@ pub(super) struct DiscoverSkillsView {
     filter: Entity<InputState>,
     repository_input: Entity<InputState>,
     error: Option<String>,
-    pub(super) read_error: Option<std::rc::Rc<()>>,
-    pub(super) dismissed_read_error: Option<std::rc::Rc<()>>,
+    pub(super) read_error: Option<Failure>,
     pub(super) loading: bool,
     busy: bool,
     task: Option<gpui::Task<()>>,
@@ -105,7 +105,6 @@ impl DiscoverSkillsView {
             repository_input,
             error: None,
             read_error: None,
-            dismissed_read_error: None,
             loading: false,
             busy: false,
             task: None,
@@ -170,10 +169,8 @@ impl DiscoverSkillsView {
         });
     }
 
-    pub(super) fn is_current_read_error(&self, identity: &std::rc::Rc<()>) -> bool {
-        self.read_error
-            .as_ref()
-            .is_some_and(|current| std::rc::Rc::ptr_eq(current, identity))
+    pub(super) fn is_current_read_error(&self, identity: &Failure) -> bool {
+        self.read_error.as_ref() == Some(identity)
     }
 
     fn install_in_flight(&self) -> bool {
@@ -247,7 +244,7 @@ impl DiscoverSkillsView {
                     view.set_destinations(snapshot);
                 }
                 if !repositories_succeeded || !destinations_succeeded {
-                    view.read_error = Some(std::rc::Rc::new(()));
+                    view.read_error = Some(Failure::default());
                 }
                 view.sync_read_toast(cx);
                 if view.repositories.is_some()

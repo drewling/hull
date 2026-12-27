@@ -3,6 +3,7 @@ mod render;
 mod tests;
 
 use crate::dialogs::WindowDialogExt as _;
+use crate::toast_stack::{Failure, Notice, Retry, sync_error_toast};
 use gpui::{AppContext as _, Context, FocusHandle, Task, Window};
 use hull_core::{EventId, UserProfileSnapshot};
 use std::{
@@ -58,8 +59,7 @@ pub(crate) struct UserModelView {
     active: bool,
     /// Set when the page opens: an out-of-date profile is updated once, as soon as it has loaded.
     update_on_load: bool,
-    dismissed: bool,
-    failure: Rc<()>,
+    failure: Failure,
     confirmation: Option<Rc<u64>>,
     focus: FocusHandle,
     evidence_focus: HashMap<EventId, FocusHandle>,
@@ -94,8 +94,7 @@ impl UserModelView {
             notice: None,
             active: false,
             update_on_load: false,
-            dismissed: false,
-            failure: Rc::new(()),
+            failure: Failure::default(),
             confirmation: None,
             focus: cx.focus_handle().tab_stop(true),
             evidence_focus: HashMap::new(),
@@ -127,13 +126,12 @@ impl UserModelView {
     }
 
     fn supersede_failure(&mut self, cx: &mut Context<Self>) {
-        self.dismissed = false;
-        self.failure = Rc::new(());
+        self.failure = Failure::default();
         let failure = self.failure.clone();
         let view = cx.weak_entity();
         cx.defer(move |cx| {
             view.update(cx, |this, cx| {
-                if Rc::ptr_eq(&this.failure, &failure) {
+                if this.failure == failure {
                     let id = cx.entity_id();
                     // The window may have closed before this deferred update.
                     this.window_handle
@@ -153,7 +151,7 @@ impl UserModelView {
             return;
         }
         self.active = active;
-        self.failure = Rc::new(());
+        self.failure = self.failure.renewed();
         if active && !self.busy {
             self.update_on_load = true;
             self.reload(None, cx);
@@ -182,67 +180,46 @@ impl UserModelView {
     }
 
     fn show_failure(&self, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::toast_stack::ToastWindowExt as _;
-        let key = ("profile", cx.entity_id());
-        window.remove_toast1::<Self>(key, cx);
-        if !self.active || self.dismissed || self.loading {
-            return;
-        }
-        let Some(message) = self.notice.as_deref().or(self.reload_error.as_deref()) else {
-            return;
-        };
-        let failure = self.failure.clone();
-        let view = cx.weak_entity();
-        let mut toast = crate::toast_stack::Notice::error()
-            .id1::<Self>(key)
-            .message(message.to_owned())
-            .with_dismiss("profile-toast-dismiss")
-            .on_dismiss(move |_, cx| {
-                view.update(cx, |view, cx| {
-                    if Rc::ptr_eq(&view.failure, &failure) {
-                        view.dismissed = true;
-                        cx.notify();
-                    }
-                })
-                .ok();
-            });
-        if let Some(reload_error) = self.reload_error.clone() {
-            let view = cx.weak_entity();
+        let message = self.notice.as_deref().or(self.reload_error.as_deref());
+        let failure =
+            (self.active && !self.loading && message.is_some()).then(|| self.failure.clone());
+        let retry = self.reload_error.clone().map(|rendered| {
             let failure = self.failure.clone();
             let label = if self.notice.is_some() {
                 "Retry refresh"
             } else {
                 "Retry"
             };
-            toast = toast.action(move |_, _| {
-                let view = view.clone();
-                let rendered = reload_error.clone();
-                let failure = failure.clone();
-                crate::components::toast_retry("profile-toast-retry")
-                    .label(label)
-                    .on_click(move |_, window, cx| {
-                        view.update(cx, |view, cx| {
-                            if !view.dismissed {
-                                view.retry_reload(&failure, &rendered, window, cx);
-                            }
-                        })
-                        .ok();
-                    })
-            });
-        }
-        window.push_toast(toast, cx);
+            Retry::new(
+                move || crate::components::toast_retry("profile-toast-retry").label(label),
+                move |view: &mut Self, _, window, cx| {
+                    view.retry_reload(&failure, &rendered, window, cx)
+                },
+            )
+        });
+        sync_error_toast(
+            window,
+            cx,
+            Notice::error()
+                .id1::<Self>(("profile", cx.entity_id()))
+                .message(message.unwrap_or_default().to_owned())
+                .with_dismiss("profile-toast-dismiss"),
+            failure,
+            |view, _| Some(view.failure.clone()),
+            retry,
+        );
     }
 
     fn retry_reload(
         &mut self,
-        failure: &Rc<()>,
+        failure: &Failure,
         rendered: &Rc<str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         use crate::toast_stack::ToastWindowExt as _;
         if self.active
-            && Rc::ptr_eq(&self.failure, failure)
+            && self.failure == *failure
             && !self.loading
             && !self.busy
             && self.confirmation.is_none()
@@ -343,8 +320,7 @@ impl UserModelView {
                             });
                         }
                     }
-                    this.failure = Rc::new(());
-                    this.dismissed = false;
+                    this.failure = Failure::default();
                     this.show_failure(window, cx);
                     cx.notify();
                 })

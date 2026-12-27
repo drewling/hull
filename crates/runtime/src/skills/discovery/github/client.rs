@@ -1,4 +1,4 @@
-use super::super::{GitHubSkillInstallIssue, GitHubSkillRepositoryId, GitHubSkillScanIssue};
+use super::super::{GitHubSkillIssue, GitHubSkillRepositoryId};
 use super::validation::{safe_git_path, valid_sha};
 use super::{API_RESPONSE_BYTE_LIMIT, SKILL_FILE_BYTE_LIMIT};
 use crate::web_fetch::network::{AddressResolutionError, pinned_https_client, resolve_global_host};
@@ -349,28 +349,15 @@ fn map_status_code(status: u16, headers: &reqwest::header::HeaderMap) -> Request
     }
 }
 
-pub(super) fn scan_issue(error: RequestFailure) -> GitHubSkillScanIssue {
+pub(super) fn request_issue(error: RequestFailure) -> GitHubSkillIssue {
     match error {
-        RequestFailure::NotFound => GitHubSkillScanIssue::NotFoundOrUnavailable,
-        RequestFailure::AccessDenied => GitHubSkillScanIssue::AccessDenied,
-        RequestFailure::RateLimited => GitHubSkillScanIssue::RateLimited,
-        RequestFailure::ServiceUnavailable => GitHubSkillScanIssue::ServiceUnavailable,
-        RequestFailure::NetworkUnavailable => GitHubSkillScanIssue::NetworkUnavailable,
-        RequestFailure::RequestTimedOut => GitHubSkillScanIssue::RequestTimedOut,
-        RequestFailure::InvalidResponse => GitHubSkillScanIssue::InvalidResponse,
-        RequestFailure::ResponseTooLarge => GitHubSkillScanIssue::ResponseTooLarge,
-    }
-}
-
-pub(super) fn install_issue(error: RequestFailure) -> GitHubSkillInstallIssue {
-    match error {
-        RequestFailure::NotFound => GitHubSkillInstallIssue::RepositoryUnavailable,
-        RequestFailure::AccessDenied => GitHubSkillInstallIssue::AccessDenied,
-        RequestFailure::RateLimited => GitHubSkillInstallIssue::RateLimited,
-        RequestFailure::ServiceUnavailable => GitHubSkillInstallIssue::RepositoryUnavailable,
-        RequestFailure::NetworkUnavailable => GitHubSkillInstallIssue::NetworkUnavailable,
-        RequestFailure::RequestTimedOut => GitHubSkillInstallIssue::RequestTimedOut,
-        RequestFailure::InvalidResponse => GitHubSkillInstallIssue::InvalidResponse,
-        RequestFailure::ResponseTooLarge => GitHubSkillInstallIssue::ResponseTooLarge,
+        RequestFailure::NotFound => GitHubSkillIssue::RepositoryUnavailable,
+        RequestFailure::AccessDenied => GitHubSkillIssue::AccessDenied,
+        RequestFailure::RateLimited => GitHubSkillIssue::RateLimited,
+        RequestFailure::ServiceUnavailable => GitHubSkillIssue::RepositoryUnavailable,
+        RequestFailure::NetworkUnavailable => GitHubSkillIssue::NetworkUnavailable,
+        RequestFailure::RequestTimedOut => GitHubSkillIssue::RequestTimedOut,
+        RequestFailure::InvalidResponse => GitHubSkillIssue::InvalidResponse,
+        RequestFailure::ResponseTooLarge => GitHubSkillIssue::ResponseTooLarge,
     }
 }

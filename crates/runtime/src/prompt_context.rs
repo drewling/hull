@@ -32,12 +32,6 @@ pub enum PromptLayerKind {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "status", rename_all = "snake_case")]
-pub enum TokenMeasurement {
-    Unavailable { reason: String },
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct PromptContextLayer {
     pub kind: PromptLayerKind,
     /// The listed prompt this block holds, or is introduced by. `None` for a user's own file or
@@ -46,7 +40,6 @@ pub struct PromptContextLayer {
     pub source: Option<PathBuf>,
     pub content: String,
     pub truncated: bool,
-    pub token_measurement: TokenMeasurement,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -537,9 +530,6 @@ fn layer(
         source,
         content,
         truncated,
-        token_measurement: TokenMeasurement::Unavailable {
-            reason: "No exact local tokenizer is configured; this local inspection does not send prompt content to a provider.".into(),
-        },
     }
 }
 

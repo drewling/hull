@@ -64,36 +64,6 @@ impl fmt::Debug for StoredTokens {
     }
 }
 
-/// Anthropic subscription OAuth tokens in the Hull credential file.
-#[derive(Clone)]
-pub struct FileAnthropicOAuthStore {
-    file: CredentialFile,
-}
-
-impl FileAnthropicOAuthStore {
-    fn new(data_dir: &Path) -> Self {
-        Self {
-            file: CredentialFile::new(data_dir, CREDENTIAL_NAMESPACE),
-        }
-    }
-}
-
-impl FileAnthropicOAuthStore {
-    fn load(&self, reference: &CredentialRef) -> Result<Option<StoredTokens>, OAuthError> {
-        self.file.load(reference.as_str())
-    }
-
-    async fn lock(&self) -> Result<CredentialLock, OAuthError> {
-        self.file.lock().await
-    }
-}
-
-impl fmt::Debug for FileAnthropicOAuthStore {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("FileAnthropicOAuthStore([REDACTED])")
-    }
-}
-
 #[derive(Clone)]
 struct Endpoints {
     authorization: Url,
@@ -112,7 +82,7 @@ impl Endpoints {
 #[derive(Clone)]
 pub struct AnthropicOAuthSessionManager {
     client: Client,
-    store: FileAnthropicOAuthStore,
+    store: CredentialFile,
     endpoints: Endpoints,
 }
 
@@ -133,7 +103,7 @@ impl AnthropicOAuthSessionManager {
     /// # Errors
     /// Returns a redacted error if the HTTP client cannot be initialized.
     pub fn new(data_dir: &Path) -> Result<Self, OAuthError> {
-        let store = FileAnthropicOAuthStore::new(data_dir);
+        let store = CredentialFile::new(data_dir, CREDENTIAL_NAMESPACE);
         let client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .user_agent(HULL_USER_AGENT)
@@ -399,7 +369,7 @@ impl AnthropicOAuthSessionManager {
     async fn load(&self, reference: &CredentialRef) -> Result<Option<StoredTokens>, OAuthError> {
         let store = self.store.clone();
         let reference = reference.clone();
-        tokio::task::spawn_blocking(move || store.load(&reference))
+        tokio::task::spawn_blocking(move || store.load(reference.as_str()))
             .await
             .map_err(OAuthError::with_source)?
     }

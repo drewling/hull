@@ -8,8 +8,8 @@ use super::install::{candidate_target_name, package_install_issue};
 use crate::skills::{
     SkillDefinitionIdentity,
     discovery::{
-        self, GitHubSkillCandidate, GitHubSkillInstallIssue, GitHubSkillInstallation,
-        GitHubSkillUpdate, GitHubSkillUpdateCheck, GitHubSkillUpdateOutcome,
+        self, GitHubSkillCandidate, GitHubSkillInstallation, GitHubSkillIssue, GitHubSkillUpdate,
+        GitHubSkillUpdateCheck, GitHubSkillUpdateOutcome,
         github::{LatestRevision, VerifiedSkillPackage},
         install::InstallTarget,
     },
@@ -82,7 +82,7 @@ impl Runtime {
             || installed.candidate.skill_path != update.candidate.skill_path
         {
             return Ok(GitHubSkillUpdateOutcome::Rejected(
-                GitHubSkillInstallIssue::CandidateChanged,
+                GitHubSkillIssue::CandidateChanged,
             ));
         }
         let package = match discovery::github::prepare_candidate(update.candidate.clone()).await {
@@ -158,7 +158,7 @@ pub(super) fn commit_update(
     };
     if installed.candidate.commit_sha != commit.installed_commit_sha {
         return Ok(GitHubSkillUpdateOutcome::Rejected(
-            GitHubSkillInstallIssue::CandidateChanged,
+            GitHubSkillIssue::CandidateChanged,
         ));
     }
     if edited(&commit.directory, &installed.candidate)? {
@@ -169,19 +169,19 @@ pub(super) fn commit_update(
         candidate_target_name(&commit.candidate),
     ) else {
         return Ok(GitHubSkillUpdateOutcome::Rejected(
-            GitHubSkillInstallIssue::CandidateChanged,
+            GitHubSkillIssue::CandidateChanged,
         ));
     };
     if root.join(name) != commit.directory {
         return Ok(GitHubSkillUpdateOutcome::Rejected(
-            GitHubSkillInstallIssue::CandidateChanged,
+            GitHubSkillIssue::CandidateChanged,
         ));
     }
     let root_identity = match discovery::install::inspect_install_target(root, name) {
         Ok((identity, true)) => identity,
         Ok((_, false)) => {
             return Ok(GitHubSkillUpdateOutcome::Rejected(
-                GitHubSkillInstallIssue::DestinationChanged,
+                GitHubSkillIssue::DestinationChanged,
             ));
         }
         Err(error) => {

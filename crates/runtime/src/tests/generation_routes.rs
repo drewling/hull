@@ -282,7 +282,6 @@ async fn usage_rows_store_the_uncached_input_the_provider_reported_whatever_the_
         .unwrap()
         .usage;
     assert_eq!((totals.input_tokens, totals.cache_read_tokens), (10, 90));
-    assert_eq!(totals.cache_hit_percent(), Some(90));
 }
 
 #[tokio::test]

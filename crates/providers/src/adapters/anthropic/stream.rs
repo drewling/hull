@@ -1,6 +1,6 @@
 use crate::adapters::Secret;
 use crate::adapters::shared::{self, WireToolNames};
-use crate::{FailureKind, ProviderError, ProviderEvent, ProviderRateLimitWindow};
+use crate::{FailureKind, ProviderError, ProviderEvent};
 use hull_core::{ProviderCallId, TokenUsage};
 use reqwest::Response;
 use serde_json::{Value, json};
@@ -43,18 +43,13 @@ impl AnthropicStreamState {
         cancellation: CancellationToken,
         tool_names: WireToolNames,
         http_status: u16,
-        rate_limits: Vec<ProviderRateLimitWindow>,
         max_output_tokens: u32,
         secret: Secret,
     ) -> Self {
-        let pending = rate_limits
-            .into_iter()
-            .map(|window| Ok(ProviderEvent::RateLimitWindow(window)))
-            .collect();
         Self {
             events: crate::adapters::shared::SseResponseStream::new(response, cancellation.clone()),
             cancellation,
-            pending,
+            pending: VecDeque::new(),
             tools: BTreeMap::new(),
             ignored_blocks: HashSet::new(),
             thinking_started: false,

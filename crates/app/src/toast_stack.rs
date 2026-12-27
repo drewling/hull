@@ -3,10 +3,10 @@ use crate::content_region::ContentRegion;
 use gpui::Focusable as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Anchor, Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, ElementId,
-    Entity, EntityId, FocusHandle, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    px,
+    Anchor, Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App, AppContext as _,
+    ClickEvent, Context, ElementId, Entity, EntityId, FocusHandle, InteractiveElement as _,
+    IntoElement as _, ParentElement as _, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::{ActiveTheme as _, Colorize as _, button::Button};
 use gpui_kit::base::{
@@ -51,6 +51,140 @@ const TOAST_MAX_HEIGHT: f32 = 56.;
 const TOAST_RADIUS: f32 = 24.;
 
 type Builder<T> = Rc<dyn Fn(&mut Window, &mut Context<Notice>) -> T>;
+
+/// One failure a view is showing. A newer failure is a new identity, so an older toast's
+/// Dismiss and Retry find nothing to act on.
+#[derive(Default)]
+pub(crate) struct Failure<T = ()>(Rc<(T, Cell<bool>)>);
+
+impl<T> Failure<T> {
+    pub(crate) fn new(value: T) -> Self {
+        Self(Rc::new((value, Cell::new(false))))
+    }
+
+    pub(crate) fn dismissed(&self) -> bool {
+        self.0.1.get()
+    }
+
+    fn dismiss(&self) {
+        self.0.1.set(true);
+    }
+
+    /// The same failure under a new identity, which makes toasts already showing it inert.
+    pub(crate) fn renewed(&self) -> Self
+    where
+        T: Clone,
+    {
+        Self(Rc::new((self.0.0.clone(), self.0.1.clone())))
+    }
+}
+
+impl<T: std::fmt::Debug> std::fmt::Debug for Failure<T> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.0.fmt(formatter)
+    }
+}
+
+impl<T> Clone for Failure<T> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<T> PartialEq for Failure<T> {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl<T> Eq for Failure<T> {}
+
+impl<T> std::ops::Deref for Failure<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.0.0
+    }
+}
+
+type RetryRun<V> = dyn Fn(&mut V, &ClickEvent, &mut Window, &mut Context<V>);
+
+/// The Retry button of an error toast and what it does.
+pub(crate) struct Retry<V> {
+    button: Rc<dyn Fn() -> Button>,
+    run: Rc<RetryRun<V>>,
+}
+
+impl<V> Retry<V> {
+    pub(crate) fn new(
+        button: impl Fn() -> Button + 'static,
+        run: impl Fn(&mut V, &ClickEvent, &mut Window, &mut Context<V>) + 'static,
+    ) -> Self {
+        Self {
+            button: Rc::new(button),
+            run: Rc::new(run),
+        }
+    }
+}
+
+/// Replaces the toast under `notice`'s key with one for `failure`, or only removes it when
+/// there is none or it was dismissed. Dismiss and Retry act only while `current` still
+/// returns that same failure.
+pub(crate) fn sync_error_toast<V: 'static, T: 'static>(
+    window: &Window,
+    cx: &mut Context<V>,
+    mut notice: Notice,
+    failure: Option<Failure<T>>,
+    current: fn(&V, &App) -> Option<Failure<T>>,
+    retry: Option<Retry<V>>,
+) {
+    if let Some(key) = notice.key.clone() {
+        remove(window, key, cx);
+    }
+    let Some(failure) = failure.filter(|failure| !failure.dismissed()) else {
+        return;
+    };
+    let view = cx.weak_entity();
+    if let Some(Retry { button, run }) = retry {
+        let (view, failure) = (view.clone(), failure.clone());
+        notice = notice.action(move |_, _| {
+            let (view, failure, run) = (view.clone(), failure.clone(), run.clone());
+            button().on_click(move |event, window, cx| {
+                // The view can close before the toast is used.
+                drop(view.update(cx, |view, cx| {
+                    if current(view, cx).as_ref() == Some(&failure) && !failure.dismissed() {
+                        run(view, event, window, cx);
+                    }
+                }));
+            })
+        });
+    }
+    let notice = notice.on_dismiss(move |_, cx| {
+        // The view can close before the toast is dismissed.
+        drop(view.update(cx, |view, cx| {
+            if current(view, cx).as_ref() == Some(&failure) {
+                failure.dismiss();
+                cx.notify();
+            }
+        }));
+    });
+    window.push_toast(notice, cx);
+}
+
+/// Syncs a view's toast after the current update, when its window can be borrowed.
+pub(crate) fn defer_toast<V: 'static>(
+    window: AnyWindowHandle,
+    cx: &mut Context<V>,
+    sync: impl FnOnce(&mut V, &mut Window, &mut Context<V>) + 'static,
+) {
+    let view = cx.weak_entity();
+    cx.defer(move |cx| {
+        // The window or view may close before the deferred update.
+        drop(window.update(cx, |_, window, cx| {
+            drop(view.update(cx, |view, cx| sync(view, window, cx)));
+        }));
+    });
+}
 type FullMessageCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 
 type PillBounds = Cell<Option<gpui::Bounds<gpui::Pixels>>>;

@@ -1,8 +1,8 @@
 //! The Delivered list and the page one result opens.
 
 use super::completed_results::{
-    ClearResults, CompletedResults, CompletedResultsPage, ContinuationError, NOTHING_CLEARED,
-    OutcomeContentState, words::result_words,
+    ClearResults, CompletedResults, CompletedResultsPage, NOTHING_CLEARED, OutcomeContentState,
+    words::result_words,
 };
 use super::project_home_rendering::project_home_section;
 use super::{BODY_SIZE, META_SIZE, spacing};
@@ -306,9 +306,8 @@ pub(super) fn result_page(
     let theme = cx.hull_theme();
     let item = open.item.clone();
     let report = &open.report;
-    let (text, more, loading, error, missing) = (
+    let (text, loading, error, missing) = (
         report.text.clone(),
-        report.next.is_some(),
         report.loading,
         report.error,
         report.content == OutcomeContentState::Missing,
@@ -436,10 +435,10 @@ pub(super) fn result_page(
         }));
 
     if !text.is_empty() {
-        content = content.child(report_text(results, &item, text, more, cx));
+        content = content.child(report_text(results, &item, text, cx));
     }
     match error {
-        Some(ContinuationError::Request) => {
+        Some(crate::runtime_data::ReportError::Request) => {
             let retry = results.downgrade();
             content = content.child(error_state(
                 "retry-completed-report",
@@ -451,7 +450,7 @@ pub(super) fn result_page(
                 cx,
             ));
         }
-        Some(ContinuationError::Changed) => {
+        Some(_) => {
             let retry = results.downgrade();
             content = content.child(error_state(
                 "retry-completed-report",
@@ -541,30 +540,22 @@ fn file_name(path: &str) -> String {
     }
 }
 
-/// The report as written. Links work once it is complete, since a partial one may end inside a path.
+/// The report as written.
 fn report_text(
     results: &Entity<CompletedResults>,
     item: &hull_core::ProjectCompletedWorkItem,
     text: String,
-    incomplete: bool,
     cx: &App,
 ) -> impl IntoElement + use<> {
     let results = results.downgrade();
     let path_context = item.path_context.clone();
     let markdown = gpui_kit::base::text::TextView::markdown(
         format!("completed-result-markdown-{}", item.task),
-        if incomplete {
-            text.clone()
-        } else {
-            crate::transcript::links::linkify_paths(&text, &[]).into_owned()
-        },
+        crate::transcript::links::linkify_paths(&text, &[]).into_owned(),
     )
     .image_source(crate::transcript::links::suppress_image)
-    .link(move |link, _| (!incomplete).then(|| link.clone()))
+    .link(|link, _| Some(link.clone()))
     .on_link_click(move |url, _, window, cx| {
-        if incomplete {
-            return;
-        }
         let (path, fragment) = match crate::transcript::links::resolve_link(url, None) {
             Some(crate::transcript::links::OpenLink::Web(destination)) => {
                 return crate::transcript::links::open_browser(destination, cx);

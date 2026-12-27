@@ -1,6 +1,7 @@
 mod fragments;
 
 use super::*;
+use crate::toast_stack::Failure;
 use std::{collections::HashSet, ops::Range};
 
 /// Rows the view may hold before it drops runs, then pages, away from the reading position.
@@ -129,7 +130,7 @@ impl TranscriptView {
                             this.history_started = None;
                         }
                         this.error = Some(transcript_error_copy(&error));
-                        this.error_owner = std::sync::Arc::new(());
+                        this.error_owner = Failure::default();
                         this.history_load_state = TranscriptHistoryLoadState::NotLoaded;
                     }
                 }
@@ -171,7 +172,7 @@ impl TranscriptView {
                     .any(|run| run.page_load_state.is_loading())
             {
                 self.error = Some(error);
-                self.error_owner = std::sync::Arc::new(());
+                self.error_owner = Failure::default();
                 self.failed_page = Some((run, None));
             }
         }
@@ -884,7 +885,7 @@ impl TranscriptView {
             };
         }
         self.error = Some(error);
-        self.error_owner = std::sync::Arc::new(());
+        self.error_owner = Failure::default();
         self.failed_page = Some((run, cursor));
         // A refresh deferred behind this load won't run after an error, so its saved copy won't come.
         self.provisional_drop_armed = self

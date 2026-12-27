@@ -138,7 +138,7 @@ fn consume_pending_message(
     if pending.seat != run.seat
         || pending.work != project_task
         || initial_user_turn.is_none_or(|message| message.id() != pending.id)
-        // Typed claims and superseded ambiguous rows must not race generic recovery.
+        // A claimed triage message must not race generic recovery.
         || !crate::pending_messages::pending_matches_triage_claim(transaction, pending)?
     {
         return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));

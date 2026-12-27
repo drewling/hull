@@ -94,45 +94,6 @@ fn redact_json(value: &mut Value) -> bool {
     }
 }
 
-fn redact_url(text: &str) -> Option<String> {
-    let without_prefix = text.trim_start_matches(['(', '[', '<', '"', '\'']);
-    let candidate = without_prefix.trim_end_matches([')', ']', '>', '"', '\'', ',', ';', '.']);
-    let (mut url, candidate) = match url::Url::parse(candidate) {
-        Ok(url) => (url, candidate),
-        Err(_) => (url::Url::parse(without_prefix).ok()?, without_prefix),
-    };
-    let prefix = text.get(..text.len() - without_prefix.len())?;
-    let suffix = without_prefix.get(candidate.len()..)?;
-    if !matches!(url.scheme(), "http" | "https") {
-        return None;
-    }
-    let has_userinfo = !url.username().is_empty() || url.password().is_some();
-    let mut changed = has_userinfo;
-    let pairs = url
-        .query_pairs()
-        .map(|(key, value)| {
-            let value = if sensitive_name(&key) {
-                changed = true;
-                REDACTED.to_owned()
-            } else {
-                value.into_owned()
-            };
-            (key.into_owned(), value)
-        })
-        .collect::<Vec<_>>();
-    if !changed {
-        return None;
-    }
-    if has_userinfo {
-        url.set_username("").ok()?;
-        url.set_password(None).ok()?;
-    }
-    if !pairs.is_empty() {
-        url.query_pairs_mut().clear().extend_pairs(pairs);
-    }
-    Some(format!("{prefix}{url}{suffix}"))
-}
-
 fn sensitive_assignment(text: &str) -> Option<(&str, &str, char)> {
     text.char_indices().find_map(|(index, character)| {
         if !matches!(character, '=' | ':') {
@@ -174,8 +135,6 @@ fn append_unassigned_plain_text(output: &mut String, text: &str) -> bool {
         let token = trimmed.trim_start_matches(['(', '[', '`', '"', '\'']);
         if bearer || token.starts_with("sk-") {
             output.push_str(REDACTED);
-        } else if let Some(redacted) = redact_url(trimmed) {
-            output.push_str(&redacted);
         } else {
             output.push_str(trimmed);
         }
@@ -257,8 +216,11 @@ fn redact_private_key_pem(text: &str) -> Option<String> {
 }
 
 fn redact_plain(text: &str) -> String {
-    let private_key_redacted = redact_private_key_pem(text);
-    let text = private_key_redacted.as_deref().unwrap_or(text);
+    // Callers replace URLs in raw text; JSON escapes and invisible characters can hide one until
+    // here.
+    let text = super::redact_embedded_urls(text);
+    let private_key_redacted = redact_private_key_pem(&text);
+    let text = private_key_redacted.as_deref().unwrap_or(&text);
     let mut output = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
         let content = line.trim_suffix('\n');

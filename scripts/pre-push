@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Pre-push: formatting, whitespace and changed design assets. The merge train compiles and runs Clippy, nextest and
-# scripts/check on the exact candidate, which must pass before landing; a local compile here made every
-# seat wait on one shared Cargo lock before publishing. Run a focused check yourself when it helps:
-# cargo nextest run -p hull-<crate> <filter>
+# Pre-push: formatting, whitespace and changed design assets. The PR's Checks run Clippy, the tests and
+# scripts/check, so nothing compiles here behind the shared Cargo lock. Run a focused test of what you
+# touched yourself: scripts/test -E 'package(hull-<crate>)'
 set -euo pipefail
 cd "$(dirname "$0")/.."
 cargo fmt --all -- --check

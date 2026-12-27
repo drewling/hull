@@ -1,11 +1,11 @@
 use super::super::{
-    GitHubSkillCandidate, GitHubSkillRepository, GitHubSkillRepositoryId, GitHubSkillScan,
-    GitHubSkillScanIssue, GitHubSkillScanStatus,
+    GitHubSkillCandidate, GitHubSkillIssue, GitHubSkillRepository, GitHubSkillRepositoryId,
+    GitHubSkillScan, GitHubSkillScanStatus,
 };
 use super::{
     PACKAGE_BYTE_LIMIT, PACKAGE_FILE_LIMIT, SKILL_FILE_BYTE_LIMIT, SOURCE_METADATA_BYTE_LIMIT,
     SOURCE_SKILL_ENTRY_LIMIT,
-    client::{PinnedGitHubClient, scan_issue},
+    client::{PinnedGitHubClient, request_issue},
     validation::{git_blob_sha, safe_git_path},
 };
 use crate::skills::metadata::valid_name;
@@ -29,7 +29,7 @@ pub(crate) async fn scan_repository(repository: GitHubSkillRepositoryId) -> GitH
     let (candidates, status) = match result {
         Err(_) => (
             Vec::new(),
-            GitHubSkillScanStatus::Incomplete(GitHubSkillScanIssue::RequestTimedOut),
+            GitHubSkillScanStatus::Incomplete(GitHubSkillIssue::RequestTimedOut),
         ),
         Ok(Ok(candidates)) => (candidates, GitHubSkillScanStatus::Complete),
         Ok(Err((issue, candidates))) => (candidates, GitHubSkillScanStatus::Incomplete(issue)),
@@ -43,20 +43,20 @@ pub(crate) async fn scan_repository(repository: GitHubSkillRepositoryId) -> GitH
 
 async fn scan_inner(
     repository: &GitHubSkillRepositoryId,
-) -> Result<Vec<GitHubSkillCandidate>, (GitHubSkillScanIssue, Vec<GitHubSkillCandidate>)> {
+) -> Result<Vec<GitHubSkillCandidate>, (GitHubSkillIssue, Vec<GitHubSkillCandidate>)> {
     let client = PinnedGitHubClient::connect()
         .await
-        .map_err(|error| (scan_issue(error), Vec::new()))?;
+        .map_err(|error| (request_issue(error), Vec::new()))?;
     let (commit_sha, tree_sha) = client
         .latest_commit(repository)
         .await
-        .map_err(|error| (scan_issue(error), Vec::new()))?;
+        .map_err(|error| (request_issue(error), Vec::new()))?;
     let tree = client
         .recursive_tree(repository, &tree_sha)
         .await
-        .map_err(|error| (scan_issue(error), Vec::new()))?;
+        .map_err(|error| (request_issue(error), Vec::new()))?;
     if tree.truncated {
-        return Err((GitHubSkillScanIssue::TreeTruncated, Vec::new()));
+        return Err((GitHubSkillIssue::TreeTruncated, Vec::new()));
     }
     CandidateScan {
         client: &client,
@@ -71,7 +71,7 @@ async fn scan_inner(
 
 pub(super) fn source_skill_entries(
     entries: &[super::client::TreeEntry],
-) -> Result<Vec<&super::client::TreeEntry>, GitHubSkillScanIssue> {
+) -> Result<Vec<&super::client::TreeEntry>, GitHubSkillIssue> {
     let mut skill_entries = Vec::new();
     let mut metadata_bytes = 0_usize;
     for entry in entries
@@ -79,17 +79,17 @@ pub(super) fn source_skill_entries(
         .filter(|entry| entry.path.ends_with("/SKILL.md"))
     {
         if skill_entries.len() == SOURCE_SKILL_ENTRY_LIMIT {
-            return Err(GitHubSkillScanIssue::SkillEntryLimitExceeded);
+            return Err(GitHubSkillIssue::PackageLimitExceeded);
         }
-        let size = entry.size.ok_or(GitHubSkillScanIssue::InvalidResponse)?;
+        let size = entry.size.ok_or(GitHubSkillIssue::InvalidResponse)?;
         if size > SKILL_FILE_BYTE_LIMIT as u64 {
-            return Err(GitHubSkillScanIssue::MetadataLimitExceeded);
+            return Err(GitHubSkillIssue::PackageLimitExceeded);
         }
         metadata_bytes = metadata_bytes
             .checked_add(size as usize)
-            .ok_or(GitHubSkillScanIssue::MetadataLimitExceeded)?;
+            .ok_or(GitHubSkillIssue::PackageLimitExceeded)?;
         if metadata_bytes > SOURCE_METADATA_BYTE_LIMIT {
-            return Err(GitHubSkillScanIssue::MetadataLimitExceeded);
+            return Err(GitHubSkillIssue::PackageLimitExceeded);
         }
         skill_entries.push(entry);
     }
@@ -107,7 +107,7 @@ pub(super) struct CandidateScan<'a> {
 impl CandidateScan<'_> {
     async fn build(
         &self,
-    ) -> Result<Vec<GitHubSkillCandidate>, (GitHubSkillScanIssue, Vec<GitHubSkillCandidate>)> {
+    ) -> Result<Vec<GitHubSkillCandidate>, (GitHubSkillIssue, Vec<GitHubSkillCandidate>)> {
         let skill_entries =
             source_skill_entries(self.entries).map_err(|issue| (issue, Vec::new()))?;
         let mut candidates = Vec::new();
@@ -123,18 +123,18 @@ impl CandidateScan<'_> {
     pub(super) async fn candidate(
         &self,
         entry: &super::client::TreeEntry,
-    ) -> Result<GitHubSkillCandidate, GitHubSkillScanIssue> {
+    ) -> Result<GitHubSkillCandidate, GitHubSkillIssue> {
         if entry.object_type != "blob"
             || !matches!(entry.mode.as_str(), "100644" | "100755")
             || !safe_git_path(&entry.path)
         {
-            return Err(GitHubSkillScanIssue::UnsafeRepositoryPath);
+            return Err(GitHubSkillIssue::UnsafePackage);
         }
         let skill_directory = entry
             .path
             .strip_suffix("/SKILL.md")
-            .ok_or(GitHubSkillScanIssue::UnsafeRepositoryPath)?;
-        let size = entry.size.ok_or(GitHubSkillScanIssue::InvalidResponse)?;
+            .ok_or(GitHubSkillIssue::UnsafePackage)?;
+        let size = entry.size.ok_or(GitHubSkillIssue::InvalidResponse)?;
         let directory_tree_sha = self
             .entries
             .iter()
@@ -144,18 +144,18 @@ impl CandidateScan<'_> {
                     && candidate.mode == "040000")
                     .then(|| candidate.sha.clone())
             })
-            .ok_or(GitHubSkillScanIssue::InvalidResponse)?;
+            .ok_or(GitHubSkillIssue::InvalidResponse)?;
         let package = package_files(self.entries, skill_directory)?;
         let bytes = self
             .client
             .raw_file(self.repository, self.commit_sha, &entry.path)
             .await
-            .map_err(scan_issue)?;
+            .map_err(request_issue)?;
         if bytes.len() as u64 != size || git_blob_sha(&bytes) != entry.sha {
-            return Err(GitHubSkillScanIssue::BlobMismatch);
+            return Err(GitHubSkillIssue::CandidateChanged);
         }
-        let (name, description) = parse_skill_metadata(&bytes)
-            .map_err(|()| GitHubSkillScanIssue::SkillDefinitionInvalid)?;
+        let (name, description) =
+            parse_skill_metadata(&bytes).map_err(|()| GitHubSkillIssue::CandidateChanged)?;
         Ok(GitHubSkillCandidate {
             repository: self.repository.clone(),
             commit_sha: self.commit_sha.to_owned(),
@@ -179,9 +179,9 @@ pub(super) struct PackageSummary {
 pub(super) fn package_files(
     entries: &[super::client::TreeEntry],
     skill_directory: &str,
-) -> Result<PackageSummary, GitHubSkillScanIssue> {
+) -> Result<PackageSummary, GitHubSkillIssue> {
     if !safe_git_path(skill_directory) {
-        return Err(GitHubSkillScanIssue::UnsafeRepositoryPath);
+        return Err(GitHubSkillIssue::UnsafePackage);
     }
     let prefix = format!("{skill_directory}/");
     let mut file_count = 0_usize;
@@ -193,32 +193,32 @@ pub(super) fn package_files(
         let relative = entry
             .path
             .strip_prefix(&prefix)
-            .ok_or(GitHubSkillScanIssue::UnsafeRepositoryPath)?;
+            .ok_or(GitHubSkillIssue::UnsafePackage)?;
         if !safe_git_path(relative) {
-            return Err(GitHubSkillScanIssue::UnsafeRepositoryPath);
+            return Err(GitHubSkillIssue::UnsafePackage);
         }
         match (entry.object_type.as_str(), entry.mode.as_str()) {
             ("tree", "040000") => {}
             ("blob", "100644" | "100755") => {
-                let size = entry.size.ok_or(GitHubSkillScanIssue::InvalidResponse)?;
+                let size = entry.size.ok_or(GitHubSkillIssue::InvalidResponse)?;
                 if size > SKILL_FILE_BYTE_LIMIT as u64 {
-                    return Err(GitHubSkillScanIssue::PackageLimitExceeded);
+                    return Err(GitHubSkillIssue::PackageLimitExceeded);
                 }
                 file_count = file_count
                     .checked_add(1)
-                    .ok_or(GitHubSkillScanIssue::PackageLimitExceeded)?;
+                    .ok_or(GitHubSkillIssue::PackageLimitExceeded)?;
                 total_bytes = total_bytes
                     .checked_add(size)
-                    .ok_or(GitHubSkillScanIssue::PackageLimitExceeded)?;
+                    .ok_or(GitHubSkillIssue::PackageLimitExceeded)?;
                 if file_count > PACKAGE_FILE_LIMIT || total_bytes > PACKAGE_BYTE_LIMIT {
-                    return Err(GitHubSkillScanIssue::PackageLimitExceeded);
+                    return Err(GitHubSkillIssue::PackageLimitExceeded);
                 }
             }
-            _ => return Err(GitHubSkillScanIssue::UnsafePackage),
+            _ => return Err(GitHubSkillIssue::UnsafePackage),
         }
     }
     if file_count == 0 {
-        return Err(GitHubSkillScanIssue::InvalidResponse);
+        return Err(GitHubSkillIssue::InvalidResponse);
     }
     Ok(PackageSummary {
         file_count,

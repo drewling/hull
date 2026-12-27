@@ -10,11 +10,7 @@ impl ToolRegistration {
     /// Registers a durable cancellation declaration for the whole active work item.
     #[must_use]
     pub fn project_cancel_work(project: ProjectId) -> Self {
-        let schema = project_cancel_work_schema();
-        Self::new(std::sync::Arc::new(super::CancelWorkTool {
-            project,
-            schema,
-        }))
+        Self::project_tool(project, project_cancel_work_schema())
     }
 }
 

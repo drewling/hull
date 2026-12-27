@@ -106,7 +106,6 @@ fn harness(test_cx: &mut TestAppContext) -> (Entity<Harness>, &mut gpui::VisualT
                     show_routine: false,
                     show_schedule: false,
                     show_model_chip: false,
-                    provider_sign_in: false,
                 },
                 editor.clone(),
                 Some(dictation.clone()),

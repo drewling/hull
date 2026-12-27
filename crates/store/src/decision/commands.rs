@@ -203,17 +203,11 @@ impl Store {
             .revision
             .next()
             .ok_or(StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
-        if let Some(hull_core::AwayTriage::Claimed {
-            message,
-            message_fingerprint,
-            ..
-        }) = &snapshot.away_triage
-        {
+        if let Some(hull_core::AwayTriage::Claimed { message }) = snapshot.away_triage {
             crate::pending_messages::remove_claimed_triage(
                 transaction,
                 self.hull_seat_id(),
-                *message,
-                *message_fingerprint,
+                message,
             )?;
         }
         transaction.execute(
@@ -318,9 +312,9 @@ impl Store {
                 .revision
                 .next()
                 .ok_or(StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
-            if let Some(hull_core::AwayTriage::Claimed { message, message_fingerprint, .. }) = snapshot.away_triage {
+            if let Some(hull_core::AwayTriage::Claimed { message }) = snapshot.away_triage {
                 crate::pending_messages::remove_claimed_triage(
-                    &transaction, self.hull_seat_id(), message, message_fingerprint,
+                    &transaction, self.hull_seat_id(), message,
                 )?;
             }
             let scope = snapshot.request.scope;

@@ -8,6 +8,7 @@ pub(crate) mod links;
 mod navigator;
 mod presentation;
 use crate::format::{is_control_or_bidi, without_control_and_bidi};
+use crate::toast_stack::Failure;
 mod questions;
 mod rewind;
 mod scroll_motion;
@@ -106,8 +107,7 @@ pub(crate) struct TranscriptView {
     last_used: std::time::Instant,
     idle_release: Option<Task<()>>,
     error: Option<&'static str>,
-    error_owner: std::sync::Arc<()>,
-    dismissed_error: Option<std::sync::Arc<()>>,
+    error_owner: Failure,
     active: bool,
     failed_page: Option<(RunId, Option<TranscriptCursor>)>,
     copied: crate::copy_feedback::CopyFeedback<TranscriptCopyTarget>,
@@ -850,8 +850,7 @@ impl TranscriptView {
             idle_release: None,
             error: (!selection_matches)
                 .then_some("Selected seat data does not match this transcript."),
-            error_owner: std::sync::Arc::new(()),
-            dismissed_error: None,
+            error_owner: Failure::default(),
             active: true,
             failed_page: None,
             copied: Default::default(),
@@ -996,7 +995,7 @@ impl TranscriptView {
         self.history_reload_pending = false;
         self.list.reset(0);
         self.list.set_follow_mode(FollowMode::Tail);
-        self.error_owner = std::sync::Arc::new(());
+        self.error_owner = Failure::default();
         self.failed_page = None;
         self.provisional_text.clear();
         self.reset_live_image_tracking();

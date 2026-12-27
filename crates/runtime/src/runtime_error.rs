@@ -207,8 +207,6 @@ pub enum RuntimeError {
     ImagePreparation { model: String, reason: String },
     #[error("tool registration is invalid or duplicated")]
     InvalidToolRegistration,
-    #[error("provider usage snapshot is unavailable")]
-    ProviderUsageUnavailable,
     #[error("MCP session shutdown failed")]
     McpShutdown,
     #[error(

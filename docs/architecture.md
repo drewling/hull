@@ -151,8 +151,8 @@ a missing measurement is not a pass, and a miss means investigate, not relabel.
 | Idle UI RSS over a blank AppKit and Metal window, same size and scale | median 64 MiB at 1 seat |
 | Extra UI RSS over Runtime | median 128 MiB at 20 active seats; peak 256 MiB at 100-seat render stress |
 
-Startup, idle RSS and idle CPU at 1, 5 and 20 seats: `crates/cli/examples/footprint.rs` (the
-command is in its doc comment).
+Idle RSS and idle CPU at 1, 5 and 20 seats: `scripts/measure-seats` (`--app` for the desktop app,
+`--check` against its baseline).
 
 Memory while working: `scripts/measure-seats --periods 3` repeats work and idle periods in one
 Runtime process and reports peak and settled RSS beside live heap bytes per period, so retained
@@ -200,5 +200,5 @@ Numbers are the requirement numbers in GOAL.md.
 | 10 Away, briefing | `core/away.rs`, `store/away.rs`, `store/briefing/` |
 | 11 Restart, idle shutdown | `store/restart_interrupt.rs`, `runtime/lifecycle.rs` |
 | 12 Voice | `voice`, `app/voice_capture/`, `core/voice.rs` |
-| 13 Light footprint | `cli/examples/footprint.rs`, `mcp` session keys |
+| 13 Light footprint | `scripts/measure-seats`, `mcp` session keys |
 | 14 Harness and tools | `runtime/generation_*.rs`, `runtime/tool_dispatch/`, `runtime/project_*.rs`, `runtime/cli/`, `runtime/todo/` |

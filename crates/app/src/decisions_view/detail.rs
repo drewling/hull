@@ -1013,7 +1013,7 @@ impl DecisionsView {
         if let Some(error) = self
             .detail_read_error
             .clone()
-            .filter(|_| self.detail_read_dismissed)
+            .filter(|failure| failure.dismissed())
         {
             let target = (
                 self.project_scope,
@@ -1029,7 +1029,7 @@ impl DecisionsView {
                 .label("Retry loading")
                 .disabled(self.state.answer_in_flight || self.state.can_retry_answer())
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.retry_detail_read(target, &error, true, cx);
+                    this.retry_detail_read(target, &error, cx);
                 })),
             );
         }

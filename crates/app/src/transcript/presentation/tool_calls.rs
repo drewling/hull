@@ -266,7 +266,7 @@ fn tool_result<'a>(
 
 /// Questions for the user stay actionable while their group is closed.
 fn asks_the_user(call: &hull_core::ToolCall) -> bool {
-    decode_provider_tool_name(call.name()).as_deref() == Some("project.ask_user")
+    call.name() == "project.ask_user"
 }
 
 /// The one row standing for a stretch: what is happening now, or a summary once it is done.
@@ -409,10 +409,10 @@ fn tool_group_summary(
             images += looked_at;
             continue;
         }
-        match decode_provider_tool_name(call.name()).as_deref() {
-            Some("shell") => commands += 1,
-            Some("project.read_file") => read += 1,
-            Some("project.write_file" | "project.edit" | "project.apply_patch") => edited += 1,
+        match call.name() {
+            "shell" => commands += 1,
+            "project.read_file" => read += 1,
+            "project.write_file" | "project.edit" | "project.apply_patch" => edited += 1,
             _ => other += 1,
         }
     }
@@ -525,8 +525,8 @@ fn tool_call_title(
 ) -> String {
     if is_withheld(result) {
         let (tool_name, _) = tool_name_display(call.name());
-        return match decode_provider_tool_name(call.name()).as_deref() {
-            Some("project.ask_user") => "Another question not asked yet".to_owned(),
+        return match call.name() {
+            "project.ask_user" => "Another question not asked yet".to_owned(),
             _ => format!("{} not run", sentence_case_tool_name(&tool_name)),
         };
     }
@@ -592,7 +592,7 @@ fn shell_call_title(
 
 /// `run` or `start` for a shell call that runs a command; read and cancel calls run none.
 fn shell_command_action(call: &hull_core::ToolCall) -> Option<&str> {
-    if decode_provider_tool_name(call.name()).as_deref() != Some("shell") {
+    if call.name() != "shell" {
         return None;
     }
     let action = call
@@ -1145,7 +1145,7 @@ pub(in crate::transcript) fn shell_result_text(
     let serde_json::Value::Object(envelope) = serde_json::from_str(page.trim()).ok()? else {
         return None;
     };
-    if decode_provider_tool_name(call.name()).as_deref() != Some("shell") {
+    if call.name() != "shell" {
         return None;
     }
     let output = envelope.get("output")?.as_str()?;
@@ -1189,23 +1189,6 @@ fn sanitize_tool_output(text: &str) -> String {
         .join("\n");
     let redacted = redact_embedded_urls(&clean);
     super::credential_redaction::redact_tool_text(&redacted)
-}
-
-pub(in crate::transcript) fn decode_provider_tool_name(name: &str) -> Option<String> {
-    let Some(encoded) = name.strip_prefix("hull_") else {
-        return Some(name.to_owned());
-    };
-    if encoded.len() % 2 != 0 || !encoded.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return None;
-    }
-    let mut bytes = Vec::with_capacity(encoded.len() / 2);
-    for pair in encoded.as_bytes().as_chunks::<2>().0 {
-        let pair = std::str::from_utf8(pair).ok()?;
-        bytes.push(u8::from_str_radix(pair, 16).ok()?);
-    }
-    String::from_utf8(bytes)
-        .ok()
-        .filter(|decoded| !decoded.is_empty() && !decoded.chars().any(char::is_control))
 }
 
 /// The recipient, seat, project and task a successful `send_message` receipt names.
@@ -1409,11 +1392,11 @@ pub(in crate::transcript) fn tool_file_card_details(
     call: &hull_core::ToolCall,
     result: Option<&ToolResult>,
 ) -> Option<ToolFileCardDetails> {
-    let decoded_name = decode_provider_tool_name(call.name())?;
-    if let Some(summary) = team_tool_summary(call, result, &decoded_name) {
+    let tool_name = call.name();
+    if let Some(summary) = team_tool_summary(call, result, tool_name) {
         return Some(summary);
     }
-    let (action, is_write) = match decoded_name.as_str() {
+    let (action, is_write) = match tool_name {
         "project.read_file" => ("Read", false),
         "project.write_file" => ("Write", true),
         "project.edit" => ("Edit", true),
@@ -1468,8 +1451,8 @@ pub(in crate::transcript) fn tool_file_card_details(
 
 fn collapsed_success_preview<'a>(tool_name: &str, preview: Option<&'a str>) -> Option<&'a str> {
     if matches!(
-        decode_provider_tool_name(tool_name).as_deref(),
-        Some("list_projects" | "project.list_seats" | "project.list_active_work")
+        tool_name,
+        "list_projects" | "project.list_seats" | "project.list_active_work"
     ) {
         preview
     } else {
@@ -1478,14 +1461,9 @@ fn collapsed_success_preview<'a>(tool_name: &str, preview: Option<&'a str>) -> O
 }
 
 pub(in crate::transcript) fn tool_name_display(name: &str) -> (String, Option<String>) {
-    let Some(decoded) = decode_provider_tool_name(name) else {
-        return ("Unknown tool".to_owned(), None);
-    };
-    let (host, name) = decoded
+    let (host, name) = name
         .split_once('.')
-        .map_or((None, decoded.as_str()), |(host, name)| {
-            (Some(host.to_owned()), name)
-        });
+        .map_or((None, name), |(host, name)| (Some(host.to_owned()), name));
     let display = name
         .split(['_', '-'])
         .filter(|word| !word.is_empty())
@@ -1509,21 +1487,8 @@ pub(in crate::transcript) fn tool_name_display(name: &str) -> (String, Option<St
 
 #[cfg(test)]
 mod collapsed_success_display_tests {
-    use super::{
-        MAX_HOOK_TOOL_RESULT_CHARS, clean_tool_output, live_shell_text, tool_group_outcomes,
-    };
+    use super::{MAX_HOOK_TOOL_RESULT_CHARS, live_shell_text, tool_group_outcomes};
     use hull_core::{ContentBlock, ToolCall, ToolOutcome, ToolResult};
-
-    #[test]
-    fn expanded_message_masks_credentials_and_preserves_lines() {
-        let text = clean_tool_output(
-            "First line\nsk-proj-fixture-token\n-----BEGIN PRIVATE KEY-----\nfixture-key-material\n-----END PRIVATE KEY-----\nLast line",
-        );
-        assert!(text.contains("First line\n"));
-        assert!(text.contains("Last line"));
-        assert!(!text.contains("sk-proj-fixture-token"));
-        assert!(!text.contains("fixture-key-material"));
-    }
 
     #[test]
     fn live_shell_tail_masks_a_credential_cut_by_the_tail_boundary() {

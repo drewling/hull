@@ -234,7 +234,9 @@ async fn stale_permission_read_retry_does_not_become_a_write(cx: &mut gpui::Test
         view.update(cx, |view, cx| {
             view.set_active(true, cx);
             view.agent_install_enabled = None;
-            view.agent_install_error = Some("Couldn’t load the setting.".into());
+            view.agent_install_error = Some(crate::toast_stack::Failure::new(
+                "Couldn’t load the setting.",
+            ));
             view.agent_install_retry = None;
             cx.notify();
         });
@@ -251,7 +253,9 @@ async fn stale_permission_read_retry_does_not_become_a_write(cx: &mut gpui::Test
     window.update(|window, cx| {
         use gpui::InputEvent as _;
         view.update(cx, |view, _| {
-            view.agent_install_error = Some("Couldn’t save the setting.".into());
+            view.agent_install_error = Some(crate::toast_stack::Failure::new(
+                "Couldn’t save the setting.",
+            ));
             view.agent_install_retry = Some(true);
         });
         window.dispatch_event(

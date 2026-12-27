@@ -16,11 +16,7 @@ const PROJECT_SEAT_LOOKUP_LIMIT: usize = 500;
 mod reads;
 pub(crate) mod seat_route;
 mod work_outcome;
-pub(crate) use reads::MissionListTool;
-pub(super) use reads::{
-    list_active_work_of_project, list_project_active_work, list_project_seats,
-    list_seats_of_project,
-};
+pub(super) use reads::{list_project_active_work, list_project_missions, list_project_seats};
 pub(super) use work_outcome::read_work_outcome;
 
 #[derive(Deserialize)]
@@ -135,17 +131,13 @@ pub(super) async fn create_seat(
         return invalid_seat_arguments();
     }
 
-    let project_root = match project_root_for_seat_creation(
-        runtime,
-        project,
-        pod.as_ref(),
-        arguments.instructions_path.is_some(),
-        context,
-    )
-    .await
-    {
-        Ok(root) => root,
-        Err(outcome) => return outcome,
+    let project_root = if arguments.instructions_path.is_some() {
+        match project_root_for_seat_instructions(runtime, project, context).await {
+            Ok(root) => Some(root),
+            Err(outcome) => return outcome,
+        }
+    } else {
+        None
     };
     let instructions = match resolve_seat_instructions(
         arguments.instructions,
@@ -320,15 +312,21 @@ async fn seat_worktree(
         })
 }
 
-async fn project_root_for_seat_creation(
+async fn project_root_for_seat_instructions(
     runtime: &Runtime,
     project: ProjectId,
-    pod: Option<&PodId>,
-    instructions_path: bool,
     context: &RunContext,
-) -> Result<Option<(hull_core::ProjectFolders, std::path::PathBuf)>, ToolOutcome> {
-    if pod.is_none() && !instructions_path {
-        return Ok(None);
+) -> Result<(hull_core::ProjectFolders, std::path::PathBuf), ToolOutcome> {
+    if context.project() == Some(project) {
+        return runtime
+            .resolved_seat_working_directory(project, context.owner)
+            .await
+            .map_err(|_| {
+                tool_error(
+                    "working_folder_unavailable",
+                    "the current working folder is unavailable",
+                )
+            });
     }
     let Some(roster) = runtime
         .project_roster_internal(project, PROJECT_SEAT_LOOKUP_LIMIT)
@@ -341,33 +339,13 @@ async fn project_root_for_seat_creation(
             "the current project roster is unavailable",
         ));
     };
-    if let Some(pod) = pod
-        && !roster.pods.iter().any(|row| row.id == *pod)
-    {
-        return Err(tool_error(
-            "invalid_team_command",
-            "the requested pod was not found in this project",
-        ));
-    }
-    if instructions_path && context.project() == Some(project) {
-        let (folders, folder) = runtime
-            .resolved_seat_working_directory(project, context.owner)
-            .await
-            .map_err(|_| {
-                tool_error(
-                    "working_folder_unavailable",
-                    "the current working folder is unavailable",
-                )
-            })?;
-        return Ok(Some((folders, folder)));
-    }
     let folders = runtime.project_folders(project).await.map_err(|_| {
         tool_error(
             "project_root_unavailable",
             "the current project folders are unavailable",
         )
     })?;
-    Ok(Some((folders, roster.project.root)))
+    Ok((folders, roster.project.root))
 }
 
 async fn resolve_seat_instructions(

@@ -43,20 +43,19 @@ fn replace_outcome_evidence(
     task: TaskId,
     items: &[serde_json::Value],
 ) {
+    let records: Vec<_> = items
+        .iter()
+        .map(|artifact| {
+            serde_json::json!({"task": task, "artifact": artifact,
+                "actor": {"kind": "system"}, "attached_at": hull_core::Timestamp::now()})
+        })
+        .collect();
     connection
         .execute(
-            "DELETE FROM task_outcome_evidence WHERE task_id=?1 AND kind='completion'",
-            [task.to_string()],
+            "UPDATE tasks SET evidence_json=?2 WHERE id=?1",
+            [task.to_string(), serde_json::json!(records).to_string()],
         )
         .unwrap();
-    for (ordinal, item) in items.iter().enumerate() {
-        connection
-            .execute(
-                "INSERT INTO task_outcome_evidence(task_id,kind,ordinal,artifact_json) VALUES(?1,'completion',?2,?3)",
-                rusqlite::params![task.to_string(), i64::try_from(ordinal).unwrap(), item.to_string()],
-            )
-            .unwrap();
-    }
 }
 
 #[test]
@@ -161,9 +160,10 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
     let error = store
         .get_work_evidence_artifact_for_user(&[project], current)
         .unwrap_err();
-    assert!(error.is_kind(&StoreError::Persistence(
-        hull_store::PersistenceError::MalformedRecord
-    )));
+    assert!(matches!(
+        error,
+        StoreError::Persistence(hull_store::PersistenceError::Serialization(_))
+    ));
 }
 
 #[test]

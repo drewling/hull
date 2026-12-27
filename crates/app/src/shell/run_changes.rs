@@ -106,12 +106,6 @@ impl AppShell {
         window: gpui::AnyWindowHandle,
         cx: &mut Context<Self>,
     ) {
-        if self.lead_read_failure.as_ref().is_some_and(|failure| {
-            failure.selection.project() == data.project()
-                && failure.host.same_host(&data.host_data())
-        }) {
-            drop(self.lead_read_retry_task.take());
-        }
         // One load at a time with one more queued: restarting on each change would leave a busy
         // team's status behind for as long as it stays busy.
         if self.project_home_task.is_some() {
@@ -242,7 +236,6 @@ impl AppShell {
             .is_some_and(|home| home.apply_event_sections(outcome))
         {
             self.sync_project_home_rows(cx);
-            self.reconcile_project_lead_failure();
         }
         if let Some(results) = &self.completed_results {
             results.update(cx, |results, cx| {
