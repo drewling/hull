@@ -165,19 +165,15 @@ impl RuntimeHostData {
         &self,
         legacy: crate::voice_preferences::LegacyPreferences,
     ) -> Result<(), String> {
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                runtime
-                    .import_legacy_composer_drafts(legacy.composer_drafts)
-                    .await?;
-                runtime
-                    .import_legacy_work_dismissals(legacy.set_aside, legacy.cleared_results)
-                    .await
-            })
-            .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())
+        self.call(|runtime| async move {
+            runtime
+                .import_legacy_composer_drafts(legacy.composer_drafts)
+                .await?;
+            runtime
+                .import_legacy_work_dismissals(legacy.set_aside, legacy.cleared_results)
+                .await
+        })
+        .await
     }
 
     pub(crate) async fn resolve_user_file_path(
@@ -185,12 +181,8 @@ impl RuntimeHostData {
         project: Option<ProjectId>,
         path: PathBuf,
     ) -> Result<PathBuf, String> {
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move { runtime.resolve_user_file_path(project, path).await })
+        self.call(|runtime| async move { runtime.resolve_user_file_path(project, path).await })
             .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())
     }
 
     /// Where a path a seat wrote points: absolute and `~/` paths as they are, anything else
@@ -203,14 +195,12 @@ impl RuntimeHostData {
         let Some(origin) = origin else {
             return (self.resolve_user_file_path(None, path).await, None);
         };
-        let runtime = self.runtime.clone();
         let (project, seat) = origin;
-        let folders = self
-            .executor
-            .spawn(async move { runtime.resolved_seat_working_directory(project, seat).await })
-            .await
-            .map_err(|error| error.to_string())
-            .and_then(|result| result.map_err(|error| error.to_string()));
+        let folders =
+            self.call(|runtime| async move {
+                runtime.resolved_seat_working_directory(project, seat).await
+            })
+            .await;
         let result = if path.is_absolute() || path.starts_with("~") {
             self.resolve_user_file_path(None, path).await
         } else {
@@ -265,17 +255,13 @@ impl RuntimeHostData {
         &self,
         (project, seat): (ProjectId, SeatId),
     ) -> Result<hull_core::ProjectFolders, String> {
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                runtime
-                    .seat_folders(project, seat)
-                    .await
-                    .map(|(folders, _)| folders)
-            })
-            .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())
+        self.call(|runtime| async move {
+            runtime
+                .seat_folders(project, seat)
+                .await
+                .map(|(folders, _)| folders)
+        })
+        .await
     }
 
     pub(crate) async fn seat_pull_request(
@@ -309,12 +295,8 @@ impl RuntimeHostData {
         project: ProjectId,
         name: String,
     ) -> Result<(), String> {
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move { runtime.remove_project_folder(project, name).await })
+        self.call(|runtime| async move { runtime.remove_project_folder(project, name).await })
             .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())
     }
 
     /// The login shell's variables, which a Terminal starts with like an agent's shell does,
@@ -322,17 +304,14 @@ impl RuntimeHostData {
     pub(crate) async fn terminal_environment_after_capture(
         &self,
     ) -> Result<std::collections::HashMap<String, String>, String> {
-        let runtime = self.runtime.clone();
         let environment = self
-            .executor
-            .spawn(async move {
+            .call(|runtime| async move {
                 runtime
                     .shell_environment(&tokio_util::sync::CancellationToken::new())
                     .await
+                    .map_err(|error| format!("{error}. Repair it, then retry opening Terminal."))
             })
-            .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| format!("{error}. Repair it, then retry opening Terminal."))?;
+            .await?;
         Ok(environment
             .values()
             .iter()
@@ -351,12 +330,8 @@ impl RuntimeHostData {
         project: ProjectId,
         seat: SeatId,
     ) -> Result<PathBuf, String> {
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move { runtime.seat_working_directory(project, seat).await })
+        self.call(|runtime| async move { runtime.seat_working_directory(project, seat).await })
             .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())
     }
 
     pub(crate) async fn list_user_directory(
@@ -366,12 +341,8 @@ impl RuntimeHostData {
     ) -> Result<Vec<(PathBuf, bool)>, String> {
         let path = self.resolve_user_file_path(project, path).await?;
         validate_viewer_path(&path)?;
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move { runtime.list_user_directory(None, path).await })
+        self.call(|runtime| async move { runtime.list_user_directory(None, path).await })
             .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())
     }
 
     pub(crate) async fn git_file_changes(
@@ -380,12 +351,8 @@ impl RuntimeHostData {
     ) -> Result<Vec<GitFileChange>, String> {
         let root = self.resolve_user_file_path(None, root).await?;
         validate_viewer_path(&root)?;
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move { runtime.git_file_changes(root).await })
+        self.call(|runtime| async move { runtime.git_file_changes(root).await })
             .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())
     }
 
     pub(crate) async fn git_diffs(
@@ -439,12 +406,8 @@ impl RuntimeHostData {
         {
             std::future::pending::<()>().await;
         }
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move { runtime.read_user_confirmed_file(None, path).await })
+        self.call(|runtime| async move { runtime.read_user_confirmed_file(None, path).await })
             .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())
     }
 
     pub(crate) async fn read_user_confirmed_file_page(
@@ -452,16 +415,12 @@ impl RuntimeHostData {
         path: PathBuf,
         offset: u64,
     ) -> Result<hull_runtime::UserConfirmedFilePage, String> {
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                runtime
-                    .read_user_confirmed_file_page(None, path, offset)
-                    .await
-            })
-            .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())
+        self.call(|runtime| async move {
+            runtime
+                .read_user_confirmed_file_page(None, path, offset)
+                .await
+        })
+        .await
     }
 
     pub(crate) async fn read_user_confirmed_file_page_before(
@@ -469,16 +428,12 @@ impl RuntimeHostData {
         path: PathBuf,
         end: u64,
     ) -> Result<hull_runtime::UserConfirmedFilePage, String> {
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                runtime
-                    .read_user_confirmed_file_page_before(None, path, end)
-                    .await
-            })
-            .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())
+        self.call(|runtime| async move {
+            runtime
+                .read_user_confirmed_file_page_before(None, path, end)
+                .await
+        })
+        .await
     }
 
     pub(crate) async fn read_user_confirmed_file_page_at_line(
@@ -486,28 +441,20 @@ impl RuntimeHostData {
         path: PathBuf,
         first_line: usize,
     ) -> Result<hull_runtime::UserConfirmedFilePage, String> {
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                runtime
-                    .read_user_confirmed_file_page_at_line(None, path, first_line)
-                    .await
-            })
-            .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())
+        self.call(|runtime| async move {
+            runtime
+                .read_user_confirmed_file_page_at_line(None, path, first_line)
+                .await
+        })
+        .await
     }
 
     pub(crate) async fn user_confirmed_file_identity(
         &self,
         path: PathBuf,
     ) -> Result<hull_runtime::UserConfirmedFileIdentity, String> {
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move { runtime.user_confirmed_file_identity(None, path).await })
+        self.call(|runtime| async move { runtime.user_confirmed_file_identity(None, path).await })
             .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())
     }
 
     pub(crate) fn same_host(&self, other: &Self) -> bool {
@@ -518,11 +465,8 @@ impl RuntimeHostData {
         &self,
         project: ProjectId,
     ) -> Result<hull_runtime::ProjectHooks, String> {
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move { runtime.project_hooks(project).await })
+        self.call(|runtime| async move { runtime.project_hooks(project).await })
             .await
-            .map_err(|error| format!("Couldn’t read hooks: {error}"))?
             .map_err(|error| format!("Couldn’t read hooks: {error}"))
     }
 
@@ -549,6 +493,20 @@ impl RuntimeHostData {
 }
 
 impl RuntimeHostData {
+    /// Runs Runtime calls on its executor and words either failure for the view.
+    async fn call<T, E, F>(&self, operation: impl FnOnce(Runtime) -> F) -> Result<T, String>
+    where
+        T: Send + 'static,
+        E: std::fmt::Display + Send + 'static,
+        F: Future<Output = Result<T, E>> + Send + 'static,
+    {
+        self.executor
+            .spawn(operation(self.runtime.clone()))
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
+    }
+
     async fn run_tracked_read<T, F>(&self, future: F) -> Result<T, ProjectLoadError>
     where
         T: Send + 'static,
