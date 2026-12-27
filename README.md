@@ -72,9 +72,9 @@ Hull is for one project with a standing team of agents. You talk to one lead, wh
 
 How it differs from the tools people compare it with:
 
-- **Claude Code agent teams** run in your terminal or tmux panes, with one fixed lead. The feature is experimental and off by default. Hull keeps the team in one window, gives each seat its own provider and model, and reopens where you left off after a restart. [More](https://drewling.github.io/hull/compare/claude-code-agent-teams.html)
+- **Claude Code agent teams** run in your terminal or tmux panes, with one fixed lead. The feature is experimental and off by default. Hull keeps the team in one window, gives each seat its own provider and model, and reopens where you left off after a restart. [More](https://drewling.github.io/hull/compare/#claude-code-agent-teams)
 - **Claude Code Projects** is a hosted Anthropic service: a coordinator starts a thread per task, usually a cloud session on its own branch. Hull is a local app that works with any provider.
-- **Conductor, Orca and T3 Code** drive other agent programs, such as Claude Code and Codex, and can give each task its own Git worktree. Hull runs its own agent loop. Seats share a checkout by default, and the lead can give a seat its own Git worktree. You review the branches in your Git client and answer the whole team’s questions in one inbox. [More](https://drewling.github.io/hull/compare/conductor.html)
+- **Conductor, Orca and T3 Code** drive other agent programs, such as Claude Code and Codex, and can give each task its own Git worktree. Hull runs its own agent loop. Seats share a checkout by default, and the lead can give a seat its own Git worktree. You review the branches in your Git client and answer the whole team’s questions in one inbox. [More](https://drewling.github.io/hull/compare/#conductor)
 - **cmux** is a native Mac terminal for running agent programs side by side, with notifications when one needs attention. Hull is not a terminal: it runs the agents itself, and their questions arrive in one inbox where you can answer them or let Away handle them.
 
 Agent teams work best with a clear structure: missions and slices, a lead you can think out loud with, and a team picked for each project. Hull puts that structure in one small Rust app instead of another TypeScript and Node stack.
