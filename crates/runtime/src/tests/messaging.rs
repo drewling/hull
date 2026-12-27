@@ -3517,8 +3517,7 @@ async fn a_read_reply_starts_no_turn_while_another_request_waits_for_a_command()
                     4 => text_turn("the garden has roses"),
                     _ => text_turn("Alpha has 42 beds"),
                 }
-            })
-;
+            });
     // Charlie's turn and Bravo's second call in either order, then Bravo's turn for Alpha.
     for (call, (started, release)) in gates.iter().enumerate() {
         provider = provider.with_gate_at_call(call + 1, started.clone(), release.clone());
