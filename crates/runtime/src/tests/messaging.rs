@@ -3588,7 +3588,10 @@ async fn a_request_waits_for_the_command_its_turn_left_running() {
             assert_eq!(provider.request_count(), 3);
             provider.requests(|requests| {
                 let next = format!("{:?}", requests[2].messages);
-                assert!(next.contains("The commands you left running were stopped"), "{next}");
+                assert!(
+                    next.contains("The commands you left running were stopped"),
+                    "{next}"
+                );
             });
             continue;
         }
