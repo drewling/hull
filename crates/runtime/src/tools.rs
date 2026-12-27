@@ -1288,7 +1288,7 @@ pub(crate) fn project_shell_schema() -> hull_core::ToolSchema {
                     "enum": ["run", "start", "read", "cancel"],
                     "description": "run waits for a quick command. For long work or a server use start: it returns a task_id at once and keeps running after your turn ends, until it exits or is cancelled. Never use launchctl, nohup or & to keep one alive. A message, or two minutes, moves run to the background. When waking (that, or wake_on_exit) do other work or end the turn without getting its result another way; Hull sends the exit code and output once. Never poll or rerun. Use action read only for requested live output or missing bytes. Output over 64 KB returns its start and end. For has_more, pass next_offset as after_offset. Use action cancel to stop. Storage errors mean incomplete output. After shell exit, remaining children stop and the result returns within 5 seconds."
                 },
-                "command": {"type": "string"},
+                "command": {"type": "string", "description": "macOS has BSD tools, not GNU: there is no `cat -A`, use `cat -et` to see whitespace."},
                 "wake_on_exit": {
                     "type": "boolean",
                     "description": "With start only: when the command exits, send you its task_id and exit status once: at your next step while this turn is still running, else in a new turn. Leave it off for a server. cancel also cancels the wake, unless another turn's request waits for the command. Start `sleep N` with it only as a timer of its own, never to wait for another command."
