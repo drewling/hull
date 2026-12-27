@@ -684,31 +684,13 @@ impl Runtime {
             return Ok(None);
         }
         if is_notice {
-            let changes = self.inner.changes.clone();
-            self.store_change(project, None, move |store| {
-                let settles = match &settles {
-                    Settle::Request { requests, .. } => requests.as_slice(),
-                    _ => &[],
-                };
-                let shown = store.insert_notice(
-                    &message,
-                    project,
-                    sender_run
-                        .as_ref()
-                        .map(|(run, name, _)| (*run, name.as_deref())),
-                    settles,
-                )?;
-                if let Some(run) = shown {
-                    drop(changes.send(crate::RuntimeChange::Run(crate::RunChange {
-                        project,
-                        owner: message.seat,
-                        run,
-                        state: None,
-                    })));
-                }
-                Ok(())
-            })
-            .await?;
+            let authority = sender_run.map(|(run, name, _)| (run, name));
+            let settles = match settles {
+                Settle::Request { requests, .. } => requests,
+                _ => Vec::new(),
+            };
+            self.save_notice(project, message, authority, settles)
+                .await?;
             return Ok(None);
         }
         let stored = message;
@@ -1008,6 +990,37 @@ impl Runtime {
         }
     }
 
+    /// Saves a notice and signals the recipient view to reread it.
+    async fn save_notice(
+        &self,
+        project: Option<ProjectId>,
+        message: PendingMessage,
+        authority: Option<(RunId, Option<String>)>,
+        settles: Vec<TaskId>,
+    ) -> Result<(), RuntimeError> {
+        let changes = self.inner.changes.clone();
+        self.store_change(project, None, move |store| {
+            let shown = store.insert_notice(
+                &message,
+                project,
+                authority
+                    .as_ref()
+                    .map(|(run, name)| (*run, name.as_deref())),
+                &settles,
+            )?;
+            if let Some(run) = shown {
+                drop(changes.send(crate::RuntimeChange::Run(crate::RunChange {
+                    project,
+                    owner: message.seat,
+                    run,
+                    state: None,
+                })));
+            }
+            Ok(())
+        })
+        .await
+    }
+
     /// Sends each answer the store still owes, or those of `project`'s seats, so a sender hears
     /// back even when the seat did not call `send_message`. A reply to work the seat passed on
     /// answers the request the seat was asked, once.
@@ -1054,7 +1067,8 @@ impl Runtime {
         &self,
         project: Option<ProjectId>,
         open: Vec<TaskId>,
-        ran: std::collections::BTreeSet<SeatId>,
+        command_owners: std::collections::BTreeSet<SeatId>,
+        interrupted: std::collections::BTreeSet<SeatId>,
         commands: Commands,
     ) {
         let stopped = match self
@@ -1068,17 +1082,20 @@ impl Runtime {
             }
         };
         let hull = self.hull_seat_id();
-        let mut owners = ran.clone();
+        let mut owners = command_owners.clone();
+        owners.extend(interrupted.iter());
         owners.extend(stopped.iter().map(|request| request.owner));
         let mut notices = Vec::new();
         for owner in &owners {
-            let work = if stopped.iter().any(|request| request.owner == *owner) {
+            let work = if interrupted.contains(owner)
+                || stopped.iter().any(|request| request.owner == *owner)
+            {
                 " It ended the work you had not finished."
             } else {
                 ""
             };
             let commands = match commands {
-                _ if !ran.contains(owner) => "",
+                _ if !command_owners.contains(owner) => "",
                 Commands::Stop => " The commands you left running were stopped.",
                 Commands::Keep => " Commands you left running keep going but will not report back.",
             };
@@ -1106,20 +1123,7 @@ impl Runtime {
                 user_message: None,
                 context: None,
             };
-            let changes = self.inner.changes.clone();
-            let saved = self
-                .store_change(project, None, move |store| {
-                    if let Some(run) = store.insert_notice(&message, project, None, &[])? {
-                        drop(changes.send(crate::RuntimeChange::Run(crate::RunChange {
-                            project,
-                            owner: seat,
-                            run,
-                            state: None,
-                        })));
-                    }
-                    Ok(())
-                })
-                .await;
+            let saved = self.save_notice(project, message, None, Vec::new()).await;
             if let Err(error) = saved {
                 tracing::warn!(%seat, %error, "a stopped-work notice was not saved");
             }

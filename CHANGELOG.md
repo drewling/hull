@@ -8,9 +8,9 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 - When you stop a seat or a team, the seats and whoever asked them for work are now told, so nobody keeps promising a report that won’t come.
 - Hull reports a finished job once, even when a teammate sends it the result early.
-- Asking for something later now only saves it. The work, and any file reading, waits for the scheduled time.
+- Scheduling guidance now makes clear that the work, and any file reading, waits for the scheduled time.
 - Hull is less likely to claim a teammate skipped a step that its answer simply did not mention.
-- Seats recover from a mistyped tool name more easily and no longer try a Linux-only command to check spacing on macOS.
+- Seats recover from a mistyped tool name more easily and have clearer macOS shell guidance.
 
 ## v0.1.1-beta.78 (2026-12-27) — One Piece
 

@@ -643,10 +643,8 @@ impl Runtime {
         let mut stopped_tasks = Vec::new();
         // What there was to lose, so only what really stopped is announced.
         let mut open = Vec::new();
-        let ran = self
-            .inner
-            .shell_tasks
-            .seats_losing(matches, commands == Commands::Stop);
+        let mut command_owners = std::collections::BTreeSet::new();
+        let mut interrupted = std::collections::BTreeSet::new();
         self.discard_side_replies(|(run_project, owner)| matches(run_project, owner));
         loop {
             open.extend(
@@ -654,8 +652,17 @@ impl Runtime {
                     .await?,
             );
             match commands {
-                Commands::Keep => self.inner.shell_tasks.silence(matches).await,
-                Commands::Stop => drop(self.inner.shell_tasks.stop_scope(matches).await),
+                Commands::Keep => {
+                    command_owners.extend(self.inner.shell_tasks.silence(matches).await)
+                }
+                Commands::Stop => command_owners.extend(
+                    self.inner
+                        .shell_tasks
+                        .stop_scope(matches)
+                        .await
+                        .into_iter()
+                        .map(|(_, owner)| owner),
+                ),
             }
             let tasks = std::mem::take(&mut stopped_tasks);
             let stopped = self
@@ -692,6 +699,7 @@ impl Runtime {
                 .iter()
                 .filter(|(_, run)| matches(run.project, run.owner))
                 .map(|(id, run)| {
+                    interrupted.insert(run.owner);
                     stopped_tasks.extend(run.task);
                     *id
                 })
@@ -708,7 +716,8 @@ impl Runtime {
             if stopped == 0 && dropped_count == 0 && active.is_empty() && stopped_tasks.is_empty() {
                 // Work that waited on a queued request has its answer now, with no run to send it.
                 self.send_owed_replies(Some(project)).await;
-                self.tell_stopped(Some(project), open, ran, commands).await;
+                self.tell_stopped(Some(project), open, command_owners, interrupted, commands)
+                    .await;
                 return Ok(());
             }
         }

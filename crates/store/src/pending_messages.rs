@@ -1134,6 +1134,17 @@ impl Store {
                 seat.map(|seat| seat.to_string()),
                 serde_json::to_string(stopped_tasks)?,
             ];
+            // Stop every waiting request the Stop covers before a stopped child closes it. Its
+            // earlier interim text must not become the answer while the team stops.
+            transaction.execute(
+                &format!(
+                    "UPDATE tasks SET status='stopped' WHERE project_id=?1 AND status='waiting'
+                     AND owner IN ({seats}) AND NOT EXISTS (SELECT 1 FROM decisions
+                         JOIN runs ON runs.id=source_run_id
+                         WHERE runs.task_id=tasks.id AND decisions.state='open')"
+                ),
+                &arguments[..2],
+            )?;
             // A composer follow-up or a prior stop pass can share the active task. The run must end first.
             let cancelled = transaction
                 .prepare(&format!(
@@ -1801,18 +1812,37 @@ mod tests {
         assert!(!underway(asked.0));
 
         // Stopping queued work settles the request waiting on it.
-        let asked = ask(teammate, lead, None);
-        let run = admit(&asked);
-        ask(lead, other, Some(asked.0));
-        let said = Message::from_text(Role::Assistant, "Passed it on.");
-        store
-            .append_transcript(run, crate::AttemptId::FIRST, &said)
-            .unwrap();
-        finish(run, lead, asked.0);
-        store
-            .stop_pending_seat_work(project, Some(other), &[])
-            .unwrap();
-        assert_eq!(status(asked.0), "answered");
+        for stop_seat in [Some(other), None] {
+            let asked = ask(teammate, lead, None);
+            let run = admit(&asked);
+            ask(lead, other, Some(asked.0));
+            let said = Message::from_text(Role::Assistant, "Passed it on.");
+            store
+                .append_transcript(run, crate::AttemptId::FIRST, &said)
+                .unwrap();
+            finish(run, lead, asked.0);
+            store
+                .stop_pending_seat_work(project, stop_seat, &[])
+                .unwrap();
+            assert_eq!(
+                status(asked.0),
+                if stop_seat.is_some() {
+                    "answered"
+                } else {
+                    "stopped"
+                }
+            );
+            if stop_seat.is_none() {
+                assert!(
+                    store
+                        .owed_replies()
+                        .unwrap()
+                        .iter()
+                        .all(|owed| owed.request != asked.0),
+                    "a team Stop must not promote the delegator's interim reply"
+                );
+            }
+        }
 
         // The user's queued message does not hold a failed request.
         let asked = ask(teammate, lead, None);

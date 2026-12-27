@@ -697,37 +697,31 @@ impl ShellTasks {
 
     /// Keeps these seats' commands running without waking anyone, once any result being saved
     /// has landed, so their messages can then be drained.
-    pub(super) async fn silence(&self, matches: impl Fn(Option<ProjectId>, SeatId) -> bool) {
-        for task in self.live_tasks(matches) {
+    pub(super) async fn silence(
+        &self,
+        matches: impl Fn(Option<ProjectId>, SeatId) -> bool,
+    ) -> std::collections::BTreeSet<SeatId> {
+        let tasks = self.outstanding_tasks(matches);
+        let owners = tasks.iter().map(|task| task.owner).collect();
+        for task in tasks {
             task.suppress_wake();
             task.saved().await;
         }
-    }
-
-    /// The seats a stop takes something from: any command it kills, or else a result they are
-    /// still owed.
-    pub(super) fn seats_losing(
-        &self,
-        matches: impl Fn(Option<ProjectId>, SeatId) -> bool,
-        kills: bool,
-    ) -> std::collections::BTreeSet<SeatId> {
-        let tasks = if kills {
-            self.live_tasks(matches)
-        } else {
-            self.outstanding_tasks(matches)
-        };
-        tasks.iter().map(|task| task.owner).collect()
+        owners
     }
 
     /// Stops these seats' background commands before their messages are drained, and returns
-    /// their ids.
+    /// their ids and owners.
     pub(super) async fn stop_scope(
         &self,
         matches: impl Fn(Option<ProjectId>, SeatId) -> bool,
-    ) -> Vec<String> {
+    ) -> Vec<(String, SeatId)> {
         let tasks = self.live_tasks(matches);
         tasks.iter().for_each(|task| task.suppress_wake());
-        let ids = tasks.iter().map(|task| task.id.clone()).collect();
+        let ids = tasks
+            .iter()
+            .map(|task| (task.id.clone(), task.owner))
+            .collect();
         Self::cancel_and_join(tasks, "stop").await;
         ids
     }
