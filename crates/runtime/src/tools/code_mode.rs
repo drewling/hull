@@ -74,8 +74,7 @@ fn group(name: &str) -> (&str, &'static str) {
         | "project.grep"
         | "project.glob"
         | "project.list_dir"
-        | "project.set_working_directory"
-        | "project.list_retained_worktrees" => (
+        | "project.set_working_directory" => (
             "files",
             "write, edit, search and list files; working folder and worktrees",
         ),

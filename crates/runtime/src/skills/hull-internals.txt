@@ -26,7 +26,7 @@ Use this when the user asks why Hull behaved a certain way, or before you rely o
 - shell run and start use your working directory as cwd: project.set_working_directory picks an existing directory in your checkout or a named project folder (null returns to your checkout). A shell aimed at another project runs in that project's root. Hull chat's shell needs no project: without project_id it runs in the user's home folder.
 - From the project root down to your working directory, your prompt holds each folder's AGENTS.md (else CLAUDE.md and .claude/CLAUDE.md), CLAUDE.local.md, .claude/rules/ and the files they import with @path. Imports stay inside the project. Personal files such as ~/.claude/CLAUDE.md are read only when Hull instructions (Settings > Instructions) import them with @~/.claude/CLAUDE.md.
 - project.create_seat uses a shared checkout by default. Request checkout="worktree" for an independent Git worktree on a detached HEAD, with no branch made for it; the team decides when to branch. A handoff from that seat names its folder and any branch. In a multi-folder project, start a relative path with the folder name to select that root.
-- project.list_retained_worktrees lists only Hull-owned checkouts that Git still registers for this project. It identifies active seats separately and gives Git's known protection reason. It never changes files, refs or worktrees.
+- Use `git worktree list` to see Git-registered worktrees; inspect their status before cleanup. Never discard unmerged work.
 - invalid_project_root means the registered folder moved or is unavailable. Tell the user instead of retrying; they can pick the new folder with Locate Folder… in the project menu.
 
 ## Shared files

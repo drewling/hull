@@ -2,6 +2,12 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## Unreleased
+
+### Changed
+
+- Agents use `git worktree list` to inspect retained worktrees; the separate listing tool has been removed. Worktree protection is unchanged.
+
 ## v0.1.1-beta.81 (2026-12-27) — On Schedule
 
 ### Fixed
