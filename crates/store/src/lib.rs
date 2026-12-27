@@ -464,6 +464,7 @@ impl PodErrorKind {
 pub enum RoutineErrorKind {
     Invalid,
     NotFound,
+    ReportNotRequested,
 }
 
 impl RoutineErrorKind {
@@ -471,6 +472,9 @@ impl RoutineErrorKind {
         match self {
             Self::Invalid => "routine definition or occurrence is invalid",
             Self::NotFound => "routine does not exist in the requested project",
+            Self::ReportNotRequested => {
+                "report_requested needs a request from the user; omit it, or have the seat the user is chatting with schedule the routine"
+            }
         }
     }
 }

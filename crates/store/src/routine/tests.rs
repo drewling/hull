@@ -196,6 +196,8 @@ fn a_routine_run_waits_for_its_own_turn_and_for_unblocked_work() {
             )],
         })
         .unwrap();
+    // A command-line prompt is a request from the user, so its turn may schedule a report.
+    assert!(task_delivery_requested(&fixture.store, task));
     let target = hull_core::RunTarget::Project {
         project: fixture.project,
         task,
@@ -375,7 +377,9 @@ fn seat_can_request_reports_only_for_user_requested_work() {
         fixture
             .store
             .create_routine_for_seat(input.clone(), run, seat),
-        Err(StoreError::Routine(crate::RoutineErrorKind::Invalid))
+        Err(StoreError::Routine(
+            crate::RoutineErrorKind::ReportNotRequested
+        ))
     ));
 
     sql(
