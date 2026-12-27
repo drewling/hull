@@ -423,7 +423,7 @@ pub(crate) use resize_divider::{
     ResizeLeft, ResizeRight, horizontal_divider_bindings, resize_divider,
 };
 pub(crate) use row_list::{ListRow, flat_row, question_row, row_list};
-pub(crate) use segmented::{segmented_control, segmented_track};
+pub(crate) use segmented::segmented_control;
 pub(crate) use settings::{
     settings_group, settings_page, settings_row, settings_row_box, settings_row_shell,
     settings_row_text, settings_section, settings_tile,

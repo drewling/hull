@@ -15,7 +15,7 @@ use objc2_app_kit::NSWorkspace;
 
 use hull_core::{CommandId, ProjectId};
 
-use crate::sidebar::{SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH};
+use crate::sidebar::SIDEBAR_WIDTH;
 use crate::{
     launch::AppLaunch,
     palette::CommandPalette,
@@ -49,7 +49,7 @@ mod startup_tests;
 mod widgets;
 use crate::sidebar::Sidebar;
 use helpers::{
-    DetailLayout, ShellLayout, WideFocusTarget, consume_palette_enter_key_up, focus_narrow_detail,
+    ShellLayout, WideFocusTarget, consume_palette_enter_key_up, focus_narrow_detail,
     focus_roster_seat, move_narrow_focus_for_tab, roster_handles_vertical_navigation,
     selected_seat_position, set_keyboard_navigation_active, sidebar_is_visible, step_roster_index,
     step_wide_focus_target, toggle_sidebar_state, watch_contrast_preference,
@@ -834,7 +834,7 @@ impl AppShell {
         cx.notify();
     }
 
-    fn toggle_sidebar_with_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn toggle_roster_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let narrow = window.bounds().size.width < px(crate::theme::NARROW_WINDOW_BREAKPOINT);
         let hiding = if narrow {
             self.ui.roster.sidebar_overlay
@@ -868,7 +868,7 @@ impl AppShell {
         if self.palette_is_open(cx) {
             self.close_palette(window, cx);
         }
-        self.toggle_sidebar_with_focus(window, cx);
+        self.toggle_roster_sidebar(window, cx);
     }
 
     fn select_next_seat_needing_you(

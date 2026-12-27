@@ -453,21 +453,7 @@ impl FilePreview {
 
     /// Reloads the open tree when a project folder was added or removed.
     pub(crate) fn refresh_project_folders(&mut self, cx: &mut Context<Self>) {
-        let (Some(project), Some(_)) = (self.origin, &self.file_tree) else {
-            return;
-        };
-        let data = self.data.clone();
-        self.project_folders_task = Some(cx.spawn(async move |this, cx| {
-            let Ok(_folders) = data.seat_folders(project).await else {
-                return;
-            };
-            this.update(cx, |this, cx| {
-                if this.origin == Some(project) && this.file_tree.is_some() {
-                    this.load_project_tree(cx);
-                }
-            })
-            .ok();
-        }));
+        self.load_project_tree(cx);
     }
 
     /// Lists the project's root, or each of its folders by name when it has several.

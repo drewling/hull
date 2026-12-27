@@ -368,24 +368,17 @@ pub(super) fn no_project_empty_state(
 pub(super) fn detail_header(
     seat: &SeatView,
     pod: Option<String>,
-    layout: DetailLayout,
+    name_limit: usize,
     fullscreen: bool,
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
     let pod = pod.unwrap_or_else(|| "Ungrouped".to_owned());
-    let name = truncate_seat_name(&seat.display_name, layout.name_limit);
-    let pane_start = if layout.rail_mode {
-        SIDEBAR_RAIL_WIDTH
-    } else if layout.sidebar_visible {
-        SIDEBAR_WIDTH
-    } else {
-        0.0
-    };
+    let name = truncate_seat_name(&seat.display_name, name_limit);
     div()
         .flex_1()
         .h(px(TITLEBAR_HEIGHT))
-        .pl(px(titlebar_leading_inset(pane_start, fullscreen)))
+        .pl(px(titlebar_leading_inset(SIDEBAR_WIDTH, fullscreen)))
         .pr(px(16.))
         .pt(px(TITLEBAR_TOP_PAD))
         .flex()

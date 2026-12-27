@@ -505,14 +505,10 @@ impl AppShell {
             content_panel = content_panel.child(detail_header(
                 seat,
                 pod,
-                DetailLayout {
-                    name_limit: if window.bounds().size.width < px(1_100.) {
-                        18
-                    } else {
-                        32
-                    },
-                    rail_mode: false,
-                    sidebar_visible: true,
+                if window.bounds().size.width < px(1_100.) {
+                    18
+                } else {
+                    32
                 },
                 layout.fullscreen,
                 cx,
@@ -733,7 +729,7 @@ impl AppShell {
                 .into_any_element();
         }
         if self.destination.is_inbox() {
-            return self.render_inbox_main_content(cx);
+            return self.render_inbox_main_content(window, cx);
         }
         if self.destination == AppDestination::AwayBriefing {
             return div()
@@ -874,7 +870,11 @@ impl AppShell {
         .into_any_element()
     }
 
-    fn render_inbox_main_content(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_inbox_main_content(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let failure = self
             .runtime_startup_error
             .clone()
@@ -894,7 +894,7 @@ impl AppShell {
             .min_h_0()
             .id("inbox-runtime-shell")
             .overflow_y_scroll()
-            .child(crate::decisions_view::presentation::unavailable_inbox_header(cx))
+            .child(crate::decisions_view::presentation::unavailable_inbox_header(window, cx))
             .child(
                 div()
                     .debug_selector(|| "inbox-runtime-content".into())
