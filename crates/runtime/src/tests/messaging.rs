@@ -2872,6 +2872,105 @@ async fn work_passed_on_holds_only_the_request_it_is_for() {
     }
 }
 
+/// A change sent with `adds_to` stays part of the assignment it changes, so a turn that only reads
+/// it while a worker is still out answers nothing, and the one answer comes after the worker's.
+#[tokio::test]
+async fn an_addition_is_answered_with_the_assignment_it_changes() {
+    let root = tempfile::tempdir().unwrap();
+    let ids = BusySeat::new();
+    let release = Arc::new(tokio::sync::Notify::new());
+    let provider = ScriptedProvider::new(Vec::new()).with_responder(|_, messages| {
+        let last = side_reply::said(&messages[messages.len() - 1..]);
+        if last.contains("whole answer") && last.contains("full survey") {
+            text_turn("done")
+        } else if last.contains("whole answer") {
+            text_turn("full survey")
+        } else if last.contains("adds to work") {
+            text_turn("noted")
+        } else if last.contains("count the beds") {
+            text_turn("forty beds")
+        } else {
+            tool_turn(
+                "send",
+                "send_message",
+                serde_json::json!({"to":"Charlie", "text":"count the beds", "wait_for_reply":true}),
+            )
+        }
+    });
+    // Charlie's is the second call: it stays out while the addition is read.
+    let provider = Arc::new(provider.with_gate_at_call(1, Default::default(), release.clone()));
+    let runtime = busy_seat_runtime_with_tools(
+        root.path(),
+        provider.clone(),
+        ids,
+        vec![ToolRegistration::project_send_message(ids.project)],
+    )
+    .await;
+    let charlie = SeatId::new();
+    runtime
+        .create_seat(ids.project, charlie, "Charlie".into(), "worker".into())
+        .await
+        .unwrap();
+    let request = ask_and_finish(
+        &runtime,
+        ids,
+        ids.alpha,
+        "survey the garden",
+        hull_core::RunState::Completed,
+    )
+    .await;
+    eventually("Charlie is working", || async {
+        !calls_of(&provider, charlie).is_empty()
+    })
+    .await;
+    let (_, run) = begin_requester(&runtime, ids.project, ids.alpha).await;
+    let context = runtime
+        .store_call(move |store| store.transcript_run_context(run))
+        .await
+        .unwrap();
+    let context = tool_context(&runtime, context);
+    let add = serde_json::json!({"to":"Bravo", "text":"add a heading", "adds_to": request});
+    assert_eq!(
+        receipt(send_message(&context, add.clone()).await)["task"],
+        serde_json::json!(request)
+    );
+    eventually("Bravo has read the addition", || async {
+        calls_of(&provider, ids.bravo).len() == 2
+            && !runtime
+                .working_seats()
+                .contains(&(Some(ids.project), ids.bravo))
+    })
+    .await;
+    assert!(
+        runtime
+            .store_call(|store| store.owed_replies())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    finish(&runtime, run, ids.alpha).await;
+    release.notify_one();
+    eventually("Alpha hears once", || async {
+        !calls_of(&provider, ids.alpha).is_empty()
+    })
+    .await;
+    let (_, run) = begin_requester(&runtime, ids.project, ids.alpha).await;
+    let context = runtime
+        .store_call(move |store| store.transcript_run_context(run))
+        .await
+        .unwrap();
+    let refused = send_message(&tool_context(&runtime, context), add).await;
+    assert!(
+        matches!(&refused, ToolOutcome::Error { code, .. } if code == "assignment_closed"),
+        "{refused:?}"
+    );
+    finish(&runtime, run, ids.alpha).await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    let heard = calls_of(&provider, ids.alpha);
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert!(heard[0].1.contains("full survey"), "{heard:?}");
+}
+
 /// Two busy seats that ask each other for something both get an answer.
 #[tokio::test]
 async fn two_busy_seats_that_ask_each_other_are_both_answered() {

@@ -23,6 +23,8 @@ pub(crate) enum SendMessageFailure {
     Scope,
     /// The recipient's answer is waiting for the sender, which may be asking for it again.
     ReplyWaiting,
+    /// `adds_to` names no open assignment from this sender to this recipient.
+    AssignmentClosed,
 }
 
 impl From<RuntimeError> for SendMessageFailure {
@@ -53,6 +55,7 @@ struct SendMessageArguments {
     #[serde(default)]
     no_reply: bool,
     on_behalf_of: Option<String>,
+    adds_to: Option<TaskId>,
 }
 
 /// Keeps a recipient from handing the same work back to itself.
@@ -86,6 +89,8 @@ pub(crate) enum Settle {
     /// An ordinary message, which asks its recipient for an answer. The sender's own final answer
     /// still goes back automatically.
     No,
+    /// A change to an assignment the recipient still owes, which stays one request with one answer.
+    Addition(TaskId),
     /// Information the recipient reads but owes no answer to, so nothing comes back.
     Inform,
     /// Save an urgent instruction before stopping the recipient's current turn.
@@ -119,6 +124,7 @@ pub(crate) fn tool_schema() -> ToolSchema {
                 "no_reply": {"type": "boolean", "description": "Set true to send an FYI the recipient reads but does no work for. Omit for an assignment or question; it expects an answer."},
                 "on_behalf_of": {"type": "string", "description": "Whose request this work is for: the sender's name, `user`, or the work ID when one sender has several. Needed only when several requests share your turn; that one then waits for the result."},
                 "wait_for_reply": {"type": "boolean", "description": "Set true when only the assignment's reply remains before your report. Messages to Hull never wait."},
+                "adds_to": {"type": "string", "description": "The `task` an earlier send_message to this recipient returned, when this message changes or adds to that assignment and its answer has not reached you. It stays one assignment with one answer. Omit for separate work."},
             },
             "required": ["text"],
             "additionalProperties": false
@@ -162,6 +168,7 @@ pub(crate) async fn send_message(
                 "project_id" => "Use the exact `project_id` from list_projects.",
                 "seat_id" => "Use the exact `seat_id` from project.list_seats.",
                 "mission_id" => "Use a valid `mission_id`.",
+                "adds_to" => "`adds_to` takes the `task` an earlier send_message returned.",
                 _ => "Supply `text` as a string and check the send_message arguments.",
             };
             return tool_error("invalid_message", hint);
@@ -186,6 +193,14 @@ pub(crate) async fn send_message(
         return tool_error(
             "invalid_message",
             "no_reply cannot be combined with wait_for_reply.",
+        );
+    }
+    if arguments.adds_to.is_some()
+        && (arguments.no_reply || arguments.interrupt || arguments.mission_id.is_some())
+    {
+        return tool_error(
+            "invalid_message",
+            "Send `adds_to` without no_reply, interrupt or mission_id.",
         );
     }
     let project = context.run.project();
@@ -268,11 +283,12 @@ pub(crate) async fn send_message(
             content: (arguments.text, None),
             run: Some((context.run.run, serves)),
             mission: arguments.mission_id,
-            settles: match (arguments.interrupt, arguments.no_reply) {
-                (true, true) => Settle::Interrupt(Answer::NotOwed),
-                (true, false) => Settle::Interrupt(Answer::Owed),
-                (false, true) => Settle::Inform,
-                (false, false) => Settle::No,
+            settles: match (arguments.interrupt, arguments.no_reply, arguments.adds_to) {
+                (true, true, _) => Settle::Interrupt(Answer::NotOwed),
+                (true, false, _) => Settle::Interrupt(Answer::Owed),
+                (false, true, _) => Settle::Inform,
+                (false, false, Some(task)) => Settle::Addition(task),
+                (false, false, None) => Settle::No,
             },
         })
         .await
@@ -300,11 +316,18 @@ pub(crate) async fn send_message(
                 to.to_owned()
             };
             let reply = if arguments.no_reply {
-                "No answer will come back. ".to_owned()
-            } else if project.is_none() {
-                format!("{recipient} can reply in this chat. ")
+                "No answer will come back.".to_owned()
             } else {
-                String::new()
+                // Said at the point of use: models otherwise sleep for the answer, or send a
+                // change as a second assignment.
+                let changes = work.map_or_else(String::new, |(_, task)| {
+                    format!(
+                        " To change or add to this assignment before then, set adds_to to {task}."
+                    )
+                });
+                format!(
+                    "The reply reaches you by itself: when nothing else needs doing, end your turn, and never sleep or poll to wait for it. Do not resend.{changes}"
+                )
             };
             crate::tools::tool_success(
                 serde_json::json!({
@@ -313,7 +336,7 @@ pub(crate) async fn send_message(
                     "project": recipient_project,
                     "task": work.map(|(_, task)| task),
                     "wait_for_reply": wait_for_reply,
-                    "message": format!("Message accepted for delivery to {recipient}. Only this is confirmed: until a reply or a status check shows it, you do not know whether {recipient} or its team has read, started, finished or skipped the work. {reply}Do not resend while waiting for a reply."),
+                    "message": format!("Message accepted for delivery to {recipient}. Only this is confirmed: until a reply or a status check shows it, you do not know whether {recipient} or its team has read, started, finished or skipped the work. {reply}"),
                 })
                 .to_string(),
             )
@@ -337,6 +360,12 @@ pub(crate) async fn send_message(
         Err(SendMessageFailure::Scope) => tool_error(
             "invalid_scope",
             "`mission_id` must name an existing mission of the recipient's project.",
+        ),
+        Err(SendMessageFailure::AssignmentClosed) => tool_error(
+            "assignment_closed",
+            format!(
+                "Nothing was sent: `adds_to` names no open assignment you sent {to}. Send it without adds_to as new work."
+            ),
         ),
         Err(SendMessageFailure::ReplyWaiting) => tool_error(
             "reply_waiting",
@@ -489,8 +518,14 @@ impl Runtime {
         if let Some(project) = project {
             self.prepare_seat_project(project).await?;
         }
-        let text = text + &self.worktree_note(from_seat).await?;
+        let mut text = text + &self.worktree_note(from_seat).await?;
+        if let Settle::Addition(task) = &settles {
+            text.push_str(&format!("\n\n(This adds to work {task}, which you already have from me. One answer covers both. Keep what you already passed on and send a teammate only what changed.)"));
+        }
         let continuation = match &settles {
+            Settle::Addition(task) => {
+                Some((project.ok_or(SendMessageFailure::AssignmentClosed)?, *task))
+            }
             Settle::Request { resumes, .. } if project.is_some() => *resumes,
             _ => None,
         };
@@ -657,12 +692,18 @@ impl Runtime {
             return Ok(None);
         }
         let stored = message;
-        let reject_reply_waiting = matches!((&settles, &sender_run), (Settle::No, Some(_)));
+        let reject_reply_waiting = matches!(
+            (&settles, &sender_run),
+            (Settle::No | Settle::Addition(_), Some(_))
+        );
+        let adds = matches!(settles, Settle::Addition(_));
         let message = self
             .store_change(project, None, move |store| {
                 let settles_requests = match &settles {
                     Settle::Request { requests, .. } => requests.clone(),
-                    Settle::No | Settle::Inform | Settle::Interrupt(_) => Vec::new(),
+                    Settle::No | Settle::Addition(_) | Settle::Inform | Settle::Interrupt(_) => {
+                        Vec::new()
+                    }
                 };
                 // No request waits for a message that gets no reply.
                 let serves = match &sender_run {
@@ -692,6 +733,11 @@ impl Runtime {
                     if failure.direct_kind() == RuntimeStoreErrorKind::SeatNotFound =>
                 {
                     SendMessageFailure::UnknownSeat
+                }
+                RuntimeError::Store(failure)
+                    if adds && failure.direct_kind() == RuntimeStoreErrorKind::WorkNotFound =>
+                {
+                    SendMessageFailure::AssignmentClosed
                 }
                 other => other.into(),
             })?;

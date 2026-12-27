@@ -989,6 +989,24 @@ impl Store {
             {
                 return Ok(false);
             }
+            // A seat's message bound to work it does not create changes an assignment, which
+            // must still be open and from this sender.
+            if authority.is_some()
+                && work.is_none()
+                && let Some((_, task)) = message.work
+                && !transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND owner=?2
+                         AND requester_seat=?3 AND status IN ('waiting','working'))",
+                    params![
+                        task.to_string(),
+                        message.seat.to_string(),
+                        message.from_seat.to_string()
+                    ],
+                    |row| row.get::<_, bool>(0),
+                )?
+            {
+                return Err(StoreError::Work(crate::WorkErrorKind::NotFound));
+            }
             if !mark_delivered(&transaction, message.id, settles)? {
                 return Ok(false);
             }
