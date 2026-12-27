@@ -207,9 +207,9 @@ pub(crate) struct DecisionsView {
     _file_preview_observer: Subscription,
     dictation: Entity<Dictation>,
     _editor_key_interceptor: Subscription,
-    history: Vec<String>,
     recorded_answer: Option<(DecisionId, DecisionAnswer)>,
-    answered_at: Option<(DecisionId, hull_core::Timestamp)>,
+    /// When the selected question was answered or withdrawn, and why if withdrawn.
+    finished: Option<(DecisionId, hull_core::Timestamp, Option<String>)>,
     correction: Option<correction::CorrectionState>,
     correction_drafts: HashMap<DecisionId, String>,
     history_for: Option<DecisionId>,
@@ -269,7 +269,6 @@ impl DecisionsView {
         self.editor
             .update(cx, |editor, cx| editor.set_value(String::new(), window, cx));
         self.sync_detail_visibility(window, cx);
-        self.history.clear();
         self.history_for = None;
         self.notices.error = None;
         self.clear_detail_read_error(cx);
@@ -476,9 +475,8 @@ impl DecisionsView {
             file_preview,
             _file_preview_observer: file_preview_observer,
             _editor_key_interceptor: editor_key_interceptor,
-            history: Vec::new(),
             recorded_answer: None,
-            answered_at: None,
+            finished: None,
             correction: None,
             correction_drafts: HashMap::new(),
             history_for: None,
@@ -709,7 +707,6 @@ impl DecisionsView {
             self.sync_detail_visibility(window, cx);
             self.editor
                 .update(cx, |editor, cx| editor.set_value(String::new(), window, cx));
-            self.history.clear();
             self.history_for = None;
             self.notices.error = None;
             self.load_direct_decision(project, id, cx);

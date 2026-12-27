@@ -114,9 +114,8 @@ impl DecisionsView {
             content = self.render_selected_detail(content, &snapshot, window, cx);
             let note = match snapshot.request.state {
                 hull_core::DecisionState::Open => Some("Waiting elsewhere"),
-                // The given-answer panel says it.
-                hull_core::DecisionState::Answered => None,
-                hull_core::DecisionState::Cancelled => Some("Question cancelled"),
+                // The outcome panel says it.
+                hull_core::DecisionState::Answered | hull_core::DecisionState::Cancelled => None,
             };
             if let Some(note) = note.filter(|_| !self.answer_entry_visible()) {
                 content = content.child(div().text_color(cx.hull_theme().text_muted).child(note));
@@ -280,14 +279,14 @@ impl DecisionsView {
         });
         let project_id = request.scope.project();
         let requester_id = request.origin.requester;
-        let answered = request.state == hull_core::DecisionState::Answered;
         let requester_available = project_id.map_or_else(
             || requester_id == self.data.hull_seat_id(),
             |project| self.state.seat_names.contains_key(&(project, requester_id)),
         );
         // An open question in chat sits under its asker's messages; a finished one is the same
         // card wherever it shows.
-        let compact = self.inline && !answered;
+        let open = request.state == hull_core::DecisionState::Open;
+        let compact = self.inline && open;
         if !compact {
             let source = div()
                 .flex()
@@ -309,7 +308,7 @@ impl DecisionsView {
                         .truncate()
                         .child(source_label(requester, project)),
                 );
-            content = if requester_available && !answered {
+            content = if requester_available && open {
                 content.child(
                     crate::components::focus_reveal_region(
                         self.detail_scroll.clone(),
@@ -370,7 +369,7 @@ impl DecisionsView {
                     ))),
             )
             .when(
-                compact || (!answered && !request.blocked.items.is_empty()),
+                compact || (open && !request.blocked.items.is_empty()),
                 |content| {
                     let mut parts = Vec::new();
                     if compact {
@@ -397,11 +396,9 @@ impl DecisionsView {
                     .child("Refresh to answer."),
             );
         }
-        // Once answered, only the answer and its links still matter.
-        if answered {
-            content = content.children(self.render_given_answer(snapshot, cx));
-        }
-        if !answered && !request.blocked.summary.trim().is_empty() {
+        // Once finished, only the outcome and its links still matter.
+        content = content.children(self.render_outcome(snapshot, cx));
+        if open && !request.blocked.summary.trim().is_empty() {
             content = content.child(
                 div()
                     .w_full()
@@ -409,7 +406,7 @@ impl DecisionsView {
                     .child(request.blocked.summary.clone()),
             );
         }
-        for item in request.blocked.items.iter().filter(|_| !answered) {
+        for item in request.blocked.items.iter().filter(|_| open) {
             content = content.child(
                 div()
                     .w_full()
@@ -417,7 +414,7 @@ impl DecisionsView {
                     .child(item.summary.clone()),
             );
         }
-        for evidence in request.evidence.iter().filter(|_| !answered) {
+        for evidence in request.evidence.iter().filter(|_| open) {
             content = content.child(
                 div()
                     .w_full()
@@ -452,7 +449,7 @@ impl DecisionsView {
                 cx,
             ));
         }
-        if !self.inline && answered && requester_available {
+        if !self.inline && !open && requester_available {
             content = content.child(
                 crate::components::focus_reveal_region(
                     self.detail_scroll.clone(),
@@ -538,41 +535,56 @@ impl DecisionsView {
         row
     }
 
-    /// The answer as given, under its question.
-    fn render_given_answer(
+    /// How a finished question ended, under it: the answer as given, or why it was withdrawn.
+    fn render_outcome(
         &self,
         snapshot: &hull_core::DecisionSnapshot,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
         let id = snapshot.request.id;
-        let (_, answer) = self
-            .recorded_answer
+        let finished = self
+            .finished
             .as_ref()
-            .filter(|(decision, _)| *decision == id)?;
-        let text = super::correction::answer_text(&snapshot.request, answer)?;
-        let who = if matches!(answer.origin, hull_core::AnswerOrigin::Automatic { .. }) {
-            "Answered for you while you were away"
-        } else {
-            "You answered"
+            .filter(|(decision, ..)| *decision == id);
+        let (who, text) = match snapshot.request.state {
+            hull_core::DecisionState::Open => return None,
+            hull_core::DecisionState::Cancelled => (
+                "Question withdrawn",
+                finished.and_then(|(.., reason)| reason.clone()),
+            ),
+            hull_core::DecisionState::Answered => {
+                let (_, answer) = self
+                    .recorded_answer
+                    .as_ref()
+                    .filter(|(decision, _)| *decision == id)?;
+                let who = if matches!(answer.origin, hull_core::AnswerOrigin::Automatic { .. }) {
+                    "Answered for you while you were away"
+                } else {
+                    "You answered"
+                };
+                let text = super::correction::answer_text(&snapshot.request, answer)?;
+                (who, Some(text))
+            }
         };
-        let when = self
-            .answered_at
-            .filter(|(decision, _)| *decision == id)
-            .map(|(_, at)| match crate::format::age_label(at).as_str() {
-                age @ ("Just now" | "Yesterday") => age.to_lowercase(),
-                age => age.to_owned(),
-            });
+        let when = finished.map(|(_, at, _)| match crate::format::age_label(*at).as_str() {
+            age @ ("Just now" | "Yesterday") => age.to_lowercase(),
+            age => age.to_owned(),
+        });
         let heading = match when {
             Some(when) => format!("{who} {when}"),
             None => who.to_owned(),
         };
+        let label = match &text {
+            Some(text) => format!("{heading}: {text}"),
+            None => heading.clone(),
+        };
         let theme = cx.hull_theme();
         Some(
             div()
-                .id("inbox-given-answer")
-                .debug_selector(|| "inbox-given-answer".to_owned())
+                .id("inbox-outcome")
+                .debug_selector(|| "inbox-outcome".to_owned())
                 .role(gpui::Role::Label)
-                .aria_label(format!("{heading}: {text}"))
+                .aria_label(label)
                 .w_full()
                 .flex()
                 .flex_col()
@@ -586,7 +598,7 @@ impl DecisionsView {
                         .text_color(theme.text_muted)
                         .child(heading),
                 )
-                .child(div().text_size(px(BODY_SIZE)).child(text))
+                .children(text.map(|text| div().text_size(px(BODY_SIZE)).child(text)))
                 .into_any_element(),
         )
     }
@@ -952,28 +964,6 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let theme = cx.hull_theme();
-        let answered = self
-            .state
-            .selected()
-            .is_some_and(|snapshot| snapshot.request.state == hull_core::DecisionState::Answered);
-        if !answered && !self.history.is_empty() {
-            content = content.child(
-                div()
-                    .w_full()
-                    .mt(px(spacing::XS))
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::XS - spacing::XXXS))
-                    .children(self.history.iter().map(|event| {
-                        div()
-                            .w_full()
-                            .text_size(px(META_SIZE))
-                            .line_height(px(crate::theme::META_LINE_HEIGHT))
-                            .text_color(theme.text_muted)
-                            .child(event.clone())
-                    })),
-            );
-        }
         if let Some(error) = self.notices.error.as_ref() {
             content = content.child(
                 div()
