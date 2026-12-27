@@ -21,7 +21,6 @@ pub(super) struct RuntimeInner {
     pub(super) data_dir: Option<PathBuf>,
     pub(super) shell_environment: ShellEnvironmentState,
     pub(super) hook_config_paths: Option<hooks::HookConfigPaths>,
-    pub(super) hook_config_cache: Arc<Mutex<hooks::HookConfigCache>>,
     /// Each seat chat's `SessionStart` context; None once the chat was cleared.
     pub(super) session_starts: Mutex<HashMap<SeatId, Option<crate::hook_runtime::SessionContext>>>,
     pub(super) host_project: Mutex<Option<ProjectId>>,
@@ -479,7 +478,6 @@ impl Runtime {
                 data_dir,
                 shell_environment,
                 hook_config_paths,
-                hook_config_cache: Arc::default(),
                 session_starts: Mutex::default(),
                 host_project: Mutex::new(None),
                 route_registry: RwLock::new(super::RouteRegistry {
