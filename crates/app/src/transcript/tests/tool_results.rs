@@ -330,6 +330,11 @@ fn assert_tool_result_masks(input: &str, hidden: &str, visible: &str) {
 fn tool_result_copy_masks_credential_assignments_and_urls() {
     for (input, hidden, visible) in [
         (
+            "visit https:user:fixture-pass@host.test now",
+            "fixture-pass",
+            "[URL redacted]",
+        ),
+        (
             r#"{"status":"ready","api_key":"sample-value-123","count":3}"#,
             "sample-value-123",
             "ready",

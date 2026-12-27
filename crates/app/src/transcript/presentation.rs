@@ -120,19 +120,6 @@ fn find_url_scheme(text: &str) -> Option<(usize, usize)> {
     })
 }
 
-#[cfg(test)]
-mod url_redaction_tests {
-    use super::redact_embedded_urls;
-
-    #[test]
-    fn masks_malformed_http_url_with_userinfo() {
-        assert_eq!(
-            redact_embedded_urls("visit https:user:password@host.test now"),
-            "visit [URL redacted] now"
-        );
-    }
-}
-
 fn bounded_text(text: &str, max_chars: usize) -> String {
     let mut chars = text.chars();
     let mut bounded = chars.by_ref().take(max_chars).collect::<String>();
