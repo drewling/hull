@@ -770,7 +770,14 @@ async fn save_request(
         .store_call(move |store| match run {
             Some(run) => {
                 let serves = store.transcript_run_context(run)?.task();
-                store.insert_pending_message_for_run(&saved, Some((&work, serves)), (run, None))
+                store
+                    .insert_pending_message_for_run(
+                        &saved,
+                        Some((&work, serves)),
+                        (run, None),
+                        false,
+                    )
+                    .map(|_| ())
             }
             None => store.insert_pending_message(&saved, Some((&work, None))),
         })

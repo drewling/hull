@@ -379,28 +379,28 @@ fn asked_user(transaction: &Transaction<'_>, context: &RunContext) -> Result<boo
     )?)
 }
 
-/// Whether the turn's last words are an answer, not a note beside a tool call it then waits on.
+/// Whether the turn's last reply is an answer, not a side reply or a note beside a tool call it
+/// then waits on.
 fn closed_with_answer(
     transaction: &Transaction<'_>,
     context: &RunContext,
 ) -> Result<bool, StoreError> {
-    let last: Option<String> = transaction
-        .query_row(
-            "SELECT message_json FROM transcripts WHERE run_id=?1
-                 AND json_extract(message_json,'$.role')='assistant'
-             ORDER BY sequence DESC LIMIT 1",
-            [context.run.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let Some(last) = last else {
-        return Ok(false);
-    };
-    let last: hull_core::Message = serde_json::from_str(&last)?;
-    Ok(!last
-        .content()
-        .iter()
-        .any(|block| matches!(block, hull_core::ContentBlock::ToolCall(_))))
+    let mut statement = transaction
+        .prepare("SELECT message_json FROM transcripts WHERE run_id=?1 ORDER BY sequence DESC")?;
+    let mut rows = statement.query([context.run.to_string()])?;
+    while let Some(row) = rows.next()? {
+        let message: hull_core::Message = serde_json::from_str(&row.get::<_, String>(0)?)?;
+        if message.role() != hull_core::Role::Assistant || message.is_side_reply() {
+            continue;
+        }
+        return Ok(message.content().iter().any(|block| {
+            matches!(block, hull_core::ContentBlock::Text { text } if !text.trim().is_empty())
+        }) && !message
+            .content()
+            .iter()
+            .any(|block| matches!(block, hull_core::ContentBlock::ToolCall(_))));
+    }
+    Ok(false)
 }
 
 /// Whether `message` brought `task` the outcome of work it passed on or started, rather than
@@ -410,14 +410,12 @@ fn is_result(
     message: &crate::PendingMessage,
     task: TaskId,
 ) -> Result<bool, StoreError> {
+    if message.typed_by_user() {
+        return Ok(false);
+    }
     Ok(transaction.query_row(
-        "SELECT requester_seat IS NOT ?2 AND json_extract(input_json,'$[0].id') IS NOT ?3
-         FROM tasks WHERE id=?1",
-        params![
-            task.to_string(),
-            message.from_seat.to_string(),
-            message.id.to_string()
-        ],
+        "SELECT requester_seat IS NOT ?2 FROM tasks WHERE id=?1",
+        params![task.to_string(), message.from_seat.to_string()],
         |row| row.get(0),
     )?)
 }

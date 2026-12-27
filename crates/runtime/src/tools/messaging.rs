@@ -489,13 +489,6 @@ impl Runtime {
         if let Some(project) = project {
             self.prepare_seat_project(project).await?;
         }
-        if matches!((&settles, &sender_run), (Settle::No, Some(_)))
-            && self
-                .store_call(move |store| store.reply_is_waiting(from_seat, seat))
-                .await?
-        {
-            return Err(SendMessageFailure::ReplyWaiting);
-        }
         let text = text + &self.worktree_note(from_seat).await?;
         let continuation = match &settles {
             Settle::Request { resumes, .. } if project.is_some() => *resumes,
@@ -664,6 +657,7 @@ impl Runtime {
             return Ok(None);
         }
         let stored = message;
+        let reject_reply_waiting = matches!((&settles, &sender_run), (Settle::No, Some(_)));
         let message = self
             .store_change(project, None, move |store| {
                 let settles_requests = match &settles {
@@ -679,13 +673,12 @@ impl Runtime {
                 };
                 let work = work.as_ref().map(|work| (work, serves));
                 let inserted = if let Some((run, expected_name, _)) = &sender_run {
-                    store
-                        .insert_pending_message_for_run(
-                            &stored,
-                            work,
-                            (*run, expected_name.as_deref()),
-                        )
-                        .map(|_| true)
+                    store.insert_pending_message_for_run(
+                        &stored,
+                        work,
+                        (*run, expected_name.as_deref()),
+                        reject_reply_waiting,
+                    )
                 } else if settles_requests.is_empty() {
                     store.insert_pending_message(&stored, work).map(|_| true)
                 } else {
@@ -703,6 +696,9 @@ impl Runtime {
                 other => other.into(),
             })?;
         let Some(message) = message else {
+            if reject_reply_waiting {
+                return Err(SendMessageFailure::ReplyWaiting);
+            }
             return Ok(None);
         };
         let work = message.work;
