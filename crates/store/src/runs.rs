@@ -164,7 +164,8 @@ macro_rules! last_run {
 }
 
 /// Closes work that no run or message will continue. A request still waiting when nothing holds
-/// it is answered with the last thing its finished turn said, or else was stopped.
+/// it is answered with the last thing its finished turn said, or else was stopped. A stopped
+/// request sends nothing back, so the work waiting on it is closed the same way.
 pub(crate) fn close_ended_task(
     transaction: &Transaction<'_>,
     task: TaskId,
@@ -207,6 +208,17 @@ pub(crate) fn close_ended_task(
                  WHERE runs.task_id=tasks.id AND decisions.state='open')"),
         [task.to_string()],
     )?;
+    let stopped_parent: Option<String> = transaction
+        .query_row(
+            "SELECT parent FROM tasks WHERE id=?1 AND status='stopped'",
+            [task.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    if let Some(parent) = stopped_parent {
+        close_ended_task(transaction, parse_id(&parent)?)?;
+    }
     Ok(())
 }
 
@@ -296,17 +308,6 @@ pub(crate) fn end_run(
     crate::requests::end_run(transaction, context.run, context.owner, state, error)?;
     if let Some(task) = context.task() {
         close_ended_task(transaction, task)?;
-        // A stopped child sends no reply that could settle its parent.
-        if matches!(state, RunState::Cancelled | RunState::Interrupted) {
-            let parent: Option<String> = transaction.query_row(
-                "SELECT parent FROM tasks WHERE id=?1",
-                [task.to_string()],
-                |row| row.get(0),
-            )?;
-            if let Some(parent) = parent {
-                close_ended_task(transaction, parse_id(&parent)?)?;
-            }
-        }
     }
     crate::unread::mark_reply(transaction, context, state)?;
     if let Some(project) = context.project() {

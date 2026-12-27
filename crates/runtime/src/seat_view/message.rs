@@ -540,15 +540,11 @@ impl Runtime {
         mission: hull_core::MissionId,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        // Read before a pass cancels runs, which ends their tasks.
-        let mut owed = std::collections::HashSet::new();
         // A stopped run may have started another one in the mission, so look again after each pass.
         loop {
             let submission = self.inner.seat_submission_gate.lock().await;
-            owed.extend(
-                self.store_call(move |store| store.mission_requests_from_outside(project, mission))
-                    .await?,
-            );
+            self.store_call(move |store| store.answer_requests_into_mission(project, mission))
+                .await?;
             let tasks = self
                 .store_call(move |store| store.project_mission_snapshot(project))
                 .await?
@@ -600,12 +596,11 @@ impl Runtime {
                 }
             }
             if active.is_empty() && waiting.is_empty() {
-                let outside: Vec<_> = owed.iter().copied().collect();
                 self.store_change_with_team_definition(
                     project,
                     Some(project),
                     None,
-                    move |store| store.delete_mission(project, mission, &outside),
+                    move |store| store.delete_mission(project, mission),
                 )
                 .await?;
                 drop(submission);
@@ -694,6 +689,8 @@ impl Runtime {
                 }
             }
             if stopped == 0 && dropped_count == 0 && active.is_empty() && stopped_tasks.is_empty() {
+                // Work that waited on a queued request has its answer now, with no run to send it.
+                self.send_owed_replies(Some(project)).await;
                 return Ok(());
             }
         }

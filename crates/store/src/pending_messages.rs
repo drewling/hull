@@ -1010,8 +1010,8 @@ impl Store {
                 serde_json::to_string(stopped_tasks)?,
             ];
             // A composer follow-up or a prior stop pass can share the active task. The run must end first.
-            transaction.execute(
-                &format!("UPDATE tasks SET state='cancelled', revision=revision+1
+            let cancelled = transaction
+                .prepare(&format!("UPDATE tasks SET state='cancelled', revision=revision+1
                     WHERE project_id=?1 AND state='pending' AND id IN (
                         SELECT task_id FROM pending_messages WHERE seat_id IN ({seats})
                         UNION SELECT value FROM json_each(?3)
@@ -1022,9 +1022,10 @@ impl Store {
                                 JOIN runs ON runs.id=source_run_id
                                 WHERE runs.task_id=waiting.id AND decisions.state='open')
                     )
-                    AND NOT EXISTS (SELECT 1 FROM runs WHERE task_id=tasks.id AND state='running')"),
-                arguments,
-            )?;
+                    AND NOT EXISTS (SELECT 1 FROM runs WHERE task_id=tasks.id AND state='running')
+                    RETURNING id"))?
+                .query_map(arguments, |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
             let messages = transaction.execute(
                 &format!("DELETE FROM pending_messages WHERE is_notice=0 AND seat_id IN ({seats})"),
                 &arguments[..2],
@@ -1033,6 +1034,9 @@ impl Store {
                 &format!("UPDATE wake_intents SET last_failure='cancelled', stop_reason='cancelled', revision=revision+1 WHERE project_id=?1 AND state='pending' AND stop_reason IS NULL AND target_seat IN ({seats})"),
                 &arguments[..2],
             )?;
+            for task in cancelled {
+                crate::runs::close_ended_task(&transaction, parse_id(&task)?)?;
+            }
             transaction.commit()?;
             Ok(messages + wakes)
         })
@@ -1669,6 +1673,105 @@ mod tests {
             .unwrap();
         assert_eq!(status(asked.0), "stopped");
         assert!(!underway(asked.0));
+
+        // Stopping queued work settles the request waiting on it.
+        let asked = ask(teammate, lead, None);
+        let run = admit(&asked);
+        ask(lead, other, Some(asked.0));
+        let said = Message::from_text(Role::Assistant, "Passed it on.");
+        store
+            .append_transcript(run, crate::AttemptId::FIRST, &said)
+            .unwrap();
+        finish(run, lead, asked.0);
+        store
+            .stop_pending_seat_work(project, Some(other), &[])
+            .unwrap();
+        assert_eq!(status(asked.0), "answered");
+
+        // The user's queued message does not hold a failed request.
+        let asked = ask(teammate, lead, None);
+        let run = admit(&asked);
+        let mut typed = pending(lead, lead, Some((project, asked.0)), "Also this");
+        typed.user_message = Some(Message::from_text(Role::User, "Also this"));
+        store.insert_pending_message(&typed, None).unwrap();
+        store
+            .finish_run(run, RunState::Failed, lead, Some("boom"))
+            .unwrap();
+        assert_eq!(status(asked.0), "failed");
+
+        // An interrupting correction keeps the request for the turn that resumes it.
+        let asked = ask(teammate, lead, None);
+        let run = admit(&asked);
+        let correction = pending(lead, other, None, "Use the other bed");
+        store
+            .insert_interrupt_notice(&correction, project, None, run)
+            .unwrap();
+        store
+            .finish_run(run, RunState::Cancelled, lead, None)
+            .unwrap();
+        assert_eq!(status(asked.0), "waiting");
+        let notice = store
+            .pending_messages(Some(project))
+            .unwrap()
+            .into_iter()
+            .find(|pending| pending.id == correction.id)
+            .unwrap();
+        let resumed = RunId::new();
+        store
+            .admit_generate(
+                &NewRun {
+                    id: resumed,
+                    target: RunTarget::Project {
+                        project,
+                        task: asked.0,
+                    },
+                    seat: lead,
+                    route_id: "route".into(),
+                    model: "model".into(),
+                },
+                crate::GenerateAdmissionOptions {
+                    initial_user_turn: notice.user_message.as_ref(),
+                    pending_message: Some(&notice),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(status(asked.0), "working");
+        finish(resumed, lead, asked.0);
+        assert_eq!(status(asked.0), "answered");
+
+        // Deleting a mission answers for its running work before the run stops, so the work
+        // waiting on it hears why instead of answering with what it last said.
+        let mission = hull_core::MissionId::new();
+        store
+            .create_mission(hull_core::CreateMissionInput {
+                project,
+                mission,
+                name: "Mission".into(),
+                goal: None,
+                done_condition: None,
+            })
+            .unwrap();
+        let asked = ask(teammate, lead, None);
+        let run = admit(&asked);
+        let passed_on = ask(lead, other, Some(asked.0));
+        sql(
+            &store,
+            "UPDATE tasks SET mission_id=?1 WHERE id=?2",
+            [mission.to_string(), passed_on.0.to_string()],
+        );
+        finish(run, lead, asked.0);
+        let child = admit(&passed_on);
+        store
+            .answer_requests_into_mission(project, mission)
+            .unwrap();
+        store
+            .finish_run(child, RunState::Cancelled, other, None)
+            .unwrap();
+        assert_eq!(status(asked.0), "waiting");
+        assert!(store.owed_replies().unwrap().iter().any(|owed| {
+            owed.request == passed_on.0 && owed.reply.contains("deleted the mission")
+        }));
     }
 
     #[test]

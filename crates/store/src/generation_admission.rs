@@ -51,10 +51,13 @@ impl Store {
                 crate::chat_reset::apply_chat_reset(&transaction, run.seat, run.id, task)?;
             }
             let context = super::runs::begin_run_in_transaction(&transaction, run)?;
-            // A turn started by a message or a wake serves the request; a user's own does not.
+            // A turn started by a wake or another seat's message serves the request; a user's own
+            // does not.
             if let Some(task) = context.task()
                 && (wake.is_some()
-                    || pending_message.is_some_and(|message| message.user_message.is_none()))
+                    || pending_message.is_some_and(|message| {
+                        message.user_message.is_none() || message.from_seat != run.seat
+                    }))
             {
                 crate::requests::start(&transaction, task)?;
             }

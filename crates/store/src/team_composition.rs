@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{ObjectUse, TeamObjectRemoval};
 use hull_core::{
-    CreatePodInput, Message, MissionId, RenamePodInput, RenameSeatInput, SetSeatPodInput, TaskId,
+    CreatePodInput, Message, MissionId, RenamePodInput, RenameSeatInput, SetSeatPodInput,
     TeamObject,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
@@ -324,12 +324,15 @@ impl Store {
             )?;
             transaction.execute("DELETE FROM decisions WHERE requester_seat_id=?1", [&seat_id])?;
             let withdrawn = self.withdraw_about_seat(&transaction, seat, Actor::Seat(owner))?;
-            transaction.execute(
-                "UPDATE tasks SET state='cancelled',revision=revision+1 WHERE project_id=?1 AND owner=?2 AND state='pending'",
-                params![project_id, seat_id],
-            )?;
+            let cancelled = transaction
+                .prepare("UPDATE tasks SET state='cancelled',revision=revision+1 WHERE project_id=?1 AND owner=?2 AND state='pending' RETURNING id")?
+                .query_map(params![project_id, seat_id], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
             transaction.execute("UPDATE activity SET seat_id=NULL WHERE seat_id=?1", [&seat_id])?;
             transaction.execute("DELETE FROM seats WHERE id=?1", [&seat_id])?;
+            for task in cancelled {
+                crate::runs::close_ended_task(&transaction, crate::parse_id(&task)?)?;
+            }
             transaction.commit()?;
             Ok(withdrawn)
         })
@@ -361,33 +364,31 @@ impl Store {
         })
     }
 
-    /// The mission's unfinished tasks that a seat asked for from outside it, each with its owner.
+    /// Answers each request made into the mission from outside it with why it ends. Call before
+    /// stopping the mission's runs, so no request waiting on one answers with less.
     ///
     /// # Errors
-    /// Returns an error if the read fails or a stored ID is malformed.
-    pub fn mission_requests_from_outside(
+    /// Returns an error if the write fails.
+    pub fn answer_requests_into_mission(
         &self,
         project: ProjectId,
         mission: MissionId,
-    ) -> Result<Vec<TaskId>, StoreError> {
+    ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
-            let mut statement = connection.prepare(
-                "SELECT task.id FROM tasks task LEFT JOIN tasks parent ON parent.id=task.parent
-                 WHERE task.project_id=?1 AND task.mission_id=?2
-                   AND task.status IN ('waiting','working') AND parent.mission_id IS NOT ?2",
+            connection.execute(
+                "UPDATE tasks SET status='answered',
+                     reply='The user deleted the mission, so this work was cancelled before it finished.'
+                 WHERE project_id=?1 AND mission_id=?2 AND status IN ('waiting','working')
+                     AND (SELECT mission_id FROM tasks parent WHERE parent.id=tasks.parent) IS NOT ?2",
+                [project.to_string(), mission.to_string()],
             )?;
-            let rows = statement.query_map([project.to_string(), mission.to_string()], |row| {
-                row.get::<_, String>(0)
-            })?;
-            rows.map(|row| crate::parse_id(&row?)).collect()
+            Ok(())
         })
     }
 
     /// The user's delete: the mission's unfinished tasks, their queued messages and wakes, its open
     /// questions and its routines go with it. Finished results and chats stay, as they do when an
-    /// agent removes a mission. Each of `outside` it cancels, as
-    /// [`Store::mission_requests_from_outside`] listed them before the runs stopped, is answered
-    /// with why.
+    /// agent removes a mission.
     ///
     /// # Errors
     /// Returns an error if the mission is gone, one of its runs is still going, or persistence fails.
@@ -395,7 +396,6 @@ impl Store {
         &self,
         project: ProjectId,
         mission: MissionId,
-        outside: &[TaskId],
     ) -> Result<TeamObjectRemoval, StoreError> {
         self.with_connection(|connection| {
             let transaction =
@@ -432,15 +432,6 @@ impl Store {
                 &format!("UPDATE tasks SET state='cancelled', revision=revision+1 WHERE id IN ({unfinished})"),
                 rusqlite::params_from_iter(&ids),
             )?;
-            // One that finished before the delete keeps its own answer.
-            for task in outside {
-                transaction.execute(
-                    "UPDATE tasks SET status='answered',
-                         reply='The user deleted the mission, so this work was cancelled before it finished.'
-                     WHERE id=?1 AND state='cancelled' AND reply IS NULL AND reply_message_id IS NULL",
-                    [task.to_string()],
-                )?;
-            }
             delete_routines(&transaction, project, |routine| {
                 routine.scope.mission() == Some(mission)
             })?;

@@ -24,13 +24,14 @@ macro_rules! held {
         )
     };
 }
-/// [`held!`] without the requests sent for the task.
+/// [`held!`] without the requests sent for the task. A message a turn will read holds it, as does
+/// an interrupting notice, but not one the user typed.
 macro_rules! own_hold {
     ($task:literal) => {
         concat!(
             "(EXISTS(SELECT 1 FROM pending_messages WHERE task_id=",
             $task,
-            " AND claimed_run IS NULL AND message_json IS NULL)
+            " AND claimed_run IS NULL AND (message_json IS NULL OR is_notice=1))
               OR EXISTS(SELECT 1 FROM wake_intents wake WHERE wake.task_id=",
             $task,
             " AND wake.state='pending' AND wake.stop_reason IS NULL
@@ -131,10 +132,13 @@ pub(crate) fn end_run(
                 " THEN NULL ELSE COALESCE((SELECT text FROM run_final_replies WHERE run_id=?2),
                       outcome_result) END WHERE id=?1 AND ?3 IS NULL"
             ),
-            // A change no turn has read yet keeps the request waiting for the turn that reads it.
+            // A change from the requester that no turn has read yet keeps the request waiting for
+            // the turn that reads it.
             RunState::Failed => {
                 "UPDATE tasks SET reply=CASE WHEN EXISTS(SELECT 1 FROM pending_messages
-                     WHERE task_id=tasks.id AND claimed_run IS NULL) THEN NULL ELSE ?3 END
+                     WHERE task_id=tasks.id AND claimed_run IS NULL AND from_seat=tasks.requester_seat
+                         AND id IS NOT json_extract(tasks.input_json,'$[0].id'))
+                     THEN NULL ELSE ?3 END
                  WHERE id=?1 AND ?2 IS NOT NULL"
             }
             RunState::Running | RunState::Cancelled | RunState::Interrupted => {
