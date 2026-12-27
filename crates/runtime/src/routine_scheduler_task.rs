@@ -328,7 +328,7 @@ async fn scan_and_fire(
                 return Ok(None);
             }
             if let Some(retry_at) =
-                dispatch_due_wakes(runtime, contexts, Some(project), now, stop).await?
+                dispatch_due_wakes(runtime, contexts, project, now, stop).await?
             {
                 earliest = Some(earliest.map_or(retry_at, |current| current.min(retry_at)));
             }
@@ -338,9 +338,7 @@ async fn scan_and_fire(
         };
         due_project_cursor = Some(next);
     }
-    if let Some(retry_at) = dispatch_due_wakes(runtime, contexts, None, now, stop).await? {
-        earliest = Some(earliest.map_or(retry_at, |current| current.min(retry_at)));
-    }
+    deliver_ready_continuations(runtime, contexts, &active_projects, stop).await?;
 
     // The bounded resync also discovers retry deadlines persisted before this Runtime started.
     Ok(earliest
@@ -350,10 +348,67 @@ async fn scan_and_fire(
         .min())
 }
 
+/// Hands each finished command's result and each answer to its seat. One that cannot start stays
+/// saved like any message and is tried again after a restart or a change to the model or project,
+/// so a persistent error never loops.
+async fn deliver_ready_continuations(
+    runtime: &crate::Runtime,
+    contexts: Option<&ProjectRuntimeContexts>,
+    active_projects: &[ProjectId],
+    stop: &CancellationToken,
+) -> Result<(), crate::RuntimeError> {
+    let ready = runtime
+        .store_call(|store| store.ready_continuations())
+        .await?;
+    for message in ready {
+        if stop.is_cancelled() {
+            break;
+        }
+        let project = message.work.map(|(project, _)| project);
+        if let Some(project) = project {
+            if !active_projects.contains(&project) {
+                continue;
+            }
+            if let Some(contexts) = contexts
+                && !contexts.open_for_due_work(project).await
+            {
+                continue;
+            }
+            if !runtime.has_project_context(project)
+                || runtime.bound_project_root(project).await.is_err()
+            {
+                continue;
+            }
+        }
+        if !runtime
+            .inner
+            .handed_over
+            .lock()
+            .map_err(|_| crate::RuntimeError::StoreWorkerFailed)?
+            .insert(message.id)
+        {
+            continue;
+        }
+        match runtime.start_delivery(message).await {
+            Ok(started) => runtime.observe_delivery(started),
+            Err(crate::RuntimeError::RunSteered) => (),
+            Err(error) => {
+                tracing::warn!(%error, "saved result could not start its seat's turn");
+                // A seat without a usable model shows that on its card.
+                drop(runtime.inner.changes.send(crate::RuntimeChange::Data {
+                    project,
+                    decision: None,
+                }));
+            }
+        }
+    }
+    Ok(())
+}
+
 async fn dispatch_due_wakes(
     runtime: &crate::Runtime,
     contexts: Option<&ProjectRuntimeContexts>,
-    project: Option<ProjectId>,
+    project: ProjectId,
     now: Timestamp,
     stop: &CancellationToken,
 ) -> Result<Option<Timestamp>, crate::RuntimeError> {
@@ -363,16 +418,10 @@ async fn dispatch_due_wakes(
         if stop.is_cancelled() {
             break;
         }
-        let page = if let Some(project) = project {
-            runtime
-                .pending_wakes_due_page(project, now, cursor, crate::MAX_DUE_WAKE_PAGE_SIZE)
-                .await?
-        } else {
-            runtime
-                .pending_host_wakes_due_page(now, cursor, crate::MAX_DUE_WAKE_PAGE_SIZE)
-                .await?
-        };
-        if let (Some(project), Some(contexts), false) = (project, contexts, page.wakes.is_empty())
+        let page = runtime
+            .pending_wakes_due_page(project, now, cursor, crate::MAX_DUE_WAKE_PAGE_SIZE)
+            .await?;
+        if let (Some(contexts), false) = (contexts, page.wakes.is_empty())
             && !contexts.open_for_due_work(project).await
         {
             return Ok(earliest_retry);
@@ -381,7 +430,7 @@ async fn dispatch_due_wakes(
             if stop.is_cancelled() {
                 return Ok(earliest_retry);
             }
-            if let Some(retry_at) = dispatch_due_wake(runtime, project, wake).await? {
+            if let Some(retry_at) = dispatch_due_wake(runtime, Some(project), wake).await? {
                 earliest_retry =
                     Some(earliest_retry.map_or(retry_at, |current| current.min(retry_at)));
             }

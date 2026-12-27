@@ -47,7 +47,7 @@ fn held_hull_progress_survives_migration_and_two_reopens_once() {
         "ALTER TABLE tasks ADD COLUMN outcome_audience TEXT CHECK(outcome_audience IN ('user','team'));
          ALTER TABLE tasks ADD COLUMN source_revision_json TEXT;
          ALTER TABLE pending_messages DROP COLUMN is_notice;
-         ALTER TABLE runs DROP COLUMN user_joined; ALTER TABLE runs DROP COLUMN continues_run; ALTER TABLE runs DROP COLUMN answer_context;
+         ALTER TABLE runs DROP COLUMN user_joined; ALTER TABLE runs DROP COLUMN continues_run; ALTER TABLE runs DROP COLUMN answer_context; DROP TABLE commands; ALTER TABLE pending_messages DROP COLUMN context; ALTER TABLE pending_messages DROP COLUMN continues_run; ALTER TABLE pending_messages DROP COLUMN decision_id; ALTER TABLE decisions DROP COLUMN continuation_stop;
          ALTER TABLE seats DROP COLUMN unread_reply;
          ALTER TABLE decisions DROP COLUMN about_seat_id;
          DROP TRIGGER waiting_request_stops_with_its_work;

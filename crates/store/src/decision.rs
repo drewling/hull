@@ -397,9 +397,8 @@ fn load_decision_record(
     project: Option<ProjectId>,
     decision: DecisionId,
 ) -> Result<DecisionRecord, StoreError> {
-    let mut statement = transaction.prepare(
-        "SELECT d.*,w.stop_reason FROM decisions d LEFT JOIN wake_intents w ON w.decision_id=d.decision_id WHERE d.project_id IS ?1 AND d.decision_id=?2",
-    )?;
+    let mut statement =
+        transaction.prepare("SELECT * FROM decisions WHERE project_id IS ?1 AND decision_id=?2")?;
     let mut rows = statement.query(params![
         project.map(|id| id.to_string()),
         decision.to_string()
@@ -408,7 +407,7 @@ fn load_decision_record(
         .next()?
         .ok_or(StoreError::Decision(crate::DecisionErrorKind::NotFound))?;
     let answer: Option<String> = row.get("answer_command_json")?;
-    let continuation_stop: Option<String> = row.get("stop_reason")?;
+    let continuation_stop: Option<String> = row.get("continuation_stop")?;
     let record = DecisionRecord {
         snapshot: read_decision_snapshot(row)?,
         answer: answer

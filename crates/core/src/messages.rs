@@ -1,4 +1,7 @@
-use crate::{ArtifactRef, ContentHash, MessageId, ProjectFolders, ProviderCallId, ToolCallId};
+use crate::{
+    ArtifactRef, ContentHash, DecisionResponsePayload, DecisionValue, MessageId, ProjectFolders,
+    ProviderCallId, ToolCallId,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 use std::{path::PathBuf, sync::Arc};
@@ -233,6 +236,59 @@ pub const COMMAND_SENDER: &str = "Background command";
 pub const COMMAND_FINISHED: &str = "Background command finished.";
 const COMMAND_STOPPED: &str = "Background command tracking stopped.";
 
+const ANSWERED: &str =
+    "your earlier question for this task. Use this structured response to continue the same work:";
+
+/// The results in a saved shell completion, as the model reads them.
+fn command_results(context: &JsonValue) -> String {
+    let results = context["results"].as_array().map_or(&[][..], Vec::as_slice);
+    results
+        .iter()
+        .map(|entry| {
+            let result = &entry["result"];
+            format!(
+                "{COMMAND_FINISHED} status {}; exit code {}; {} bytes of output. Its durable result is:\n{}",
+                result["status"].as_str().unwrap_or("unknown"),
+                result["exit_code"]
+                    .as_i64()
+                    .map_or("none".to_owned(), |code| code.to_string()),
+                result["output_bytes"].as_u64().unwrap_or(0),
+                result
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// What the person who answered saw: their answer and note.
+fn answer_display(context: &JsonValue) -> Option<String> {
+    let response =
+        serde_json::from_value::<DecisionResponsePayload>(context.get("response")?.clone()).ok()?;
+    let selected = context
+        .get("selected_option")
+        .and_then(JsonValue::as_str)
+        .unwrap_or("Answer");
+    let answer = match response {
+        DecisionResponsePayload::Choose {
+            value: DecisionValue::Text(value),
+        } => value,
+        DecisionResponsePayload::ResolveBlock { answer } => answer,
+        DecisionResponsePayload::Reject {
+            reason: Some(reason),
+        } => reason,
+        DecisionResponsePayload::Defer { until: Some(until) } => format!("{selected}: {until}"),
+        _ => selected.to_owned(),
+    };
+    let note = context
+        .get("note")
+        .and_then(JsonValue::as_str)
+        .filter(|note| !note.trim().is_empty());
+    Some(match note {
+        Some(note) => format!("{answer}\n\n{note}"),
+        None => answer,
+    })
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(from = "MessageRepr", into = "MessageRepr")]
 pub struct Message {
@@ -350,6 +406,33 @@ impl Message {
             }],
         )
         .with_sender_label(COMMAND_SENDER.to_owned())
+    }
+
+    /// What a seat reads when its finished background command or answered question comes back.
+    /// `context` is what was saved for it.
+    #[must_use]
+    pub fn continuation(id: MessageId, context: &str) -> Self {
+        let data: JsonValue = serde_json::from_str(context).unwrap_or_default();
+        let message = |text| Self::new(id, Role::User, vec![ContentBlock::Text { text }]);
+        if data["kind"] == "shell_completion" {
+            // The turn that reads it may not hold the original call, and providers reject a tool
+            // result without one, so it reads as a message.
+            return message(command_results(&data)).with_sender_label(COMMAND_SENDER.to_owned());
+        }
+        let away = data["source"] == "away";
+        let source = if away {
+            "Hull in Away mode answered"
+        } else {
+            "The user answered"
+        };
+        let mut answer = message(format!("{source} {ANSWERED}\n{context}"));
+        if let Some(display) = answer_display(&data) {
+            answer = answer.with_display_text(display);
+        }
+        if away {
+            answer = answer.with_sender_label("Hull, while you were away".to_owned());
+        }
+        answer
     }
 
     /// Whether Hull added this to tell a seat how its background command ended. The chat shows

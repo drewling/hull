@@ -45,13 +45,13 @@ pub fn run_starts(runtime: &Runtime) -> RunStarts {
     RunStarts(runtime.subscribe_changes())
 }
 
-/// Asks and answers the scripted host question, returning its pending continuation.
+/// Asks and answers the scripted host question, leaving the answer queued for Hull.
 ///
 /// # Errors
-/// Returns an error if a Runtime operation fails or the expected question, option, or wake is absent.
-pub async fn answered_host_wake(
+/// Returns an error if a Runtime operation fails or the expected question or option is absent.
+pub async fn answered_host_question(
     runtime: &Runtime,
-) -> Result<hull_core::WakeIntent, Box<dyn std::error::Error + Send + Sync>> {
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     runtime
         .send_to_seat(DeliverSeatMessageInput {
             steer_busy: false,
@@ -94,13 +94,7 @@ pub async fn answered_host_wake(
             continuation_wake: Some(WakeId::new()),
         })
         .await?;
-    runtime
-        .pending_host_wakes_due_page(Timestamp::now(), None, 10)
-        .await?
-        .wakes
-        .into_iter()
-        .next()
-        .ok_or_else(|| "expected a host continuation wake".into())
+    Ok(())
 }
 
 /// Seeds Inbox states that the successful `ask_user` tool cannot produce.

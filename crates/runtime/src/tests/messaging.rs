@@ -470,6 +470,7 @@ async fn admitted_pending_message_is_consumed_before_provider_turn() {
                 display_text: None,
                 created_at: Timestamp::now(),
                 user_message: None,
+                context: None,
             },
             None,
         )
@@ -487,6 +488,7 @@ async fn admitted_pending_message_is_consumed_before_provider_turn() {
         display_text: None,
         created_at: Timestamp::now(),
         user_message: None,
+        context: None,
     };
     let input = saved_input(
         message.id,
@@ -747,6 +749,7 @@ async fn save_request(
         display_text: None,
         created_at: Timestamp::now(),
         user_message: None,
+        context: None,
     };
     let work = hull_core::CreateWorkInput {
         task,
@@ -1107,6 +1110,7 @@ async fn a_reply_already_consumed_with_its_group_clears_the_hull_queue_without_a
         display_text: None,
         created_at: Timestamp::now(),
         user_message: None,
+        context: None,
     };
     let queued = input(saved_input(reply.id, ("Bravo", "Bravo", &reply.text)));
     let run = queued.execution.run;
@@ -1965,9 +1969,7 @@ async fn deleting_a_mission_stops_the_commands_its_finished_runs_left() {
         if let Some(task) = serves {
             let id = command.id.clone();
             runtime
-                .store_call(move |store| {
-                    store.reserve_shell_completion_wake(Some(ids.project), task, seat, run, &id)
-                })
+                .store_call(move |store| store.reserve_command(task, run, &id))
                 .await
                 .unwrap();
         }

@@ -1,5 +1,6 @@
 use super::{Message, NewRun, RunContext, Store, StoreError, TransactionBehavior, WakeId, params};
 use hull_core::RunTarget;
+use rusqlite::OptionalExtension;
 
 /// Optional inputs persisted as part of the Generate admission transaction.
 #[derive(Clone, Copy, Debug, Default)]
@@ -31,9 +32,11 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(pending) = pending_message {
-                consume_pending_message(&transaction, run, pending, initial_user_turn)?;
-            }
+            let continued = pending_message
+                .map(|pending| {
+                    consume_pending_message(&transaction, run, pending, initial_user_turn)
+                })
+                .transpose()?;
             if let RunTarget::Project { task, .. } = run.target {
                 // Only a new user turn can retry failed or interrupted work on the same task.
                 if wake.is_none() && pending_message.is_none()
@@ -51,12 +54,18 @@ impl Store {
                 crate::chat_reset::apply_chat_reset(&transaction, run.seat, run.id, task)?;
             }
             let context = super::runs::begin_run_in_transaction(&transaction, run)?;
+            if let Some((source_run, answer)) = continued {
+                transaction.execute(
+                    "UPDATE runs SET continues_run=?2,answer_context=?3 WHERE id=?1",
+                    params![run.id.to_string(), source_run, answer],
+                )?;
+            }
             // A turn started by a wake or another seat's message serves the request; a user's own
             // does not.
             if let Some(task) = context.task()
                 && (wake.is_some()
                     || pending_message.is_some_and(|message| {
-                        message.user_message.is_none() || message.from_seat != run.seat
+                        !message.typed_by_user()
                     }))
             {
                 crate::requests::start(&transaction, task)?;
@@ -152,7 +161,7 @@ fn consume_pending_message(
     run: &NewRun,
     pending: &crate::PendingMessage,
     initial_user_turn: Option<&Message>,
-) -> Result<(), StoreError> {
+) -> Result<(Option<String>, Option<String>), StoreError> {
     let project_task = match run.target {
         RunTarget::Project { project, task } => Some((project, task)),
         RunTarget::Host => None,
@@ -165,12 +174,13 @@ fn consume_pending_message(
     {
         return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
     }
-    let changed = transaction.execute(
-        "DELETE FROM pending_messages WHERE id=?1 AND seat_id=?2",
-        params![pending.id.to_string(), pending.seat.to_string()],
-    )?;
-    if changed != 1 {
-        return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
-    }
-    Ok(())
+    transaction
+        .query_row(
+            "DELETE FROM pending_messages WHERE id=?1 AND seat_id=?2
+             RETURNING continues_run,CASE WHEN decision_id IS NOT NULL THEN context END",
+            params![pending.id.to_string(), pending.seat.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?
+        .ok_or(StoreError::Run(crate::RunErrorKind::InvalidTransition))
 }

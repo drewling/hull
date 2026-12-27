@@ -52,9 +52,9 @@ impl Store {
     ) -> Result<Vec<(String, Option<String>)>, StoreError> {
         self.with_connection(|connection| {
             let mut statement = connection.prepare(
-                "SELECT shell_task_id, continuation_context
-                 FROM wake_intents WHERE source_run_id=?1 AND project_id IS ?2
-                 AND shell_task_id IS NOT NULL AND (stop_reason IS NULL OR continuation_context IS NOT NULL)",
+                "SELECT c.id,c.result FROM commands c JOIN runs ON runs.id=c.run_id
+                 WHERE c.run_id=?1 AND runs.project_id IS ?2
+                     AND (c.running OR c.result IS NOT NULL)",
             )?;
             let rows = statement.query_map(
                 params![run.to_string(), project.map(|id| id.to_string())],
@@ -78,8 +78,9 @@ impl Store {
             // Most prompts leave nothing behind. Use the indexes before walking any history.
             let unfinished: bool = connection.query_row(
                 "SELECT EXISTS(SELECT 1 FROM tasks WHERE parent=?2 AND status IS NOT NULL)
-                     OR EXISTS(SELECT 1 FROM wake_intents WHERE source_run_id=?1
-                         AND shell_task_id IS NOT NULL AND stop_reason IS NULL)",
+                     OR EXISTS(SELECT 1 FROM commands WHERE run_id=?1 AND running)
+                     OR EXISTS(SELECT 1 FROM pending_messages WHERE continues_run=?1)
+                     OR EXISTS(SELECT 1 FROM runs WHERE continues_run=?1)",
                 [run.to_string(), task.to_string()],
                 |row| row.get(0),
             )?;
@@ -109,8 +110,8 @@ impl Store {
             let mut active = Vec::new();
             let mut pending = Vec::new();
             let mut waiting: bool = connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM wake_intents WHERE task_id=?1
-                     AND shell_task_id IS NOT NULL AND state='pending' AND stop_reason IS NULL)",
+                "SELECT EXISTS(SELECT 1 FROM commands WHERE task_id=?1 AND running)
+                     OR EXISTS(SELECT 1 FROM pending_messages WHERE task_id=?1 AND context IS NOT NULL)",
                 [task.to_string()],
                 |row| row.get(0),
             )?;

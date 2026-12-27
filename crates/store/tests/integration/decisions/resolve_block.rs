@@ -1,5 +1,5 @@
 use super::*;
-use crate::pending_wakes;
+use crate::queued_answers;
 use hull_core::{
     BlockedWorkContext, BlockedWorkItem, DecisionHistoryPage, DecisionOptionId,
     DecisionQuestionKind, DecisionResponseKind, DecisionResponsePayload, WakeId,
@@ -61,7 +61,7 @@ fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
         ))
     ));
     assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
-    assert_eq!(pending_wakes(&store, project).unwrap(), Vec::new());
+    assert!(queued_answers(&store, Some(project)).is_empty());
     assert_eq!(store.user_profile().unwrap(), profile_before);
     assert_eq!(history(&store, project, decision), history_before);
     assert_eq!(
@@ -83,7 +83,7 @@ fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
     );
     store.answer_decision(answer).unwrap();
     assert_eq!(store.user_profile().unwrap(), profile_after);
-    assert_eq!(pending_wakes(&store, project).unwrap().len(), 1);
+    assert_eq!(queued_answers(&store, Some(project)).len(), 1);
     assert_eq!(
         store
             .work_snapshot(project, task, 10)
@@ -109,7 +109,7 @@ fn duplicate_wake_rolls_back_unblock_and_answer() {
             .is_err()
     );
     assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
-    assert_eq!(pending_wakes(&store, project).unwrap().len(), 1);
+    assert_eq!(queued_answers(&store, Some(project)).len(), 1);
     let record = decision_record(&store, project, decision);
     assert_eq!(record.snapshot.request.state, DecisionState::Open);
     assert!(record.answer.is_none());

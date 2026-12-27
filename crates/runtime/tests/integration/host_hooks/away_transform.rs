@@ -81,14 +81,6 @@ async fn transformed_host_answer_fails_closed_when_effective_input_is_not_durabl
     assert!(transcript.blocks.iter().any(|block| block.message.content().iter().any(|item| matches!(item,
         ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "unrecorded_hook_input")
     ))));
-    assert!(
-        runtime
-            .pending_host_wakes_due_page(hull_core::Timestamp::now(), None, 10)
-            .await
-            .unwrap()
-            .wakes
-            .is_empty()
-    );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     server.join().unwrap();
 }

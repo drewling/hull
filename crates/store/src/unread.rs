@@ -55,6 +55,8 @@ impl Store {
             let mut statement = connection.prepare(
                 "SELECT s.id,s.project_id,s.unread_reply='failed',
                     NOT EXISTS(SELECT 1 FROM runs WHERE seat_id=s.id AND state='running')
+                    AND NOT EXISTS(SELECT 1 FROM commands JOIN runs ON runs.id=run_id
+                        WHERE runs.seat_id=s.id AND running)
                     AND NOT EXISTS(SELECT 1 FROM wake_intents
                         WHERE target_seat=s.id AND state='pending' AND stop_reason IS NULL)
                     AND (s.unread_reply='failed' OR (

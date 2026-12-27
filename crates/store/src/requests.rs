@@ -32,12 +32,12 @@ macro_rules! own_hold {
             "(EXISTS(SELECT 1 FROM pending_messages WHERE task_id=",
             $task,
             " AND claimed_run IS NULL AND (message_json IS NULL OR is_notice=1))
-              OR EXISTS(SELECT 1 FROM wake_intents wake WHERE wake.task_id=",
+              OR EXISTS(SELECT 1 FROM wake_intents WHERE task_id=",
             $task,
-            " AND wake.state='pending' AND wake.stop_reason IS NULL
-                  AND NOT EXISTS(SELECT 1 FROM transcripts JOIN runs source ON source.id=run_id
-                      WHERE message_id=wake.id AND run_id=wake.source_run_id
-                          AND source.state<>'failed'))
+            " AND state='pending' AND stop_reason IS NULL)
+              OR EXISTS(SELECT 1 FROM commands WHERE running AND task_id=",
+            $task,
+            ")
               OR EXISTS(SELECT 1 FROM decisions JOIN runs asked ON asked.id=source_run_id
                   WHERE asked.task_id=",
             $task,

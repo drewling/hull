@@ -55,8 +55,18 @@ pub struct PendingMessage {
     /// Optional user-facing summary; model-facing text remains unchanged.
     pub display_text: Option<String>,
     pub created_at: Timestamp,
-    /// A saved user message or already-framed notice. Other rows are framed on delivery.
+    /// A saved user message, notice or continuation as read. Other rows are framed on delivery.
     pub user_message: Option<Message>,
+    /// A finished command's result or an answered question, as saved; `user_message` reads it.
+    pub context: Option<String>,
+}
+
+impl PendingMessage {
+    /// Whether the user typed this message to its seat while the seat was busy.
+    #[must_use]
+    pub fn typed_by_user(&self) -> bool {
+        self.user_message.is_some() && self.from_seat == self.seat && self.context.is_none()
+    }
 }
 
 /// A request a running turn could be working for; see [`Store::turn_requests`].
@@ -92,6 +102,22 @@ pub(super) fn insert_pending_in_transaction(
     Ok(())
 }
 
+/// Queues a finished command's result or an answered question for its seat, continuing
+/// `source_run`'s work.
+pub(crate) fn insert_continuation(
+    transaction: &Transaction<'_>,
+    (id, seat, task): (MessageId, SeatId, Option<TaskId>),
+    context: &str,
+    (source_run, decision): (Option<RunId>, Option<&str>),
+) -> Result<(), StoreError> {
+    transaction.execute(
+        "INSERT INTO pending_messages(id,seat_id,task_id,from_seat,from_name,text,created_at,context,continues_run,decision_id)
+         VALUES(?1,?2,?3,?2,(SELECT name FROM seats WHERE id=?2),'',?4,?5,?6,?7)",
+        params![id.to_string(), seat.to_string(), task.map(|id| id.to_string()), timestamp_text(Timestamp::now()), context, source_run.map(|id| id.to_string()), decision],
+    )?;
+    Ok(())
+}
+
 pub(super) fn triage_message_fingerprint(message: &PendingMessage) -> Result<[u8; 32], StoreError> {
     let bytes = serde_json::to_vec(&(
         message.id,
@@ -111,7 +137,7 @@ pub(super) fn read_hull_pending(
     id: MessageId,
 ) -> Result<Option<PendingMessage>, StoreError> {
     let row: Option<(String, Option<String>, String)> = transaction.query_row(
-        "SELECT text,display_text,created_at FROM pending_messages WHERE id=?1 AND seat_id=?2 AND from_seat=?2 AND task_id IS NULL",
+        "SELECT text,display_text,created_at FROM pending_messages WHERE id=?1 AND seat_id=?2 AND from_seat=?2 AND task_id IS NULL AND context IS NULL",
         params![id.to_string(), hull.to_string()], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     ).optional()?;
     let Some((text, display_text, created_at)) = row else {
@@ -126,6 +152,7 @@ pub(super) fn read_hull_pending(
         display_text,
         created_at: parse_timestamp(&created_at)?,
         user_message: None,
+        context: None,
     }))
 }
 
@@ -295,6 +322,7 @@ pub(crate) fn release_held_progress(
             display_text,
             created_at: parse_timestamp(&created_at)?,
             user_message: None,
+            context: None,
         };
         let notice = framed_notice(transaction, None, &progress)?;
         transaction.execute(
@@ -693,11 +721,24 @@ impl Store {
         connection: &Connection,
         context: &crate::RunContext,
     ) -> Result<Vec<PendingMessage>, StoreError> {
-        Self::read_pending(connection, context.project(), Some(context.owner), None)
+        let mut waiting =
+            Self::read_pending(connection, context.project(), Some(context.owner), None)?;
+        // A command's result joins only the turn that started the command, or one already reading
+        // that turn's results. Anything else gets a turn of its own.
+        let mut statement = connection.prepare(
+            "SELECT id FROM pending_messages WHERE context IS NOT NULL AND (decision_id IS NOT NULL
+                 OR continues_run IS NOT ?1
+                     AND continues_run IS NOT (SELECT continues_run FROM runs WHERE id=?1))",
+        )?;
+        let later = statement
+            .query_map([context.run.to_string()], |row| row.get::<_, String>(0))?
+            .collect::<Result<std::collections::HashSet<_>, _>>()?;
+        waiting.retain(|message| !later.contains(&message.id.to_string()));
+        Ok(waiting)
     }
 
     /// Attaches everything saved for a seat to its running turn, oldest first, except what the user
-    /// queued and the seat's own wakes. Each request keeps its own task and requester.
+    /// queued and continuations of other turns. Each request keeps its own task and requester.
     ///
     /// # Errors
     /// Rolls back the whole batch if the attempt changed or a transcript write failed.
@@ -724,7 +765,12 @@ impl Store {
             let mut claimed = Vec::with_capacity(pending.len());
             for mut row in pending {
                 let message = match row.user_message.take() {
-                    Some(notice) => notice,
+                    Some(saved) => {
+                        if let (Some(_), Some((_, task))) = (&row.context, row.work) {
+                            crate::requests::start(&transaction, task)?;
+                        }
+                        saved
+                    }
                     None => {
                         let mut note = None;
                         if let Some((_, task)) = row.work
@@ -807,6 +853,45 @@ impl Store {
                 |row| row.get(0),
             )?;
             Ok((format!("Message from {sender}:\n\n{text}"), label))
+        })
+    }
+
+    /// Every queued result or answer whose source turn has ended, oldest first.
+    ///
+    /// # Errors
+    /// Returns an error if the read fails or a stored value is malformed.
+    pub fn ready_continuations(&self) -> Result<Vec<PendingMessage>, StoreError> {
+        self.with_connection(|connection| {
+            let ready = {
+                let mut statement = connection.prepare(
+                    "SELECT queued.id,seats.project_id FROM pending_messages queued
+                     JOIN seats ON seats.id=queued.seat_id
+                     WHERE queued.context IS NOT NULL AND queued.claimed_run IS NULL
+                         AND NOT EXISTS(SELECT 1 FROM runs
+                             WHERE id=queued.continues_run AND state='running')
+                     ORDER BY queued.created_at,queued.rowid",
+                )?;
+                let rows = statement.query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+                })?;
+                rows.collect::<Result<Vec<_>, _>>()?
+            };
+            let mut queued = std::collections::HashMap::new();
+            let mut messages = Vec::with_capacity(ready.len());
+            for (id, project) in ready {
+                let project = project.as_deref().map(parse_id).transpose()?;
+                if let std::collections::hash_map::Entry::Vacant(entry) = queued.entry(project) {
+                    entry.insert(Self::read_pending(connection, project, None, None)?);
+                }
+                let id: MessageId = parse_id(&id)?;
+                messages.extend(
+                    queued[&project]
+                        .iter()
+                        .find(|message| message.id == id)
+                        .cloned(),
+                );
+            }
+            Ok(messages)
         })
     }
 
@@ -1026,6 +1111,12 @@ impl Store {
                     RETURNING id"))?
                 .query_map(arguments, |row| row.get::<_, String>(0))?
                 .collect::<Result<Vec<_>, _>>()?;
+            transaction.execute(
+                &format!("UPDATE decisions SET continuation_stop='cancelled' WHERE decision_id IN (
+                    SELECT decision_id FROM pending_messages WHERE seat_id IN ({seats}))"),
+                &arguments[..2],
+            )?;
+            let commands = crate::background_commands::stop_seat_commands(&transaction, project, seat)?;
             let messages = transaction.execute(
                 &format!("DELETE FROM pending_messages WHERE is_notice=0 AND seat_id IN ({seats})"),
                 &arguments[..2],
@@ -1038,7 +1129,7 @@ impl Store {
                 crate::runs::close_ended_task(&transaction, parse_id(&task)?)?;
             }
             transaction.commit()?;
-            Ok(messages + wakes)
+            Ok(messages + commands + wakes)
         })
     }
 
@@ -1191,13 +1282,13 @@ impl Store {
         claimed_run: Option<RunId>,
     ) -> Result<Vec<PendingMessage>, StoreError> {
         let mut statement = connection.prepare(
-                "SELECT pending_messages.id, pending_messages.seat_id, pending_messages.task_id, pending_messages.from_seat, pending_messages.text, pending_messages.display_text, pending_messages.created_at, pending_messages.message_json
+                "SELECT pending_messages.id, pending_messages.seat_id, pending_messages.task_id, pending_messages.from_seat, pending_messages.text, pending_messages.display_text, pending_messages.created_at, pending_messages.message_json, pending_messages.context
                  FROM pending_messages JOIN seats ON seats.id = pending_messages.seat_id
                  WHERE seats.project_id IS ?1 AND claimed_run IS ?3 AND (is_notice=0 OR (?2 IS NOT NULL AND task_id IS NULL) OR (?2 IS NULL AND task_id IS NOT NULL))
                  AND NOT (seats.project_id IS NULL AND pending_messages.task_id IS NOT NULL)
-                 -- A seat's own wakes and Hull's triage keep their own turn and its checks.
+                 -- What the user queued and Hull's triage keep their own turn and its checks.
                  AND (?2 IS NULL OR (pending_messages.seat_id=?2 AND ((is_notice=1 AND task_id IS NULL) OR (message_json IS NULL
-                    AND pending_messages.from_seat<>?2))))
+                    AND (pending_messages.from_seat<>?2 OR context IS NOT NULL)))))
                  ORDER BY pending_messages.created_at, pending_messages.rowid",
             )?;
         let rows = statement.query_map(
@@ -1216,21 +1307,29 @@ impl Store {
                     row.get::<_, Option<String>>(5)?,
                     row.get::<_, String>(6)?,
                     row.get::<_, Option<String>>(7)?,
+                    row.get::<_, Option<String>>(8)?,
                 ))
             },
         )?;
         let mut messages = Vec::new();
         for row in rows {
-            let (id, seat, task, from_seat, text, display_text, created_at, message) = row?;
+            let (id, seat, task, from_seat, text, display_text, created_at, message, context) =
+                row?;
+            let id = parse_id(&id)?;
+            let user_message = match &context {
+                Some(context) => Some(Message::continuation(id, context)),
+                None => message.as_deref().map(serde_json::from_str).transpose()?,
+            };
             messages.push(PendingMessage {
-                id: parse_id(&id)?,
+                id,
                 seat: parse_id(&seat)?,
                 work: project.zip(task.as_deref().map(parse_id).transpose()?),
                 from_seat: parse_id(&from_seat)?,
                 text,
                 display_text,
                 created_at: parse_timestamp(&created_at)?,
-                user_message: message.as_deref().map(serde_json::from_str).transpose()?,
+                user_message,
+                context,
             });
         }
         Ok(messages)
@@ -1238,8 +1337,8 @@ impl Store {
 }
 
 /// Whether a host run was started from a direct user turn, rather than a wake or a teammate
-/// message. Wakes can persist synthetic user context, so they are excluded by durable wake
-/// admission; a direct initial turn is persisted at sequence one.
+/// message. A continuation carries on another run and reads as a user turn, so it is excluded; a
+/// direct initial turn is persisted at sequence one.
 fn run_has_direct_user_turn(transaction: &Transaction<'_>, run: RunId) -> Result<bool, StoreError> {
     let message: Option<String> = transaction
         .query_row(
@@ -1248,8 +1347,7 @@ fn run_has_direct_user_turn(transaction: &Transaction<'_>, run: RunId) -> Result
              JOIN transcripts transcript ON transcript.run_id=runs.id
              WHERE runs.id=?1 AND runs.project_id IS NULL
                AND transcript.sequence=1 AND transcript.attempt=1 AND NOT transcript.rewound
-               AND NOT EXISTS(SELECT 1 FROM wake_intents wake
-                              WHERE wake.delivered_run_id=runs.id)
+               AND runs.continues_run IS NULL
              ORDER BY transcript.id LIMIT 1",
             [run.to_string()],
             |row| row.get(0),
@@ -1304,37 +1402,24 @@ mod tests {
             )
             .unwrap();
         let delegated = delegate(user_run, "Create the requested report routine.");
-        store
-            .reserve_shell_completion_wake(None, None, SeatId::HULL_LEAD, user_run, "build")
-            .unwrap();
+        store.reserve_command(None, user_run, "build").unwrap();
         store
             .finish_run(user_run, RunState::Completed, SeatId::HULL_LEAD, None)
             .unwrap();
 
         // A shell completion wakes Hull with a user-role continuation that is not the user.
-        let context = r#"{"kind":"shell_completion","results":[]}"#;
+        let context = r#"{"kind":"shell_completion","results":[{"result":{"task_id":"build"}}]}"#;
         store
-            .create_shell_completion_wake_batch(
-                None,
-                SeatId::HULL_LEAD,
-                user_run,
-                &["build".into()],
-                context,
-            )
+            .finish_commands(SeatId::HULL_LEAD, user_run, &["build".into()], context)
             .unwrap();
-        let wake = store
-            .pending_host_wakes_due_page(Timestamp::now(), None, 10)
-            .unwrap()
-            .wakes[0]
-            .id;
+        let queued = store.ready_continuations().unwrap().remove(0);
         let wake_run = RunId::new();
-        let wake_turn = Message::from_text(Role::User, "Background command finished.");
         store
             .admit_generate(
                 &host_run(wake_run),
                 crate::GenerateAdmissionOptions {
-                    initial_user_turn: Some(&wake_turn),
-                    wake: Some((wake, Some(context))),
+                    initial_user_turn: queued.user_message.as_ref(),
+                    pending_message: Some(&queued),
                     ..Default::default()
                 },
             )

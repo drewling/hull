@@ -372,20 +372,31 @@ impl Store {
                 )?;
             }
             if let Some(wake) = input.continuation_wake {
-                let (project, task, owner, source_run) = match scope {
+                let (task, owner, source_run, chat) = match scope {
                     DecisionScope::Host => {
                         let Some(DecisionSource::ToolCall { run, .. }) = snapshot.source else {
                             return Err(StoreError::Decision(crate::DecisionErrorKind::InvalidPayload));
                         };
-                        (None, None, snapshot.request.origin.requester, Some(run.to_string()))
+                        (None, snapshot.request.origin.requester, Some(run.to_string()), true)
                     }
-                    DecisionScope::Project(scope) => {
+                    DecisionScope::Project(_) => {
                         let (task, owner) = if let Some(pin) = snapshot.blocker_pin {
                             (Some(pin.task), pin.owner)
                         } else {
                             (snapshot.request.origin.task, snapshot.request.origin.requester)
                         };
-                        (Some(scope.project().to_string()), task.map(|id| id.to_string()), owner, snapshot.source.map(|source| source.run().to_string()))
+                        let source_run = snapshot.source.map(|source| source.run());
+                        // A chat question has no task of its own to go on with.
+                        let chat = task.is_none();
+                        let task = match (task, source_run) {
+                            (Some(task), _) => Some(task.to_string()),
+                            (None, Some(run)) => crate::runs::load_run(&transaction, run)?
+                                .context
+                                .task()
+                                .map(|task| task.to_string()),
+                            (None, None) => None,
+                        };
+                        (task, owner, source_run.map(|run| run.to_string()), chat)
                     }
                 };
                 let context = serde_json::to_string(&serde_json::json!({
@@ -398,10 +409,26 @@ impl Store {
                     "response": &answer.payload,
                     "note": &answer.note,
                 })).map_err(|source| StoreError::caused(StoreError::Persistence(crate::PersistenceError::MalformedRecord), source))?;
-                transaction.execute(
-                    "INSERT INTO wake_intents(id,project_id,task_id,target_seat,decision_id,source_run_id,state,continuation_context) VALUES(?1,?2,?3,?4,?5,?6,'pending',?7)",
-                    params![wake.to_string(), project, task, owner.to_string(), decision, source_run, context],
+                let source_stopped: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM runs WHERE id=?1 AND state IN ('cancelled','interrupted'))",
+                    [&source_run],
+                    |row| row.get(0),
                 )?;
+                // A task goes on after its asking turn stopped; a Hull chat turn does not.
+                let task = task.as_deref().map(crate::parse_id).transpose()?;
+                if source_stopped && chat {
+                    transaction.execute(
+                        "UPDATE decisions SET continuation_stop='source_interrupted' WHERE decision_id=?1",
+                        [&decision],
+                    )?;
+                } else {
+                    crate::pending_messages::insert_continuation(
+                        &transaction,
+                        (hull_core::MessageId::from_uuid(wake.as_uuid()), owner, task),
+                        &context,
+                        (source_run.as_deref().map(crate::parse_id).transpose()?, Some(&decision)),
+                    )?;
+                }
             }
             transaction.commit()?;
             Ok(())

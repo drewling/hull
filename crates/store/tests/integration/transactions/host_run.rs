@@ -1,13 +1,11 @@
 use crate::{
-    admit_wake, ask_user, create_project, decision_request, host_wakes, manual_answer, new_run,
-    open_store,
+    ask_user, create_project, decision_request, host_wakes, manual_answer, new_run, open_store,
 };
 use hull_core::{
     Actor, DecisionActivityKind, DecisionId, DecisionInboxFilter, DecisionOptionId, DecisionScope,
-    ProjectId, RunId, RunState, RunTarget, SeatId, Timestamp, WakeFailure, WakeId, WakeStopReason,
-    WakeTarget,
+    ProjectId, RunId, RunState, RunTarget, SeatId, WakeId, WakeStopReason,
 };
-use hull_store::{DecisionReadScope, Store, StoreError, WakeIntent};
+use hull_store::{DecisionReadScope, Store, StoreError};
 use tempfile::TempDir;
 
 mod away_authority;
@@ -40,21 +38,6 @@ fn create_host_tool_decision(store: &Store) -> HostDecision {
         })
         .unwrap();
     decision
-}
-
-fn create_answered_host_wake(store: &Store) -> (HostDecision, WakeId) {
-    let decision = create_host_tool_decision(store);
-    let wake = WakeId::new();
-    store
-        .answer_decision(manual_answer(decision.id, decision.option, Some(wake)))
-        .unwrap();
-    (decision, wake)
-}
-
-fn pending_host_wake(store: &Store) -> WakeIntent {
-    let mut wakes = host_wakes(store);
-    assert_eq!(wakes.len(), 1);
-    wakes.remove(0)
 }
 
 fn finish(store: &Store, decision: &HostDecision, state: RunState) {
@@ -104,136 +87,59 @@ fn host_inbox_cursor_requires_host_authorization() {
     ));
 }
 
+fn answer(store: &Store, decision: &HostDecision) {
+    let answer = manual_answer(decision.id, decision.option, Some(WakeId::new()));
+    store.answer_decision(answer.clone()).unwrap();
+    store.answer_decision(answer).unwrap();
+}
+
 #[test]
-fn answered_host_wake_is_admitted_once_and_cannot_be_replayed_after_reopen() {
+fn an_answer_is_queued_once_and_consumed_by_its_turn() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
-    let (decision, id) = create_answered_host_wake(&store);
+    let decision = create_host_tool_decision(&store);
+    answer(&store, &decision);
+    assert!(store.ready_continuations().unwrap().is_empty());
     finish(&store, &decision, RunState::Completed);
-    let wake = pending_host_wake(&store);
-    assert_eq!(wake.id, id);
-    let resumed = new_run(RunTarget::Host, decision.owner);
-    admit_wake(&store, &resumed, &wake).unwrap();
-    assert!(host_wakes(&store).is_empty());
+    let mut queued = store.ready_continuations().unwrap();
+    assert_eq!(queued.len(), 1);
+    let queued = queued.remove(0);
+    let admit = |store: &Store| {
+        store.admit_generate(
+            &new_run(RunTarget::Host, decision.owner),
+            hull_store::GenerateAdmissionOptions {
+                initial_user_turn: queued.user_message.as_ref(),
+                pending_message: Some(&queued),
+                ..Default::default()
+            },
+        )
+    };
+    admit(&store).unwrap();
+    assert!(store.ready_continuations().unwrap().is_empty());
     drop(store);
-
-    let replay = new_run(RunTarget::Host, decision.owner);
-    assert!(matches!(
-        admit_wake(&open_store(&directory), &replay, &wake),
-        Err(StoreError::Run(hull_store::RunErrorKind::WakeNotEligible))
-    ));
-}
-
-fn interrupted_host_fixture() -> (TempDir, Store, HostDecision, WakeIntent) {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let (decision, _) = create_answered_host_wake(&store);
-    finish(&store, &decision, RunState::Interrupted);
-    let wake = pending_host_wake(&store);
-    (directory, store, decision, wake)
+    assert!(admit(&open_store(&directory)).is_err());
 }
 
 #[test]
-fn host_interrupted_stop_rejects_forged_fields() {
-    let (_directory, store, decision, wake) = interrupted_host_fixture();
-    let forged_target = |target| WakeIntent {
-        target,
-        ..wake.clone()
-    };
-    let mut forged_decision = wake.clone();
-    forged_decision.decision = Some(DecisionId::new());
-    let mut forged_revision = wake.clone();
-    forged_revision.revision += 1;
-    for forged in [
-        forged_target(WakeTarget::Host {
-            source_run: RunId::new(),
-            seat: decision.owner,
-        }),
-        forged_target(WakeTarget::Host {
-            source_run: decision.run,
-            seat: SeatId::new(),
-        }),
-        forged_target(WakeTarget::ProjectChat {
-            project: ProjectId::new(),
-            source_run: decision.run,
-            seat: decision.owner,
-        }),
-        forged_decision,
-        forged_revision,
-    ] {
-        assert!(matches!(
-            store.stop_interrupted_chat_wake(&forged),
-            Err(StoreError::Run(hull_store::RunErrorKind::WakeNotEligible))
-        ));
-        assert_eq!(pending_host_wake(&store), wake);
+fn a_stopped_hull_turn_never_gets_its_answer_and_the_question_says_so() {
+    for answer_first in [true, false] {
+        let directory = TempDir::new().unwrap();
+        let store = open_store(&directory);
+        let decision = create_host_tool_decision(&store);
+        if answer_first {
+            answer(&store, &decision);
+        }
+        finish(&store, &decision, RunState::Interrupted);
+        if !answer_first {
+            answer(&store, &decision);
+        }
+        assert!(store.ready_continuations().unwrap().is_empty());
+        let record = store
+            .get_decision(DecisionReadScope::new(&[], true, None), decision.id)
+            .unwrap();
+        assert_eq!(
+            record.continuation_stop,
+            Some(WakeStopReason::SourceInterrupted)
+        );
     }
-}
-
-#[test]
-fn host_interrupted_stop_is_terminal_and_survives_reopen() {
-    let (directory, store, decision, wake) = interrupted_host_fixture();
-    store.stop_interrupted_chat_wake(&wake).unwrap();
-    assert!(matches!(
-        store.stop_interrupted_chat_wake(&wake),
-        Err(StoreError::Run(hull_store::RunErrorKind::WakeNotEligible))
-    ));
-    assert!(host_wakes(&store).is_empty());
-    drop(store);
-    let record = open_store(&directory)
-        .get_decision(DecisionReadScope::new(&[], true, None), decision.id)
-        .unwrap();
-    assert_eq!(
-        record.continuation_stop,
-        Some(WakeStopReason::SourceInterrupted)
-    );
-}
-
-#[test]
-fn host_wake_defer_and_stop_check_scope_and_revision() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let project = create_project(&store, directory.path());
-    let (decision, wake) = create_answered_host_wake(&store);
-    let defer = |project, revision| {
-        store.defer_wake(
-            project,
-            wake,
-            decision.owner,
-            revision,
-            Timestamp::now(),
-            WakeFailure::Transient,
-        )
-    };
-    let stop = || {
-        store.stop_wake(
-            None,
-            wake,
-            decision.owner,
-            1,
-            WakeStopReason::AttemptsExhausted,
-            WakeFailure::Transient,
-        )
-    };
-    defer(None, 0).unwrap();
-    assert!(matches!(
-        defer(None, 0),
-        Err(StoreError::Command(
-            hull_store::CommandErrorKind::RevisionConflict
-        ))
-    ));
-    assert!(matches!(
-        defer(Some(project), 1),
-        Err(StoreError::Project(hull_store::ProjectErrorKind::NotFound))
-    ));
-    stop().unwrap();
-    assert!(matches!(
-        stop(),
-        Err(StoreError::Command(
-            hull_store::CommandErrorKind::RevisionConflict
-        ))
-    ));
-    assert!(matches!(
-        defer(None, 2),
-        Err(StoreError::Run(hull_store::RunErrorKind::WakeNotEligible))
-    ));
 }

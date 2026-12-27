@@ -2,9 +2,7 @@ use super::*;
 use hull_core::{
     Actor, AnswerOrigin, AwayIntervalId, DecisionState, PresenceMode, SetPresenceInput, Timestamp,
 };
-use hull_runtime::{
-    DecisionInboxFilter, DecisionReadContext, WakeDispatchInput, WakeDispatchOutcome,
-};
+use hull_runtime::{DecisionInboxFilter, DecisionReadContext};
 
 pub(super) async fn configured(root: &std::path::Path, provider: Arc<ScriptedProvider>) -> Runtime {
     let (route, provider_id) = route("host-away");
@@ -105,22 +103,7 @@ async fn admitted_away_answer_survives_drain_and_continues_after_restart() {
         record.answer.unwrap().origin,
         AnswerOrigin::Automatic { .. }
     ));
-    let wakes = reopened
-        .pending_host_wakes_due_page(Timestamp::now(), None, 10)
-        .await
-        .unwrap()
-        .wakes;
-    assert_eq!(wakes.len(), 1);
-    dispatch_once(
-        &reopened,
-        WakeDispatchInput {
-            project: None,
-            wake: wakes[0].clone(),
-            effort: None,
-            max_output_tokens: None,
-        },
-    )
-    .await;
+    crate::deliver_saved(root.path(), &reopened).await;
     assert_eq!(continuing.request_count(), 1);
     continuing
         .requests(|requests| assert!(format!("{:?}", requests[0].messages).contains("North")));
@@ -158,12 +141,6 @@ async fn zero_project_away_answers_host_question_and_continues_once() {
         .await
         .unwrap();
     wait_for_automatic_answer(&runtime, decision, &mut changes).await;
-    let wakes = runtime
-        .pending_host_wakes_due_page(Timestamp::now(), None, 10)
-        .await
-        .unwrap()
-        .wakes;
-    assert_eq!(wakes.len(), 1);
     let seat = runtime.hull_seat_id();
     runtime
         .request_seat_model_change(
@@ -174,13 +151,7 @@ async fn zero_project_away_answers_host_question_and_continues_once() {
         .await
         .unwrap();
     let existing = runtime.seat_transcript_runs(None, seat).await.unwrap();
-    let input = WakeDispatchInput {
-        project: None,
-        wake: wakes[0].clone(),
-        effort: None,
-        max_output_tokens: None,
-    };
-    dispatch_once(&runtime, input).await;
+    crate::deliver_saved(root.path(), &runtime).await;
     let after = runtime.seat_transcript_runs(None, seat).await.unwrap();
     assert_eq!(after.len(), existing.len() + 1, "one continuation run");
     let continuation = after
@@ -197,14 +168,6 @@ async fn zero_project_away_answers_host_question_and_continues_once() {
         "host-away-alternate"
     );
     assert_eq!(provider.request_count(), 2);
-    assert!(
-        runtime
-            .pending_host_wakes_due_page(Timestamp::now(), None, 10)
-            .await
-            .unwrap()
-            .wakes
-            .is_empty()
-    );
     let context = DecisionReadContext::for_local_user_including_host(Vec::new());
     assert!(
         runtime
@@ -270,6 +233,7 @@ async fn competing_automatic_claims_for_one_question_queue_one_message() {
         display_text: None,
         created_at: Timestamp::now(),
         user_message: None,
+        context: None,
     };
     let first_message = message("first competing Away claim");
     let second_message = message("second competing Away claim");
@@ -336,26 +300,6 @@ pub(crate) async fn wait_for_automatic_answer(
     })
     .await
     .expect("Away triage must answer the host question");
-}
-
-pub(crate) async fn dispatch_once(runtime: &Runtime, input: WakeDispatchInput) {
-    let outcome = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        loop {
-            match runtime.dispatch_wake(input.clone()).await {
-                Err(hull_runtime::RuntimeError::Store(failure))
-                    if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::OwnerBusy =>
-                {
-                    tokio::task::yield_now().await
-                }
-                result => break result,
-            }
-        }
-    })
-    .await
-    .unwrap()
-    .unwrap();
-    assert!(matches!(outcome, WakeDispatchOutcome::Dispatched { .. }));
-    assert!(runtime.dispatch_wake(input).await.is_err());
 }
 
 fn approval_request(
@@ -574,14 +518,6 @@ async fn host_answer_tool_cannot_answer_when_away_is_off() {
         .unwrap()
         .unwrap();
     assert_eq!(record.snapshot.request.state, DecisionState::Open);
-    assert!(
-        runtime
-            .pending_host_wakes_due_page(Timestamp::now(), None, 10)
-            .await
-            .unwrap()
-            .wakes
-            .is_empty()
-    );
     let transcript = runtime
         .transcript_page(None, run, None, 100, 65536)
         .await

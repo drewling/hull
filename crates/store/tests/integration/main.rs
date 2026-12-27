@@ -38,11 +38,15 @@ fn pending_wakes(store: &Store, project: ProjectId) -> Result<Vec<WakeIntent>, S
     store.pending_wakes_due(project, due, 10_000)
 }
 
-fn host_wakes(store: &Store) -> Vec<WakeIntent> {
-    store
-        .pending_host_wakes_due_page(Timestamp::now(), None, 10)
-        .unwrap()
-        .wakes
+fn host_wakes(store: &Store) -> Vec<hull_store::PendingMessage> {
+    queued_answers(store, None)
+}
+
+/// Answers and command results waiting to be read.
+fn queued_answers(store: &Store, project: Option<ProjectId>) -> Vec<hull_store::PendingMessage> {
+    let mut queued = store.pending_messages(project).unwrap();
+    queued.retain(|message| message.context.is_some());
+    queued
 }
 
 fn work_input() -> Vec<Message> {
@@ -137,6 +141,7 @@ fn pending_message(seat: SeatId, from_seat: SeatId, text: &str) -> PendingMessag
         display_text: None,
         created_at: Timestamp::now(),
         user_message: None,
+        context: None,
     }
 }
 
@@ -260,26 +265,6 @@ fn decision_record(store: &Store, project: ProjectId, decision: DecisionId) -> D
 }
 
 /// Admits `run` as the continuation that answers `wake`.
-fn admit_wake(store: &Store, run: &NewRun, wake: &WakeIntent) -> Result<(), StoreError> {
-    let context = wake.continuation_context.as_deref().unwrap();
-    let message = Message::from_text(
-        Role::User,
-        format!(
-            "The user answered your earlier question for this task. Use this structured response to continue the same work:\n{context}"
-        ),
-    );
-    store
-        .admit_generate(
-            run,
-            hull_store::GenerateAdmissionOptions {
-                wake: Some((wake.id, Some(context))),
-                initial_user_turn: Some(&message),
-                ..Default::default()
-            },
-        )
-        .map(drop)
-}
-
 fn project_free_lead_fixture() -> (TempDir, Store, rusqlite::Connection, ProjectId, SeatId) {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);

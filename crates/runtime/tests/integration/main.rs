@@ -58,6 +58,24 @@ pub(crate) async fn eventually(
     assert!(tokio::time::timeout(timeout, wait).await.is_ok(), "{what}");
 }
 
+/// Hands every saved result and answer to its seat, as the app's scheduler does from launch, and
+/// waits for those turns to end.
+pub(crate) async fn deliver_saved(root: &std::path::Path, runtime: &hull_runtime::Runtime) {
+    let contexts = std::sync::Arc::new(hull_runtime::ProjectRuntimeContexts::new(
+        Some(root.to_owned()),
+        runtime.clone(),
+    ));
+    let mut changes = runtime.subscribe_changes();
+    runtime.start_routine_scheduler(Some(&contexts)).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while runtime.has_outstanding_work() {
+            changes.recv().await.unwrap();
+        }
+    })
+    .await
+    .expect("the saved message reaches its seat");
+}
+
 /// The summary of a keyless route that is ready to use, so a seat can start on it.
 pub(crate) fn signed_in(id: &str) -> hull_runtime::ConfiguredRouteSummary {
     hull_runtime::ConfiguredRouteSummary {

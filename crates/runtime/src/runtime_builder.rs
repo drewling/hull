@@ -72,6 +72,8 @@ pub(super) struct RuntimeInner {
     pub(super) queued_seat_messages: Mutex<HashMap<SeatKey, QueuedSeatMessages>>,
     /// Saved messages waiting for their seat's delivery worker, oldest first. A seat has an entry
     /// only while a worker is draining it.
+    /// The saved results and answers the scheduler has handed to their seats since launch.
+    pub(super) handed_over: Mutex<std::collections::HashSet<hull_core::MessageId>>,
     pub(super) seat_deliveries:
         Mutex<HashMap<SeatId, std::collections::VecDeque<hull_store::PendingMessage>>>,
     /// Serializes seat-message admission against a project stop snapshot.
@@ -526,6 +528,7 @@ impl Runtime {
                 active: Mutex::new(HashMap::new()),
                 side_replies: Mutex::default(),
                 queued_seat_messages: Mutex::new(HashMap::new()),
+                handed_over: Mutex::default(),
                 seat_deliveries: Mutex::new(HashMap::new()),
                 seat_submission_gate: tokio::sync::Mutex::new(()),
                 changes,

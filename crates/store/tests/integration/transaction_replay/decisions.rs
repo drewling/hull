@@ -278,7 +278,7 @@ fn briefing_keeps_pre_interval_waiting_in_the_interval_snapshot() {
             .iter()
             .all(|item| item.kind != hull_core::BriefingKind::Waiting)
     );
-    assert_eq!(crate::pending_wakes(store, project).unwrap().len(), 1);
+    assert_eq!(crate::queued_answers(store, Some(project)).len(), 1);
 }
 
 #[test]

@@ -25,6 +25,8 @@ CREATE TABLE decisions(
     ambiguous_triage_json TEXT NOT NULL CHECK(json_valid(ambiguous_triage_json)),
     answer_command_json TEXT CHECK(answer_command_json IS NULL OR json_valid(answer_command_json)),
     about_seat_id TEXT,
+    -- Why an answer will never reach the seat that asked.
+    continuation_stop TEXT CHECK(continuation_stop IS NULL OR continuation_stop IN ('attempts_exhausted','cancelled','source_interrupted')),
     CHECK((blocker_task_id IS NULL)=(blocker_owner_id IS NULL)),
     CHECK(project_id IS NOT NULL OR mission_id IS NULL),
     FOREIGN KEY(source_run_id,source_message_id) REFERENCES transcripts(run_id,message_id),
@@ -56,8 +58,23 @@ CREATE TABLE pending_messages(
     -- The user's own message with its files, for one typed while its seat was busy.
     message_json TEXT,
     -- Information read without creating work, already framed in message_json.
-    is_notice INTEGER NOT NULL DEFAULT 0 CHECK(is_notice IN (0,1))
+    is_notice INTEGER NOT NULL DEFAULT 0 CHECK(is_notice IN (0,1)),
+    -- A finished command's result or an answered question, the run it continues and the question.
+    context TEXT,
+    continues_run TEXT REFERENCES runs(id),
+    decision_id TEXT
 );
+-- A command a seat left running to wake it, and how it ended.
+CREATE TABLE commands(
+    id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES runs(id),
+    task_id TEXT REFERENCES tasks(id),
+    running INTEGER NOT NULL DEFAULT 1 CHECK(running IN (0,1)),
+    result TEXT,
+    message_id TEXT
+);
+CREATE INDEX commands_running ON commands(task_id) WHERE running;
+CREATE INDEX commands_by_run ON commands(run_id);
 CREATE TABLE pods(
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id),

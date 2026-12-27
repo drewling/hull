@@ -469,7 +469,7 @@ impl Runtime {
                 Some(Serves::Request(task)) => Some(task),
                 Some(Serves::User) => None,
             };
-            store.reserve_shell_completion_wake(project, task, owner, source_run, &shell_task)
+            store.reserve_command(task, source_run, &shell_task)
         })
         .await
     }
@@ -480,7 +480,7 @@ impl Runtime {
         run: hull_core::RunId,
     ) -> Result<bool, ToolOutcome> {
         let id = shell_task.to_owned();
-        self.store_call(move |store| store.shell_wake_answers_another(&id, run))
+        self.store_call(move |store| store.command_answers_another(&id, run))
             .await
             .map_err(|error| {
                 tracing::warn!(%error, %shell_task, "shell wake could not be read");
@@ -494,7 +494,7 @@ impl Runtime {
     /// Stops the wake of a command whose result was read or that was cancelled.
     async fn stop_shell_wake(&self, shell_task: &str) -> Result<(), ToolOutcome> {
         let id = shell_task.to_owned();
-        self.store_call(move |store| store.stop_shell_completion_wake(&id))
+        self.store_call(move |store| store.stop_command(&id))
             .await
             .map_err(|error| {
                 tracing::warn!(%error, %shell_task, "shell wake cleanup could not be recorded");
@@ -591,7 +591,7 @@ impl Runtime {
             .stop_scope(|scope, owner| scope == project && owner == seat)
             .await;
         for id in stopped {
-            self.store_call(move |store| store.stop_shell_completion_wake(&id))
+            self.store_call(move |store| store.stop_command(&id))
                 .await?;
         }
         self.announce_commands_changed(project);
@@ -734,13 +734,7 @@ impl Runtime {
                             hull_store::RunErrorKind::WakeNotEligible,
                         ));
                     }
-                    store.create_shell_completion_wake_batch(
-                        project,
-                        owner,
-                        run,
-                        &persisted_task_ids,
-                        &context,
-                    )
+                    store.finish_commands(owner, run, &persisted_task_ids, &context)
                 })
                 .await;
             match saved {

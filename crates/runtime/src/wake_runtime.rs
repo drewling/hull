@@ -3,62 +3,9 @@ use super::{
     RuntimeError, StoreError, Timestamp, WakeFailure, WakeId, WakeIntent, WakeState,
     WakeStopReason, wake_scan::decide_wake_retry, workflows,
 };
-use crate::runtime_error::RuntimeStoreFailure;
 use hull_core::TaskState;
-use hull_core::{
-    COMMAND_FINISHED, COMMAND_SENDER, ContentBlock, DecisionResponsePayload, DecisionValue,
-    Message, MessageId, Role,
-};
+use hull_core::{ContentBlock, Message, Role};
 use tokio_util::task::task_tracker::TaskTrackerToken;
-
-const ANSWERED: &str =
-    "your earlier question for this task. Use this structured response to continue the same work:";
-const CANCELLED_QUESTION: &str = "The following user message records a cancelled ask-user decision. It is not an answer. No answer was supplied, so do not infer one. Reassess whether the task can safely continue; otherwise ask a new question or report what remains blocked. Follow the original task and higher-priority instructions.";
-
-fn answer_context_message(context: &str, data: Option<&serde_json::Value>) -> Message {
-    let away = data.is_some_and(|value| value["source"] == "away");
-    let source = if away {
-        "Hull in Away mode answered"
-    } else {
-        "The user answered"
-    };
-    let mut message = Message::from_text(Role::User, format!("{source} {ANSWERED}\n{context}"));
-    if let Some(display) = data.and_then(inbox_answer_display) {
-        message = message.with_display_text(display);
-    }
-    if away {
-        message = message.with_sender_label("Hull, while you were away".to_owned());
-    }
-    message
-}
-
-fn inbox_answer_display(context: &serde_json::Value) -> Option<String> {
-    let response =
-        serde_json::from_value::<DecisionResponsePayload>(context.get("response")?.clone()).ok()?;
-    let selected = context
-        .get("selected_option")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("Answer");
-    let answer = match response {
-        DecisionResponsePayload::Choose {
-            value: DecisionValue::Text(value),
-        } => value,
-        DecisionResponsePayload::ResolveBlock { answer } => answer,
-        DecisionResponsePayload::Reject {
-            reason: Some(reason),
-        } => reason,
-        DecisionResponsePayload::Defer { until: Some(until) } => format!("{selected}: {until}"),
-        _ => selected.to_owned(),
-    };
-    let note = context
-        .get("note")
-        .and_then(serde_json::Value::as_str)
-        .filter(|note| !note.trim().is_empty());
-    Some(match note {
-        Some(note) => format!("{answer}\n\n{note}"),
-        None => answer,
-    })
-}
 
 /// Answers saved before beta.74 carry no display text or sender. The context of the wake that
 /// started their run says what the person saw; the model input stays as saved.
@@ -71,9 +18,7 @@ pub(crate) fn restore_answer_display(message: &mut Message, context: &str) {
     if !saved {
         return;
     }
-    let data = serde_json::from_str(context).ok();
-    let shown = answer_context_message(context, data.as_ref());
-    // A cancelled question has nothing to display: it was never an answer.
+    let shown = Message::continuation(message.id(), context);
     let Some(display) = shown.display_text() else {
         return;
     };
@@ -82,71 +27,6 @@ pub(crate) fn restore_answer_display(message: &mut Message, context: &str) {
         restored = restored.with_sender_label(label.to_owned());
     }
     *message = restored;
-}
-
-fn cancellation_context_messages(context: &str) -> [Message; 2] {
-    let framing = Message::from_text(Role::System, CANCELLED_QUESTION);
-    let data = Message::from_text(
-        Role::User,
-        format!("Ask-user cancellation metadata (no answer):\n{context}"),
-    );
-    [framing, data]
-}
-
-/// The results in a saved shell completion, as the model reads them.
-fn command_results_text(context: &serde_json::Value) -> String {
-    let results = context["results"].as_array().map_or(&[][..], Vec::as_slice);
-    results
-        .iter()
-        .map(|entry| {
-            let result = &entry["result"];
-            format!(
-                "{COMMAND_FINISHED} status {}; exit code {}; {} bytes of output. Its durable result is:\n{}",
-                result["status"].as_str().unwrap_or("unknown"),
-                result["exit_code"]
-                    .as_i64()
-                    .map_or("none".to_owned(), |code| code.to_string()),
-                result["output_bytes"].as_u64().unwrap_or(0),
-                result
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n\n")
-}
-
-/// A finished command's results as the running turn that started it reads them.
-pub(crate) fn command_result_message(id: MessageId, context: &str) -> Message {
-    let context = serde_json::from_str(context).unwrap_or_default();
-    Message::new(
-        id,
-        Role::User,
-        vec![ContentBlock::Text {
-            text: command_results_text(&context),
-        }],
-    )
-    .with_sender_label(COMMAND_SENDER.to_owned())
-}
-
-fn apply_continuation_context(messages: &mut Vec<Message>, context: &str) {
-    let data = serde_json::from_str::<serde_json::Value>(context).ok();
-    if let Some(data) = data
-        .as_ref()
-        .filter(|value| value["kind"] == "shell_completion")
-    {
-        // This turn did not contain the original assistant tool call, so a Tool result would be
-        // rejected by providers that enforce tool-call pairing. Preserve the completion as a
-        // normal continuation message instead; it must never cause the command to run again.
-        messages.push(Message::from_text(Role::User, command_results_text(data)));
-    } else if data
-        .as_ref()
-        .is_some_and(|value| value["kind"] == "cancelled")
-    {
-        let [framing, data] = cancellation_context_messages(context);
-        messages.insert(0, framing);
-        messages.push(data);
-    } else {
-        messages.push(answer_context_message(context, data.as_ref()));
-    }
 }
 
 /// Trusted host configuration and durable wake identity for one automatic work dispatch.
@@ -216,37 +96,6 @@ enum WakeDispatchExecution {
     Admitted(WakeDispatchDelivery),
 }
 
-fn chat_generation_input(
-    input: WakeDispatchInput,
-    seat: hull_core::SeatId,
-    route_registry: super::RouteRegistry,
-    work: Option<(hull_core::Scope, hull_core::TaskId)>,
-) -> Result<crate::generation_payload::GenerateInnerInput, RuntimeError> {
-    let context = input
-        .wake
-        .continuation_context
-        .ok_or(RuntimeError::from_store(StoreError::Run(
-            hull_store::RunErrorKind::WakeNotEligible,
-        )))?;
-    let mut messages = Vec::new();
-    apply_continuation_context(&mut messages, &context);
-    Ok(crate::generation_payload::GenerateInnerInput {
-        run: RunId::new(),
-        work,
-        owner: seat,
-        route_id: None,
-        messages,
-        max_output_tokens: input.max_output_tokens,
-        effort: input.effort,
-        wake_admission: Some((input.wake.id, Some(context.clone()))),
-        route_registry: Some(route_registry),
-        persist_user_turn: true,
-        pending_message: None,
-        admission_receipt: None,
-        submission_receipt: None,
-    })
-}
-
 impl Runtime {
     /// Reads one bounded page of due wakes in stable wake-ID order.
     ///
@@ -265,20 +114,6 @@ impl Runtime {
         limit: usize,
     ) -> Result<DueWakePage, RuntimeError> {
         self.store_call(move |store| store.pending_wakes_due_page(project, now, after, limit))
-            .await
-    }
-
-    /// Reads one bounded page of due project-free Hull continuation wakes.
-    ///
-    /// # Errors
-    /// Returns a Store or blocking-worker error if the page cannot be loaded.
-    pub async fn pending_host_wakes_due_page(
-        &self,
-        now: Timestamp,
-        after: Option<WakeId>,
-        limit: usize,
-    ) -> Result<DueWakePage, RuntimeError> {
-        self.store_call(move |store| store.pending_host_wakes_due_page(now, after, limit))
             .await
     }
 
@@ -367,29 +202,11 @@ impl Runtime {
                 task,
                 seat,
             } => (project, task, seat),
-            hull_core::WakeTarget::Host { source_run, seat } => {
-                return self
-                    .dispatch_chat_wake(
-                        input,
-                        (None, source_run, seat),
-                        wait_for_completion,
-                        operation,
-                    )
-                    .await;
-            }
-            hull_core::WakeTarget::ProjectChat {
-                project,
-                source_run,
-                seat,
-            } => {
-                return self
-                    .dispatch_chat_wake(
-                        input,
-                        (Some(project), source_run, seat),
-                        wait_for_completion,
-                        operation,
-                    )
-                    .await;
+            // Only routine runs are woken; everything else is a queued message.
+            hull_core::WakeTarget::Host { .. } | hull_core::WakeTarget::ProjectChat { .. } => {
+                return Err(RuntimeError::from_store(StoreError::Run(
+                    hull_store::RunErrorKind::WakeNotEligible,
+                )));
             }
         };
         let wake_id = input.wake.id;
@@ -414,61 +231,28 @@ impl Runtime {
             }
         };
 
-        let work_snapshot = self
+        let snapshot = self
             .store_call(move |store| {
                 store.work_snapshot(project, task, workflows::WORK_SNAPSHOT_LIMIT)
             })
-            .await;
-        let (scope, mut messages) = match work_snapshot {
-            Ok(snapshot) => {
-                if snapshot.owner != seat || snapshot.state != TaskState::Pending {
-                    return Ok(WakeDispatchExecution::Finished(
-                        WakeDispatchOutcome::Unavailable {
-                            wake: wake_id,
-                            reason: WakeUnavailableReason::ExecutorUnavailable,
-                        },
-                    ));
-                }
-                let Some(messages) = snapshot.input else {
-                    return Ok(WakeDispatchExecution::Finished(
-                        WakeDispatchOutcome::Unavailable {
-                            wake: wake_id,
-                            reason: WakeUnavailableReason::MissingWorkInput,
-                        },
-                    ));
-                };
-                (snapshot.scope, messages)
-            }
-            Err(RuntimeError::Store(RuntimeStoreFailure(StoreError::Work(
-                hull_store::WorkErrorKind::NotFound,
-            )))) if input.wake.continuation_context.is_some() => {
-                let messages = match self
-                    .store_call(move |store| store.task_input(project, task))
-                    .await
-                {
-                    Ok(Some(messages)) => messages,
-                    Ok(None)
-                    | Err(RuntimeError::Store(RuntimeStoreFailure(
-                        StoreError::Work(hull_store::WorkErrorKind::TaskNotFound)
-                        | StoreError::Project(hull_store::ProjectErrorKind::NotFound),
-                    ))) => {
-                        return Ok(WakeDispatchExecution::Finished(
-                            WakeDispatchOutcome::Unavailable {
-                                wake: wake_id,
-                                reason: WakeUnavailableReason::MissingWorkInput,
-                            },
-                        ));
-                    }
-                    Err(error) => return Err(error),
-                };
-                let scope = hull_core::Scope::of_project(project);
-                (scope, messages)
-            }
-            Err(error) => return Err(error),
-        };
-        if let Some(context) = input.wake.continuation_context.as_deref() {
-            apply_continuation_context(&mut messages, context);
+            .await?;
+        if snapshot.owner != seat || snapshot.state != TaskState::Pending {
+            return Ok(WakeDispatchExecution::Finished(
+                WakeDispatchOutcome::Unavailable {
+                    wake: wake_id,
+                    reason: WakeUnavailableReason::ExecutorUnavailable,
+                },
+            ));
         }
+        let Some(messages) = snapshot.input else {
+            return Ok(WakeDispatchExecution::Finished(
+                WakeDispatchOutcome::Unavailable {
+                    wake: wake_id,
+                    reason: WakeUnavailableReason::MissingWorkInput,
+                },
+            ));
+        };
+        let scope = snapshot.scope;
 
         let run = RunId::new();
         let request = crate::generation_payload::GenerateInnerInput {
@@ -479,11 +263,9 @@ impl Runtime {
             messages,
             max_output_tokens: input.max_output_tokens,
             effort: input.effort,
-            wake_admission: Some((wake_id, input.wake.continuation_context.clone())),
+            wake_admission: Some((wake_id, None)),
             route_registry: Some(route_registry),
-            // Preserve the verified answer with its continuation run so later scoped history
-            // can distinguish it from a model assertion.
-            persist_user_turn: input.wake.continuation_context.is_some(),
+            persist_user_turn: false,
             pending_message: None,
             admission_receipt: None,
             submission_receipt: None,
@@ -590,67 +372,6 @@ impl Runtime {
         Ok(None)
     }
 
-    /// Continues the chat turn a command or question was started from, in a project or Hull.
-    async fn dispatch_chat_wake(
-        &self,
-        input: WakeDispatchInput,
-        (project, source_run, seat): (Option<ProjectId>, RunId, hull_core::SeatId),
-        wait_for_completion: bool,
-        operation: TaskTrackerToken,
-    ) -> Result<WakeDispatchExecution, RuntimeError> {
-        let wake = input.wake.id;
-        let unavailable = |reason| {
-            WakeDispatchExecution::Finished(WakeDispatchOutcome::Unavailable { wake, reason })
-        };
-        if let Some(reason) = self.wake_preflight(&input, project, seat)? {
-            return Ok(unavailable(reason));
-        }
-        if input.wake.continuation_context.is_none() {
-            return Ok(unavailable(WakeUnavailableReason::MissingWorkInput));
-        }
-        let source = self
-            .store_call(move |store| store.run_record(project, source_run))
-            .await?;
-        let Some(source) = source.filter(|source| source.context.owner == seat) else {
-            return Ok(unavailable(WakeUnavailableReason::ExecutorUnavailable));
-        };
-        // A project continuation carries on its source turn's task.
-        let work = match (project, source.context.task()) {
-            (Some(project), Some(task)) => Some((hull_core::Scope::of_project(project), task)),
-            (Some(_), None) => {
-                return Ok(unavailable(WakeUnavailableReason::ExecutorUnavailable));
-            }
-            (None, _) => None,
-        };
-        match source.state {
-            // A failed turn keeps what it was waiting on, the same as a seat's task.
-            hull_core::RunState::Completed | hull_core::RunState::Failed => {}
-            hull_core::RunState::Running => {
-                return Ok(unavailable(WakeUnavailableReason::ExecutorUnavailable));
-            }
-            _ => {
-                let expected = input.wake.clone();
-                self.store_change(project, input.wake.decision, move |store| {
-                    store.stop_interrupted_chat_wake(&expected)
-                })
-                .await?;
-                return Ok(WakeDispatchExecution::Finished(
-                    WakeDispatchOutcome::Stopped {
-                        wake,
-                        reason: hull_core::WakeStopReason::SourceInterrupted,
-                    },
-                ));
-            }
-        }
-        let registry = match self.seat_wake_route(project, seat).await? {
-            Ok(registry) => registry,
-            Err(reason) => return Ok(unavailable(reason)),
-        };
-        let request = chat_generation_input(input, seat, registry, work)?;
-        self.generate_wake_dispatch(request, wake, wait_for_completion, operation)
-            .await
-    }
-
     fn wake_route_ready(registry: &super::RouteRegistry, route_id: &RouteId) -> bool {
         registry
             .routes
@@ -720,6 +441,7 @@ impl Runtime {
 #[cfg(test)]
 mod handoff_message_tests {
     use super::*;
+    use hull_core::{DecisionResponsePayload, DecisionValue, MessageId};
 
     #[test]
     fn inbox_answers_keep_their_source_and_note() {
@@ -735,11 +457,7 @@ mod handoff_message_tests {
                 "note": "Shortest route",
             })
             .to_string();
-            let mut messages = Vec::new();
-            apply_continuation_context(&mut messages, &context);
-            let [message] = messages.as_slice() else {
-                panic!("expected one continuation message");
-            };
+            let message = Message::continuation(MessageId::new(), &context);
             assert_eq!(message.display_text(), Some("North\n\nShortest route"));
             assert_eq!(message.sender_label(), sender);
 
@@ -752,27 +470,5 @@ mod handoff_message_tests {
             assert_eq!(earlier.sender_label(), sender);
             assert_eq!(earlier.content(), message.content());
         }
-    }
-
-    #[test]
-    fn cancelled_decision_is_never_presented_as_an_answer() {
-        let context = r#"{"kind":"cancelled","answer_supplied":false,"safe_next_step":"Do not infer an answer."}"#;
-
-        let mut messages = Vec::new();
-        apply_continuation_context(&mut messages, context);
-        let [framing, data] = messages.as_slice() else {
-            panic!("expected cancellation framing and metadata");
-        };
-
-        assert_eq!(framing.role(), Role::System);
-        assert_eq!(data.role(), Role::User);
-        assert!(framing.content().iter().any(|block| {
-            matches!(block, ContentBlock::Text { text }
-                if text.contains("not an answer") && text.contains("do not infer one"))
-        }));
-        assert!(data.content().iter().any(|block| {
-            matches!(block, ContentBlock::Text { text }
-                if text.contains("cancellation metadata") && !text.contains("answered your earlier question"))
-        }));
     }
 }

@@ -5,12 +5,10 @@ use std::{
 
 use hull_core::{
     Actor, ContentBlock, CreateSeatInput, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId,
-    Timestamp,
 };
 use hull_providers::RouteId;
 use hull_runtime::{
     HostProviderRouteSettings, Runtime, SeatMessageExecution, ShutdownMode, ToolRegistration,
-    WakeDispatchInput,
     testing::{ScriptedProvider, Turn, text_turn, tool_calls_turn, tool_turn},
 };
 use hull_store::Store;
@@ -313,21 +311,7 @@ async fn check_worktree_cleanup(before: Before) {
             .collect();
         seen.contains(&handoff(&alpha_folder)) && seen.contains(&handoff(&beta_folder))
     };
-    for wake in runtime
-        .pending_wakes_due(project, Timestamp::now(), 10)
-        .await
-        .unwrap()
-    {
-        runtime
-            .dispatch_wake(WakeDispatchInput {
-                project: Some(project),
-                wake,
-                effort: None,
-                max_output_tokens: None,
-            })
-            .await
-            .unwrap();
-    }
+    crate::deliver_saved(data.path(), &runtime).await;
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         while !provider.requests(handed_off) {
             tokio::task::yield_now().await;

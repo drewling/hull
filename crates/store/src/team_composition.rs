@@ -309,6 +309,7 @@ impl Store {
                 )?;
             }
             delete_routines(&transaction, project, |routine| routine.target == seat)?;
+            crate::background_commands::stop_seat_commands(&transaction, project, Some(seat))?;
             transaction.execute(
                 "DELETE FROM wake_intents WHERE (target_seat=?1 AND state='pending')
                     OR decision_id IN (SELECT decision_id FROM decisions WHERE requester_seat_id=?1)",

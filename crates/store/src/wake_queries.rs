@@ -158,19 +158,6 @@ impl Store {
         self.pending_due_page(Some(project), now, after, limit)
     }
 
-    /// Reads one page of project-free decision continuation wakes.
-    ///
-    /// # Errors
-    /// Returns an error for invalid bounds, a foreign cursor, or persistence failure.
-    pub fn pending_host_wakes_due_page(
-        &self,
-        now: Timestamp,
-        after: Option<WakeId>,
-        limit: usize,
-    ) -> Result<DueWakePage, StoreError> {
-        self.pending_due_page(None, now, after, limit)
-    }
-
     fn pending_due_page(
         &self,
         project: Option<ProjectId>,

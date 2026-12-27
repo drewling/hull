@@ -107,6 +107,7 @@ fn triage_message(
         display_text: Some(display),
         created_at: Timestamp::now(),
         user_message: None,
+        context: None,
     }
 }
 

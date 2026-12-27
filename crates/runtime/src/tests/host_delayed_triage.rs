@@ -194,6 +194,7 @@ async fn send_colliding_user_message(
         display_text: None,
         created_at: hull_core::Timestamp::now(),
         user_message: None,
+        context: None,
     };
     let row = pending.clone();
     runtime

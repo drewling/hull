@@ -134,9 +134,10 @@ impl Runtime {
             .messages
             .iter_mut()
             .find(|queued| queued.input.execution.run == queued_run)?;
-        let typed_by_user = queued.pending_message.as_ref().is_some_and(|pending| {
-            pending.user_message.is_some() && pending.from_seat == pending.seat
-        });
+        let typed_by_user = queued
+            .pending_message
+            .as_ref()
+            .is_some_and(|pending| pending.typed_by_user());
         // Attachments are beyond the small context.
         let text_only = queued
             .input

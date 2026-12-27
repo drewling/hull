@@ -503,6 +503,7 @@ impl Runtime {
             display_text,
             created_at: Timestamp::now(),
             user_message: None,
+            context: None,
         };
         let work = if let Some((project, task)) = message.work.filter(|_| creates_work) {
             let outcome = message.text.clone();
@@ -786,9 +787,7 @@ impl Runtime {
         };
         let mut messages = messages;
         // The user's messages start first; each sender's own order stays.
-        messages.sort_by_key(|message| {
-            message.user_message.is_none() || message.from_seat != message.seat
-        });
+        messages.sort_by_key(|message| !message.typed_by_user());
         for message in messages {
             self.spawn_delivery(message);
         }
@@ -915,7 +914,7 @@ impl Runtime {
         })
     }
 
-    fn observe_delivery(&self, started: crate::RunHandle) {
+    pub(crate) fn observe_delivery(&self, started: crate::RunHandle) {
         let runtime = self.clone();
         tokio::spawn(async move { runtime.finish_delivery(started).await });
     }

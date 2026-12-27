@@ -246,13 +246,10 @@ impl Runtime {
                     if cancellation.is_cancelled() {
                         break;
                     }
-                    let claim = move |store: hull_store::Store| {
-                        let mut incoming = store.claim_waiting_messages(run, attempt)?;
-                        let message = crate::wake_runtime::command_result_message;
-                        incoming.extend(store.claim_command_results(run, attempt, message)?);
-                        Ok(incoming)
-                    };
-                    let incoming = match self.store_call(claim).await {
+                    let incoming = match self
+                        .store_call(move |store| store.claim_waiting_messages(run, attempt))
+                        .await
+                    {
                         Ok(incoming) => incoming,
                         Err(error) => {
                             provider_error = Some(error);

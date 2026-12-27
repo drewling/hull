@@ -6,7 +6,7 @@ use hull_core::{
 use hull_runtime::{
     HostProviderRouteSettings, ProjectRecoveryIssue, ProjectRootRecoveryOutcome,
     ProjectRuntimeContexts, ProviderError, Runtime, RuntimeChange,
-    testing::{ScriptedProvider, answered_host_wake, run_starts, scripted_question, text_turn},
+    testing::{ScriptedProvider, answered_host_question, run_starts, scripted_question, text_turn},
 };
 use std::{path::Path, sync::Arc, time::Duration};
 use tokio::sync::Notify;
@@ -227,7 +227,7 @@ async fn held_runs_do_not_block_other_wakes_and_quitting_drains_them() {
         .set_initial_host_provider_route_settings(host_route_settings())
         .unwrap();
     let asking = runtime.clone();
-    let ask = tokio::spawn(async move { answered_host_wake(&asking).await });
+    let ask = tokio::spawn(async move { answered_host_question(&asking).await });
     tokio::time::timeout(Duration::from_secs(5), started.notified())
         .await
         .unwrap();
@@ -279,7 +279,7 @@ async fn held_runs_do_not_block_other_wakes_and_quitting_drains_them() {
 }
 
 #[tokio::test]
-async fn provider_failure_after_admission_does_not_redispatch_a_host_wake() {
+async fn provider_failure_after_admission_does_not_redispatch_a_host_answer() {
     let root = tempfile::tempdir().unwrap();
     let provider = Arc::new(ScriptedProvider::new(vec![
         scripted_question(),
@@ -289,7 +289,7 @@ async fn provider_failure_after_admission_does_not_redispatch_a_host_wake() {
     runtime
         .set_initial_host_provider_route_settings(host_route_settings())
         .unwrap();
-    answered_host_wake(&runtime).await.unwrap();
+    answered_host_question(&runtime).await.unwrap();
     let mut admitted = run_starts(&runtime);
 
     runtime.start_routine_scheduler(None).unwrap();
@@ -310,15 +310,6 @@ async fn provider_failure_after_admission_does_not_redispatch_a_host_wake() {
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    let later = Timestamp::from_utc(jiff::Timestamp::MAX).unwrap();
-    assert!(
-        runtime
-            .pending_host_wakes_due_page(later, None, 10)
-            .await
-            .unwrap()
-            .wakes
-            .is_empty()
-    );
     runtime
         .shutdown(hull_runtime::ShutdownMode::Drain)
         .await

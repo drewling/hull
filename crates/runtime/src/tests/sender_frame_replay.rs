@@ -57,6 +57,7 @@ fn pending_message(
         display_text: None,
         created_at: hull_core::Timestamp::now(),
         user_message: None,
+        context: None,
     }
 }
 

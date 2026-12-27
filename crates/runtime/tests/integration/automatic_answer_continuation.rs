@@ -8,13 +8,11 @@ use hull_core::{
 };
 use hull_providers::RouteId;
 use hull_runtime::{
-    DecisionReadContext, HostProviderRouteSettings, Runtime, ShutdownMode, WakeDispatchInput,
-    WakeDispatchOutcome,
+    DecisionReadContext, HostProviderRouteSettings, Runtime, ShutdownMode,
     testing::{ScriptedProvider, text_turn},
 };
 use hull_store::{AnswerDecisionInput, CreateDecisionForRunInput, Store};
-use std::{path::Path, sync::Arc, time::Duration};
-use tokio::sync::Notify;
+use std::{path::Path, sync::Arc};
 
 const CONTINUATION_OUTPUT: &str = "continued after the automatic answer";
 
@@ -307,21 +305,6 @@ fn assert_continuation_messages(h: &Harness) {
 }
 
 async fn assert_dispatched_continuation(h: &Harness) {
-    let pending = h
-        .runtime
-        .pending_wakes_due(h.project, Timestamp::now(), 8)
-        .await
-        .unwrap();
-    assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].id, h.wake);
-    assert_eq!(
-        pending[0].target,
-        hull_core::WakeTarget::Project {
-            project: h.project,
-            task: h.task,
-            seat: h.seat,
-        }
-    );
     assert_eq!(
         h.runtime
             .work_snapshot(h.project, h.task, 8)
@@ -330,20 +313,7 @@ async fn assert_dispatched_continuation(h: &Harness) {
             .blocked_reason,
         None
     );
-    let outcome = h
-        .runtime
-        .dispatch_wake(WakeDispatchInput {
-            project: Some(h.project),
-            wake: pending[0].clone(),
-            effort: Some("low".into()),
-            max_output_tokens: Some(32),
-        })
-        .await
-        .unwrap();
-    assert!(matches!(
-        outcome,
-        WakeDispatchOutcome::Dispatched { wake, .. } if wake == h.wake
-    ));
+    crate::deliver_saved(h._root.path(), &h.runtime).await;
     assert_eq!(h.provider.request_count(), 1);
     assert_continuation_messages(h);
     let continuation_run = h
@@ -386,73 +356,6 @@ async fn assert_dispatched_continuation(h: &Harness) {
                 matches!(content, ContentBlock::Text { text } if text == CONTINUATION_OUTPUT)
             })
     }));
-    assert_eq!(
-        h.runtime
-            .pending_wakes_due(h.project, Timestamp::now(), 8)
-            .await
-            .unwrap()
-            .len(),
-        0
-    );
-}
-
-#[tokio::test]
-async fn wake_dispatch_returns_after_durable_admission_while_provider_is_held() {
-    let started = Arc::new(Notify::new());
-    let release = Arc::new(Notify::new());
-    let provider = Arc::new(
-        ScriptedProvider::new(vec![text_turn(CONTINUATION_OUTPUT)])
-            .with_gate(started.clone(), release.clone()),
-    );
-    let h = Box::pin(harness_with_provider(provider.clone())).await;
-    h.runtime
-        .answer_decision(automatic_answer(&h))
-        .await
-        .unwrap();
-    let mut pending = h
-        .runtime
-        .pending_wakes_due(h.project, Timestamp::now(), 8)
-        .await
-        .unwrap();
-    assert_eq!(pending.len(), 1);
-    let wake = pending.remove(0);
-    let result = tokio::time::timeout(
-        Duration::from_secs(5),
-        h.runtime.dispatch_wake_until_admitted(WakeDispatchInput {
-            project: Some(h.project),
-            wake: wake.clone(),
-            effort: None,
-            max_output_tokens: None,
-        }),
-    )
-    .await
-    .expect("wake dispatch must return without waiting for the provider")
-    .unwrap();
-    let hull_runtime::WakeDispatchStart::Dispatched { mut delivery, .. } = result else {
-        panic!("the eligible wake must be admitted");
-    };
-    tokio::time::timeout(Duration::from_secs(5), started.notified())
-        .await
-        .expect("the admitted run reaches the provider");
-    assert_eq!(provider.request_count(), 1);
-    assert!(matches!(
-        delivery.completion.try_recv(),
-        Err(tokio::sync::oneshot::error::TryRecvError::Empty)
-    ));
-    assert!(matches!(
-        h.runtime
-            .dispatch_wake(WakeDispatchInput {
-                project: Some(h.project),
-                wake,
-                effort: None,
-                max_output_tokens: None,
-            })
-            .await,
-        Err(hull_runtime::RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::OwnerBusy
-    ));
-    release.notify_one();
-    assert!(delivery.completion.await.unwrap().is_ok());
-    h.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
