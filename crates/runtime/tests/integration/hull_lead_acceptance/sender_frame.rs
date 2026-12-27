@@ -43,7 +43,7 @@ async fn configure_sender(garden: &Garden, sender: SeatId, name: String) {
         .unwrap();
 }
 
-fn assert_escaped_frame_and_reply(host: &ScriptedProvider, project: ProjectId, sender: SeatId) {
+fn assert_escaped_frame_and_reply(host: &ScriptedProvider, project: ProjectId, sender: &str) {
     host.requests(|requests| {
         let texts = requests[0]
             .messages
@@ -62,7 +62,7 @@ fn assert_escaped_frame_and_reply(host: &ScriptedProvider, project: ProjectId, s
             texts.iter().any(|text| text.contains(&expected)
                 && text.contains("report-token")
                 && text.contains(&project.to_string())
-                && text.contains(&sender.to_string())),
+                && text.contains(&serde_json::Value::from(sender).to_string())),
             "{texts:?}"
         );
         assert!(
@@ -73,14 +73,15 @@ fn assert_escaped_frame_and_reply(host: &ScriptedProvider, project: ProjectId, s
 }
 
 #[tokio::test]
-async fn escaped_project_sender_can_receive_an_explicit_id_reply() {
+async fn escaped_project_sender_can_receive_an_explicit_reply() {
     let root = tempfile::tempdir().unwrap();
     let (project, sender) = (ProjectId::new(), SeatId::new());
+    let canonical = format!("{}\\\n\u{7}Injected", "猫".repeat(160));
     let host = Arc::new(ScriptedProvider::new(vec![
         tool_turn(
             "reply",
             "send_message",
-            serde_json::json!({"project_id":project,"seat_id":sender,"text":"reply-token"}),
+            serde_json::json!({"project_id":project,"to":canonical,"text":"reply-token"}),
         ),
         text_turn("Replied"),
     ]));
@@ -94,7 +95,6 @@ async fn escaped_project_sender_can_receive_an_explicit_id_reply() {
         text_turn("Received reply"),
     ]));
     let garden = garden_with_project(project, root.path(), host.clone(), worker.clone()).await;
-    let canonical = format!("{}\\\n\u{7}Injected", "猫".repeat(160));
     configure_sender(&garden, sender, canonical.clone()).await;
     let mut admitted = hull_runtime::testing::run_starts(&garden.runtime);
     let run = start_worker(&garden.runtime, project, sender).await;
@@ -122,6 +122,6 @@ async fn escaped_project_sender_can_receive_an_explicit_id_reply() {
         canonical
     );
     garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    assert_escaped_frame_and_reply(&host, project, sender);
+    assert_escaped_frame_and_reply(&host, project, &canonical);
     worker.requests(|requests| assert!(requests.iter().flat_map(|request| &request.messages).flat_map(Message::content).any(|block| matches!(block, ContentBlock::Text { text } if text.contains("reply-token")))));
 }

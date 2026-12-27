@@ -76,7 +76,6 @@ async fn send_message_rejects_before_delivery_and_receipts_the_resolved_project(
     for arguments in [
         serde_json::json!({"project_id": ProjectId::new(), "text":"Investigate"}),
         serde_json::json!({"project_id": ProjectId::new(), "to":"Worker", "text":"Investigate"}),
-        serde_json::json!({"project_id": ProjectId::new(), "seat_id": SeatId::new(), "text":"Investigate"}),
     ] {
         assert!(matches!(
             send_message(&context, arguments).await,
@@ -113,14 +112,13 @@ async fn send_message_rejects_before_delivery_and_receipts_the_resolved_project(
         })
         .await
         .unwrap();
-    for seat in [SeatId::new(), foreign] {
+    for name in ["Nobody", "Private"] {
         let arguments =
-            serde_json::json!({"project_id": project, "seat_id": seat, "text":"Investigate"});
+            serde_json::json!({"project_id": project, "to": name, "text":"Investigate"});
         assert!(matches!(
             send_message(&context, arguments).await,
             ToolOutcome::Error { ref code, ref message }
-                if code == "unknown_recipient" && message.contains("seat_id")
-                    && message.contains("project.list_seats") && !message.contains("Private")
+                if code == "unknown_recipient"
         ));
     }
     runtime
@@ -134,7 +132,7 @@ async fn send_message_rejects_before_delivery_and_receipts_the_resolved_project(
         .await
         .unwrap();
     let one_way = serde_json::json!({
-        "project_id": project, "seat_id": recipient, "text": "A one-way update", "no_reply": true,
+        "project_id": project, "to": "Garden", "text": "A one-way update", "no_reply": true,
     });
     let accepted = receipt(send_message(&context, one_way).await);
     assert_eq!(accepted["project"], project.to_string());
@@ -164,7 +162,7 @@ async fn successful_wait_for_reply_ends_the_delegator_turn_without_another_model
         "send_message",
         serde_json::json!({
             "project_id": project,
-            "seat_id": worker,
+            "to": "Worker",
             "text": "Investigate this",
             "wait_for_reply": true,
         }),

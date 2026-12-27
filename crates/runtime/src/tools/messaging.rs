@@ -46,7 +46,6 @@ impl From<RuntimeError> for SendMessageFailure {
 struct SendMessageArguments {
     to: Option<String>,
     project_id: Option<ProjectId>,
-    seat_id: Option<SeatId>,
     mission_id: Option<MissionId>,
     text: String,
     #[serde(default)]
@@ -114,11 +113,10 @@ pub(crate) fn tool_schema() -> ToolSchema {
         "send_message",
         serde_json::json!({
             "type": "object",
-            "description": "Send a task, decision, blocker or new evidence. Start work without announcing readiness, acknowledging instructions or relaying status. Your final answer goes back automatically. Do not send the result as a progress update first. When delegated work returns, use the result and give your final answer to the original sender. A delivered result needs no acknowledgement unless it adds a decision, question, evidence or assignment. Your own chat is not visible to the requester: send a requested progress update to Hull with `to: \"Hull\"`. Hull only reads it; your final answer is what it answers. Use to for a teammate or Hull. To contact a project's designated lead, provide project_id alone; it is created if not yet initialized. To contact a specific project seat, add either to (the seat name) or seat_id, but not both. Successful calls create new messages; wait for a reply rather than resending. Do not automatically resend a failed call.",
+            "description": "Send a task, decision, blocker or new evidence. Start work without announcing readiness, acknowledging instructions or relaying status. Your final answer goes back automatically. Do not send the result as a progress update first. A delivered result needs no acknowledgement unless it adds a decision, question, evidence or assignment. Your own chat is not visible to the requester: send a requested progress update to Hull with `to: \"Hull\"`. Hull only reads it; your final answer is what it answers. For a project's designated lead, give project_id alone; it is created if not yet initialized. For one of its seats, add to.",
             "properties": {
-                "to": {"type": "string", "description": "With project_id, the exact seat name. Without project_id, a teammate, Hull, or `<project name> lead`."},
-                "project_id": {"type": "string", "description": "Target project ID. Alone, addresses its designated lead; optionally add to or seat_id for a specific seat."},
-                "seat_id": {"type": "string", "description": "Target seat ID within project_id."},
+                "to": {"type": "string", "description": "With project_id, the exact seat name. Without it, a teammate, Hull, or `<project name> lead`."},
+                "project_id": {"type": "string", "description": "Target project ID."},
                 "mission_id": {"type": "string", "description": "An existing mission of the recipient's project this assignment belongs to. Omit for ordinary work."},
                 "text": {"type": "string", "description": "Give the worker only their task. Keep any request to delegate to that same worker, including a quoted full user request, in your own turn. Preserve the worker's exact procedure and reply instructions. Exclude your own checks and other workers’ instructions. For updates or answers, give the message itself."},
                 "interrupt": {"type": "boolean", "description": "A working recipient reads every message at its next model call, so leave this out. Set true only to stop obsolete work at once. This cancels the recipient’s active turn and runs this message next. Do not use for routine updates or final answers."},
@@ -163,7 +161,6 @@ pub(crate) async fn send_message(
             // Only return known field names. The decoder error can contain private input.
             let hint = match error.path().to_string().as_str() {
                 "project_id" => "Use the exact `project_id` from list_projects.",
-                "seat_id" => "Use the exact `seat_id` from project.list_seats.",
                 "mission_id" => "Use a valid `mission_id`.",
                 "adds_to" => "`adds_to` takes the `task` an earlier send_message returned.",
                 _ => "Supply `text` as a string and check the send_message arguments.",
@@ -201,13 +198,8 @@ pub(crate) async fn send_message(
         );
     }
     let project = context.run.project();
-    let (target, name_project) = match (
-        arguments.project_id,
-        arguments.seat_id,
-        arguments.to.as_deref(),
-    ) {
-        (Some(project), Some(seat), None) => (Some((project, seat)), None),
-        (Some(project), None, None) => {
+    let (target, name_project) = match (arguments.project_id, arguments.to.as_deref()) {
+        (Some(project), None) => {
             match runtime
                 .provision_project_lead(project, Some((context.run.run, context.run.owner)))
                 .await
@@ -234,23 +226,16 @@ pub(crate) async fn send_message(
                 Err(_) => return tool_error("send_failed", "The message was not saved."),
             }
         }
-        (Some(project), None, Some(to)) if !to.trim().is_empty() => (None, Some(project)),
-        (None, None, Some(to)) if !to.trim().is_empty() => (None, None),
+        (Some(project), Some(to)) if !to.trim().is_empty() => (None, Some(project)),
+        (None, Some(to)) if !to.trim().is_empty() => (None, None),
         _ => {
             return tool_error(
                 "invalid_message",
-                "Provide `to`, `project_id` alone for its lead, or `project_id` with either `to` or `seat_id`.",
+                "Provide `to`, `project_id` alone for its lead, or `project_id` with `to`.",
             );
         }
     };
-    let to = arguments
-        .to
-        .as_deref()
-        .unwrap_or(if arguments.seat_id.is_some() {
-            "the selected seat"
-        } else {
-            "the project lead"
-        });
+    let to = arguments.to.as_deref().unwrap_or("the project lead");
     if name_project.is_none()
         && context.run.owner == runtime.hull_seat_id()
         && to.trim().eq_ignore_ascii_case("hull")
@@ -318,20 +303,7 @@ pub(crate) async fn send_message(
                     wait: wait_for_reply,
                 });
             }
-            let recipient = if arguments.seat_id.is_some() {
-                match runtime
-                    .sender_label(arguments.project_id.or(project), seat)
-                    .await
-                {
-                    Ok((_, name)) => name,
-                    Err(error) => {
-                        tracing::warn!(%error, "could not read message recipient name");
-                        to.to_owned()
-                    }
-                }
-            } else {
-                to.to_owned()
-            };
+            let recipient = to.to_owned();
             let reply = match work {
                 _ if early => "Hull reads it without answering. Your final answer still reaches Hull by itself, so put your complete result there.".to_owned(),
                 _ if arguments.no_reply => "No answer will come back.".to_owned(),
@@ -362,10 +334,6 @@ pub(crate) async fn send_message(
             format!("No unique recipient matches `{to}`."),
         ),
         Err(SendMessageFailure::UnknownProject) => unknown_project(),
-        Err(SendMessageFailure::UnknownSeat) if arguments.seat_id.is_some() => tool_error(
-            "unknown_recipient",
-            "`seat_id` does not name a seat in this project. Get a seat ID from project.list_seats using the same `project_id`.",
-        ),
         Err(SendMessageFailure::UnknownSeat | SendMessageFailure::Failed) => tool_error(
             "send_failed",
             "Message sending did not complete. Do not automatically resend.",

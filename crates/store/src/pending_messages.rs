@@ -248,7 +248,9 @@ fn sender_label(
                 format!("{escaped_name} on {escaped_project}")
             };
             let sender = if changed || (recipient_project.is_some() && !same_project) {
-                format!("{sender} (reply using project_id {project_id} and seat_id {from_seat})")
+                // A JSON string, so `to` can be copied exactly even when the name was escaped above.
+                let to = serde_json::Value::from(name);
+                format!("{sender} (reply using project_id {project_id} and to {to})")
             } else {
                 sender
             };
