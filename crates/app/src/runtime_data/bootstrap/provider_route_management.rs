@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 use hull_runtime::{
     ProviderConnectionError, ProviderRouteDraftHandle, ProviderRoutePreviewOutcome,
     ProviderRouteSetupInput, ProviderRouteSnapshot,
@@ -18,19 +16,9 @@ impl RuntimeHostData {
         &self,
         preference: hull_runtime::SeatPreference,
     ) -> Result<(), ProviderConnectionError> {
-        let data_dir = provider_data_dir(self)?;
-        let guard = self
-            .tracker
-            .begin_operation()
-            .ok_or(ProviderConnectionError::RuntimeUnavailable)?;
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn_blocking(move || {
-                let _guard = guard;
-                runtime.set_seat_preference(&data_dir, preference)
-            })
-            .await
-            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
+        let data_dir = self.provider_data_dir()?;
+        self.provider_blocking(move |runtime| runtime.set_seat_preference(&data_dir, preference))
+            .await?
             .map_err(|_| ProviderConnectionError::RuntimeUnavailable)
     }
 
@@ -42,19 +30,9 @@ impl RuntimeHostData {
         &self,
         percent: u8,
     ) -> Result<(), ProviderConnectionError> {
-        let data_dir = provider_data_dir(self)?;
-        let guard = self
-            .tracker
-            .begin_operation()
-            .ok_or(ProviderConnectionError::RuntimeUnavailable)?;
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn_blocking(move || {
-                let _guard = guard;
-                runtime.set_auto_compact_percent(&data_dir, percent)
-            })
-            .await
-            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
+        let data_dir = self.provider_data_dir()?;
+        self.provider_blocking(move |runtime| runtime.set_auto_compact_percent(&data_dir, percent))
+            .await?
             .map_err(|_| ProviderConnectionError::RuntimeUnavailable)
     }
 
@@ -62,19 +40,9 @@ impl RuntimeHostData {
     pub(crate) async fn provider_route_snapshot(
         &self,
     ) -> Result<ProviderRouteSnapshot, ProviderConnectionError> {
-        let data_dir = provider_data_dir(self)?;
-        let guard = self
-            .tracker
-            .begin_operation()
-            .ok_or(ProviderConnectionError::RuntimeUnavailable)?;
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn_blocking(move || {
-                let _guard = guard;
-                runtime.provider_route_snapshot(&data_dir)
-            })
-            .await
-            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
+        let data_dir = self.provider_data_dir()?;
+        self.provider_blocking(move |runtime| runtime.provider_route_snapshot(&data_dir))
+            .await?
             .map_err(|_| ProviderConnectionError::RuntimeUnavailable)
     }
 
@@ -84,21 +52,13 @@ impl RuntimeHostData {
         input: ProviderRouteSetupInput,
         cancellation: CancellationToken,
     ) -> Result<ProviderRoutePreviewOutcome, ProviderConnectionError> {
-        let guard = self
-            .tracker
-            .begin_operation()
-            .ok_or(ProviderConnectionError::RuntimeUnavailable)?;
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                runtime
-                    .preview_provider_route_models(input, cancellation)
-                    .await
-            })
-            .await
-            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
-            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)
+        self.provider_spawn(|runtime| async move {
+            runtime
+                .preview_provider_route_models(input, cancellation)
+                .await
+        })
+        .await?
+        .map_err(|_| ProviderConnectionError::RuntimeUnavailable)
     }
 
     /// Adds exactly the selected model from the preview.
@@ -107,20 +67,12 @@ impl RuntimeHostData {
         draft: ProviderRouteDraftHandle,
         selected_model_id: String,
     ) -> Result<ProviderRouteSnapshot, ProviderConnectionError> {
-        let data_dir = provider_data_dir(self)?;
-        let guard = self
-            .tracker
-            .begin_operation()
-            .ok_or(ProviderConnectionError::RuntimeUnavailable)?;
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn_blocking(move || {
-                let _guard = guard;
-                runtime.add_provider_route(&data_dir, &draft, &selected_model_id)
-            })
-            .await
-            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
-            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)
+        let data_dir = self.provider_data_dir()?;
+        self.provider_blocking(move |runtime| {
+            runtime.add_provider_route(&data_dir, &draft, &selected_model_id)
+        })
+        .await?
+        .map_err(|_| ProviderConnectionError::RuntimeUnavailable)
     }
 
     /// Adds a subscription sign-in route that is not configured yet.
@@ -128,25 +80,9 @@ impl RuntimeHostData {
         &self,
         provider: hull_runtime::auth::AuthProvider,
     ) -> Result<ProviderRouteSnapshot, ProviderConnectionError> {
-        let data_dir = provider_data_dir(self)?;
-        let guard = self
-            .tracker
-            .begin_operation()
-            .ok_or(ProviderConnectionError::RuntimeUnavailable)?;
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn_blocking(move || {
-                let _guard = guard;
-                runtime.add_subscription_route(&data_dir, provider)
-            })
-            .await
-            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
+        let data_dir = self.provider_data_dir()?;
+        self.provider_blocking(move |runtime| runtime.add_subscription_route(&data_dir, provider))
+            .await?
             .map_err(|_| ProviderConnectionError::RuntimeUnavailable)
     }
-}
-
-fn provider_data_dir(data: &RuntimeHostData) -> Result<PathBuf, ProviderConnectionError> {
-    data.data_dir()
-        .map(PathBuf::from)
-        .ok_or(ProviderConnectionError::RuntimeUnavailable)
 }

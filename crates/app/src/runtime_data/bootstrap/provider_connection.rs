@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use hull_runtime::{
     PROVIDER_CHECK_FAILED_MESSAGE, ProviderConnectionError, ProviderConnectionOption,
-    ProviderRecoveryStatus, RouteId,
+    ProviderRecoveryStatus, RouteId, Runtime,
 };
 
 use super::RuntimeHostData;
@@ -34,20 +34,12 @@ impl RuntimeHostData {
     ) -> Result<hull_runtime::auth::OAuthProfileCredentialObservation, ProviderConnectionError>
     {
         let data_dir = self.provider_data_dir()?;
-        let guard = self
-            .tracker
-            .begin_operation()
-            .ok_or(ProviderConnectionError::RuntimeUnavailable)?;
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                runtime
-                    .observe_provider_profile_credentials(&data_dir, &option)
-                    .await
-            })
-            .await
-            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)
+        self.provider_spawn(|runtime| async move {
+            runtime
+                .observe_provider_profile_credentials(&data_dir, &option)
+                .await
+        })
+        .await
     }
 
     /// Reconnects a configured provider profile without changing route selection or defaults.
@@ -56,18 +48,10 @@ impl RuntimeHostData {
         route_id: RouteId,
     ) -> Result<(), ProviderConnectionError> {
         let data_dir = self.provider_data_dir()?;
-        let guard = self
-            .tracker
-            .begin_operation()
-            .ok_or(ProviderConnectionError::RuntimeUnavailable)?;
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                runtime.reconnect_provider(&data_dir, route_id).await
-            })
-            .await
-            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
+        self.provider_spawn(|runtime| async move {
+            runtime.reconnect_provider(&data_dir, route_id).await
+        })
+        .await?
     }
 
     /// Signs out only the chosen profile.
@@ -76,18 +60,10 @@ impl RuntimeHostData {
         route_id: RouteId,
     ) -> Result<(), ProviderConnectionError> {
         let data_dir = self.provider_data_dir()?;
-        let guard = self
-            .tracker
-            .begin_operation()
-            .ok_or(ProviderConnectionError::RuntimeUnavailable)?;
-        let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                runtime.logout_provider(&data_dir, route_id).await
-            })
-            .await
-            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
+        self.provider_spawn(
+            |runtime| async move { runtime.logout_provider(&data_dir, route_id).await },
+        )
+        .await?
     }
 
     /// Retries loading route settings after a login or selection was saved but refresh failed.
@@ -95,24 +71,55 @@ impl RuntimeHostData {
         &self,
     ) -> Result<hull_runtime::HostProviderRouteSettings, ProviderConnectionError> {
         let data_dir = self.provider_data_dir()?;
+        Ok(self
+            .provider_blocking(move |runtime| runtime.refresh_host_provider_routes(&data_dir))
+            .await??)
+    }
+
+    /// Runs provider work off the UI thread. Shutdown waits for it, even if the caller goes away.
+    pub(super) async fn provider_spawn<F>(
+        &self,
+        work: impl FnOnce(Runtime) -> F,
+    ) -> Result<F::Output, ProviderConnectionError>
+    where
+        F: Future + Send + 'static,
+        F::Output: Send + 'static,
+    {
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or(ProviderConnectionError::RuntimeUnavailable)?;
+        let work = work(self.runtime.clone());
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                work.await
+            })
+            .await
+            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)
+    }
+
+    /// [`Self::provider_spawn`] for work that blocks on disk.
+    pub(super) async fn provider_blocking<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(Runtime) -> T + Send + 'static,
+    ) -> Result<T, ProviderConnectionError> {
         let guard = self
             .tracker
             .begin_operation()
             .ok_or(ProviderConnectionError::RuntimeUnavailable)?;
         let runtime = self.runtime.clone();
-        Ok(self
-            .executor
+        self.executor
             .spawn_blocking(move || {
                 let _guard = guard;
-                runtime.refresh_host_provider_routes(&data_dir)
+                work(runtime)
             })
             .await
-            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)??)
+            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)
     }
 
-    fn provider_data_dir(&self) -> Result<PathBuf, ProviderConnectionError> {
-        self.project_contexts
-            .data_dir()
+    pub(super) fn provider_data_dir(&self) -> Result<PathBuf, ProviderConnectionError> {
+        self.data_dir()
             .map(PathBuf::from)
             .ok_or(ProviderConnectionError::RuntimeUnavailable)
     }
