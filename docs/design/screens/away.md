@@ -36,5 +36,6 @@ It uses the [page frame](../ia.md#shared-patterns). Waiting is the shared [quest
 
 ## Keys
 Focus lands on Done on open; Tab goes Done, question rows and actionable update rows (Enter or Space), then Load more or Retry at the list end. Enter or Space on Load more starts one request; while it is in flight the control is disabled and ignores Enter, Space and clicks. Focus stays on the control after the page appends, or moves to the first new row if the control is gone. Done returns focus to the previous destination.
+If Settings opens the briefing and opens Settings again, the original Settings visit returns. Back then returns to the original destination and focus.
 The switch stays in the sidebar footer; the floating "Away is on" badge shows only in Settings, where that switch is out of sight.
 Reference: [Plane Inbox](../references/mobbin/10-plane-inbox.webp), [Plain overview](../references/mobbin/14-plain-project-overview.webp)

@@ -184,7 +184,9 @@ impl Store {
                 if input.definition.report_requested
                     && !run_serves_requested_delivery(&transaction, run)?
                 {
-                    return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
+                    return Err(StoreError::Routine(
+                        crate::RoutineErrorKind::ReportNotRequested,
+                    ));
                 }
             }
             if input.definition.revision != RoutineRevision::FIRST {

@@ -255,8 +255,8 @@ impl Store {
             validate_seat_membership(&transaction, project, owner)?;
             let input = first_task_input(&transaction, owner, &input)?;
             transaction.execute(
-                "INSERT INTO tasks(id,project_id,title,accepted_at,owner,input_json)
-                 VALUES(?1,?2,?3,?4,?5,?6)",
+                "INSERT INTO tasks(id,project_id,title,accepted_at,delivery_requested,owner,input_json)
+                 VALUES(?1,?2,?3,?4,1,?5,?6)",
                 params![
                     task.to_string(),
                     project.to_string(),

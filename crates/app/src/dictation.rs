@@ -50,6 +50,11 @@ pub(crate) fn hold_to_talk_enabled(cx: &App) -> bool {
         .is_none_or(|preferences| preferences.hold_to_talk)
 }
 
+/// Set when Settings finishes installing the voice model, so open composers look for it again.
+pub(crate) struct VoiceModelInstalled;
+
+impl gpui::Global for VoiceModelInstalled {}
+
 /// What the transcript replaced and the text right after it went in, so Discard can put the
 /// words and the cursor back.
 struct Draft {
@@ -73,7 +78,7 @@ pub(crate) struct Dictation {
     message: Option<String>,
     model_root: Option<PathBuf>,
     model_missing: bool,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 4],
 }
 
 impl Dictation {
@@ -130,6 +135,8 @@ impl Dictation {
                 this.refresh_model_state(cx);
             }
         });
+        // Returning from Settings in the same window does not activate it.
+        let installed = cx.observe_global::<VoiceModelInstalled>(Self::refresh_model_state);
         Self {
             #[cfg(feature = "offscreen-capture")]
             preview: None,
@@ -143,7 +150,7 @@ impl Dictation {
             message: None,
             model_root: None,
             model_missing: false,
-            _subscriptions: [events, progress, blur],
+            _subscriptions: [events, progress, blur, installed],
         }
     }
 

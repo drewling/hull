@@ -193,7 +193,10 @@ impl VoiceInstall {
             cancellation.cancel();
         }
         self.state = match outcome {
-            Ok(Ok(_)) => InstallState::Installed,
+            Ok(Ok(_)) => {
+                cx.set_global(crate::dictation::VoiceModelInstalled);
+                InstallState::Installed
+            }
             // A stop is not an error: the row goes back to where it began, which is what is on disk
             // (a stopped replacement leaves the incomplete model exactly as it was).
             Ok(Err(VoiceError::Cancelled)) => state_on_disk(&self.artifact_root),

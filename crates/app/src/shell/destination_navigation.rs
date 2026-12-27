@@ -90,9 +90,18 @@ impl AppShell {
                 }
             });
         }
+        // A visit to Settings and back is not a new way into the briefing: it keeps where it
+        // was opened from.
         if destination == AppDestination::AwayBriefing && self.destination != destination {
-            self.away_return_destination = Some(self.destination);
-        } else if destination != self.destination {
+            if self.destination != AppDestination::Settings
+                || self.away_return_destination.is_none()
+            {
+                self.away_return_destination = Some(self.destination);
+            }
+        } else if destination != self.destination
+            && !(self.destination == AppDestination::AwayBriefing
+                && destination == AppDestination::Settings)
+        {
             self.away_return_destination = None;
         }
         if self.destination == AppDestination::HullConversation
@@ -347,6 +356,12 @@ impl AppShell {
     }
 
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.destination == AppDestination::AwayBriefing
+            && self.away_return_destination == Some(AppDestination::Settings)
+        {
+            self.dismiss_away_briefing(window, cx);
+            return;
+        }
         let opening = self.destination != AppDestination::Settings;
         if opening {
             self.settings_return = Some(super::SettingsReturnState {

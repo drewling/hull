@@ -2,6 +2,14 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.83 (2026-12-27) — Small Things
+
+### Fixed
+
+- A routine that reports back can now be scheduled from `hull -p`. Command-line results show in Delivered, as work started in the app does. When a report can’t be requested, the agent is told why.
+- Closing an Away briefing after a visit to Settings returns you to where you opened it, not to a Settings page that “Back to Hull” can’t leave.
+- The microphone works as soon as the voice model finishes downloading, without switching apps or reopening Hull.
+
 ## v0.1.1-beta.82 (2026-12-27) — Travelling Light
 
 ### Improved
