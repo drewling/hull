@@ -228,7 +228,13 @@ fn usage_totals_sum_by_seat_and_keep_unpriced_responses_visible() {
         (first_totals.input_tokens, first_totals.output_tokens),
         (20, 3)
     );
-    assert_eq!(first_totals.cache_hit_percent(), Some(33));
+    assert_eq!(
+        (
+            first_totals.cache_read_tokens,
+            first_totals.cache_write_tokens
+        ),
+        (10, 0)
+    );
     assert_eq!(seat_totals(second).cost_microusd, 50);
 
     drop(store);

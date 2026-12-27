@@ -3,7 +3,6 @@ use super::{
     CURRENT_SCHEMA_VERSION, HULL_APPLICATION_ID, SQLITE_MIN_VERSION, SeatId, Store, StoreError,
     StoreInner, parse_id,
 };
-use fs4::{FileExt, TryLockError};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use std::{
     fs::{File, OpenOptions},
@@ -1046,9 +1045,9 @@ fn acquire_coordinator_lock(lock: &File, lock_wait: Duration) -> Result<(), Stor
         }
         attempted = true;
 
-        match FileExt::try_lock(lock) {
+        match lock.try_lock() {
             Ok(()) => return Ok(()),
-            Err(TryLockError::WouldBlock) => {
+            Err(std::fs::TryLockError::WouldBlock) => {
                 let remaining = lock_wait.saturating_sub(started.elapsed());
                 if remaining.is_zero() {
                     return Err(StoreError::Open(
@@ -1057,7 +1056,7 @@ fn acquire_coordinator_lock(lock: &File, lock_wait: Duration) -> Result<(), Stor
                 }
                 std::thread::sleep(COORDINATOR_LOCK_RETRY_INTERVAL.min(remaining));
             }
-            Err(TryLockError::Error(error)) => return Err(error.into()),
+            Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
         }
     }
 }

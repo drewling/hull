@@ -78,7 +78,7 @@ fn default_oauth_routes() -> String {
         )
 }
 
-/// Configured host provider routes, adapters, and their default selection.
+/// Configured host provider routes and their adapters.
 ///
 /// Credential values are never stored in this configuration. The adapters resolve their
 /// provider-specific API key from the corresponding environment-backed source when a request is
@@ -312,8 +312,7 @@ pub struct OAuthRouteProfile {
 /// routes are not yet configured.
 ///
 /// # Errors
-/// Returns an error for unreadable files or invalid route entries. A stale default selection is
-/// retained as unavailable so Runtime can recover it after sign-in.
+/// Returns an error for unreadable files or invalid route entries.
 pub fn load_host_provider_routes(
     data_dir: &Path,
 ) -> Result<HostProviderRoutes, HostProviderConfigError> {
@@ -495,8 +494,7 @@ fn drop_copied_defaults(data_dir: &Path) -> Result<(), HostProviderConfigError> 
 /// This reads only route metadata and is safe to call before opening the Runtime.
 ///
 /// # Errors
-/// Returns an error when the file is unreadable or route entries are invalid. A stale default
-/// selection does not prevent profile lookup.
+/// Returns an error when the file is unreadable or route entries are invalid.
 pub fn configured_oauth_profiles(
     data_dir: &Path,
 ) -> Result<Vec<OAuthRouteProfile>, HostProviderConfigError> {

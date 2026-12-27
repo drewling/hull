@@ -1,32 +1,18 @@
 use super::{ProviderKind, RouteEntry, RouteFile, valid_endpoint, valid_model_id};
 use std::time::Duration;
 
-/// Whether a route file whose default is `base` accepts these routes.
+/// Whether a route file accepts these routes.
 fn prepares(routes: Vec<serde_json::Value>) -> bool {
-    let file = serde_json::json!({"default_route":"base","routes":routes});
+    let file = serde_json::json!({"routes":routes});
     let mut file: RouteFile = serde_json::from_value(file).unwrap();
     file.prepare().is_ok()
 }
 
 #[test]
 fn route_file_keeps_the_saved_seat_preference() {
-    let file: RouteFile = serde_json::from_str(
-        r#"{"default_route":"route","seat_preference":"deeper_reasoning","routes":[]}"#,
-    )
-    .unwrap();
+    let file: RouteFile =
+        serde_json::from_str(r#"{"seat_preference":"deeper_reasoning","routes":[]}"#).unwrap();
     assert_eq!(file.seat_preference.as_deref(), Some("deeper_reasoning"));
-}
-
-#[test]
-fn per_model_routes_saved_by_an_older_hull_are_not_read() {
-    let base = serde_json::json!({"id":"base","provider_id":"openai-base","credential_ref":"key-ref","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6"});
-    let alias = serde_json::json!({"id":"alias","provider_id":"openai-alias","credential_ref":"key-ref","credential_route":"base","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6.1-sol"});
-    let mut file: RouteFile =
-        serde_json::from_value(serde_json::json!({"default_route":"alias","routes":[base, alias]}))
-            .unwrap();
-    file.prepare().unwrap();
-    assert_eq!(file.routes.len(), 1);
-    assert_eq!(file.routes[0].id, "base");
 }
 
 #[test]
