@@ -34,7 +34,7 @@ use hull_core::{CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, SetRou
 
 use crate::components::{empty_state, error_state, loading_status};
 use crate::runtime_data::routines::RoutinesViewState;
-use crate::runtime_data::{ProjectCommandError, ProjectSelection, RuntimeProjectData};
+use crate::runtime_data::{ProjectCommandError, ProjectSelection, ReportError, RuntimeProjectData};
 use crate::theme::{BODY_SIZE, META_SIZE, spacing};
 
 const ROUTINES_EDITOR_MAX_WIDTH: f32 = 520.;
@@ -165,77 +165,8 @@ struct DeclaredResultDetail {
 
 enum DeclaredResultLoad {
     Loading,
-    Loaded(Result<DeclaredResultPages, Rc<DeclaredResultPageError>>),
-}
-
-struct DeclaredResultPages {
-    value: DeclaredResultValue,
-    outcome_revision: Option<u64>,
-    total_text_bytes: u64,
-    next_cursor: Option<hull_core::WorkOutcomeCursor>,
-    evidence: Vec<hull_core::ArtifactRef>,
-    total_evidence: u64,
-    loading_more: bool,
-    error: Option<Rc<DeclaredResultPageError>>,
-}
-
-#[derive(Debug, Eq, PartialEq)]
-enum DeclaredResultAction {
-    RetryFirstPage,
-    LoadNext(hull_core::WorkOutcomeCursor),
-    RetryNext(hull_core::WorkOutcomeCursor),
-    Reload,
-}
-
-impl DeclaredResultPages {
-    fn action(&self) -> Option<DeclaredResultAction> {
-        if self.loading_more {
-            return None;
-        }
-        match self.error.as_deref() {
-            Some(DeclaredResultPageError::Changed) => Some(DeclaredResultAction::Reload),
-            Some(DeclaredResultPageError::Request) => self
-                .next_cursor
-                .clone()
-                .map(DeclaredResultAction::RetryNext),
-            None => self.next_cursor.clone().map(DeclaredResultAction::LoadNext),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum DeclaredResultPageError {
-    Request,
-    Changed,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum DeclaredResultValue {
-    Text(String),
-    NoDeclaration,
-    DifferentSource,
-    BindingMismatch,
-}
-
-fn declared_result_value(
-    project: ProjectId,
-    routine: RoutineId,
-    last_run: hull_core::RoutineLastRun,
-    page: Option<&hull_core::WorkOutcomePage>,
-) -> DeclaredResultValue {
-    if last_run.project != project || last_run.routine != routine {
-        return DeclaredResultValue::BindingMismatch;
-    }
-    let Some(page) = page else {
-        return DeclaredResultValue::NoDeclaration;
-    };
-    if page.project != project || page.task != last_run.task {
-        return DeclaredResultValue::BindingMismatch;
-    }
-    if page.kind != hull_core::WorkOutcomeKind::Completion || page.source_task != last_run.task {
-        return DeclaredResultValue::DifferentSource;
-    }
-    DeclaredResultValue::Text(page.text.clone())
+    /// The report's text, or `None` when the run declared no result.
+    Loaded(Result<Option<String>, Rc<ReportError>>),
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

@@ -1,5 +1,4 @@
 use super::*;
-use crate::runtime_data::ProjectLoadError;
 
 impl RoutinesView {
     pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
@@ -229,10 +228,9 @@ impl RoutinesView {
             last_run,
             load: DeclaredResultLoad::Loading,
         });
-        self.declared_result_task = None;
         let data = self.data.clone();
         self.declared_result_task = Some(cx.spawn(async move |this, cx| {
-            let result = data.work_outcome_page(last_run.task, None).await;
+            let result = data.work_report(last_run.task, None).await;
             // The view or window may already be closed.
             this.update(cx, |view, cx| {
                 let Some(detail) = view.declared_result.as_mut() else {
@@ -246,10 +244,8 @@ impl RoutinesView {
                 }
                 detail.load = DeclaredResultLoad::Loaded(
                     result
-                        .map(|page| {
-                            initial_declared_result_pages(selection, routine, last_run, page)
-                        })
-                        .map_err(|_| Rc::new(DeclaredResultPageError::Request)),
+                        .map(|report| report.map(|report| report.text))
+                        .map_err(Rc::new),
                 );
                 view.declared_result_task = None;
                 cx.notify();
@@ -259,261 +255,25 @@ impl RoutinesView {
         cx.notify();
     }
 
-    fn load_more_declared_result(
+    /// Reads a failed or changed result again, unless the button pressed is out of date.
+    pub(super) fn reload_declared_result(
         &mut self,
         routine: RoutineId,
         last_run: hull_core::RoutineLastRun,
-        cx: &mut Context<Self>,
-    ) {
-        if self.declared_result_task.is_some() {
-            return;
-        }
-        let Some(request) = self.take_declared_result_page_request(routine, last_run) else {
-            return;
-        };
-        let data = self.data.clone();
-        self.declared_result_task = Some(cx.spawn(async move |this, cx| {
-            let result = data
-                .work_outcome_page(request.last_run.task, Some(request.cursor.clone()))
-                .await;
-            // The view or window may already be closed.
-            this.update(cx, |view, cx| {
-                let Some(detail) = view.declared_result.as_mut() else {
-                    return;
-                };
-                if !declared_result_request_matches(detail, &request) {
-                    return;
-                }
-                apply_declared_result_page_response(detail, &request, result);
-                view.declared_result_task = None;
-                cx.notify();
-            })
-            .ok();
-        }));
-        cx.notify();
-    }
-
-    fn take_declared_result_page_request(
-        &mut self,
-        routine: RoutineId,
-        last_run: hull_core::RoutineLastRun,
-    ) -> Option<DeclaredResultPageRequest> {
-        let selection = self.selection;
-        let detail = self.declared_result.as_mut()?;
-        if detail.selection != selection || detail.routine != routine || detail.last_run != last_run
-        {
-            return None;
-        }
-        let DeclaredResultLoad::Loaded(Ok(pages)) = &mut detail.load else {
-            return None;
-        };
-        let cursor = pages.next_cursor.clone()?;
-        let outcome_revision = pages.outcome_revision?;
-        let text_offset = match &pages.value {
-            DeclaredResultValue::Text(text) => text.len() as u64,
-            _ => return None,
-        };
-        if cursor.project != selection.project()
-            || cursor.task != last_run.task
-            || cursor.kind != hull_core::WorkOutcomeKind::Completion
-            || cursor.outcome_revision != outcome_revision
-            || cursor.text_offset != text_offset
-            || cursor.evidence_offset != pages.evidence.len() as u64
-        {
-            clear_stale_declared_result(pages);
-            return None;
-        }
-        pages.loading_more = true;
-        pages.error = None;
-        Some(DeclaredResultPageRequest {
-            selection,
-            routine,
-            last_run,
-            cursor,
-        })
-    }
-
-    pub(super) fn activate_declared_result_action(
-        &mut self,
-        routine: RoutineId,
-        last_run: hull_core::RoutineLastRun,
-        (rendered, failure): (&DeclaredResultAction, Option<&Rc<DeclaredResultPageError>>),
+        rendered: &Rc<ReportError>,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.declared_result_task.is_some()
-            || self.state.last_runs.get(&routine).copied().flatten() != Some(last_run)
+        if self.state.last_runs.get(&routine).copied().flatten() != Some(last_run)
+            || !self.declared_result.as_ref().is_some_and(|detail| {
+                detail.selection == self.selection
+                    && detail.routine == routine
+                    && detail.last_run == last_run
+                    && matches!(&detail.load, DeclaredResultLoad::Loaded(Err(error)) if Rc::ptr_eq(error, rendered))
+            })
         {
             return false;
         }
-        let action = self.declared_result.as_ref().and_then(|detail| {
-            if detail.selection != self.selection
-                || detail.routine != routine
-                || detail.last_run != last_run
-            {
-                return None;
-            }
-            match &detail.load {
-                DeclaredResultLoad::Loaded(Err(error)) => {
-                    Some((DeclaredResultAction::RetryFirstPage, Some(error)))
-                }
-                DeclaredResultLoad::Loaded(Ok(pages)) => {
-                    pages.action().map(|action| (action, pages.error.as_ref()))
-                }
-                DeclaredResultLoad::Loading => None,
-            }
-        });
-        if !action.is_some_and(|(current, error)| {
-            &current == rendered && error.map(Rc::as_ptr) == failure.map(Rc::as_ptr)
-        }) {
-            return false;
-        }
-        match rendered {
-            DeclaredResultAction::LoadNext(_) | DeclaredResultAction::RetryNext(_) => {
-                self.load_more_declared_result(routine, last_run, cx);
-            }
-            DeclaredResultAction::RetryFirstPage | DeclaredResultAction::Reload => {
-                self.load_declared_result(routine, last_run, cx);
-            }
-        }
+        self.load_declared_result(routine, last_run, cx);
         true
     }
-}
-
-struct DeclaredResultPageRequest {
-    selection: ProjectSelection,
-    routine: RoutineId,
-    last_run: hull_core::RoutineLastRun,
-    cursor: hull_core::WorkOutcomeCursor,
-}
-
-fn declared_result_request_matches(
-    detail: &DeclaredResultDetail,
-    request: &DeclaredResultPageRequest,
-) -> bool {
-    detail.selection == request.selection
-        && detail.routine == request.routine
-        && detail.last_run == request.last_run
-}
-
-fn apply_declared_result_page_response(
-    detail: &mut DeclaredResultDetail,
-    request: &DeclaredResultPageRequest,
-    result: Result<Option<hull_core::WorkOutcomePage>, ProjectLoadError>,
-) {
-    let DeclaredResultLoad::Loaded(Ok(pages)) = &mut detail.load else {
-        return;
-    };
-    pages.loading_more = false;
-    match result {
-        Ok(Some(page)) => {
-            append_declared_result_page(pages, request, page);
-        }
-        Ok(None) => clear_stale_declared_result(pages),
-        Err(error) if error.is_revision_conflict() => clear_stale_declared_result(pages),
-        Err(_) => pages.error = Some(Rc::new(DeclaredResultPageError::Request)),
-    }
-}
-
-fn initial_declared_result_pages(
-    selection: ProjectSelection,
-    routine: RoutineId,
-    last_run: hull_core::RoutineLastRun,
-    page: Option<hull_core::WorkOutcomePage>,
-) -> DeclaredResultPages {
-    let value = super::declared_result_value(selection.project(), routine, last_run, page.as_ref());
-    let mut pages = DeclaredResultPages {
-        value,
-        outcome_revision: None,
-        total_text_bytes: 0,
-        next_cursor: None,
-        evidence: Vec::new(),
-        total_evidence: 0,
-        loading_more: false,
-        error: None,
-    };
-    if let Some(page) = page {
-        let cursor_matches = page.next_cursor.as_ref().is_none_or(|cursor| {
-            cursor.project == selection.project()
-                && cursor.task == last_run.task
-                && cursor.kind == hull_core::WorkOutcomeKind::Completion
-                && cursor.outcome_revision == page.outcome_revision
-                && cursor.text_offset == page.text.len() as u64
-                && cursor.evidence_offset == page.evidence.len() as u64
-        });
-        let valid_first_page = page.text_offset == 0
-            && page.evidence_offset == 0
-            && page.text_has_more == ((page.text.len() as u64) < page.total_text_bytes)
-            && page.evidence_has_more == ((page.evidence.len() as u64) < page.total_evidence)
-            && page.next_cursor.is_some() == (page.text_has_more || page.evidence_has_more)
-            && cursor_matches;
-        if !valid_first_page {
-            pages.value = DeclaredResultValue::BindingMismatch;
-            return pages;
-        }
-        if !matches!(&pages.value, DeclaredResultValue::Text(_)) {
-            return pages;
-        }
-        pages.outcome_revision = Some(page.outcome_revision);
-        pages.total_text_bytes = page.total_text_bytes;
-        pages.total_evidence = page.total_evidence;
-        pages.evidence = page.evidence;
-        pages.next_cursor = page.next_cursor;
-    }
-    pages
-}
-
-fn append_declared_result_page(
-    pages: &mut DeclaredResultPages,
-    request: &DeclaredResultPageRequest,
-    page: hull_core::WorkOutcomePage,
-) {
-    let text_end = page.text_offset.saturating_add(page.text.len() as u64);
-    let evidence_end = page
-        .evidence_offset
-        .saturating_add(page.evidence.len() as u64);
-    let cursor = &request.cursor;
-    let cursor_matches = page.next_cursor.as_ref().is_none_or(|next| {
-        next.project == cursor.project
-            && next.task == cursor.task
-            && next.kind == cursor.kind
-            && next.outcome_revision == cursor.outcome_revision
-            && next.text_offset == text_end
-            && next.evidence_offset == evidence_end
-    });
-    let valid = page.project == cursor.project
-        && page.task == cursor.task
-        && page.source_task == cursor.task
-        && page.kind == cursor.kind
-        && page.outcome_revision == cursor.outcome_revision
-        && page.text_offset == cursor.text_offset
-        && page.evidence_offset == cursor.evidence_offset
-        && page.total_text_bytes == pages.total_text_bytes
-        && page.total_evidence == pages.total_evidence
-        && page.text_has_more == (text_end < page.total_text_bytes)
-        && page.evidence_has_more == (evidence_end < page.total_evidence)
-        && page.next_cursor.is_some() == (page.text_has_more || page.evidence_has_more)
-        && cursor_matches
-        && page.next_cursor.as_ref() != Some(&request.cursor);
-    if !valid {
-        clear_stale_declared_result(pages);
-        return;
-    }
-    let DeclaredResultValue::Text(text) = &mut pages.value else {
-        clear_stale_declared_result(pages);
-        return;
-    };
-    text.push_str(&page.text);
-    pages.evidence.extend(page.evidence);
-    pages.next_cursor = page.next_cursor;
-}
-
-fn clear_stale_declared_result(pages: &mut DeclaredResultPages) {
-    pages.value = DeclaredResultValue::Text(String::new());
-    pages.outcome_revision = None;
-    pages.total_text_bytes = 0;
-    pages.next_cursor = None;
-    pages.evidence.clear();
-    pages.total_evidence = 0;
-    pages.loading_more = false;
-    pages.error = Some(Rc::new(DeclaredResultPageError::Changed));
 }

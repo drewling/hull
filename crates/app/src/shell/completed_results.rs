@@ -1,8 +1,8 @@
 use super::*;
+use crate::runtime_data::ReportError;
 use hull_core::WorkDismissalIdentity;
 use std::collections::{HashMap, HashSet};
 
-mod continuations;
 pub(super) mod words;
 
 #[derive(Clone)]
@@ -42,7 +42,7 @@ pub(super) enum ClearResults {
 /// The result whose page is showing, with as much of its report as has loaded.
 pub(super) struct OpenResult {
     pub(super) item: hull_core::ProjectCompletedWorkItem,
-    pub(super) report: OutcomeContinuation,
+    pub(super) report: OpenReport,
     /// The row that opened it, which Back returns to.
     back: Option<FocusHandle>,
 }
@@ -82,22 +82,13 @@ pub(super) enum OutcomeContentState {
 }
 
 #[derive(Default)]
-pub(super) struct OutcomeContinuation {
+pub(super) struct OpenReport {
     pub(super) text: String,
-    pub(super) total_text_bytes: Option<u64>,
     pub(super) evidence: Vec<hull_core::ArtifactRef>,
-    pub(super) total_evidence: Option<u64>,
-    pub(super) next: Option<hull_core::WorkOutcomeCursor>,
     pub(super) loading: bool,
     pub(super) content: OutcomeContentState,
-    pub(super) error: Option<ContinuationError>,
+    pub(super) error: Option<ReportError>,
     task: Option<Task<()>>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum ContinuationError {
-    Request,
-    Changed,
 }
 
 impl CompletedResults {
@@ -163,14 +154,14 @@ impl CompletedResults {
             let item = page.items.iter().find(|item| item.task == open.item.task)?;
             (item.task_revision != open.item.task_revision
                 || item.outcome_revision != open.item.outcome_revision
-                || open.report.error == Some(ContinuationError::Changed))
+                || open.report.error == Some(ReportError::Changed))
             .then(|| item.clone())
         });
         self.items = CompletedResultsPage::Ready(page);
         if let Some(item) = reread {
             self.open = Some(OpenResult {
                 item,
-                report: OutcomeContinuation::default(),
+                report: OpenReport::default(),
                 back: self.open.take().and_then(|open| open.back),
             });
             self.load_report(cx);
@@ -203,7 +194,7 @@ impl CompletedResults {
     ) {
         self.open = Some(OpenResult {
             item,
-            report: OutcomeContinuation::default(),
+            report: OpenReport::default(),
             back,
         });
         self.notice = None;
@@ -285,6 +276,54 @@ impl CompletedResults {
         cx: &mut Context<Self>,
     ) {
         cx.emit(CompletedResultsEvent::OpenEvidence { seat, selection });
+    }
+
+    /// Reads the open result's whole report.
+    pub(super) fn load_report(&mut self, cx: &mut Context<Self>) {
+        let Some(open) = self.open.as_mut() else {
+            return;
+        };
+        let (task, task_revision) = (open.item.task, open.item.task_revision);
+        let Some(revision) = open.item.outcome_revision else {
+            open.report.content = OutcomeContentState::Missing;
+            return;
+        };
+        let report = &mut open.report;
+        if report.loading
+            || report.error == Some(ReportError::Changed)
+            || report.content != OutcomeContentState::NotLoaded
+        {
+            return;
+        }
+        report.loading = true;
+        report.error = None;
+        let data = self.data.clone();
+        report.task = Some(cx.spawn(async move |this, cx| {
+            let result = data.work_report(task, Some(revision)).await;
+            this.update(cx, |view, cx| {
+                let Some(open) = view.open.as_mut().filter(|open| {
+                    open.item.task == task
+                        && open.item.task_revision == task_revision
+                        && open.item.outcome_revision == Some(revision)
+                }) else {
+                    return;
+                };
+                let report = &mut open.report;
+                report.loading = false;
+                match result {
+                    Ok(Some(whole)) => {
+                        report.text = whole.text;
+                        report.evidence = whole.evidence;
+                        report.content = OutcomeContentState::Loaded;
+                    }
+                    Ok(None) => report.content = OutcomeContentState::Missing,
+                    Err(error) => report.error = Some(error),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
     }
 
     /// Reads the newest `count` results, replacing any read in flight.

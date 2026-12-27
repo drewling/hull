@@ -102,7 +102,7 @@ impl RuntimeProjectData {
     }
 
     /// Reads one authorized work-outcome page for explicit result-detail requests.
-    pub async fn work_outcome_page(
+    pub(crate) async fn work_outcome_page(
         &self,
         task: hull_core::TaskId,
         cursor: Option<WorkOutcomeCursor>,

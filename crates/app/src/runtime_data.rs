@@ -1,4 +1,5 @@
 mod bootstrap;
+mod work_report;
 #[cfg(test)]
 pub(crate) use bootstrap::test_support;
 pub(crate) use bootstrap::{
@@ -17,3 +18,4 @@ pub(crate) use bootstrap::{
     ProjectHomeLoadOutcome, ProjectRecoveryIssue, ProjectRootRecoveryOutcome,
 };
 pub(crate) use bootstrap::{RuntimeModelData, TranscriptFragmentAssembly};
+pub(crate) use work_report::ReportError;
