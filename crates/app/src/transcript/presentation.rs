@@ -1542,9 +1542,6 @@ pub(super) struct ToolFileCardDetails {
 /// only: control and bidi characters dropped and the length bounded, with room for a whole
 /// `Project / Pod / Seat` path.
 pub(super) fn sender_display_label(message: &Message) -> Option<String> {
-    if inbox_answer(message).is_some_and(|(_, away)| away) {
-        return Some("Hull, while you were away".to_owned());
-    }
     let label = without_control_and_bidi(message.sender_label()?);
     let label = bounded_text(label.trim(), 200);
     (!label.is_empty()).then_some(label)
@@ -1558,43 +1555,6 @@ pub(super) fn without_control_and_bidi_keeping_lines(text: &str) -> String {
         .collect()
 }
 
-/// The readable answer in a continuation after an Inbox answer, and whether Hull gave it while the
-/// user was away.
-fn inbox_answer(message: &Message) -> Option<(String, bool)> {
-    let (context, away) = hull_runtime::inbox_answer_context(message)?;
-    let context = serde_json::from_str::<serde_json::Value>(context).ok()?;
-    let response = serde_json::from_value::<hull_core::DecisionResponsePayload>(
-        context.get("response")?.clone(),
-    )
-    .ok()?;
-    let selected = context
-        .get("selected_option")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("Answer");
-    let answer = match response {
-        hull_core::DecisionResponsePayload::Choose {
-            value: hull_core::DecisionValue::Text(value),
-        } => value,
-        hull_core::DecisionResponsePayload::ResolveBlock { answer } => answer,
-        hull_core::DecisionResponsePayload::Reject {
-            reason: Some(reason),
-        } => reason,
-        hull_core::DecisionResponsePayload::Defer { until: Some(until) } => {
-            format!("{selected}: {until}")
-        }
-        _ => selected.to_owned(),
-    };
-    let note = context
-        .get("note")
-        .and_then(serde_json::Value::as_str)
-        .filter(|note| !note.trim().is_empty());
-    Some((
-        // A blank line, so the reason keeps its own line in Markdown.
-        note.map_or(answer.clone(), |note| format!("{answer}\n\n{note}")),
-        away,
-    ))
-}
-
 pub(super) fn transcript_display_message(message: &Message) -> Option<(&'static str, String)> {
     if message.covered_up_to().is_some() {
         return None;
@@ -1604,11 +1564,6 @@ pub(super) fn transcript_display_message(message: &Message) -> Option<(&'static 
             role_label(message.role()),
             without_control_and_bidi_keeping_lines(display),
         ));
-    }
-    if let Some((answer, away)) = inbox_answer(message) {
-        // An away answer is named by `sender_display_label`, never as the user's own message.
-        let role = if away { "Hull" } else { "You" };
-        return Some((role, without_control_and_bidi_keeping_lines(&answer)));
     }
     let text = message_text(message);
     if message.role() == Role::HookNote

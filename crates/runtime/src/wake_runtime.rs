@@ -6,7 +6,10 @@ use super::{
 use crate::runtime_error::RuntimeStoreFailure;
 use crate::tools::messaging::FinalAnswer;
 use hull_core::TaskState;
-use hull_core::{COMMAND_FINISHED, COMMAND_SENDER, ContentBlock, Message, MessageId, Role};
+use hull_core::{
+    COMMAND_FINISHED, COMMAND_SENDER, ContentBlock, DecisionResponsePayload, DecisionValue,
+    Message, MessageId, Role,
+};
 use tokio_util::task::task_tracker::TaskTrackerToken;
 
 /// The chat recognizes this text, to show the answer it introduces.
@@ -17,31 +20,50 @@ const CANCELLED_QUESTION: &str = "The following user message records a cancelled
 const USER_ANSWERED: &str = "The user answered";
 const AWAY_ANSWERED: &str = "Hull in Away mode answered";
 
-/// The structured answer inside a message that continues work after an Inbox answer, and whether
-/// Hull gave it while the user was away.
-#[must_use]
-pub fn inbox_answer_context(message: &Message) -> Option<(&str, bool)> {
-    let [ContentBlock::Text { text }] = message.content() else {
-        return None;
-    };
-    [(USER_ANSWERED, false), (AWAY_ANSWERED, true)]
-        .into_iter()
-        .filter(|_| message.role() == Role::User)
-        .find_map(|(source, away)| {
-            let context = text.strip_prefix(source)?.strip_prefix(' ')?;
-            Some((context.strip_prefix(ANSWERED)?.strip_prefix('\n')?, away))
-        })
-}
-
 fn answer_context_message(context: &str, away: bool) -> Message {
     let source = if away { AWAY_ANSWERED } else { USER_ANSWERED };
-    Message::new(
+    let message = Message::new(
         MessageId::new(),
         Role::User,
         vec![ContentBlock::Text {
             text: format!("{source} {ANSWERED}\n{context}"),
         }],
-    )
+    );
+    let message = match inbox_answer_display(context) {
+        Some(display) => message.with_display_text(display),
+        None => message,
+    };
+    if away {
+        message.with_sender_label("Hull, while you were away".to_owned())
+    } else {
+        message
+    }
+}
+
+fn inbox_answer_display(context: &str) -> Option<String> {
+    let context = serde_json::from_str::<serde_json::Value>(context).ok()?;
+    let response =
+        serde_json::from_value::<DecisionResponsePayload>(context.get("response")?.clone()).ok()?;
+    let selected = context
+        .get("selected_option")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("Answer");
+    let answer = match response {
+        DecisionResponsePayload::Choose {
+            value: DecisionValue::Text(value),
+        } => value,
+        DecisionResponsePayload::ResolveBlock { answer } => answer,
+        DecisionResponsePayload::Reject {
+            reason: Some(reason),
+        } => reason,
+        DecisionResponsePayload::Defer { until: Some(until) } => format!("{selected}: {until}"),
+        _ => selected.to_owned(),
+    };
+    let note = context
+        .get("note")
+        .and_then(serde_json::Value::as_str)
+        .filter(|note| !note.trim().is_empty());
+    Some(note.map_or(answer.clone(), |note| format!("{answer}\n\n{note}")))
 }
 
 fn cancellation_context_messages(context: &str) -> [Message; 2] {
@@ -804,6 +826,27 @@ impl Runtime {
 #[cfg(test)]
 mod handoff_message_tests {
     use super::*;
+
+    #[test]
+    fn trusted_away_answer_has_a_readable_display_and_sender() {
+        let context = serde_json::json!({
+            "source": "away",
+            "response": DecisionResponsePayload::Choose {
+                value: DecisionValue::Text("North".into()),
+            },
+            "selected_option": "North",
+        })
+        .to_string();
+        let mut messages = Vec::new();
+
+        apply_continuation_context(&mut messages, &context);
+
+        let [message] = messages.as_slice() else {
+            panic!("expected one continuation message");
+        };
+        assert_eq!(message.display_text(), Some("North"));
+        assert_eq!(message.sender_label(), Some("Hull, while you were away"));
+    }
 
     #[test]
     fn cancelled_decision_is_never_presented_as_an_answer() {
