@@ -264,7 +264,11 @@ pub(crate) async fn send_message(
         target.is_none() && name_project.is_none() && to.trim().eq_ignore_ascii_case("hull");
     let mut serves = None;
     // Only a project seat's turn is joined by other senders' requests.
-    if project.is_some() && !arguments.no_reply && !to_hull {
+    if project.is_some()
+        && !arguments.no_reply
+        && !to_hull
+        && (arguments.adds_to.is_none() || arguments.wait_for_reply)
+    {
         serves = match runtime
             .served_request(&context.run, arguments.on_behalf_of.as_deref())
             .await
