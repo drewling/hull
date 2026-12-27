@@ -210,7 +210,6 @@ impl Runtime {
         snapshot: Arc<Mutex<Option<ProvisionalOutput>>>,
     ) -> Result<ProviderTurn, (RuntimeError, Box<ProviderTurn>)> {
         let request_output = request.max_output_tokens();
-        let route_id = request.route().id.clone();
         let route = request.route().clone();
         let mut sequence = 0_u64;
         if let Some(publication) = &publication {
@@ -308,9 +307,6 @@ impl Runtime {
                 }
                 Some(Ok(ProviderEvent::Usage(usage))) => turn.tokens = Some(usage),
                 Some(Ok(ProviderEvent::ReasoningItem(item))) => reasoning.push(item),
-                Some(Ok(ProviderEvent::RateLimitWindow(window))) => {
-                    self.observe_rate_limit_window(&route_id, window);
-                }
                 Some(Ok(ProviderEvent::ToolCallStarted { .. })) if reject_tools => {
                     cancellation.cancel();
                     return Err((RuntimeError::InvalidUserModelRewriteOutput, Box::new(turn)));

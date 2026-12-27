@@ -4127,7 +4127,6 @@ dependencies = [
  "h2",
  "httpdate",
  "hull-core",
- "jiff 1.1.1",
  "jsonwebtoken",
  "libc",
  "reqwest 0.13.5",

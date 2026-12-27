@@ -437,7 +437,7 @@ async fn superseded_sign_in_and_sign_out_cannot_mutate_saved_tokens() {
 
 #[tokio::test]
 async fn anthropic_provider_sends_bearer_and_subscription_beta_for_oauth_sessions() {
-    let headers = "content-type: text/event-stream\r\nanthropic-ratelimit-requests-limit: 50\r\nanthropic-ratelimit-requests-remaining: 10\r\nanthropic-ratelimit-requests-reset: 2026-10-24T10:00:00Z\r\nanthropic-ratelimit-tokens-limit: 1500\r\nanthropic-ratelimit-tokens-remaining: 500\r\nanthropic-ratelimit-input-tokens-limit: 1000\r\nanthropic-ratelimit-input-tokens-remaining: 600\r\nanthropic-ratelimit-output-tokens-limit: 300\r\nanthropic-ratelimit-output-tokens-remaining: 300\r\n";
+    let headers = "content-type: text/event-stream\r\n";
     let (endpoint, server) = serve(vec![reply("200 OK", headers, "")]);
     let store = file_store();
     let reference = CredentialRef::from("anthropic-account-provider-request");
@@ -465,22 +465,6 @@ async fn anthropic_provider_sends_bearer_and_subscription_beta_for_oauth_session
     .await
     .expect("provider accepts OAuth session");
     let events = stream.collect::<Vec<_>>().await;
-    // The parsed fractions are covered in rate_limit.rs; this checks each window is emitted.
-    let windows: Vec<_> = events
-        .iter()
-        .filter_map(|event| match event {
-            Ok(crate::ProviderEvent::RateLimitWindow(window)) => Some(window.kind),
-            _ => None,
-        })
-        .collect();
-    use crate::RateLimitWindowKind as Kind;
-    let kinds = [
-        Kind::Requests,
-        Kind::Tokens,
-        Kind::InputTokens,
-        Kind::OutputTokens,
-    ];
-    assert_eq!(windows, kinds);
     assert!(events.last().is_some_and(Result::is_err));
     let captured = server.join().unwrap().remove(0);
     let lower = captured.to_ascii_lowercase();

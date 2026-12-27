@@ -3,7 +3,6 @@
 use hull_providers::{
     Provider, ProviderError, ProviderFuture, ProviderRequest, ProviderStream, Route,
 };
-use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 #[cfg(test)]
@@ -11,12 +10,11 @@ mod tests;
 
 pub(super) struct MissingOAuthProfile {
     route: Route,
-    adapter: Arc<dyn Provider>,
 }
 
 impl MissingOAuthProfile {
-    pub(super) fn new(route: Route, adapter: Arc<dyn Provider>) -> Self {
-        Self { route, adapter }
+    pub(super) fn new(route: Route) -> Self {
+        Self { route }
     }
 
     fn failure(
@@ -47,13 +45,6 @@ impl MissingOAuthProfile {
 impl Provider for MissingOAuthProfile {
     fn preflight_route(&self, route: &Route) -> Result<(), ProviderError> {
         Err(self.route_failure(route))
-    }
-
-    fn oauth_rate_limit_window_kinds(
-        &self,
-        route: &Route,
-    ) -> Option<Vec<hull_providers::RateLimitWindowKind>> {
-        self.adapter.oauth_rate_limit_window_kinds(route)
     }
 
     fn stream(

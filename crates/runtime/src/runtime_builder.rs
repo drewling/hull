@@ -2,11 +2,10 @@ use super::tools::{close_logged, connect_mcp_servers};
 use super::{
     ActiveRun, ContentHash, McpServerFailure, McpServerRegistration, McpSession,
     ProjectHostContext, ProjectId, ProjectTeamDefinitionIssueKind, ProviderRegistration,
-    QueuedSeatMessages, Route, RouteId, RouteRegistry, RunId, Runtime, RuntimeChange, RuntimeError,
+    QueuedSeatMessages, Route, RouteRegistry, RunId, Runtime, RuntimeChange, RuntimeError,
     SeatId, SeatKey, ShellEnvironmentState, Store, ToolBackend, ToolRegistration, ask_user, hooks,
     project_edit, project_root, shell, todo, tool_activity,
 };
-use hull_providers::ProviderRateLimitWindow;
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
@@ -38,7 +37,6 @@ pub(super) struct RuntimeInner {
             crate::skills::discovery::GitHubSkillCandidate,
         >,
     >,
-    pub(super) provider_rate_limits: Mutex<HashMap<RouteId, Vec<ProviderRateLimitWindow>>>,
     /// The latest usage reading per seat and the run it came from.
     pub(super) context_usage: Mutex<HashMap<SeatId, (RunId, crate::ContextUsageState)>>,
     pub(super) compactions: Mutex<HashMap<SeatId, Arc<crate::manual_compaction::CompactionEntry>>>,
@@ -498,7 +496,6 @@ impl Runtime {
                 user_profile_rewrite_gate: AsyncMutex::new(None),
                 skill_config_lock: Arc::new(Mutex::new(())),
                 discovered_github_skills: RwLock::new(HashMap::new()),
-                provider_rate_limits: Mutex::new(HashMap::new()),
                 context_usage: Mutex::new(HashMap::new()),
                 compactions: Mutex::new(HashMap::new()),
                 displayed_todo_revisions: Mutex::new(HashMap::new()),

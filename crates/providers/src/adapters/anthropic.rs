@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     CredentialRef, FailureKind, ImageLimits, Provider, ProviderError, ProviderFuture, ProviderId,
-    ProviderRequest, ProviderSearchResult, ProviderStream, RateLimitWindowKind, Route,
+    ProviderRequest, ProviderSearchResult, ProviderStream, Route,
 };
 use base64::Engine as _;
 use hull_core::{ContentBlock, Role, ToolOutcome};
@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
     sync::Arc,
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -148,14 +148,14 @@ impl AnthropicAdapter {
     }
 
     /// The one authenticated POST to the Messages API: credential, headers, subscription billing
-    /// block and HTTP error mapping. Returns the response and whether it used the subscription.
+    /// block and HTTP error mapping. Returns the response and the credential it sent.
     async fn authorized_post(
         &self,
         path: &str,
         credential_ref: &CredentialRef,
         mut body: Value,
         cancellation: &CancellationToken,
-    ) -> Result<(Response, bool, Secret), ProviderError> {
+    ) -> Result<(Response, Secret), ProviderError> {
         let client = self.client.get()?;
         let (secret, oauth) = match &self.credentials {
             AnthropicCredentials::ApiKey(source) => (
@@ -215,7 +215,7 @@ impl AnthropicAdapter {
             super::shared::checked_response(response, cancellation, Some(secret.expose()))
                 .await
                 .map_err(|error| self.files.forget_missing(error))?;
-        Ok((response, oauth, secret))
+        Ok((response, secret))
     }
 
     fn endpoint_url(base_url: &str, path: &str, oauth: bool) -> String {
@@ -306,33 +306,12 @@ impl Provider for AnthropicAdapter {
                     "allowed_callers": ["direct"]
                 }]
             });
-            let (response, _, _) = self
+            let (response, _) = self
                 .authorized_post("messages", credential_ref, body, &cancellation)
                 .await?;
             let value = super::shared::response_json_bounded(response, &cancellation).await?;
             parse_anthropic_native_results(&value, max_results)
         })
-    }
-
-    fn oauth_rate_limit_window_kinds(
-        &self,
-        route: &crate::Route,
-    ) -> Option<Vec<RateLimitWindowKind>> {
-        matches!(&self.credentials, AnthropicCredentials::Subscription(_))
-            .then_some(
-                [
-                    RateLimitWindowKind::Requests,
-                    RateLimitWindowKind::Tokens,
-                    RateLimitWindowKind::InputTokens,
-                    RateLimitWindowKind::OutputTokens,
-                ]
-                .into(),
-            )
-            .filter(|_| {
-                route.provider == self.provider_id
-                    && route.endpoint().trim_end_matches('/') == self.base_url
-                    && route.credential.is_some()
-            })
     }
 
     fn stream(
@@ -357,21 +336,15 @@ impl Provider for AnthropicAdapter {
                 .ok_or(ProviderError::Authentication)?;
             let max_output_tokens = effective_max_output_tokens(&request);
             let body = request_body(&request)?;
-            let (response, oauth, secret) = self
+            let (response, secret) = self
                 .authorized_post("messages", credential_ref, body, &cancellation)
                 .await?;
             let http_status = response.status().as_u16();
-            let rate_limits = if oauth {
-                crate::rate_limit::anthropic_windows(response.headers(), SystemTime::now())
-            } else {
-                Vec::new()
-            };
             let state = AnthropicStreamState::new(
                 response,
                 cancellation,
                 tool_names,
                 http_status,
-                rate_limits,
                 max_output_tokens,
                 secret,
             );

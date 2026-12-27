@@ -2,7 +2,6 @@
 
 mod catalog;
 mod provider;
-mod rate_limit;
 mod route;
 mod route_config;
 mod route_resolver;
@@ -19,8 +18,8 @@ pub use catalog::{
 };
 pub use provider::{
     ImageLimits, ModelListCompleteness, Provider, ProviderEffort, ProviderError, ProviderEvent,
-    ProviderFuture, ProviderModel, ProviderModelList, ProviderRateLimitWindow, ProviderRequest,
-    ProviderSearchResult, ProviderSpeed, ProviderStream, RateLimitWindowKind,
+    ProviderFuture, ProviderModel, ProviderModelList, ProviderRequest,
+    ProviderSearchResult, ProviderSpeed, ProviderStream,
 };
 pub(crate) use route::parse_retry_after;
 pub use route::{CredentialRef, FailureKind, ProviderId, Route, RouteId};

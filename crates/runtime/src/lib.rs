@@ -172,7 +172,6 @@ pub use provider_route_management::{
     ProviderRoutePreviewOutcome, ProviderRouteSetupInput, ProviderRouteSetupKind,
     ProviderRouteSnapshot, ProviderRouteSummary,
 };
-pub use provider_usage::{ProviderUsageSnapshot, ProviderUsageWindow};
 pub use runtime_error::{
     AnswerRejection, ContextSourceCause, RuntimeError, RuntimeStoreErrorKind, RuntimeStoreFailure,
 };

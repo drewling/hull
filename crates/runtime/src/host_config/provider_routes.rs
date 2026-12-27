@@ -415,7 +415,6 @@ pub fn load_host_provider_routes(
         let adapter = if oauth_provider.is_some() && !has_credential_metadata {
             Arc::new(super::missing_oauth_profile::MissingOAuthProfile::new(
                 route.clone(),
-                adapter,
             )) as Arc<dyn hull_providers::Provider>
         } else {
             adapter
