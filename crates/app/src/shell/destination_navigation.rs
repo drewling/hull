@@ -356,6 +356,12 @@ impl AppShell {
     }
 
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.destination == AppDestination::AwayBriefing
+            && self.away_return_destination == Some(AppDestination::Settings)
+        {
+            self.dismiss_away_briefing(window, cx);
+            return;
+        }
         let opening = self.destination != AppDestination::Settings;
         if opening {
             self.settings_return = Some(super::SettingsReturnState {

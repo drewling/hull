@@ -161,7 +161,7 @@ async fn settings_returns_to_the_same_seat_after_roster_changes(
             let selected = shell.snapshot.seats[1].seat;
             shell.open_settings(window, cx);
             shell.open_away_briefing(window, cx);
-            shell.dismiss_away_briefing(window, cx);
+            shell.open_settings(window, cx);
             assert_eq!(shell.destination, AppDestination::Settings);
             assert_eq!(
                 shell
