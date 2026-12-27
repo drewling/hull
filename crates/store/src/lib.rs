@@ -81,7 +81,7 @@ pub use persistence::PersistenceError;
 pub use project_active_work::ProjectToolActiveWorkPage;
 pub use project_paths::validate_project_root;
 use project_work::MAX_PROJECT_ROSTER_LIMIT;
-pub use requests::{OwedReply, StoppedWork};
+pub use requests::{OwedReply, StoppedRequest};
 pub(crate) use runs::{
     RUN_COLUMNS, load_run, parse_run, raw_run, validate_run_attempt_owner, validate_run_owner,
 };

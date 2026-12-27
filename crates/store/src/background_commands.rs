@@ -124,6 +124,16 @@ impl Store {
                 .optional()?
                 .flatten();
             if let Some(task) = task {
+                // A request only the stopped command held was not answered by the turn that
+                // left it running.
+                transaction.execute(
+                    concat!(
+                        "UPDATE tasks SET status='stopped' WHERE id=?1 AND status='waiting'
+                             AND NOT ",
+                        crate::requests::held!("tasks.id")
+                    ),
+                    [&task],
+                )?;
                 crate::runs::close_ended_task(&transaction, parse_id(&task)?)?;
             }
             transaction.commit()?;

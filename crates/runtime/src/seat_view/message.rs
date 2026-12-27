@@ -641,11 +641,18 @@ impl Runtime {
         // so repeat until a pass finds nothing left to stop. Each pass also cancels the tasks of
         // the runs the previous pass cancelled, so stopped work does not read as waiting to start.
         let mut stopped_tasks = Vec::new();
-        let ended = self
-            .store_call(move |store| store.work_a_stop_ends(Some(project), seat, false))
-            .await?;
+        // What there was to lose, so only what really stopped is announced.
+        let mut open = Vec::new();
+        let ran = self
+            .inner
+            .shell_tasks
+            .seats_losing(matches, commands == Commands::Stop);
         self.discard_side_replies(|(run_project, owner)| matches(run_project, owner));
         loop {
+            open.extend(
+                self.store_call(move |store| store.open_requests(Some(project), seat))
+                    .await?,
+            );
             match commands {
                 Commands::Keep => self.inner.shell_tasks.silence(matches).await,
                 Commands::Stop => drop(self.inner.shell_tasks.stop_scope(matches).await),
@@ -701,7 +708,7 @@ impl Runtime {
             if stopped == 0 && dropped_count == 0 && active.is_empty() && stopped_tasks.is_empty() {
                 // Work that waited on a queued request has its answer now, with no run to send it.
                 self.send_owed_replies(Some(project)).await;
-                self.tell_stopped(Some(project), ended, commands).await;
+                self.tell_stopped(Some(project), open, ran, commands).await;
                 return Ok(());
             }
         }

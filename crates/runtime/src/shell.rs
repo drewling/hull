@@ -704,6 +704,21 @@ impl ShellTasks {
         }
     }
 
+    /// The seats a stop takes something from: any command it kills, or else a result they are
+    /// still owed.
+    pub(super) fn seats_losing(
+        &self,
+        matches: impl Fn(Option<ProjectId>, SeatId) -> bool,
+        kills: bool,
+    ) -> std::collections::BTreeSet<SeatId> {
+        let tasks = if kills {
+            self.live_tasks(matches)
+        } else {
+            self.outstanding_tasks(matches)
+        };
+        tasks.iter().map(|task| task.owner).collect()
+    }
+
     /// Stops these seats' background commands before their messages are drained, and returns
     /// their ids.
     pub(super) async fn stop_scope(

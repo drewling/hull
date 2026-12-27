@@ -268,10 +268,10 @@ pub(crate) async fn send_message(
     let early = to_hull && {
         let (seat, hull) = (context.run.owner, runtime.hull_seat_id());
         match runtime
-            .store_call(move |store| store.owes_answer(seat, hull))
+            .store_call(move |store| store.serving(seat, hull))
             .await
         {
-            Ok(owes) => owes,
+            Ok(serving) => serving,
             Err(error) => {
                 tracing::warn!(%error, "the seat's open request could not be read");
                 return tool_error("send_failed", "The message was not saved.");
@@ -1047,40 +1047,49 @@ impl Runtime {
         }
     }
 
-    /// Tells each seat whose work a Stop ended, and whoever asked for it, that nothing more is
-    /// coming. The notices start no turn.
+    /// Tells each seat a Stop took work or a command from, and whoever asked for a request it
+    /// ended, that nothing more is coming. Call once the stop has settled. The notices start no
+    /// turn.
     pub(crate) async fn tell_stopped(
         &self,
         project: Option<ProjectId>,
-        ended: Vec<hull_store::StoppedWork>,
+        open: Vec<TaskId>,
+        ran: std::collections::BTreeSet<SeatId>,
         commands: Commands,
     ) {
-        let hull = self.hull_seat_id();
-        let mut owners = std::collections::BTreeMap::new();
-        for work in &ended {
-            let (asker, ran) = owners.entry(work.owner).or_insert((hull, false));
-            match &work.request {
-                Some((requester, ..)) => *asker = *requester,
-                None => *ran = true,
+        let stopped = match self
+            .store_call(move |store| store.stopped_requests(&open))
+            .await
+        {
+            Ok(stopped) => stopped,
+            Err(error) => {
+                tracing::warn!(%error, "stopped requests could not be read");
+                return;
             }
-        }
+        };
+        let hull = self.hull_seat_id();
+        let mut owners = ran.clone();
+        owners.extend(stopped.iter().map(|request| request.owner));
         let mut notices = Vec::new();
-        for (owner, (asker, ran)) in &owners {
+        for owner in &owners {
+            let work = if stopped.iter().any(|request| request.owner == *owner) {
+                " It ended the work you had not finished."
+            } else {
+                ""
+            };
             let commands = match commands {
-                _ if !ran => "",
+                _ if !ran.contains(owner) => "",
                 Commands::Stop => " The commands you left running were stopped.",
                 Commands::Keep => " Commands you left running keep going but will not report back.",
             };
-            notices.push((project, *owner, *asker, format!(
-                "The user pressed Stop, which ended your unfinished work.{commands} Nothing resumes or reports by itself, so do not say anything is still pending or that a report will follow."
+            notices.push((project, *owner, hull, format!(
+                "The user pressed Stop.{work}{commands} Nothing resumes it by itself, so do not say it is still pending or that a report will follow."
             )));
         }
-        for work in ended {
-            if let Some((requester, asker_project, asked)) = work.request
-                && !owners.contains_key(&requester)
-            {
-                let asked = hull_core::work::work_title(&asked);
-                notices.push((asker_project, requester, work.owner, format!(
+        for request in stopped {
+            if !owners.contains(&request.requester) {
+                let asked = hull_core::work::work_title(&request.asked);
+                notices.push((request.requester_project, request.requester, request.owner, format!(
                     "The user stopped me before I finished what you asked (\"{asked}\"). No result is coming. Do not ask again unless the user wants it."
                 )));
             }

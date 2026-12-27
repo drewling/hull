@@ -78,12 +78,13 @@ pub struct OwedReply {
     pub reply: String,
 }
 
-/// Work a Stop is about to end.
+/// A request a Stop ended without an answer.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct StoppedWork {
+pub struct StoppedRequest {
     pub owner: SeatId,
-    /// Who asked for it, with their project, and what they asked. None for a running command.
-    pub request: Option<(SeatId, Option<ProjectId>, String)>,
+    pub requester: SeatId,
+    pub requester_project: Option<ProjectId>,
+    pub asked: String,
 }
 
 pub(crate) fn is_held(connection: &Connection, task: TaskId) -> Result<bool, StoreError> {
@@ -223,68 +224,71 @@ impl Store {
         })
     }
 
-    /// Whether `seat` still owes `requester` an answer.
+    /// Whether `seat` has a turn working for `requester`.
     ///
     /// # Errors
     /// Returns an error if the read fails.
-    pub fn owes_answer(&self, seat: SeatId, requester: SeatId) -> Result<bool, StoreError> {
+    pub fn serving(&self, seat: SeatId, requester: SeatId) -> Result<bool, StoreError> {
         self.with_connection(|connection| {
             Ok(connection.query_row(
                 "SELECT EXISTS(SELECT 1 FROM tasks WHERE owner=?1 AND requester_seat=?2
-                     AND status IN ('waiting','working'))",
+                     AND status='working')",
                 params![seat.to_string(), requester.to_string()],
                 |row| row.get(0),
             )?)
         })
     }
 
-    /// The unfinished requests and running commands of a project's seats, or one seat. With
-    /// `commands_only`, only the requests a running command holds. Read before stopping them.
+    /// The unanswered requests a project's seats, or one seat, hold. Read before stopping them.
     ///
     /// # Errors
     /// Returns an error if the read fails or a stored ID is malformed.
-    pub fn work_a_stop_ends(
+    pub fn open_requests(
         &self,
         project: Option<ProjectId>,
         seat: Option<SeatId>,
-        commands_only: bool,
-    ) -> Result<Vec<StoppedWork>, StoreError> {
+    ) -> Result<Vec<TaskId>, StoreError> {
+        self.with_connection(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT id FROM tasks WHERE project_id IS ?1 AND (?2 IS NULL OR owner=?2)
+                     AND status IN ('waiting','working')",
+            )?;
+            let rows = statement.query_map(
+                params![
+                    project.map(|id| id.to_string()),
+                    seat.map(|id| id.to_string())
+                ],
+                |row| row.get::<_, String>(0),
+            )?;
+            rows.map(|row| parse_id(&row?)).collect()
+        })
+    }
+
+    /// Which of `requests` ended stopped, once a Stop has settled.
+    ///
+    /// # Errors
+    /// Returns an error if the read fails or a stored ID is malformed.
+    pub fn stopped_requests(&self, requests: &[TaskId]) -> Result<Vec<StoppedRequest>, StoreError> {
         self.with_connection(|connection| {
             let mut statement = connection.prepare(
                 "SELECT t.owner,t.requester_seat,asker.project_id,t.outcome
                  FROM tasks t JOIN seats asker ON asker.id=t.requester_seat
-                 WHERE t.project_id IS ?1 AND (?2 IS NULL OR t.owner=?2)
-                     AND t.status IN ('waiting','working') AND (NOT ?3 OR EXISTS(
-                         SELECT 1 FROM commands WHERE running AND task_id=t.id))
-                 UNION ALL
-                 SELECT DISTINCT runs.seat_id,NULL,NULL,NULL FROM commands
-                 JOIN runs ON runs.id=commands.run_id
-                 WHERE commands.running AND runs.project_id IS ?1
-                     AND (?2 IS NULL OR runs.seat_id=?2)",
+                 WHERE t.status='stopped' AND t.id IN (SELECT value FROM json_each(?1))",
             )?;
-            let mut rows = statement.query(params![
-                project.map(|id| id.to_string()),
-                seat.map(|id| id.to_string()),
-                commands_only,
-            ])?;
-            let mut ended = Vec::new();
+            let mut rows = statement.query([serde_json::to_string(requests)?])?;
+            let mut stopped = Vec::new();
             while let Some(row) = rows.next()? {
-                let request = match row.get::<_, Option<String>>(1)? {
-                    Some(requester) => Some((
-                        parse_id(&requester)?,
-                        row.get::<_, Option<String>>(2)?
-                            .map(|id| parse_id(&id))
-                            .transpose()?,
-                        row.get(3)?,
-                    )),
-                    None => None,
-                };
-                ended.push(StoppedWork {
+                stopped.push(StoppedRequest {
                     owner: parse_id(&row.get::<_, String>(0)?)?,
-                    request,
+                    requester: parse_id(&row.get::<_, String>(1)?)?,
+                    requester_project: row
+                        .get::<_, Option<String>>(2)?
+                        .map(|id| parse_id(&id))
+                        .transpose()?,
+                    asked: row.get(3)?,
                 });
             }
-            Ok(ended)
+            Ok(stopped)
         })
     }
 

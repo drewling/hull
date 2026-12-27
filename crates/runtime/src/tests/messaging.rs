@@ -3497,7 +3497,13 @@ async fn a_request_waits_for_the_command_its_turn_left_running() {
     for stopped_later in [false, true] {
         a_command_for_a_request_that_joined(stopped_later).await;
     }
-    for (from_hull, stop) in [(false, false), (true, false), (false, true)] {
+    // Stopped by Stop team, or by stopping only the idle seat's command.
+    for (from_hull, stop, commands_only) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (false, true, true),
+    ] {
         let root = tempfile::tempdir().unwrap();
         let provider = Arc::new(ScriptedProvider::new(vec![
             tool_turn(
@@ -3552,13 +3558,20 @@ async fn a_request_waits_for_the_command_its_turn_left_running() {
             );
         });
         if stop {
-            runtime.stop_seat(ids.project, ids.alpha).await.unwrap();
-            assert!(
+            if commands_only {
                 runtime
-                    .background_run(Some(ids.project), ids.bravo)
-                    .is_some()
-            );
-            runtime.stop_project(ids.project).await.unwrap();
+                    .stop_background_commands(Some(ids.project), ids.bravo)
+                    .await
+                    .unwrap();
+            } else {
+                runtime.stop_seat(ids.project, ids.alpha).await.unwrap();
+                assert!(
+                    runtime
+                        .background_run(Some(ids.project), ids.bravo)
+                        .is_some()
+                );
+                runtime.stop_project(ids.project).await.unwrap();
+            }
             assert!(!runtime.has_running_commands());
             assert!(runtime.working_seats().is_empty());
             // Whoever asked hears that nothing is coming, without a turn starting.
