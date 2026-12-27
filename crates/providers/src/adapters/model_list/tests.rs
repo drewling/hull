@@ -76,19 +76,6 @@ async fn codex_catalog_reports_missing_account_before_network() {
     ));
 }
 
-#[test]
-fn imprecise_numeric_prices_are_not_reported_as_exact() {
-    let value: Value = serde_json::from_str(
-        r#"{"id":"vendor/model","pricing":{"prompt":0.1234567890123456789,"completion":2,"input_cache_read":"0.1234567890123456789","input_cache_write":"-1e-999"}}"#,
-    )
-    .unwrap();
-    let pricing = parse_model(&value).unwrap().pricing.unwrap();
-    assert_eq!(pricing.input, None);
-    assert_eq!(pricing.output.as_deref(), Some("2"));
-    assert_eq!(pricing.cache_read.as_deref(), Some("0.1234567890123456789"));
-    assert_eq!(pricing.cache_write, None);
-}
-
 #[tokio::test]
 async fn catalog_byte_budget_applies_within_and_across_pages() {
     let next = |page| format!(r#""links":{{"next":"/v1/models?offset={page}"}}"#);

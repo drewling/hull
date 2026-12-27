@@ -137,7 +137,6 @@ impl ScriptedProvider {
                     display_name: None,
                     context_window_tokens: None,
                     max_output_tokens: None,
-                    pricing: None,
                 }],
                 completeness: ModelListCompleteness::Complete,
                 source_host: None,
@@ -236,7 +235,6 @@ impl ScriptedProvider {
                     display_name: None,
                     context_window_tokens: None,
                     max_output_tokens: None,
-                    pricing: None,
                 })
                 .collect(),
             completeness,

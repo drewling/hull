@@ -12,7 +12,6 @@ fn listed(account: &RouteId, id: &str) -> DiscoveredModel {
             display_name: None,
             context_window_tokens: None,
             max_output_tokens: None,
-            pricing: None,
         },
     }
 }

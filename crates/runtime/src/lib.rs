@@ -148,8 +148,8 @@ pub use hooks::{
 };
 pub use hull_providers::{
     CredentialRef, FailureKind, Provider, ProviderEffort, ProviderError, ProviderEvent,
-    ProviderFuture, ProviderId, ProviderModel, ProviderModelPricing, ProviderRequest,
-    ProviderSpeed, ProviderStream, Route, RouteId,
+    ProviderFuture, ProviderId, ProviderModel, ProviderRequest, ProviderSpeed, ProviderStream,
+    Route, RouteId,
 };
 pub use project_active_work::{
     ActiveWorkSeatFreshness, ProjectActiveWorkItem, ProjectActiveWorkSnapshot,

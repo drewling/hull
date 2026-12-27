@@ -44,7 +44,6 @@ fn listed_model(
         display_name: None,
         context_window_tokens,
         max_output_tokens,
-        pricing: None,
         supported_efforts: Vec::new(),
         accepts_images: None,
     }

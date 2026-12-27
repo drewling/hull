@@ -442,7 +442,6 @@ mod tests {
                         display_name: None,
                         context_window_tokens: Some(872_000),
                         max_output_tokens: Some(128_000),
-                        pricing: None,
                         supported_efforts: Vec::new(),
                     }],
                 },

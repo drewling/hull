@@ -742,7 +742,6 @@ async fn hull_chat_and_seats_see_a_local_image_by_path() {
                 display_name: None,
                 context_window_tokens: None,
                 max_output_tokens: None,
-                pricing: None,
                 supported_efforts: Vec::new(),
             }],
         },
