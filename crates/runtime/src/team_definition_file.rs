@@ -437,7 +437,6 @@ fn map_atomic_write_error(
 }
 
 mod runtime_sync;
-pub(crate) use runtime_sync::{name_team_file_write, watch_team_file_write};
 
 #[cfg(test)]
 mod tests;

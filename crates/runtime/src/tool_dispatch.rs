@@ -143,7 +143,7 @@ where
     }
     let stop = cancellation.child_token();
     // Boxed, because the wrapper would otherwise copy a large tool future onto the stack again.
-    let call = crate::team_definition_file::name_team_file_write(Box::pin(run(stop.clone())));
+    let call = Box::pin(run(stop.clone()));
     if let Ok(result) = tokio::time::timeout(TOOL_RESULT_LIMIT, call).await {
         return result;
     }
