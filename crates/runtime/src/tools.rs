@@ -1280,7 +1280,7 @@ pub(crate) fn project_shell_schema() -> hull_core::ToolSchema {
         "shell",
         serde_json::json!({
             "type": "object",
-            "description": "Run /bin/sh with the login environment. Only your own project's shell gets its secrets. Work asked for at a later time is a saved routine (project.create_routine, or ask the project lead), not sleep: a sleep is lost when Hull quits. Use compgen -e for names and reference $NAME directly. Never print values or ask for them in chat.",
+            "description": "Run /bin/sh with the login environment on macOS, whose tools are BSD, not GNU: there is no `cat -A` (use `cat -et`) or `grep -P` (use `grep -E`). Only your own project's shell gets its secrets. Work asked for at a later time is a saved routine (project.create_routine, or ask the project lead), not sleep: a sleep is lost when Hull quits. Use compgen -e for names and reference $NAME directly. Never print values or ask for them in chat.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project. Hull chat runs in the user's home folder when omitted."},
                 "action": {
@@ -1288,7 +1288,7 @@ pub(crate) fn project_shell_schema() -> hull_core::ToolSchema {
                     "enum": ["run", "start", "read", "cancel"],
                     "description": "run waits for a quick command. For long work or a server use start: it returns a task_id at once and keeps running after your turn ends, until it exits or is cancelled. Never use launchctl, nohup or & to keep one alive. A message, or two minutes, moves run to the background. When waking (that, or wake_on_exit) do other work or end the turn without getting its result another way; Hull sends the exit code and output once. Never poll or rerun. Use action read only for requested live output or missing bytes. Output over 64 KB returns its start and end. For has_more, pass next_offset as after_offset. Use action cancel to stop. Storage errors mean incomplete output. After shell exit, remaining children stop and the result returns within 5 seconds."
                 },
-                "command": {"type": "string", "description": "macOS has BSD tools, not GNU: there is no `cat -A`, use `cat -et` to see whitespace."},
+                "command": {"type": "string"},
                 "wake_on_exit": {
                     "type": "boolean",
                     "description": "With start only: when the command exits, send you its task_id and exit status once: at your next step while this turn is still running, else in a new turn. Leave it off for a server. cancel also cancels the wake, unless another turn's request waits for the command. Start `sleep N` with it only as a timer of its own, never to wait for another command."
