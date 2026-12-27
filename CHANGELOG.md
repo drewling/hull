@@ -6,8 +6,8 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ### Fixed
 
-- Asking Hull chat for something at a later time saves a routine instead of leaving an agent waiting on a timer that a quit would lose.
-- A shell step is no longer refused because an agent sent an empty project.
+- Asking Hull chat to schedule project work later saves a routine instead of leaving an agent waiting on a timer that a quit would lose.
+- A shell step in a project is no longer refused because an agent sent an empty project ID.
 - Shell commands run in bash, so common comparisons such as `diff <(…) <(…)` work.
 
 ## v0.1.1-beta.79 (2026-12-27) — Full Stop
