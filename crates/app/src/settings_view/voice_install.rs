@@ -40,7 +40,6 @@ pub(super) struct VoiceInstall {
     state: InstallState,
     window: AnyWindowHandle,
     active: Option<Arc<()>>,
-    failure_dismissed: bool,
     cancellation: Option<CancellationToken>,
     task: Option<Task<()>>,
     /// The row itself, not a tab stop. The button keeps its focus handle to itself, so focus is put
@@ -76,7 +75,6 @@ impl VoiceInstall {
             state,
             window,
             active: None,
-            failure_dismissed: false,
             cancellation: None,
             task: None,
             focus_anchor: cx.focus_handle(),
@@ -148,7 +146,7 @@ impl VoiceInstall {
             }
         } else if match (rendered_state, &self.state) {
             (InstallState::Failed(rendered, _), InstallState::Failed(current, _)) => {
-                self.failure_dismissed
+                current.dismissed()
                     && self
                         .active
                         .as_ref()
@@ -212,7 +210,6 @@ impl VoiceInstall {
                 self.failed_state()
             }
         };
-        self.failure_dismissed = false;
         if matches!(self.state, InstallState::Failed(..)) {
             self.sync_failure_toast(cx);
         }
@@ -305,7 +302,9 @@ impl VoiceInstall {
             InstallState::Failed(_, status) => (
                 status,
                 String::new(),
-                self.failure_dismissed.then_some("Retry voice install"),
+                self.current_failure()
+                    .is_some_and(Failure::dismissed)
+                    .then_some("Retry voice install"),
             ),
             InstallState::Incomplete => (
                 "Model incomplete",
