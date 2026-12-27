@@ -1,7 +1,7 @@
 //! The global shortcut that opens Quick Entry from any app. The chord lives in the keymap like every
 //! shortcut; whether it is on lives in the preferences. `sync` makes macOS match both.
 
-use gpui::{App, Keystroke};
+use gpui::{App, Keystroke, Modifiers};
 
 use super::service;
 use crate::{
@@ -66,12 +66,20 @@ const CONTROL: u32 = 0x1000;
 /// The Carbon key code and modifier flags for a saved chord, if it is one macOS can hold.
 fn carbon_hotkey(chord: &str) -> Option<(u32, u32)> {
     let stroke: Keystroke = keymap::parse_chord(chord).ok()?;
-    let held = stroke.modifiers;
+    let modifiers = carbon_modifiers(stroke.modifiers)?;
+    Some((
+        service::key_code(&stroke.key, stroke.modifiers.platform)?,
+        modifiers,
+    ))
+}
+
+/// The Carbon flags for the held modifiers, if they make a global shortcut.
+fn carbon_modifiers(held: Modifiers) -> Option<u32> {
     // Without ⌘, ⌃ or ⌥ the key would stop typing in every app.
     if !(held.platform || held.control || held.alt) {
         return None;
     }
-    let modifiers = [
+    let flags = [
         (held.platform, COMMAND),
         (held.shift, SHIFT),
         (held.alt, OPTION),
@@ -80,18 +88,20 @@ fn carbon_hotkey(chord: &str) -> Option<(u32, u32)> {
     .into_iter()
     .filter_map(|(on, flag)| on.then_some(flag))
     .sum();
-    Some((service::key_code(&stroke.key, held.platform)?, modifiers))
+    Some(flags)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    // Looking up a typed character makes macOS register the test process as an app (#7867), so
+    // these use named keys or check the modifiers alone.
     #[test]
     fn the_default_hyper_chord_registers_with_all_four_modifiers() {
         let default = keymap::chord(ActionId::QuickEntry).unwrap();
-        let (_, modifiers) = carbon_hotkey(default).unwrap();
-        assert_eq!(modifiers, COMMAND | SHIFT | OPTION | CONTROL);
+        let modifiers = carbon_modifiers(keymap::parse_chord(default).unwrap().modifiers);
+        assert_eq!(modifiers, Some(COMMAND | SHIFT | OPTION | CONTROL));
     }
 
     #[test]
@@ -103,6 +113,6 @@ mod tests {
     fn a_key_that_types_a_character_is_refused_without_a_command_control_or_option() {
         assert_eq!(carbon_hotkey("space"), None);
         assert_eq!(carbon_hotkey("shift-h"), None);
-        assert!(carbon_hotkey("alt-h").is_some());
+        assert!(carbon_hotkey("alt-f5").is_some());
     }
 }
