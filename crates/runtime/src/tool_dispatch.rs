@@ -552,7 +552,7 @@ impl Runtime {
                         call,
                         crate::tools::tool_error(
                             "invalid_tool_arguments",
-                            "project_id must identify a project; nothing ran. Omit it to use your own project.",
+                            "project_id must identify a project, so nothing ran. Pass an id from list_projects; a seat working in its own project leaves it out.",
                         ),
                     );
                 }

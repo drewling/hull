@@ -269,8 +269,10 @@ async fn hull_pages_active_work_without_exposing_archived_projects() {
             },
             other => panic!("expected success, got {other:?}"),
         };
-        assert!(matches!(outcome(1), hull_core::ToolOutcome::Error { code, .. } if code == "invalid_tool_arguments"));
-        assert!(matches!(outcome(2), hull_core::ToolOutcome::Error { code, .. } if code == "invalid_arguments"));
+        // An empty project_id reads as a missing one.
+        for index in [1, 2] {
+            assert!(matches!(outcome(index), hull_core::ToolOutcome::Error { code, .. } if code == "invalid_tool_arguments"));
+        }
         let first = json(outcome(3));
         assert_eq!(first["items"][0]["task"], tasks[0].to_string());
         assert_eq!(first["items"][0]["owner"], lead.to_string());

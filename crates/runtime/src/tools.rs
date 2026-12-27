@@ -1280,7 +1280,7 @@ pub(crate) fn project_shell_schema() -> hull_core::ToolSchema {
         "shell",
         serde_json::json!({
             "type": "object",
-            "description": "Run /bin/bash (3.2) with the login environment on macOS, whose tools are BSD, not GNU: there is no `cat -A` (use `cat -et`). Only your own project's shell gets its secrets. Work asked for at a later time is a saved routine (project.create_routine, or ask the project lead), not sleep: a sleep is lost when Hull quits. Use compgen -e for names and reference $NAME directly. Never print values or ask for them in chat.",
+            "description": "Run /bin/bash (3.2) with the login environment on macOS, whose tools are BSD, not GNU: there is no `cat -A` (use `cat -et`). Only your own project's shell gets its secrets. Work asked for at a later time is a saved routine (project.create_routine, or ask the project lead), not sleep: a sleep is lost when Hull quits. A short pause between steps of work under way may sleep. Use compgen -e for names and reference $NAME directly. Never print values or ask for them in chat.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project. Hull chat runs in the user's home folder when omitted."},
                 "action": {
