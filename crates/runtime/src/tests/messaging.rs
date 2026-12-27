@@ -3567,3 +3567,46 @@ async fn a_read_reply_starts_no_turn_while_another_request_waits_for_a_command()
     // Two turns for Dora and Alpha, and the command's own.
     assert_eq!(calls_of(&provider, ids.bravo).len(), 6);
 }
+
+/// A stopped turn's request stays in the chat, but a later request is told it ended there.
+#[tokio::test]
+async fn a_stopped_request_is_marked_over_for_later_turns_only() {
+    let root = tempfile::tempdir().unwrap();
+    let (started, release) = gate();
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![text_turn("CEDAR"), text_turn("report")]).with_gate_at_call(
+            0,
+            started.clone(),
+            release,
+        ),
+    );
+    let runtime = test_runtime_with(root.path(), provider.clone());
+    let ids = BusySeat::new();
+    let ask = |text: &str| {
+        let mut input = user_input(ids, vec![ContentBlock::Text { text: text.into() }]);
+        input.seat = runtime.hull_seat_id();
+        input.execution.work = None;
+        input
+    };
+    let first = ask("reply only with CEDAR");
+    let (stopped, asked) = (first.execution.run, first.message.clone());
+    let first = runtime.send_to_seat(first).await.unwrap();
+    started.notified().await;
+    assert!(runtime.cancel_seat_message(stopped).await.unwrap());
+    assert!(first.wait_for_completion().await.is_err());
+    let second = runtime.send_to_seat(ask("write the report")).await.unwrap();
+    second.wait_for_completion().await.unwrap();
+
+    provider.requests(|requests| {
+        let sent = requests.last().unwrap();
+        let replayed = sent.messages.iter().find(|m| m.id() == asked.id()).unwrap();
+        assert_eq!(replayed.content().len(), asked.content().len() + 1);
+    });
+    let saved = runtime
+        .transcript_page(None, stopped, None, 100, 65536)
+        .await
+        .unwrap();
+    assert!(saved.blocks.iter().any(|block| {
+        block.message.id() == asked.id() && block.message.content() == asked.content()
+    }));
+}
