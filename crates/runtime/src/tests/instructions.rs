@@ -184,9 +184,10 @@ async fn seats_can_load_builtin_guides_without_carrying_them_in_every_prompt() {
     let system = last_system_text(&provider);
     let guides = crate::skills::SkillRegistry::discover(None, None);
     let prompts = [system.as_str(), crate::PromptId::HullChat.shipped()];
+    // The skill index is how an agent learns of a guide.
+    let index = guides.model_index();
     for name in ["hull-app", "hull-internals"] {
-        assert!(prompts.iter().all(|prompt| prompt.contains(name)));
-        assert!(guides.entries().iter().any(|entry| entry.name == name));
+        assert!(index.contains(name), "{index}");
     }
     for entry in guides.entries() {
         let guide = guides.load_for_model(&entry.name).unwrap();

@@ -59,7 +59,8 @@ struct SendMessageArguments {
 }
 
 /// Keeps a recipient from handing the same work back to itself.
-const ASSIGNMENT: &str = "You are the assigned recipient. The sender has already delegated this work to you. Follow the task instructions and do not delegate it to yourself.";
+const ASSIGNMENT: &str =
+    "The sender has delegated this work to you, so do not delegate it to yourself.";
 
 /// The request a turn's message or command is for, when it is not the turn's own.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

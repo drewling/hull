@@ -291,7 +291,7 @@ struct TodoTool {
 pub(super) fn tool_registration() -> Result<ToolRegistration, RuntimeError> {
     let schema_value = json!({
         "type": "object",
-        "description": "Read a plan, replace it intentionally, or update items by ID with only changed fields. Omit id to append a new item with title and status. Never spend a reply on a save alone: call it beside your next tool call in the same reply, and tick the last item beside your final check. A save returns item_ids in plan order.",
+        "description": "Read a plan, replace it intentionally, or update items by ID with only changed fields. For long work or when asked, save a plan and keep it current: complete only verified steps, record blockers in blocked_reason, and claim work is active only when it is. Omit id to append a new item with title and status. Never spend a reply on a save alone: call it beside your next tool call in the same reply, and tick the last item beside your final check. A save returns item_ids in plan order.",
         "properties": {
             "action": {"type": "string", "enum": ["read", "replace", "update"]},
             "seat_id": {"type": "string", "description": "Target seat UUID; omit to use your own plan."},

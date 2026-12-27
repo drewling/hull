@@ -27,7 +27,7 @@ const MAX_MODEL_SKILL_INDEX_BYTES: usize = 8 * 1024;
 const BUILTIN_SKILLS: &[(&str, &str, PromptId)] = &[
     (
         "hull-app",
-        "Using Hull features, project secrets, settings, seats, Inbox, Away and routines. Which actions to delegate or leave to the user.",
+        "Using Hull features, project secrets, settings, seats, Inbox, Away and routines. Which actions to delegate or leave to the user. Load when asked how Hull works.",
         PromptId::AppGuide,
     ),
     (
