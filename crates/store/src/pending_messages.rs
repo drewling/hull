@@ -350,7 +350,8 @@ fn framed_notice(
     project: Option<ProjectId>,
     pending: &PendingMessage,
 ) -> Result<Message, StoreError> {
-    let (text, label) = framed_for(transaction, project, pending)?;
+    let (mut text, label) = framed_for(transaction, project, pending)?;
+    text.push_str("\n\n--- End of teammate message ---");
     let notice = Message::new(pending.id, Role::User, vec![ContentBlock::Text { text }])
         .with_sender_label(label);
     Ok(match &pending.display_text {
@@ -1538,6 +1539,7 @@ mod tests {
         let mut update = notice.clone();
         update.id = MessageId::new();
         update.from_seat = sender;
+        update.display_text = Some("Progress from Sender".into());
         // A running turn reads it at its next model call, not mid tool call.
         assert_eq!(
             store
@@ -1551,6 +1553,8 @@ mod tests {
         assert_eq!(claimed.len(), 1);
         assert_eq!(claimed[0].id(), update.id);
         assert_eq!(claimed[0].sender_label(), Some("Project / Sender"));
+        assert_eq!(claimed[0].display_text(), Some("Progress from Sender"));
+        assert!(format!("{:?}", claimed[0]).contains("--- End of teammate message ---"));
         assert!(
             store
                 .claim_waiting_messages(admitted.id, crate::AttemptId::FIRST)
