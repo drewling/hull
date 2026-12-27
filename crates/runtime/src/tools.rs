@@ -173,7 +173,7 @@ pub struct ToolExecutionContext {
 
 impl ToolExecutionContext {
     /// The folder relative paths mean in file tools and shell: the seat's working folder in its
-    /// own project, else the project's root. Containment and claims use canonical paths.
+    /// own project, else the project's root. Containment uses canonical paths.
     pub(crate) async fn resolve_working_folder(
         &self,
         project: ProjectId,
