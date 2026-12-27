@@ -181,6 +181,13 @@ async fn settings_returns_to_the_same_seat_after_roster_changes(
             assert!(shell.return_from_settings(window, cx));
             assert_eq!(shell.destination, AppDestination::ProjectHome);
             assert!(shell.selected_index.is_none());
+            shell.open_away_briefing(window, cx);
+            shell.open_settings(window, cx);
+            assert!(shell.return_from_settings(window, cx));
+            shell.dismiss_away_briefing(window, cx);
+            assert_eq!(shell.destination, AppDestination::Settings);
+            assert!(shell.return_from_settings(window, cx));
+            assert_eq!(shell.destination, AppDestination::ProjectHome);
         });
     });
 }

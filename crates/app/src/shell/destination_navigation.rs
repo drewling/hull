@@ -437,9 +437,15 @@ impl AppShell {
         if self.destination != AppDestination::Settings {
             return false;
         }
-        let Some(return_state) = self.settings_return.take() else {
-            return false;
-        };
+        // A dismissed Away briefing or a restored launch leaves nowhere recorded to return to.
+        let return_state = self
+            .settings_return
+            .take()
+            .unwrap_or(super::SettingsReturnState {
+                destination: AppDestination::ProjectHome,
+                selected_seat: None,
+                focus: None,
+            });
         self.selected_index = return_state.selected_seat.and_then(|(project, seat)| {
             self.snapshot
                 .seats
