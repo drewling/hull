@@ -9,11 +9,6 @@ license.workspace = true
 name = "hull"
 path = "src/main.rs"
 
-[[example]]
-name = "footprint"
-path = "examples/footprint/main.rs"
-test = true
-
 [features]
 dev-env = []
 
