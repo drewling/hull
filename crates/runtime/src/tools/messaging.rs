@@ -405,6 +405,9 @@ impl Runtime {
         let display_text = Some(display_text.unwrap_or_else(|| text.clone()));
         let mut expected_name = None;
         let recipient = if let Some((project, seat)) = target {
+            // A wrong ID, such as a seat's own, must not read as an uncertain delivery.
+            self.store_call(move |store| store.project_root(project))
+                .await?;
             Some((Some(project), seat))
         } else {
             match name_project.or(project) {

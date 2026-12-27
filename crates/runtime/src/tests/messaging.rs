@@ -76,6 +76,7 @@ async fn send_message_rejects_before_delivery_and_receipts_the_resolved_project(
     for arguments in [
         serde_json::json!({"project_id": ProjectId::new(), "text":"Investigate"}),
         serde_json::json!({"project_id": ProjectId::new(), "to":"Worker", "text":"Investigate"}),
+        serde_json::json!({"project_id": ProjectId::new(), "seat_id": SeatId::new(), "text":"Investigate"}),
     ] {
         assert!(matches!(
             send_message(&context, arguments).await,
