@@ -60,28 +60,6 @@ pub(super) async fn seed_result(
     Ok(())
 }
 
-pub(super) async fn seed_page_failure(
-    runtime: &Runtime,
-    root: &Path,
-    project: ProjectId,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let target = SeatId::new();
-    runtime
-        .create_seat(project, target, "Builder".into(), "implementer".into())
-        .await?;
-    // The app displays 50 routines per page; one more is needed to reach continuation.
-    for index in 0..51 {
-        let definition = definition(project, target, format!("Routine {index:02}"))?;
-        runtime
-            .create_routine(CreateRoutineInput {
-                scheduled_at: Timestamp::now(),
-                definition,
-            })
-            .await?;
-    }
-    set_destination(root, project)
-}
-
 pub(super) fn set_destination(
     root: &Path,
     project: ProjectId,
@@ -91,26 +69,6 @@ pub(super) fn set_destination(
         serde_json::to_vec(&serde_json::json!({
             "destination": "Routines", "project": project, "seat": null
         }))?,
-    )?;
-    Ok(())
-}
-
-pub(super) fn corrupt_second_page(
-    root: &Path,
-    project: ProjectId,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let connection = rusqlite::Connection::open(root.join("hull.sqlite"))?;
-    let (id, definition): (String, String) = connection.query_row(
-        "SELECT routine_id, definition_json FROM routines WHERE project_id=?1 ORDER BY deleted_at IS NOT NULL, updated_at DESC, routine_id LIMIT 1 OFFSET 50",
-        [project.to_string()], |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
-    fs::write(
-        root.join("routine-page-original.json"),
-        serde_json::to_vec(&serde_json::json!({"id": id, "definition": definition}))?,
-    )?;
-    connection.execute(
-        "UPDATE routines SET definition_json='{' WHERE routine_id=?1",
-        [id],
     )?;
     Ok(())
 }

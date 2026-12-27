@@ -237,10 +237,8 @@ shot|recording)
     esac
     [[ ${HULL_CAPTURE_SKILL_FOLDERS:-} == 1 ]] && FIXTURES+=(--skill-folders-fixture)
     unset HULL_CAPTURE_SKILL_FOLDERS
-    [[ ${HULL_CAPTURE_ROUTINE_PAGE_FAILURE:-} == 1 ]] && FIXTURES+=(--routine-page-failure-fixture)
     [[ ${HULL_CAPTURE_ROUTINE_RESULT:-} == 1 ]] && FIXTURES+=(--routine-result-fixture)
     unset HULL_CAPTURE_ROUTINE_RESULT
-    unset HULL_CAPTURE_ROUTINE_PAGE_FAILURE
     [[ ${HULL_CAPTURE_INBOX_HANDLING_FIXTURE:-} == 1 ]] && FIXTURES+=(--inbox-handling-fixture)
     [[ ${HULL_CAPTURE_INBOX_ANSWER_ERROR:-} == 1 ]] && FIXTURES+=(--inbox-answered-fixture)
     if [[ ${HULL_CAPTURE_UNAVAILABLE_MODEL:-} == 1 ]]; then

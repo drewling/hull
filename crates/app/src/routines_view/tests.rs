@@ -1,4 +1,4 @@
-use super::{RoutinePagingState, one_off_schedule, run_now_blocked_reason};
+use super::{one_off_schedule, run_now_blocked_reason};
 use hull_core::{
     MissedRunPolicy, PinnedRoutineWork, ProjectId, Recurrence, RoutineDefinition, RoutineId,
     RoutineRevision, Scope, SeatId, Timestamp,
@@ -24,9 +24,7 @@ async fn wait_for_routine_rows(
     timeout: std::time::Duration,
 ) {
     crate::notification_test_support::wait_for_view(window, view, timeout, |view, _| {
-        view.state.rows.len() == expected_rows
-            && !view.state.loading
-            && view.state.paging_state == RoutinePagingState::Idle
+        view.state.rows.len() == expected_rows && !view.state.loading
     })
     .await;
 }

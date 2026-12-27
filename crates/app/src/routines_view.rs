@@ -3,7 +3,6 @@
 mod commands;
 mod editor;
 mod loading;
-mod paging;
 mod presentation;
 
 use crate::dialogs::WindowDialogExt as _;
@@ -35,7 +34,7 @@ use hull_core::{
 use hull_core::{CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, SetRoutinePausedInput};
 
 use crate::components::{empty_state, error_state, loading_status};
-use crate::runtime_data::routines::{RoutinePagingState, RoutinesViewState};
+use crate::runtime_data::routines::RoutinesViewState;
 use crate::runtime_data::{ProjectCommandError, ProjectSelection, RuntimeProjectData};
 use crate::theme::{BODY_SIZE, META_SIZE, spacing};
 
@@ -63,7 +62,6 @@ impl gpui::EventEmitter<RoutinesEvent> for RoutinesView {}
 pub(crate) struct RoutinesView {
     data: RuntimeProjectData,
     window_handle: gpui::AnyWindowHandle,
-    paging_visible: bool,
     list_scroll: gpui::ScrollHandle,
     list_focus: FocusHandle,
     selection: ProjectSelection,
@@ -341,7 +339,6 @@ enum PendingCommand {
 
 impl RoutinesView {
     pub(crate) fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_paging_visible(active, window, cx);
         self.set_editor_visible(active, window, cx);
         self.set_delete_visible(active, window, cx);
     }
@@ -444,7 +441,6 @@ impl RoutinesView {
         let view = Self {
             data,
             window_handle: window.window_handle(),
-            paging_visible: true,
             list_scroll: gpui::ScrollHandle::new(),
             list_focus: cx.focus_handle().tab_stop(true),
             selection,
@@ -521,7 +517,6 @@ impl RoutinesView {
             self.roster_availability = crate::view_model::RosterAvailability::Loading;
             use crate::toast_stack::ToastWindowExt as _;
             window.remove_toast::<Self>(cx);
-            window.remove_toast1::<Self>(paging::TOAST_ID, cx);
             self.editor_open = false;
             if let Some((Some(owner), _)) = self.editor_dialog.take() {
                 window.close_owned_dialog(&owner, cx);

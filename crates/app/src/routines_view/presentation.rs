@@ -332,7 +332,7 @@ impl RoutinesView {
                 }),
                 cx,
             ));
-        } else if self.state.rows.is_empty() && self.state.next_offset.is_none() {
+        } else if self.state.rows.is_empty() {
             content = content.child(empty_state(
                 gpui_kit::assets::IconName::CalendarClock,
                 "No routines yet",
@@ -592,43 +592,8 @@ impl Render for RoutinesView {
             .on_click(cx.listener(|_, _, _, cx| cx.emit(RoutinesEvent::ShowProjectHome)));
         let header = self.render_page_header(cx);
         let content = self.render_content(window, cx);
-        let scroll = self.list_scroll.clone();
-        let next = self
-            .state
-            .request()
-            .zip(self.state.next_offset)
-            .filter(|_| {
-                self.paging_visible
-                    && !self.state.loading
-                    && self.state.paging_state == RoutinePagingState::Idle
-            });
-        let selection = self.selection;
-        let view = cx.weak_entity();
 
         div()
-            .on_children_prepainted(move |_, window, _| {
-                if let Some((request, offset)) = next
-                    && scroll.max_offset().y + scroll.offset().y <= px(64.)
-                {
-                    let view = view.clone();
-                    let scroll = scroll.clone();
-                    window.on_next_frame(move |_, cx| {
-                        view.update(cx, |view, cx| {
-                            if view.paging_visible
-                                && view.selection == selection
-                                && view.state.request() == Some(request)
-                                && view.state.next_offset == Some(offset)
-                                && !view.state.loading
-                                && view.state.paging_state == RoutinePagingState::Idle
-                                && scroll.max_offset().y + scroll.offset().y <= px(64.)
-                            {
-                                view.load_more_routines(cx);
-                            }
-                        })
-                        .ok();
-                    });
-                }
-            })
             .id("routines-view")
             .size_full()
             .track_scroll(&self.list_scroll)
