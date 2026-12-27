@@ -348,7 +348,9 @@ async fn assert_reopened_task(
     assert_eq!(snapshot.state, hull_core::TaskState::Pending);
     assert_eq!(
         snapshot.input.as_deref().map(texts),
-        Some(vec![ORIGINAL_INSTRUCTION])
+        Some(vec![
+            format!("This is your routine running now:\n\n{ORIGINAL_INSTRUCTION}").as_str()
+        ])
     );
     let active = runtime.project_active_work_snapshot(project).await?;
     let active_task = active

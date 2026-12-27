@@ -27,7 +27,12 @@ fn persist_routine_work(
     let scope = &definition.scope;
 
     // The task keeps its own copy, so a later routine edit leaves this task's instruction intact.
-    let message = hull_core::Message::from_text(hull_core::Role::User, work.instruction.clone());
+    // Bare, the instruction reads as something just typed, and the seat reports the run as still due.
+    let message = hull_core::Message::from_text(
+        hull_core::Role::User,
+        format!("This is your routine running now:\n\n{}", work.instruction),
+    )
+    .with_display_text(work.instruction.clone());
     let input = crate::work_creation::task_input_json(std::slice::from_ref(&message))?;
     transaction.execute(
         "INSERT INTO tasks(id,project_id,title,delivery_requested,owner,mission_id,outcome,done_condition,input_json)
