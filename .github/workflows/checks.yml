@@ -130,3 +130,7 @@ jobs:
         run: cargo check --locked -p hull-app -p hull-cli
       - name: Build Windows app and CLI
         run: cargo build --locked -p hull-app -p hull-cli
+      - name: Build managed updater
+        run: cargo build --locked -p hull-runtime --bin hull-updater --features windows-updater
+      - name: Test interrupted update recovery
+        run: cargo test --locked -p hull-runtime --test windows_recovery
