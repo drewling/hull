@@ -24,7 +24,7 @@ fn shell_command(
 }
 
 #[cfg(windows)]
-fn shell_command(
+pub(super) fn shell_command(
     command: &str,
     environment: &[(OsString, OsString)],
 ) -> Option<(PathBuf, Vec<String>)> {
