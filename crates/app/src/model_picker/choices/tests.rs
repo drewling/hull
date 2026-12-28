@@ -21,6 +21,7 @@ fn account(id: &RouteId, model: &str) -> ConfiguredRouteSummary {
         id: id.clone(),
         provider_id: id.as_str().to_owned(),
         model: model.to_owned(),
+        hidden_models: Vec::new(),
         provider_name: "OpenAI-compatible",
         oauth_provider: None,
         supports_effort: false,
@@ -80,6 +81,20 @@ fn every_account_offers_each_model_it_lists_once() {
         shown
             .iter()
             .all(|choice| !choice.label.contains("019a1b2c"))
+    );
+
+    // A model turned off for an account leaves the menu, unless the seat is on it.
+    let mut settings = settings;
+    settings.route_summaries[0].hidden_models = vec!["astra".into(), "retired".into()];
+    let shown = choices(&settings, Some((first.as_str(), "retired")), &lists);
+    let models: Vec<_> = rows(&shown).iter().map(|row| (row.0, row.1)).collect();
+    assert_eq!(
+        models,
+        [
+            (first.as_str(), "retired"),
+            (first.as_str(), "luna"),
+            (second.as_str(), "astra"),
+        ]
     );
 
     // A signed-out account shows only the seat's model, which cannot be chosen.

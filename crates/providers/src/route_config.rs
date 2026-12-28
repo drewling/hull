@@ -120,6 +120,9 @@ pub struct RouteEntry {
     pub endpoint: String,
     /// The model a seat that chose none starts on.
     pub model: String,
+    /// Models the user unticked, kept out of the model menu.
+    #[serde(default)]
+    pub hidden_models: Vec<String>,
     /// A `chat_completions` route may name a preset that fills `endpoint` and `api_key_env`.
     preset: Option<String>,
     /// Environment variable holding a `chat_completions` route's key; none means no key.

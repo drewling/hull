@@ -55,6 +55,7 @@ impl ComposerStartFixture {
                 id: route_id,
                 provider_id: "fixture-provider".into(),
                 model: "fixture-model".into(),
+                hidden_models: Vec::new(),
                 provider_name: "OpenAI",
                 oauth_provider: None,
                 supports_effort: true,

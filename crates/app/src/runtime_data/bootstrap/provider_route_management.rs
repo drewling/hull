@@ -36,6 +36,20 @@ impl RuntimeHostData {
             .map_err(|_| ProviderConnectionError::RuntimeUnavailable)
     }
 
+    pub(crate) async fn set_hidden_models(
+        &self,
+        route: hull_runtime::RouteId,
+        hidden: Vec<String>,
+        starting: Option<String>,
+    ) -> Result<(), ProviderConnectionError> {
+        let data_dir = self.provider_data_dir()?;
+        self.provider_blocking(move |runtime| {
+            runtime.set_hidden_models(&data_dir, &route, &hidden, starting.as_deref())
+        })
+        .await?
+        .map_err(|_| ProviderConnectionError::RuntimeUnavailable)
+    }
+
     /// Reads the safe provider-route snapshot away from the UI thread.
     pub(crate) async fn provider_route_snapshot(
         &self,

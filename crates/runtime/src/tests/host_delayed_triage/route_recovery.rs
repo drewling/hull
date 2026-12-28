@@ -51,6 +51,7 @@ fn set_triage_route(runtime: &Runtime, enabled: bool) {
                     id: RouteId::from("hull-route"),
                     provider_id: "scripted".into(),
                     model: "scripted".into(),
+                    hidden_models: Vec::new(),
                     provider_name: "Scripted",
                     oauth_provider: None,
                     allows_keyless: true,

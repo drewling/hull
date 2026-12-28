@@ -158,6 +158,8 @@ pub struct ConfiguredRouteSummary {
     pub provider_id: String,
     /// The model a seat that chose none starts on.
     pub model: String,
+    /// Models the user unticked, kept out of the model menu.
+    pub hidden_models: Vec<String>,
     pub provider_name: &'static str,
     pub oauth_provider: Option<AuthProvider>,
     /// Whether the configured adapter explicitly accepts requests without a credential.
@@ -406,6 +408,7 @@ pub fn load_host_provider_routes(
             id: route_id.clone(),
             provider_id: entry.provider_id.clone(),
             model: entry.model.clone(),
+            hidden_models: entry.hidden_models.clone(),
             provider_name: match entry.provider {
                 ProviderKind::Openai => "OpenAI",
                 ProviderKind::Anthropic => "Anthropic",
