@@ -41,7 +41,7 @@ pub(super) fn shell_command(
     let executable = system_root.join("System32/WindowsPowerShell/v1.0/powershell.exe");
     // Redirected PowerShell progress records otherwise pollute command stderr with CLIXML.
     let script = format!(
-        "[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)\n[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)\n$ProgressPreference = 'SilentlyContinue'\n$global:LASTEXITCODE = $null\n{command}\nif ($null -ne $LASTEXITCODE) {{ exit $LASTEXITCODE }}"
+        "[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)\n[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)\n$ProgressPreference = 'SilentlyContinue'\n$global:LASTEXITCODE = $null\n{command}\n$hullSucceeded = $?\nif (-not $hullSucceeded) {{\n    if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) {{ exit $LASTEXITCODE }}\n    exit 1\n}}"
     );
     let utf16le = script
         .encode_utf16()
