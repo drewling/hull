@@ -1,4 +1,4 @@
-fn main() {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=src/composer_pill/control_glass.m");
     println!("cargo:rerun-if-changed=src/quick_entry/service.m");
     println!("cargo:rerun-if-changed=src/timing.m");
@@ -15,8 +15,7 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         println!("cargo:rerun-if-changed=windows-icon.rc");
         println!("cargo:rerun-if-changed=../../assets/icon/windows/classic.ico");
-        embed_resource::compile("windows-icon.rc", embed_resource::NONE)
-            .manifest_required()
-            .expect("compile Windows executable icon");
+        embed_resource::compile("windows-icon.rc", embed_resource::NONE).manifest_required()?;
     }
+    Ok(())
 }
