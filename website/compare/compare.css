@@ -41,6 +41,8 @@
  #matrix thead th:first-child,#matrix tbody tr:not(.band) th{padding-left:1px}
  #matrix thead th{font-size:14px;padding-inline:1px}
  .legend{gap:18px;font-size:14px}
+ /* Group rows span every column, so give the one shown product the whole remainder. */
+ .matrix-wrap:not(.enhanced) #matrix thead th:nth-child(n+3){width:36%}
  /* CSS-only selection also works before the enhancement script runs. */
  .matrix-wrap:not(.enhanced) tr:not(.band)>:nth-child(n+3){display:none}
  .matrix-wrap:not(.enhanced):has(option[value="conductor"]:checked) tr:not(.band)>:nth-child(3),
@@ -51,5 +53,16 @@
  .matrix-wrap:not(.enhanced):has(option[value="openai-dots"]:checked) tr:not(.band)>:nth-child(8),
  .matrix-wrap:not(.enhanced):has(option[value="grok-bot"]:checked) tr:not(.band)>:nth-child(9),
  .matrix-wrap:not(.enhanced):has(option[value="n8n"]:checked) tr:not(.band)>:nth-child(10){display:table-cell}
+ /* Without scripts a redirect's #product still shows that product, in place of the selector. */
+ .matrix-wrap:not(.enhanced):not(.enhanced):has(thead th:nth-child(n+3):target) .rival{display:none}
+ .matrix-wrap:not(.enhanced):not(.enhanced):has(thead th:nth-child(n+3):target) tr:not(.band)>:nth-child(n+3){display:none}
+ .matrix-wrap:not(.enhanced):not(.enhanced):has(#conductor:target) tr:not(.band)>:nth-child(3){display:table-cell}
+ .matrix-wrap:not(.enhanced):not(.enhanced):has(#claude-code-agent-teams:target) tr:not(.band)>:nth-child(4){display:table-cell}
+ .matrix-wrap:not(.enhanced):not(.enhanced):has(#orca:target) tr:not(.band)>:nth-child(5){display:table-cell}
+ .matrix-wrap:not(.enhanced):not(.enhanced):has(#t3-code:target) tr:not(.band)>:nth-child(6){display:table-cell}
+ .matrix-wrap:not(.enhanced):not(.enhanced):has(#claude-duet:target) tr:not(.band)>:nth-child(7){display:table-cell}
+ .matrix-wrap:not(.enhanced):not(.enhanced):has(#openai-dots:target) tr:not(.band)>:nth-child(8){display:table-cell}
+ .matrix-wrap:not(.enhanced):not(.enhanced):has(#grok-bot:target) tr:not(.band)>:nth-child(9){display:table-cell}
+ .matrix-wrap:not(.enhanced):not(.enhanced):has(#n8n:target) tr:not(.band)>:nth-child(10){display:table-cell}
 }
 @media(min-width:1101px) and (max-width:1240px){#matrix thead th{font-size:14px}}
