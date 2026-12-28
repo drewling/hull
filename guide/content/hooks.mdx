@@ -19,7 +19,7 @@ A hook runs with your user account's access, so read any that come with a folder
 
 ## Where hooks come from
 
-Hooks use Claude Code's format. Hull reads, in order: `hooks.json` in the data folder, `~/.claude/settings.json`, then the project's `hooks.json`, `.claude/settings.json` and `.claude/settings.local.json`. `disableAllHooks` in your own settings turns off every hook; in a project's file it turns off only that project's.
+Hooks use Claude Code's format. Hull reads, in order: `hooks.json` in the data folder, `~/.claude/settings.json`, then the project's `hooks.json`, `.claude/settings.json` and `.claude/settings.local.json`. To turn hooks off, set `disableAllHooks` in a Claude settings file (`hooks.json` doesn't read it). In `~/.claude/settings.json` it applies to all hooks unless a project sets it otherwise for its own. A project's setting never turns off your personal hooks.
 
 Events: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PreCompact` and `Stop`.
 
@@ -33,14 +33,14 @@ No matcher, `""` or `*` matches everything. Letters, digits, `_`, `-`, spaces, `
 
 ## Tool names [#tool-names]
 
-Hooks see Claude Code's names: `Bash`, `Read`, `Write`, `Edit`, `Glob`, `Grep`, `WebFetch`, `WebSearch`, `Skill`, and `Agent` for creating a seat. File tools send an absolute `file_path`. `PostToolUse` runs after a call that succeeded. A patch runs a hook once for each file, as `Write` for a new file and `Edit` otherwise. MCP tools are `mcp__<server>__<tool>`, and other tools keep Hull's names, which also match.
+Hooks see Claude Code's names: `Bash`, `Read`, `Write`, `Edit`, `Glob`, `Grep`, `WebFetch`, `WebSearch`, `Skill`, and `Agent` for creating a seat. `Read`, `Write` and `Edit` send an absolute `file_path`. `PostToolUse` runs after a call that succeeded. A patch runs a hook once for each file, as `Write` for a new file and `Edit` otherwise. MCP tools are `mcp__<server>__<tool>`, and other tools keep Hull's names, which also match.
 
 ## Input and output [#input-and-output]
 
-Hooks receive JSON on stdin with `session_id`, `cwd`, `permission_mode` and `hook_event_name`, plus the event's fields (`tool_name`, `tool_input`, `tool_response`, `tool_use_id`, `prompt`, `source`). `$CLAUDE_PROJECT_DIR` is the project folder. There is no `transcript_path`.
+Hooks receive JSON on stdin with `session_id`, `cwd`, `permission_mode` and `hook_event_name`, plus the event's fields (`tool_name`, `tool_input`, `tool_response`, `tool_use_id`, `prompt`, `source`). `$CLAUDE_PROJECT_DIR` is the project folder. `PreCompact` also gets `trigger: "auto"` and `custom_instructions: null`. There is no `transcript_path`.
 
 Exit 0 succeeds; plain output from `SessionStart`, `UserPromptSubmit` and `PreCompact` becomes context. Exit 2 blocks a prompt or tool call, or sends the reason on stderr back after a tool call or before finishing. JSON `decision: "block"` with a `reason` and `hookSpecificOutput` work as in Claude Code, except that `ask` denies and `Stop` continues only once. A JSON block or deny counts whatever the exit status. Otherwise any other exit, a timeout or broken JSON blocks nothing and is not shown in the chat. `"continue": false` blocks a prompt.
 
 A `PreToolUse` hook can rewrite a call's input with `updatedInput`, except for a patch, where the call is refused instead. Its `additionalContext` is not passed on.
 
-A command hook also takes `args`, `if` (such as `Bash(git *)`), `async` and `timeout` in seconds (600 by default, 30 for `UserPromptSubmit`). An `async` hook is stopped at its timeout and its output is ignored. Other hook types are ignored with a note.
+A command hook also takes `args`, `if` (such as `Bash(git *)`), `async` and `timeout` in seconds (600 by default, 30 for `UserPromptSubmit`). An `async` hook is stopped at its timeout and its output is ignored, except that `PostToolUse` hooks on an Inbox question always run in the foreground. Other hook types are ignored with a note.

@@ -21,7 +21,7 @@ The project appears in the sidebar with a **Lead** seat. Click it to see its pag
 Open the **⋯** menu beside the project name in the sidebar:
 
 - **Rename** changes the name in Hull. The folder keeps its name.
-- **Project instructions…** edits the rules every seat reads, kept in `AGENTS.md` (or your existing `CLAUDE.md`).
+- **Project instructions…** edits the rules every seat reads. It uses the first of `AGENTS.md`, `CLAUDE.md` or `.claude/CLAUDE.md`, and creates `AGENTS.md` if there's none.
 - **Add Folder…** gives the project another folder to work in.
 - **Routines** opens its [scheduled work](/routines).
 - **Secrets…** stores values such as access tokens.
@@ -35,12 +35,12 @@ In the **⋯** menu choose **Secrets…**, enter a name such as `SERVICE_API_KEY
 
 ## Project import [#project-import]
 
-Hull writes each team to `.hull/team.toml` inside the project folder: the seats, their roles and prompts, pods (named groups of seats) and missions. Opening a folder that has this file restores that team. It holds no chats, keys or secrets.
+Hull writes each team to `.hull/team.toml` inside the project folder: the seats, their roles and prompts, pods (named groups of seats) and missions. Opening a folder with a valid file that doesn't clash with a project Hull already has restores the team, not its chats or credentials.
 
-You don't need to write or edit it; ask the lead for changes. If an edit makes it invalid, the project page says so and Hull keeps using the team it saved.
+You don't need to write or edit it; ask the lead for changes. If an edit makes a known project's file invalid, the project page says so and Hull keeps using the team it saved. A new folder with an invalid file may open as an ordinary project.
 
 ## Data [#data]
 
 Chats, history, sign-ins and settings live in `~/Library/Application Support/Hull`. Provider keys and sign-ins are in `credentials.json` there, readable only by your user account. Quit Hull before copying the folder as a backup.
 
-To use a different folder, start the app with `--data-dir PATH` and set `HULL_DATA_DIR` to the same path for the [command line](/cli). A new data folder starts with no projects or sign-ins.
+To use a different folder, start the app with `--data-dir PATH` and set `HULL_DATA_DIR` to the same path for the [command line](/cli). Choose a folder that isn't inside the default data folder or a parent of it. A new data folder starts with no projects or sign-ins.

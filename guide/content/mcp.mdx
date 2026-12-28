@@ -28,7 +28,7 @@ For environment variables, headers or a working folder, choose **Edit in mcp.jso
 }
 ```
 
-`${NAME}` reads a variable from your shell environment, which keeps secrets out of the file. Entries also take `command`, `args`, `env`, `cwd` and `enabled`. `"tools": ["search*", "!delete*"]` limits what a server offers.
+A local command server takes `command`, `args`, `env` and `cwd` (an existing absolute folder). A URL server takes `url` and `headers`. Don't mix the two. Both take `enabled` and `tools`; `"tools": ["search*", "!delete*"]` limits what a server offers. `${NAME}` reads a variable from your shell environment, which keeps secrets out of the file; it doesn't work in `cwd`.
 
 Hull doesn't load a project's `.mcp.json` or another app's settings. Add those servers here, or ask Hull chat to.
 

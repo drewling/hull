@@ -38,11 +38,11 @@ Only `hull -p` creates a project: with none to use, it makes "My workspace" in t
 | `hull voice install` | Download the dictation model (also under **Settings → General**). |
 | `hull run [--idle-after-seconds N]` | Run without the app until stopped. |
 
-Add `--json` for machine-readable output, and `--help` to any command for its options. In JSON, some seat fields are wrapped as `{"Ok": value}` or `{"Err": reason}`.
+Add `--json` to subcommands for machine-readable output (`hull -p` uses `--output-format stream-json`), and `--help` to any command for its options. In JSON, some seat fields are wrapped as `{"Ok": value}` or `{"Err": reason}`.
 
-With Hull open, project, seat, work and Inbox commands run inside the app, so changes show there at once. With it closed they run on their own. `hull run`, `auth` and `voice install` always run in the terminal and need Hull closed or a different `HULL_DATA_DIR`.
+With Hull open, project, seat, work and Inbox commands run inside the app, so changes show there at once. With it closed they run on their own. `hull run`, `auth` and `voice install` always run in the terminal. `hull run` needs Hull closed or a different `HULL_DATA_DIR`.
 
-`hull -p` waits for the final answer, including work the lead delegates. Ctrl-C stops that request's work and nothing else. A lost connection never sends the prompt twice.
+`hull -p` waits for the final answer, including work the lead delegates. With Hull open, Ctrl-C stops that prompt's work and leaves other requests running. A lost connection never resubmits the prompt.
 
 ## Serve your team over MCP [#serve-your-team-over-mcp]
 
