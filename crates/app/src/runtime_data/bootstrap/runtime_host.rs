@@ -6,7 +6,6 @@ use super::{
 use hull_runtime::ShutdownMode;
 use std::thread;
 use std::{
-    fs,
     path::Path,
     sync::{Mutex, PoisonError},
 };
@@ -370,17 +369,21 @@ fn initialize_runtime(
         };
 
         if managed_install_available() {
+            let data_root = prepare_private_data_root(root)
+                .map_err(|_| HostStartupIssue::DataDirectoryUnavailable)?;
+            data_root
+                .verify_private()
+                .map_err(|_| HostStartupIssue::DataDirectoryUnavailable)?;
+            Some(data_root)
+        } else {
             Some(
                 prepare_private_data_root(root)
                     .map_err(|_| HostStartupIssue::DataDirectoryUnavailable)?,
             )
-        } else {
-            fs::create_dir_all(root).map_err(|_| HostStartupIssue::DataDirectoryUnavailable)?;
-            None
         }
     };
     #[cfg(not(windows))]
-    fs::create_dir_all(root).map_err(|_| HostStartupIssue::DataDirectoryUnavailable)?;
+    std::fs::create_dir_all(root).map_err(|_| HostStartupIssue::DataDirectoryUnavailable)?;
     let shell_environment = hull_runtime::ShellEnvironmentState::login_shell(
         shell_path.to_owned(),
         inherited_environment,

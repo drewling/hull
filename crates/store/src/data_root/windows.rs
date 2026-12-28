@@ -195,12 +195,35 @@ fn pin_parent(path: &Path) -> io::Result<(File, String, Vec<File>)> {
         .ok_or_else(|| invalid_data("directory name is not valid Unicode"))?;
     validate_leaf_name(&leaf)?;
     let parent_count = normal.len();
-    if parent_count == 0 {
-        return Err(invalid_data("directory must be below a drive root"));
-    }
     let mut path = PathBuf::from(prefix.as_os_str());
     path.push("\\");
-    let mut pinned = Vec::new();
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    // SAFETY: the volume root is opened without following a final reparse point.
+    let root = unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            FILE_TRAVERSE_ACCESS
+                | FILE_READ_ATTRIBUTES_ACCESS
+                | SYNCHRONIZE_ACCESS
+                | if parent_count == 0 {
+                    READ_CONTROL_ACCESS | FILE_ADD_SUBDIRECTORY_ACCESS
+                } else {
+                    0
+                },
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            ptr::null(),
+            windows_sys::Win32::Storage::FileSystem::OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            ptr::null_mut(),
+        )
+    };
+    if root == INVALID_HANDLE_VALUE {
+        return Err(context(io::Error::last_os_error(), "open drive root"));
+    }
+    // SAFETY: CreateFileW returned an owned directory handle.
+    let root = unsafe { File::from_raw_handle(root.cast()) };
+    verify_directory_type(&root)?;
+    let mut pinned = vec![root];
     for (index, component) in normal.into_iter().enumerate() {
         path.push(component);
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
@@ -238,6 +261,33 @@ fn pin_parent(path: &Path) -> io::Result<(File, String, Vec<File>)> {
         .pop()
         .ok_or_else(|| invalid_data("directory parent is absent"))?;
     Ok((directory, leaf, pinned))
+}
+
+#[cfg(test)]
+mod drive_root_tests {
+    use super::*;
+
+    #[test]
+    fn direct_child_of_drive_root_has_a_parent() {
+        let temporary = std::env::temp_dir();
+        let prefix = temporary
+            .components()
+            .find_map(|component| match component {
+                Component::Prefix(prefix) => Some(prefix),
+                _ => None,
+            });
+        let prefix = prefix.expect("Windows temp directory is on a drive");
+        let path = PathBuf::from(prefix.as_os_str())
+            .join("\\")
+            .join("HullData");
+        match pin_parent(&path) {
+            Ok((_, leaf, ancestors)) => {
+                assert_eq!(leaf, "HullData");
+                assert!(ancestors.is_empty());
+            }
+            Err(error) => assert_ne!(error.kind(), io::ErrorKind::InvalidData, "{error}"),
+        }
+    }
 }
 
 fn open_relative_directory(parent: &File, name: &str, writable: bool) -> io::Result<File> {
