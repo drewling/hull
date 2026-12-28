@@ -136,7 +136,8 @@ impl ManagedHandoff {
         let root = managed_install_root()?;
         let working_dir = std::env::current_dir()?.canonicalize()?;
         let profile = data.canonicalize()?;
-        let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
+        // Restart only the bound profile. Quick Entry and Send To arguments are one-shot requests.
+        let arguments = vec![OsString::from("--data-dir"), profile.as_os_str().to_owned()];
         let transaction = Transaction::open_for_profile(&root, &profile, &working_dir)?;
         transaction.validate_arguments(&arguments)?;
         drop(transaction);
