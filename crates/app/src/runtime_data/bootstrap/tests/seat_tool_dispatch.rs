@@ -74,7 +74,7 @@ fn app_runtime_host_records_prompt_hook_veto_without_dispatching_provider_reques
     control_server.join().unwrap();
 
     let veto_command = if cfg!(windows) {
-        "$null = [Console]::In.ReadToEnd(); exit 2"
+        "$null = [Console]::In.ReadToEnd(); cmd /d /c exit 2"
     } else {
         "cat >/dev/null; exit 2"
     };

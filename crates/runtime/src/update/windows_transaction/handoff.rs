@@ -130,6 +130,15 @@ pub fn managed_install_available() -> bool {
     option_env!("HULL_WINDOWS_UPDATE_PUBLIC_KEY").is_some() && managed_install_root().is_ok()
 }
 
+fn default_managed_profile() -> io::Result<PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or_else(|| invalid("Windows local application data is unavailable"))?
+        .join("Hull")
+        .canonicalize()
+}
+
 /// Returns the stable launcher when the desktop is running from a verified managed install.
 pub fn managed_launcher_for_running_install() -> io::Result<PathBuf> {
     Ok(managed_install_root()?.join(MANAGED_HELPER))
@@ -179,7 +188,7 @@ pub fn launch_managed(arguments: &[OsString]) -> io::Result<()> {
                 explicit_profile = true;
             }
         }
-        if !explicit_profile {
+        if !explicit_profile && profile != default_managed_profile()? {
             command.arg("--data-dir").arg(profile);
         }
     }
@@ -194,7 +203,11 @@ impl ManagedHandoff {
         let working_dir = std::env::current_dir()?.canonicalize()?;
         let profile = data.canonicalize()?;
         // Restart only the bound profile. Quick Entry and Send To arguments are one-shot requests.
-        let arguments = vec![OsString::from("--data-dir"), profile.as_os_str().to_owned()];
+        let arguments = if profile == default_managed_profile()? {
+            Vec::new()
+        } else {
+            vec![OsString::from("--data-dir"), profile.as_os_str().to_owned()]
+        };
         let transaction = Transaction::open_for_profile(&root, &profile, &working_dir)?;
         transaction.validate_arguments(&arguments)?;
         drop(transaction);
