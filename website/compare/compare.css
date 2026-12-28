@@ -52,6 +52,7 @@
  .viewport.pair{--label:min(40%,180px);--column:min(24%,155px);max-height:none;overflow:visible}
  #matrix{font-size:14px}
  .pair #matrix{width:100%}
+ .pair #matrix :is(td,th):nth-child(2){left:auto}
  #matrix thead th{font-size:15px}
  #matrix :is(td,th){padding:12px 6px}
  #matrix th:first-child{padding-left:4px}
