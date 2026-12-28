@@ -1,14 +1,29 @@
 ---
 title: Hooks
 seoTitle: Run your own commands with hooks
-description: Run your own commands at points in a seat's session.
+description: Run your own scripts when a seat starts, uses a tool or finishes, in Claude Code's hook format.
 ---
 
-Hooks use Claude Code's format, so hooks written for it run in Hull. Hull reads, in this order: `hooks.json` in the data directory, `~/.claude/settings.json`, then the project's `hooks.json`, `.claude/settings.json` and `.claude/settings.local.json`. `disableAllHooks` turns hooks off. In your settings it covers all of them; in a project's it covers only the project's, so a repository cannot switch yours off. The project's local file wins over its shared file, and both over yours for the project's hooks.
+A hook runs your own command at a set point, for example to format a file after a seat edits it. You only need hooks if you want that; Hull works without any.
+
+## Add a hook
+
+Put this in `hooks.json` at the top of a project folder, then look under **Settings → Hooks** to see that Hull read it:
+
+```json
+{ "hooks": { "PostToolUse": [ { "matcher": "Write|Edit",
+  "hooks": [ { "type": "command", "command": "echo edited", "timeout": 30 } ] } ] } }
+```
+
+A hook runs with your user account's access, so read any that come with a folder you didn't write.
+
+## Where hooks come from
+
+Hooks use Claude Code's format. Hull reads, in order: `hooks.json` in the data folder, `~/.claude/settings.json`, then the project's `hooks.json`, `.claude/settings.json` and `.claude/settings.local.json`. `disableAllHooks` in your own settings turns off every hook; in a project's file it turns off only that project's.
 
 Events: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PreCompact` and `Stop`.
 
-## Matchers
+## Matchers [#matchers]
 
 No matcher, `""` or `*` matches everything. Letters, digits, `_`, `-`, spaces, `,` and `|` make a list of exact names, such as `Write|Edit`. Anything else is a regular expression, such as `^project\.` or `mcp__git__.*` (no lookahead or backreferences).
 
@@ -16,11 +31,11 @@ No matcher, `""` or `*` matches everything. Letters, digits, `_`, `-`, spaces, `
 - `SessionStart` matches `startup`, `resume`, `clear` or `compact`. It runs once when a chat starts or resumes, and again after it is cleared or compacted.
 - `PreCompact` matches `auto`.
 
-## Tool names
+## Tool names [#tool-names]
 
 Hooks see Claude Code's names: `Bash`, `Read`, `Write`, `Edit`, `Glob`, `Grep`, `WebFetch`, `WebSearch`, `Skill`, and `Agent` for creating a seat. File tools send an absolute `file_path`. `PostToolUse` runs after a call that succeeded. A patch runs a hook once for each file, as `Write` for a new file and `Edit` otherwise. MCP tools are `mcp__<server>__<tool>`, and other tools keep Hull's names, which also match.
 
-## Input and output
+## Input and output [#input-and-output]
 
 Hooks receive JSON on stdin with `session_id`, `cwd`, `permission_mode` and `hook_event_name`, plus the event's fields (`tool_name`, `tool_input`, `tool_response`, `tool_use_id`, `prompt`, `source`). `$CLAUDE_PROJECT_DIR` is the project folder. There is no `transcript_path`.
 
@@ -30,7 +45,3 @@ A `PreToolUse` hook can rewrite a call's input with `updatedInput`, except for a
 
 A command hook also takes `args`, `if` (such as `Bash(git *)`), `async` and `timeout` in seconds (600 by default, 30 for `UserPromptSubmit`). An `async` hook is stopped at its timeout and its output is ignored. Other hook types are ignored with a note.
 
-```json
-{ "hooks": { "PreToolUse": [ { "matcher": "Bash",
-  "hooks": [ { "type": "command", "command": "echo ran", "timeout": 30 } ] } ] } }
-```

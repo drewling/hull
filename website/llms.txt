@@ -26,7 +26,7 @@ Hull is beta, free and open source (Apache 2.0). It runs on Apple silicon with m
 - [Commands and skills](https://drewling.github.io/hull/docs/skills-and-commands/)
 - [Hooks](https://drewling.github.io/hull/docs/hooks/)
 - [Command line](https://drewling.github.io/hull/docs/cli/)
-- [Project import and data](https://drewling.github.io/hull/docs/projects-and-data/)
+- [Projects and data](https://drewling.github.io/hull/docs/projects-and-data/)
 
 ## Source
 

@@ -1,42 +1,46 @@
 ---
 title: Routines
 seoTitle: Schedule repeat work with routines
-description: Schedule a weekly file check, test it once and find out what happened if a report is missing.
+description: Ask for scheduled work in plain English, check it, run it once and fix a missing report.
 ---
 
-A routine gives a project seat an instruction at a scheduled time. Use **Once** for a single reminder, or **Daily**, **Weekly** or **Monthly** for work that repeats.
+A routine gives a seat the same instruction on a schedule. Use one for checks you'd otherwise have to remember.
 
-## Schedule a weekly invitation check
+## Schedule a weekly check [#schedule-a-weekly-invitation-check]
 
-Open **Routines** in the [Workshop project](/) and choose **New routine**. Give it a name you'll recognize in a list, such as `Check workshop invitation`.
-
-1. Under **Seat**, choose [Reviewer](/seats) if you added one, or the lead. This is who will do the work.
-2. Paste the text below into **Work instruction**. The routine can check the latest draft even if you’ve changed it since last week.
-3. Set **Schedule** to **Weekly**, choose Monday and set **Time** to `09:00`. Check the time zone shown.
-4. Turn on **Deliver each report** if you want the results in **Delivered**. Save the routine and check that it says **Active** and shows the next run you expect.
+Send your project's lead a message with the day, time, time zone, task and where you want the report:
 
 ```text
-Can you check invite.md and flag anything we’re still missing? Mainly where to go and whether people need to book.
+Every Monday at 9am London time, check this project for anything unfinished or
+out of date. Report it and don't change any files. Deliver the report to me.
 ```
 
-## Test before Monday
+The lead saves a routine and replies with the schedule and first run. If a detail is missing, such as the time zone, it asks first. In **Hull chat**, name the project and Hull passes the request on.
 
-Choose **Run now**. This runs the instruction for real, so test with a read-only task. Check the routine's last run and the seat's reply. If the draft still says “TBC”, the report should flag the missing venue. If you’ve added East Hall, check that the report reflects that change.
+To check it, open the project's **⋯** menu and choose **Routines**. You should see it marked **Active** with the next run.
 
-## Change or stop the schedule
+### Or fill in the form
 
-Use the routine menu to **Edit** the instruction or time. **Pause** skips future runs until you choose **Resume**. After the workshop, pause the check or choose **Delete** if you won't need it again.
+On the **Routines** page choose **New routine** and set **Name**, **Seat**, **Work instruction** and **Schedule**: **Once**, **Daily**, **Weekdays**, **Weekly** or **Monthly**, with a time. Turn on **Deliver each report** to list results under **Delivered**. You can also choose **Schedule** beside the message box in a lead's chat.
 
-## If a report is missing
+## Run it once [#test-before-monday]
 
-- **No run recorded:** Check the seat, schedule and time zone. Hull needs to be open and the Mac awake. After a gap, Hull can catch up once for the latest eligible time within 24 hours. It doesn't replay every missed occurrence or runs skipped while paused.
-- **A run started:** Read the seat's chat and check [Inbox](/inbox-and-away) for a question before using **Run now** again.
-- **A run finished but nothing appeared in Delivered:** Check **Deliver each report** for future runs. Look in the seat's conversation for the existing answer.
+Choose **Run now** on the routine. This does the work for real, so try it with a read-only task first. Then read the result and the seat's chat.
 
-## Reviewing changes
+## Change or stop the schedule [#change-or-stop-the-schedule]
 
-If a routine edits files, [review the result](/seats#review-the-result) before the next run. Pause the routine if you need time to correct its instructions.
+The routine's menu has **Result**, **Open conversation**, **Edit**, **Skip next run**, **Pause** or **Resume**, and **Delete**. You can also ask the seat to change or cancel its routine.
 
-## Learned
+## If a report is missing [#if-a-report-is-missing]
 
-A repeating instruction belongs in the routine. For preferences Hull has inferred from previous decisions, see **Settings → Learned**.
+- **It didn't run:** Hull must be open and the Mac awake. After a gap, Hull catches up one missed run from the last 24 hours, not every one. Check the schedule and time zone, and that the routine isn't paused.
+- **It ran but isn't finished:** open the conversation and check the [Inbox](/inbox-and-away) before running it again.
+- **It finished but isn't under Delivered:** turn on **Deliver each report**. The existing answer is in the seat's chat.
+
+## Reviewing changes [#reviewing-changes]
+
+A routine that edits files does so while you're not watching. [Check what changed](/seats#review-the-result), and pause it if the instruction needs work.
+
+## Learned [#learned]
+
+Put a repeating task in a routine. Preferences Hull picks up from your answers are separate, under **Settings → Learned**.
