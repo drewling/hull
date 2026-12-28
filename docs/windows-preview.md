@@ -15,14 +15,18 @@ the app to check that the project, chat, and file remain.
 The app and CLI use %LOCALAPPDATA%\Hull by default. To keep this preview out
 of your normal profile, start PowerShell in the extracted folder and run:
 
-  $profile = Join-Path $PWD 'hull-preview-data'
+  $profile = Join-Path $env:LOCALAPPDATA 'Hull Preview Data'
   .\hull-app.exe --data-dir $profile
   $env:HULL_DATA_DIR = $profile
   .\hull.exe status --json
 
 For a first managed installation, close the preview app and run the extracted
-desktop with --install-managed. The installed launcher then lives under
-%LOCALAPPDATA%\Hull Desktop. The in-app updater requires a release signed by
+desktop with --install-managed. If you used the separate profile above, run
+`.\hull-app.exe --install-managed --data-dir $profile` from the same PowerShell
+session so the installed app opens that same project and chat. The installed
+launcher then lives under %LOCALAPPDATA%\Hull Desktop. Profiles created by
+older previews with inherited Windows permissions cannot yet use managed
+updates. The in-app updater requires a release signed by
 the publisher key compiled into the installed app. This unsigned preview
 does not establish a public update channel.
 

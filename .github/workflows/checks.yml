@@ -42,6 +42,7 @@ jobs:
         run: |
           # Compare the actual merge tree. Missing history, manual runs and releases get all checks.
           if [[ "$RELEASE" == false && -n "$BASE" ]] &&
+             git diff --quiet --no-renames "$BASE" HEAD -- docs/windows-preview.md &&
              git diff --quiet --no-renames "$BASE" HEAD -- . ':!website/' ':!guide/' ':!docs/' \
                ':(exclude,glob)*.md' ':!scripts/check-design' ':!scripts/check_design_layout.py' \
                ':!.github/workflows/design.yml' ':!.github/workflows/pages.yml' ':!.github/workflows/release.yml'; then
