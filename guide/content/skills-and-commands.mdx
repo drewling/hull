@@ -29,4 +29,4 @@ A skill is a longer procedure in `skills/NAME/SKILL.md` under `.agents/` or `.cl
 
 ## Precedence [#precedence]
 
-When names match, built-in commands win over your commands, and commands over skills. Among skills, the project's `.agents`, then its `.claude`, then repositories inside the project folder, then your home folder's `.agents` and `.claude`. Your skills win over Hull's own `hull-` guides. **Settings → Skills** marks a skill that isn't used.
+When names match, built-in commands win over your commands, and commands over skills. When two skills share a name, Hull uses the first it finds in this order: the project's `.agents`, its `.claude`, repositories inside the project folder, then your home folder's `.agents` and `.claude`. Your skills win over Hull's own `hull-` guides. **Settings → Skills** marks a skill that isn't used.

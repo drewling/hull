@@ -4,7 +4,7 @@ seoTitle: Get started with Hull for Mac
 description: Install Hull, open a folder, ask for a team in plain English, then brief it, answer its questions and find the results.
 ---
 
-Hull is a Mac app for running a team of AI agents on a folder of your own files. This page takes you from install to a first finished task.
+Hull is a Mac app where AI agents work on your projects. Tell it what you want to achieve, and it can look through a project's folder and choose a team for that goal.
 
 You need a Mac with Apple silicon and macOS 26 or later, a [model provider](/providers) (a ChatGPT or Claude account, an API key or a local model) and a folder you want help with.
 
@@ -32,10 +32,16 @@ Seats can read, change and run things in that folder without asking before each 
 
 ## Ask Hull for a team
 
-Choose **Hull chat** at the top of the sidebar. Hull chat isn't inside any project, so name yours. Change the name and goal in this message:
+Choose **Hull chat** at the top of the sidebar. Copy this message and replace the two parts in brackets:
 
 ```text
-Set up a team for my Cookbook project. I want the recipes to be clear enough that someone can cook from them. Look at what's in the folder, choose the roles you think that needs, tell me who you added and why, then wait. Don't change any files yet.
+Staff my [project name] project. I want to [goal]. Look through the folder, choose the roles we need and tell me who you added and why. Wait before editing my project files.
+```
+
+**Optional example**, for a folder of recipes called Cookbook:
+
+```text
+Staff my Cookbook project. I want to make every recipe easy to cook from. Look through the folder, choose the roles we need and tell me who you added and why. Wait before editing my project files.
 ```
 
 Hull reads the folder, adds seats under your project in the sidebar and explains each one. You might get a writer and an editor; a code project might get a builder and a reviewer. Click a seat to open its chat.
@@ -44,10 +50,16 @@ Hull also saves the team in your folder as `.hull/team.toml`. You don't need to 
 
 ## Give the lead a task [#give-the-lead-a-task]
 
-Select your project and choose **Message lead** (**⌘N**). Send one clear task, and say which decisions you want to make yourself:
+Select your project and choose **Message lead** (**⌘N**). The lead has its own chat, so state the goal again:
 
 ```text
-Before anyone edits, ask me in the Inbox about any choice of style or units. Then improve one file, have a second seat check it, and tell me what changed.
+My goal is to [goal]. Suggest the most useful first step and who on the team should do it. If you need a decision from me, ask in the Inbox. Don't edit any files until I say go.
+```
+
+When you're happy with the plan, reply:
+
+```text
+Go ahead. Have a second seat check the work, then tell me what changed.
 ```
 
 The lead passes work to other seats and their replies show up in its chat.
@@ -73,7 +85,7 @@ When the number beside **Inbox** goes up, press **⌘I**, pick an option or type
 To change the team later, say what you want to the lead:
 
 ```text
-We also need someone to keep the contents page up to date. Add a seat for that. If two seats overlap, suggest how to combine their work and which seat we no longer need.
+We also need someone to [new job]. Add a seat for that. If two seats overlap, suggest how to combine their work and which seat we no longer need.
 ```
 
 Next: [give seats work and review it](/seats), [schedule a routine](/routines) or [learn what a project holds](/projects-and-data).
