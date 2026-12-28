@@ -5,10 +5,10 @@
   <meta http-equiv="Content-Security-Policy" content="form-action 'none'; connect-src 'none'">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Hull vs Conductor, Claude Code agent teams and other AI tools</title>
-  <meta name="description" content="Compare Hull, Conductor, Claude Code agent teams, Orca, T3 Code, Claude Duet, OpenAI dots, Grok Bot and n8n on delegation, inbox, models, scheduling and where work runs.">
+  <meta name="description" content="Compare Hull, Conductor, Claude Code agent teams, Orca, T3 Code, Claude Duet, OpenAI dots, Grok Bot and n8n on teamwork, automation, models, developer workflows and platforms.">
   <link rel="canonical" href="https://drewling.github.io/hull/compare/">
   <meta property="og:title" content="Hull vs Conductor, Claude Code agent teams and other AI tools">
-  <meta property="og:description" content="Compare Hull, Conductor, Claude Code agent teams, Orca, T3 Code, Claude Duet, OpenAI dots, Grok Bot and n8n on delegation, inbox, models, scheduling and where work runs.">
+  <meta property="og:description" content="Compare Hull, Conductor, Claude Code agent teams, Orca, T3 Code, Claude Duet, OpenAI dots, Grok Bot and n8n on teamwork, automation, models, developer workflows and platforms.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://drewling.github.io/hull/compare/">
   <meta property="og:image" content="https://drewling.github.io/hull/og.png">
@@ -19,7 +19,7 @@
   "@type": "WebPage",
   "url": "https://drewling.github.io/hull/compare/",
   "name": "Hull vs Conductor, Claude Code agent teams and other AI tools",
-  "description": "Compare Hull, Conductor, Claude Code agent teams, Orca, T3 Code, Claude Duet, OpenAI dots, Grok Bot and n8n on delegation, inbox, models, scheduling and where work runs.",
+  "description": "Compare Hull, Conductor, Claude Code agent teams, Orca, T3 Code, Claude Duet, OpenAI dots, Grok Bot and n8n on teamwork, automation, models, developer workflows and platforms.",
   "inLanguage": "en",
   "mainEntity": {
     "@type": "ItemList",
@@ -88,11 +88,12 @@
   <link rel="preload" as="font" type="font/woff2" crossorigin href="../fonts/aspekta-650.woff2">
   <link rel="stylesheet" href="../base.css">
   <link rel="stylesheet" href="../site.css">
+  <link rel="stylesheet" href="../overview.css">
   <link rel="stylesheet" href="compare.css">
   <script defer src="compare.js"></script>
   <script defer src="../navigation.js"></script>
 </head>
-<body class="page comparison">
+<body class="page overview comparison">
   <a class="skip" href="#main">Skip to content</a>
   <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" class="symbols" aria-hidden="true">
     <symbol id="chat" viewBox="0 0 24 24"><path d="M7.4 20.2 2 22l1.8-5.4a9.4 9.4 0 1 1 3.6 3.6Z"/></symbol>
@@ -141,15 +142,15 @@
       <a class="get" href="../download.html">Download<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M17.5 1a5.8 5.8 0 0 1-1.3 3.8C15.2 6 14 6.6 12.6 6.5c-.1-1.3.5-2.7 1.4-3.7A6.3 6.3 0 0 1 17.5 1ZM21 8.4c-1.8 1.2-2.6 2.7-2.6 4.5 0 2 1.1 3.7 3.2 4.6-.6 1.6-1.2 2.7-2.1 3.9-1.1 1.4-1.8 2.1-3.1 2.1-1.2 0-2.1-.8-3.8-.8-1.6 0-2.6.8-3.8.8-1.3 0-2.3-.9-3.3-2.3-1.6-2.3-2.8-5.3-2.8-8.1 0-3.9 2.5-6.6 5.8-6.6 1.7 0 3 1 4.1 1 1 0 2.5-1.1 4.3-1.1 1.7 0 3.1.7 4.1 2Z"/></svg></a>
     </nav>
   </header>
-  <main id="main" class="wrap">
-    <div class="comparison-intro">
-      <h1>Compare AI agent tools.</h1>
-      <p>Hull is a native Mac app built in Rust with GPUI. Choose a model for each agent, run different providers side by side and answer the whole team from one Inbox.</p>
-      <p class="footprint">53.7 MB ZIP · v0.1.1-beta.85<br>Apple silicon · macOS 26 or later</p>
+  <main id="main">
+    <div class="opening-line wrap">
+      <h1>Compare tools.</h1>
+      <p>Hull is a native Mac app built in Rust with GPUI. Choose a model for each agent and run different providers side by side.</p>
     </div>
+    <div class="matrix-wrap wrap">
     <div class="matrix-tools">
       <div class="legend"><span><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg>Yes</span><span><svg aria-hidden="true" class="mark-no" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg>No</span><span><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg>Partial</span></div>
-      <div class="rival" hidden>
+      <div class="rival">
         <label for="competitor">Compare Hull with</label>
         <select id="competitor" aria-controls="matrix" autocomplete="off">
           <option value="conductor">Conductor</option>
@@ -162,113 +163,331 @@
           <option value="n8n">n8n</option>
         </select>
       </div>
-      <div class="move" hidden>
-        <button type="button" title="Previous products" aria-label="Previous products" aria-controls="matrix"><svg aria-hidden="true"><use href="#arrow"/></svg></button>
-        <button type="button" title="Next products" aria-label="Next products" aria-controls="matrix"><svg aria-hidden="true"><use href="#arrow"/></svg></button>
-      </div>
     </div>
-    <div class="viewport" role="region" aria-label="Feature comparison" tabindex="0">
-      <table id="matrix">
-        <caption>Compare AI agent features by product</caption>
-        <thead>
-          <tr>
-            <th scope="col">Feature</th>
-            <th scope="col" id="hull">Hull</th>
-            <th scope="col" id="conductor">Conductor</th>
-            <th scope="col" id="claude-code-agent-teams">Claude Code agent teams</th>
-            <th scope="col" id="orca">Orca</th>
-            <th scope="col" id="t3-code">T3 Code</th>
-            <th scope="col" id="claude-duet">Claude Duet</th>
-            <th scope="col" id="openai-dots">OpenAI dots</th>
-            <th scope="col" id="grok-bot">Grok Bot</th>
-            <th scope="col" id="n8n">n8n</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr class="band"><th id="group-team" scope="rowgroup" colspan="10"><span>Teamwork and decisions</span></th></tr>
-          <tr>
-            <th scope="row" id="feature-team">Delegate work to another agent</th>
-            <td headers="group-team feature-team hull"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
-            <td headers="group-team feature-team conductor"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
-            <td headers="group-team feature-team claude-code-agent-teams"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
-            <td headers="group-team feature-team orca"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
-            <td headers="group-team feature-team t3-code"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
-            <td headers="group-team feature-team claude-duet"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
-            <td headers="group-team feature-team openai-dots"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
-            <td headers="group-team feature-team grok-bot"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
-            <td headers="group-team feature-team n8n"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
-          </tr>
-          <tr>
-            <th scope="row" id="feature-inbox">Answer requests in one inbox</th>
-            <td headers="group-team feature-inbox hull"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
-            <td headers="group-team feature-inbox conductor"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
-            <td headers="group-team feature-inbox claude-code-agent-teams"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
-            <td headers="group-team feature-inbox orca"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
-            <td headers="group-team feature-inbox t3-code"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
-            <td headers="group-team feature-inbox claude-duet"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
-            <td headers="group-team feature-inbox openai-dots"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
-            <td headers="group-team feature-inbox grok-bot"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
-            <td headers="group-team feature-inbox n8n"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
-          </tr>
-        </tbody>
-        <tbody>
-          <tr class="band"><th id="group-models" scope="rowgroup" colspan="10"><span>Models and routines</span></th></tr>
-          <tr>
-            <th scope="row" id="feature-models">Use different models across tasks</th>
-            <td headers="group-models feature-models hull"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
-            <td headers="group-models feature-models conductor"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
-            <td headers="group-models feature-models claude-code-agent-teams"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
-            <td headers="group-models feature-models orca"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
-            <td headers="group-models feature-models t3-code"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
-            <td headers="group-models feature-models claude-duet"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
-            <td headers="group-models feature-models openai-dots"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
-            <td headers="group-models feature-models grok-bot"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
-            <td headers="group-models feature-models n8n"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
-          </tr>
-          <tr>
-            <th scope="row" id="feature-schedule">Schedule recurring work</th>
-            <td headers="group-models feature-schedule hull"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
-            <td headers="group-models feature-schedule conductor"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
-            <td headers="group-models feature-schedule claude-code-agent-teams"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
-            <td headers="group-models feature-schedule orca"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
-            <td headers="group-models feature-schedule t3-code"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
-            <td headers="group-models feature-schedule claude-duet"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
-            <td headers="group-models feature-schedule openai-dots"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
-            <td headers="group-models feature-schedule grok-bot"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
-            <td headers="group-models feature-schedule n8n"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
-          </tr>
-        </tbody>
-        <tbody>
-          <tr class="band"><th id="group-runtime" scope="rowgroup" colspan="10"><span>Where work runs</span></th></tr>
-          <tr>
-            <th scope="row" id="feature-runtime">Host the agent on your Mac</th>
-            <td headers="group-runtime feature-runtime hull"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
-            <td headers="group-runtime feature-runtime conductor"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
-            <td headers="group-runtime feature-runtime claude-code-agent-teams"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
-            <td headers="group-runtime feature-runtime orca"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
-            <td headers="group-runtime feature-runtime t3-code"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
-            <td headers="group-runtime feature-runtime claude-duet"><svg aria-hidden="true" class="mark-no" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg><span class="sr">No</span></td>
-            <td headers="group-runtime feature-runtime openai-dots"><svg aria-hidden="true" class="mark-no" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg><span class="sr">No</span></td>
-            <td headers="group-runtime feature-runtime grok-bot"><svg aria-hidden="true" class="mark-no" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg><span class="sr">No</span></td>
-            <td headers="group-runtime feature-runtime n8n"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
-          </tr>
-          <tr>
-            <th scope="row" id="feature-sleep">Run tasks while your Mac sleeps</th>
-            <td headers="group-runtime feature-sleep hull"><svg aria-hidden="true" class="mark-no" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg><span class="sr">No</span></td>
-            <td headers="group-runtime feature-sleep conductor"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
-            <td headers="group-runtime feature-sleep claude-code-agent-teams"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
-            <td headers="group-runtime feature-sleep orca"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
-            <td headers="group-runtime feature-sleep t3-code"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
-            <td headers="group-runtime feature-sleep claude-duet"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
-            <td headers="group-runtime feature-sleep openai-dots"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
-            <td headers="group-runtime feature-sleep grok-bot"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
-            <td headers="group-runtime feature-sleep n8n"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
-          </tr>
-        </tbody>
-      </table>
+    <table id="matrix">
+      <caption>Compare AI agent features by product</caption>
+      <thead>
+        <tr>
+          <th scope="col">Feature</th>
+          <th scope="col" id="hull"><img src="../img/hull-logo.svg" alt="Hull" width="106" height="42"></th>
+          <th scope="col" id="conductor">Conductor</th>
+          <th scope="col" id="claude-code-agent-teams">Claude Code<br> agent teams</th>
+          <th scope="col" id="orca">Orca</th>
+          <th scope="col" id="t3-code">T3 Code</th>
+          <th scope="col" id="claude-duet">Claude<br> Duet</th>
+          <th scope="col" id="openai-dots">OpenAI<br> dots</th>
+          <th scope="col" id="grok-bot">Grok<br> Bot</th>
+          <th scope="col" id="n8n">n8n</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr class="band"><th scope="rowgroup" colspan="10" id="group-team">Team collaboration</th></tr>
+        <tr>
+          <th scope="row" id="feature-team" aria-description="A lead assigns work to another agent, not just a tool call.">Delegate to another agent</th>
+          <td headers="group-team feature-team hull"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-team feature-team conductor"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-team feature-team claude-code-agent-teams"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-team feature-team orca"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-team feature-team t3-code"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-team feature-team claude-duet"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-team feature-team openai-dots"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-team feature-team grok-bot"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-team feature-team n8n"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+        </tr>
+        <tr>
+          <th scope="row" id="feature-peer" aria-description="Send a message to an agent outside a parent–child result path.">Message peers directly</th>
+          <td headers="group-team feature-peer hull"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-team feature-peer conductor"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-team feature-peer claude-code-agent-teams"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-team feature-peer orca"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-team feature-peer t3-code"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-team feature-peer claude-duet"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-team feature-peer openai-dots"><svg aria-hidden="true" class="mark-no" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg><span class="sr">No</span></td>
+          <td headers="group-team feature-peer grok-bot"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-team feature-peer n8n"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+        </tr>
+        <tr>
+          <th scope="row" id="feature-cross" aria-description="Send instructions to an agent on another project. Linked tools and session-only routes count as partial.">Send a brief across projects</th>
+          <td headers="group-team feature-cross hull"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-team feature-cross conductor"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-team feature-cross claude-code-agent-teams"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-team feature-cross orca"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-team feature-cross t3-code"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-team feature-cross claude-duet"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-team feature-cross openai-dots"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-team feature-cross grok-bot"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-team feature-cross n8n"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+        </tr>
+        <tr>
+          <th scope="row" id="feature-instructions" aria-description="Give an agent reusable instructions beyond one message.">Save standing instructions</th>
+          <td headers="group-team feature-instructions hull"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-team feature-instructions conductor"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-team feature-instructions claude-code-agent-teams"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-team feature-instructions orca"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-team feature-instructions t3-code"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-team feature-instructions claude-duet"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-team feature-instructions openai-dots"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-team feature-instructions grok-bot"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-team feature-instructions n8n"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+        </tr>
+        <tr>
+          <th scope="row" id="feature-history" aria-description="Continue an existing conversation after leaving it.">Resume conversations</th>
+          <td headers="group-team feature-history hull"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-team feature-history conductor"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-team feature-history claude-code-agent-teams"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-team feature-history orca"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-team feature-history t3-code"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-team feature-history claude-duet"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-team feature-history openai-dots"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-team feature-history grok-bot"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-team feature-history n8n"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+        </tr>
+        <tr>
+          <th scope="row" id="feature-files" aria-description="Send a file or screenshot with a message; a separate upload step is partial.">Attach files to a request</th>
+          <td headers="group-team feature-files hull"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-team feature-files conductor"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-team feature-files claude-code-agent-teams"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-team feature-files orca"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-team feature-files t3-code"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-team feature-files claude-duet"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-team feature-files openai-dots"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-team feature-files grok-bot"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-team feature-files n8n"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+        </tr>
+      </tbody>
+      <tbody>
+        <tr class="band"><th scope="rowgroup" colspan="10" id="group-inbox">Supervision and automation</th></tr>
+        <tr>
+          <th scope="row" id="feature-inbox" aria-description="Answer across projects from one queue. A bot, conversation or channel queue is partial.">Answer requests in one inbox</th>
+          <td headers="group-inbox feature-inbox hull"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-inbox feature-inbox conductor"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-inbox feature-inbox claude-code-agent-teams"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-inbox feature-inbox orca"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-inbox feature-inbox t3-code"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-inbox feature-inbox claude-duet"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-inbox feature-inbox openai-dots"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-inbox feature-inbox grok-bot"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-inbox feature-inbox n8n"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+        </tr>
+        <tr>
+          <th scope="row" id="feature-approve" aria-description="A person can approve a proposed action before it runs.">Approve individual actions</th>
+          <td headers="group-inbox feature-approve hull"><svg aria-hidden="true" class="mark-no" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg><span class="sr">No</span></td>
+          <td headers="group-inbox feature-approve conductor"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-inbox feature-approve claude-code-agent-teams"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-inbox feature-approve orca"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-inbox feature-approve t3-code"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-inbox feature-approve claude-duet"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-inbox feature-approve openai-dots"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-inbox feature-approve grok-bot"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-inbox feature-approve n8n"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+        </tr>
+        <tr>
+          <th scope="row" id="feature-away" aria-description="Answer routine requests on your behalf. Automated tool checks or preconfigured rules are partial.">Decide while you’re away</th>
+          <td headers="group-inbox feature-away hull"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-inbox feature-away conductor"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-inbox feature-away claude-code-agent-teams"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-inbox feature-away orca"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-inbox feature-away t3-code"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-inbox feature-away claude-duet"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-inbox feature-away openai-dots"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-inbox feature-away grok-bot"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-inbox feature-away n8n"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+        </tr>
+        <tr>
+          <th scope="row" id="feature-schedule" aria-description="Run a task at repeated times. Scheduling outside the team feature is partial.">Schedule recurring work</th>
+          <td headers="group-inbox feature-schedule hull"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-inbox feature-schedule conductor"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-inbox feature-schedule claude-code-agent-teams"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-inbox feature-schedule orca"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-inbox feature-schedule t3-code"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-inbox feature-schedule claude-duet"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-inbox feature-schedule openai-dots"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-inbox feature-schedule grok-bot"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-inbox feature-schedule n8n"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+        </tr>
+        <tr>
+          <th scope="row" id="feature-skills" aria-description="Save or load a named procedure the agent can follow again.">Reuse skills</th>
+          <td headers="group-inbox feature-skills hull"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-inbox feature-skills conductor"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-inbox feature-skills claude-code-agent-teams"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-inbox feature-skills orca"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-inbox feature-skills t3-code"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-inbox feature-skills claude-duet"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-inbox feature-skills openai-dots"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-inbox feature-skills grok-bot"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-inbox feature-skills n8n"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+        </tr>
+      </tbody>
+      <tbody>
+        <tr class="band"><th scope="rowgroup" colspan="10" id="group-models">Models and runtime</th></tr>
+        <tr>
+          <th scope="row" id="feature-models" aria-description="Select different models for different work. Automatic routing or linked sessions are partial.">Choose models by task</th>
+          <td headers="group-models feature-models hull"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-models feature-models conductor"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-models feature-models claude-code-agent-teams"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-models feature-models orca"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-models feature-models t3-code"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-models feature-models claude-duet"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-models feature-models openai-dots"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-models feature-models grok-bot"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-models feature-models n8n"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+        </tr>
+        <tr>
+          <th scope="row" id="feature-own" aria-description="The product runs an agent loop of its own, not just an interface to coding agents.">Built-in agent runtime</th>
+          <td headers="group-models feature-own hull"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-models feature-own conductor"><svg aria-hidden="true" class="mark-no" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg><span class="sr">No</span></td>
+          <td headers="group-models feature-own claude-code-agent-teams"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-models feature-own orca"><svg aria-hidden="true" class="mark-no" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg><span class="sr">No</span></td>
+          <td headers="group-models feature-own t3-code"><svg aria-hidden="true" class="mark-no" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg><span class="sr">No</span></td>
+          <td headers="group-models feature-own claude-duet"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-models feature-own openai-dots"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-models feature-own grok-bot"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-models feature-own n8n"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+        </tr>
+        <tr>
+          <th scope="row" id="feature-runtime" aria-description="Run the agent process locally, independently of where model inference happens.">Host the agent on your Mac</th>
+          <td headers="group-models feature-runtime hull"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-models feature-runtime conductor"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-models feature-runtime claude-code-agent-teams"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-models feature-runtime orca"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-models feature-runtime t3-code"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-models feature-runtime claude-duet"><svg aria-hidden="true" class="mark-no" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg><span class="sr">No</span></td>
+          <td headers="group-models feature-runtime openai-dots"><svg aria-hidden="true" class="mark-no" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg><span class="sr">No</span></td>
+          <td headers="group-models feature-runtime grok-bot"><svg aria-hidden="true" class="mark-no" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg><span class="sr">No</span></td>
+          <td headers="group-models feature-runtime n8n"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+        </tr>
+        <tr>
+          <th scope="row" id="feature-mcp" aria-description="Call third-party MCP servers. Linked sessions or connectors count as partial.">Use MCP tools</th>
+          <td headers="group-models feature-mcp hull"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-models feature-mcp conductor"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-models feature-mcp claude-code-agent-teams"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-models feature-mcp orca"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-models feature-mcp t3-code"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-models feature-mcp claude-duet"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-models feature-mcp openai-dots"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-models feature-mcp grok-bot"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-models feature-mcp n8n"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+        </tr>
+        <tr>
+          <th scope="row" id="feature-browser" aria-description="An agent can navigate web pages directly or through a connected tool.">Navigate a browser</th>
+          <td headers="group-models feature-browser hull"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-models feature-browser conductor"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-models feature-browser claude-code-agent-teams"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-models feature-browser orca"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-models feature-browser t3-code"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-models feature-browser claude-duet"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-models feature-browser openai-dots"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-models feature-browser grok-bot"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-models feature-browser n8n"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+        </tr>
+      </tbody>
+      <tbody>
+        <tr class="band"><th scope="rowgroup" colspan="10" id="group-commands">Developer workflows</th></tr>
+        <tr>
+          <th scope="row" id="feature-commands" aria-description="Execute a shell command locally, remotely or via a connected tool.">Run shell commands</th>
+          <td headers="group-commands feature-commands hull"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-commands feature-commands conductor"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-commands feature-commands claude-code-agent-teams"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-commands feature-commands orca"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-commands feature-commands t3-code"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-commands feature-commands claude-duet"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-commands feature-commands openai-dots"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-commands feature-commands grok-bot"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-commands feature-commands n8n"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+        </tr>
+        <tr>
+          <th scope="row" id="feature-review" aria-description="Inspect a diff or route changes into a review workflow.">Review code changes</th>
+          <td headers="group-commands feature-review hull"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-commands feature-review conductor"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-commands feature-review claude-code-agent-teams"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-commands feature-review orca"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-commands feature-review t3-code"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-commands feature-review claude-duet"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-commands feature-review openai-dots"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-commands feature-review grok-bot"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-commands feature-review n8n"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+        </tr>
+        <tr>
+          <th scope="row" id="feature-pr" aria-description="Start a pull request from the product. A linked service counts as partial.">Open a pull request</th>
+          <td headers="group-commands feature-pr hull"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-commands feature-pr conductor"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-commands feature-pr claude-code-agent-teams"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-commands feature-pr orca"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-commands feature-pr t3-code"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-commands feature-pr claude-duet"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-commands feature-pr openai-dots"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-commands feature-pr grok-bot"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-commands feature-pr n8n"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+        </tr>
+        <tr>
+          <th scope="row" id="feature-remote" aria-description="Execute tasks on another host, including managed cloud computers.">Run on a remote host</th>
+          <td headers="group-commands feature-remote hull"><svg aria-hidden="true" class="mark-no" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg><span class="sr">No</span></td>
+          <td headers="group-commands feature-remote conductor"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-commands feature-remote claude-code-agent-teams"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-commands feature-remote orca"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-commands feature-remote t3-code"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-commands feature-remote claude-duet"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-commands feature-remote openai-dots"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-commands feature-remote grok-bot"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-commands feature-remote n8n"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+        </tr>
+      </tbody>
+      <tbody>
+        <tr class="band"><th scope="rowgroup" colspan="10" id="group-mac">Platform and ownership</th></tr>
+        <tr>
+          <th scope="row" id="feature-mac" aria-description="Operate the tool on macOS. Browser-only access is partial.">Use from macOS</th>
+          <td headers="group-mac feature-mac hull"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-mac feature-mac conductor"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-mac feature-mac claude-code-agent-teams"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-mac feature-mac orca"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-mac feature-mac t3-code"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-mac feature-mac claude-duet"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-mac feature-mac openai-dots"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-mac feature-mac grok-bot"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-mac feature-mac n8n"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+        </tr>
+        <tr>
+          <th scope="row" id="feature-mobile" aria-description="A mobile app can send or manage tasks. A companion integration is partial.">Work from a phone</th>
+          <td headers="group-mac feature-mobile hull"><svg aria-hidden="true" class="mark-no" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg><span class="sr">No</span></td>
+          <td headers="group-mac feature-mobile conductor"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-mac feature-mobile claude-code-agent-teams"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-mac feature-mobile orca"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-mac feature-mobile t3-code"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-mac feature-mobile claude-duet"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-mac feature-mobile openai-dots"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-mac feature-mobile grok-bot"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-mac feature-mobile n8n"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+        </tr>
+        <tr>
+          <th scope="row" id="feature-sleep" aria-description="Tasks can keep running on another active host when your own Mac is asleep.">Run while your Mac sleeps</th>
+          <td headers="group-mac feature-sleep hull"><svg aria-hidden="true" class="mark-no" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg><span class="sr">No</span></td>
+          <td headers="group-mac feature-sleep conductor"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-mac feature-sleep claude-code-agent-teams"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-mac feature-sleep orca"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-mac feature-sleep t3-code"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+          <td headers="group-mac feature-sleep claude-duet"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-mac feature-sleep openai-dots"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-mac feature-sleep grok-bot"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-mac feature-sleep n8n"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+        </tr>
+        <tr>
+          <th scope="row" id="feature-license" aria-description="Open-source licence for the product. Source-available with use restrictions is partial.">Open-source software</th>
+          <td headers="group-mac feature-license hull"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-mac feature-license conductor"><svg aria-hidden="true" class="mark-no" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg><span class="sr">No</span></td>
+          <td headers="group-mac feature-license claude-code-agent-teams"><svg aria-hidden="true" class="mark-no" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg><span class="sr">No</span></td>
+          <td headers="group-mac feature-license orca"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-mac feature-license t3-code"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+          <td headers="group-mac feature-license claude-duet"><svg aria-hidden="true" class="mark-no" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg><span class="sr">No</span></td>
+          <td headers="group-mac feature-license openai-dots"><svg aria-hidden="true" class="mark-no" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg><span class="sr">No</span></td>
+          <td headers="group-mac feature-license grok-bot"><svg aria-hidden="true" class="mark-no" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg><span class="sr">No</span></td>
+          <td headers="group-mac feature-license n8n"><svg aria-hidden="true" class="mark-no" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg><span class="sr">No</span></td>
+        </tr>
+      </tbody>
+    </table>
     </div>
-    <div class="compare-end">
+    <div class="finish wrap">
       <a class="download" href="https://github.com/drewling/hull/releases">Download for Mac<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M17.5 1a5.8 5.8 0 0 1-1.3 3.8C15.2 6 14 6.6 12.6 6.5c-.1-1.3.5-2.7 1.4-3.7A6.3 6.3 0 0 1 17.5 1ZM21 8.4c-1.8 1.2-2.6 2.7-2.6 4.5 0 2 1.1 3.7 3.2 4.6-.6 1.6-1.2 2.7-2.1 3.9-1.1 1.4-1.8 2.1-3.1 2.1-1.2 0-2.1-.8-3.8-.8-1.6 0-2.6.8-3.8.8-1.3 0-2.3-.9-3.3-2.3-1.6-2.3-2.8-5.3-2.8-8.1 0-3.9 2.5-6.6 5.8-6.6 1.7 0 3 1 4.1 1 1 0 2.5-1.1 4.3-1.1 1.7 0 3.1.7 4.1 2Z"/></svg></a>
+      <p>53.7 MB ZIP · beta.85 · Apple silicon · macOS 26+. <a href="../download.html">How to set it up</a></p>
     </div>
   </main>
   <footer class="footer">
