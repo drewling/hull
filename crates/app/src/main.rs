@@ -409,6 +409,7 @@ fn main() {
                 launch.data_dir.as_deref(),
             ));
             // A missing icon is logged; the bundled one stays.
+            #[cfg(target_os = "macos")]
             app_icon::apply(cx.global::<voice_preferences::VoicePreferences>().app_icon);
             #[cfg(target_os = "macos")]
             {
@@ -511,6 +512,11 @@ fn open_main_window(
             if let Err(error) = cx.update(|cx| {
                 window.update(cx, |_, window, cx| {
                     configure_sidebar_material(window, cx);
+                    #[cfg(windows)]
+                    if !app_icon::apply(cx.global::<voice_preferences::VoicePreferences>().app_icon)
+                    {
+                        tracing::error!("saved Windows app icon artwork is missing");
+                    }
                     window.on_next_frame(|_, _| {});
                 })
             }) {
