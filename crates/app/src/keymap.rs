@@ -187,7 +187,11 @@ pub(crate) const ACTION_BINDINGS: &[ActionBinding] = &[
         } else {
             "Anywhere on your Mac"
         },
-        chord: "secondary-ctrl-alt-shift-h",
+        chord: if cfg!(windows) {
+            "cmd-ctrl-alt-shift-h"
+        } else {
+            "secondary-ctrl-alt-shift-h"
+        },
         context: Shown(ANY_APP_CONTEXT),
     },
     ActionBinding {
@@ -640,7 +644,12 @@ pub(crate) fn display_state_chord(id: ActionId, state: &KeymapState) -> Option<S
 
 /// Parses a stored chord such as `cmd-k`; GPUI's `Keystroke::parse` now only takes `'static` text.
 pub(crate) fn parse_chord(chord: &str) -> Result<Keystroke, gpui::InvalidKeystrokeError> {
-    Keystroke::parse_with_os(chord, OperatingSystem::Mac)
+    let os = if cfg!(windows) {
+        OperatingSystem::Windows
+    } else {
+        OperatingSystem::Mac
+    };
+    Keystroke::parse_with_os(chord, os)
 }
 
 pub(crate) fn format_chord(chord: &str) -> Option<String> {
@@ -656,16 +665,19 @@ pub(crate) fn format_chord(chord: &str) -> Option<String> {
     })
 }
 
-/// A chord spelled out for screen readers, which would otherwise read the modifier symbols
-/// (including Hyper's ✦) unreliably: "Control Option Shift Command H".
+/// A chord spelled out for screen readers, which would otherwise read compact modifier symbols
+/// unreliably. Modifier names follow the host operating system.
 pub(crate) fn spoken_chord(stroke: &Keystroke) -> String {
     let held = stroke.modifiers;
     let mut words = Vec::new();
     for (on, name) in [
         (held.control, "Control"),
-        (held.alt, "Option"),
+        (held.alt, if cfg!(windows) { "Alt" } else { "Option" }),
         (held.shift, "Shift"),
-        (held.platform, "Command"),
+        (
+            held.platform,
+            if cfg!(windows) { "Windows" } else { "Command" },
+        ),
     ] {
         if on {
             words.push(name.to_owned());

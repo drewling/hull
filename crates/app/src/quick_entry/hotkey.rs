@@ -107,7 +107,10 @@ mod tests {
 
     #[test]
     fn a_key_the_system_cannot_hold_is_refused() {
+        #[cfg(target_os = "macos")]
         assert_eq!(carbon_hotkey("secondary-pageup"), None);
+        #[cfg(windows)]
+        assert!(carbon_hotkey("secondary-pageup").is_some());
     }
 
     #[test]
