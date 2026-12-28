@@ -210,7 +210,7 @@ async fn switching_seats_keeps_each_seats_terminal_running(test_cx: &mut gpui::T
         "sleep 1; echo done > '{}'",
         done.display()
     )));
-    window.simulate_keystrokes("cmd-v enter");
+    window.simulate_keystrokes("secondary-v enter");
     // Drag the panel's top edge up to make it taller.
     window.update(|window, cx| window.draw(cx).clear(cx));
     let panel = window.debug_bounds("terminal-panel").unwrap();
@@ -262,7 +262,7 @@ async fn switching_seats_keeps_each_seats_terminal_running(test_cx: &mut gpui::T
         "cd '{}'",
         root.path().display()
     )));
-    window.simulate_keystrokes("cmd-v enter t o u c h space k enter");
+    window.simulate_keystrokes("secondary-v enter t o u c h space k enter");
     window
         .real_condition_for(&shell, SHELL_WAIT, "typed keys reach the shell", |_, _| {
             kept.exists()
@@ -710,9 +710,9 @@ async fn shortcuts_still_work_after_the_focused_element_leaves_the_screen(
         hidden
     });
     draw(window);
-    window.simulate_keystrokes("cmd-i");
+    window.simulate_keystrokes("secondary-i");
     window.update(|_, cx| assert_eq!(shell.read(cx).destination, AppDestination::Inbox));
-    window.simulate_keystrokes("cmd-k");
+    window.simulate_keystrokes("secondary-k");
     window.update(|_, cx| assert!(shell.read(cx).palette_is_open(cx)));
     drop(hidden);
 }

@@ -68,22 +68,40 @@ gpui::actions!(
     ]
 );
 
-/// ⌘V is bound here because the app binds Paste only for text inputs. Tab and Shift-Tab are
-/// unbound so they reach the shell instead of moving focus; Control-Tab is the keyboard's way
-/// back to the composer. ⌘T, ⌘W and ⇧⌘[ ⇧⌘] open, close and switch tabs.
+/// Terminal shortcuts use Command on Mac and Control-Shift on Windows, leaving Control-C, T and W
+/// available to the shell. Tab and Shift-Tab reach the shell; Control-Tab returns to the composer.
 pub(crate) fn terminal_bindings() -> [KeyBinding; 11] {
+    fn primary(mac: &'static str, windows: &'static str) -> &'static str {
+        if cfg!(windows) { windows } else { mac }
+    }
     [
         KeyBinding::new("ctrl-tab", FocusComposer, Some("Terminal")),
         KeyBinding::new("tab", gpui::NoAction, Some("Terminal")),
         KeyBinding::new("shift-tab", gpui::NoAction, Some("Terminal")),
         KeyBinding::new("up", ResizeUp, Some("TerminalDivider")),
         KeyBinding::new("down", ResizeDown, Some("TerminalDivider")),
-        KeyBinding::new("cmd-v", Paste, Some("Terminal")),
-        KeyBinding::new("cmd-c", Copy, Some("Terminal")),
-        KeyBinding::new("cmd-t", NewTerminalTab, Some("Terminal")),
-        KeyBinding::new("cmd-w", CloseTerminalTab, Some("Terminal")),
-        KeyBinding::new("cmd-shift-]", NextTerminalTab, Some("Terminal")),
-        KeyBinding::new("cmd-shift-[", PreviousTerminalTab, Some("Terminal")),
+        KeyBinding::new(primary("cmd-v", "ctrl-shift-v"), Paste, Some("Terminal")),
+        KeyBinding::new(primary("cmd-c", "ctrl-shift-c"), Copy, Some("Terminal")),
+        KeyBinding::new(
+            primary("cmd-t", "ctrl-shift-t"),
+            NewTerminalTab,
+            Some("Terminal"),
+        ),
+        KeyBinding::new(
+            primary("cmd-w", "ctrl-shift-w"),
+            CloseTerminalTab,
+            Some("Terminal"),
+        ),
+        KeyBinding::new(
+            primary("cmd-shift-]", "ctrl-shift-]"),
+            NextTerminalTab,
+            Some("Terminal"),
+        ),
+        KeyBinding::new(
+            primary("cmd-shift-[", "ctrl-shift-["),
+            PreviousTerminalTab,
+            Some("Terminal"),
+        ),
     ]
 }
 
@@ -1242,6 +1260,38 @@ fn key_bytes(keystroke: &Keystroke, mode: &TermMode) -> Option<Cow<'static, [u8]
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_shortcuts_leave_windows_shell_control_keys_available() {
+        let bindings = terminal_bindings();
+        for (binding, (mac, windows)) in bindings[5..].iter().zip([
+            ("cmd-v", "ctrl-shift-v"),
+            ("cmd-c", "ctrl-shift-c"),
+            ("cmd-t", "ctrl-shift-t"),
+            ("cmd-w", "ctrl-shift-w"),
+            ("cmd-shift-]", "ctrl-shift-]"),
+            ("cmd-shift-[", "ctrl-shift-["),
+        ]) {
+            let stroke = Keystroke::parse(if cfg!(windows) { windows } else { mac }).unwrap();
+            assert_eq!(binding.match_keystrokes(&[stroke]), Some(false));
+        }
+        #[cfg(windows)]
+        for (binding, key) in [
+            (&bindings[6], "ctrl-c"),
+            (&bindings[7], "ctrl-t"),
+            (&bindings[8], "ctrl-w"),
+        ] {
+            assert_eq!(
+                binding.match_keystrokes(&[Keystroke::parse(key).unwrap()]),
+                None
+            );
+        }
+        #[cfg(windows)]
+        assert_eq!(
+            key_bytes(&Keystroke::parse("ctrl-c").unwrap(), &TermMode::empty()).as_deref(),
+            Some(&b"\x03"[..])
+        );
+    }
 
     #[test]
     fn option_letter_sends_escape_and_the_plain_key() {

@@ -170,7 +170,7 @@ async fn steering_a_queued_message_keeps_the_new_draft(test_cx: &mut gpui::TestA
 
     // Queue this send explicitly, then steer it while composing the next draft.
     window.simulate_input("check the staging database");
-    window.simulate_keystrokes("cmd-enter");
+    window.simulate_keystrokes("secondary-enter");
     window
         .condition(&view, |view, _| {
             view.queued_messages.len() == 1 && !view.composer_sending

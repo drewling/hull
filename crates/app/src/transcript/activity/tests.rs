@@ -19,6 +19,7 @@ async fn running_tool_activity_is_visible_until_the_tool_finishes(cx: &mut gpui:
         crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
     let project = crate::runtime_data::test_support::create_host_project(&host).project();
     let fifo = root.path().join("test-project/release");
+    #[cfg(unix)]
     assert!(
         std::process::Command::new("/usr/bin/mkfifo")
             .arg(&fifo)
@@ -26,13 +27,19 @@ async fn running_tool_activity_is_visible_until_the_tool_finishes(cx: &mut gpui:
             .unwrap()
             .success()
     );
+    let held_command = if cfg!(windows) {
+        "while (-not (Test-Path -LiteralPath 'release')) { Start-Sleep -Milliseconds 20 }; Write-Output finished"
+    } else {
+        "read line < release; printf finished"
+    };
     let (server_done, server_result) = std::sync::mpsc::channel();
     let server = std::thread::spawn(move || {
         for turn in 0..2 {
             let (mut socket, _) = listener.accept().unwrap();
             crate::runtime_data::test_support::read_provider_request(&mut socket);
             let delta = if turn == 0 {
-                let arguments = serde_json::json!({"project_id":project,"command":"read line < release; printf finished"}).to_string();
+                let arguments =
+                    serde_json::json!({"project_id":project,"command":held_command}).to_string();
                 serde_json::json!({"tool_calls":[{"index":0,"id":"held-shell","type":"function","function":{"name":"shell","arguments":arguments}}]})
             } else {
                 serde_json::json!({"content":"Done"})
@@ -92,13 +99,18 @@ async fn running_tool_activity_is_visible_until_the_tool_finishes(cx: &mut gpui:
         });
         assert!(running_row != status_line, "exactly one running indicator");
     });
-    let (released, release_result) = std::sync::mpsc::channel();
-    let writer = std::thread::spawn(move || released.send(std::fs::write(fifo, b"continue\n")));
-    release_result
-        .recv_timeout(std::time::Duration::from_secs(10))
-        .expect("the shell opens the release FIFO")
-        .unwrap();
-    writer.join().unwrap().unwrap();
+    #[cfg(unix)]
+    {
+        let (released, release_result) = std::sync::mpsc::channel();
+        let writer = std::thread::spawn(move || released.send(std::fs::write(fifo, b"continue\n")));
+        release_result
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the shell opens the release FIFO")
+            .unwrap();
+        writer.join().unwrap().unwrap();
+    }
+    #[cfg(windows)]
+    std::fs::write(fifo, b"continue\n").unwrap();
     crate::notification_test_support::wait_for_view(
         window,
         &view,
