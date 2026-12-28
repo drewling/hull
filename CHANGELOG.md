@@ -2,6 +2,12 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.86 (2026-12-28) — Short List
+
+### Improved
+
+- Choose which models the model menu offers: open an account in Settings > Providers and switch off the ones you don’t want.
+
 ## v0.1.1-beta.85 (2026-12-27) — Head Room
 
 ### Improved
