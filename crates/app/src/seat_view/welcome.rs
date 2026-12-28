@@ -403,7 +403,7 @@ impl Render for SeatView {
             .update(cx, |preview, cx| {
                 preview.render_split(chat.into_any_element(), reaches_top, window, cx)
             })
-            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 // Before the focused composer sees Control-Return.
                 if !event.is_held
                     && cx
@@ -417,6 +417,7 @@ impl Render for SeatView {
                         })
                     && this.interrupt_for_queue(cx)
                 {
+                    window.prevent_default();
                     cx.stop_propagation();
                 }
             }))
@@ -519,6 +520,15 @@ impl SeatView {
                 }
             }))
             .capture_action(cx.listener(|this, action: &Enter, window, cx| {
+                if cfg!(windows)
+                    && action.secondary
+                    && !action.shift
+                    && this.interrupt_for_queue(cx)
+                {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
                 let selected = !this.command_enter_pending
                     && this.editor.read(cx).focus_handle(cx).is_focused(window)
                     && this.handle_command_suggestion_action(
