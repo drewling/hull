@@ -12,4 +12,11 @@ fn main() {
         println!("cargo:rustc-link-lib=framework=AppKit");
         println!("cargo:rustc-link-lib=framework=Carbon");
     }
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        println!("cargo:rerun-if-changed=windows-icon.rc");
+        println!("cargo:rerun-if-changed=../../assets/icon/windows/classic.ico");
+        embed_resource::compile("windows-icon.rc", embed_resource::NONE)
+            .manifest_required()
+            .expect("compile Windows executable icon");
+    }
 }

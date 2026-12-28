@@ -4080,6 +4080,7 @@ dependencies = [
  "cc",
  "core-foundation",
  "dunce",
+ "embed-resource",
  "futures-util",
  "gpui",
  "gpui-component",
