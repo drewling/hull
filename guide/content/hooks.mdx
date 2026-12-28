@@ -44,4 +44,3 @@ Exit 0 succeeds; plain output from `SessionStart`, `UserPromptSubmit` and `PreCo
 A `PreToolUse` hook can rewrite a call's input with `updatedInput`, except for a patch, where the call is refused instead. Its `additionalContext` is not passed on.
 
 A command hook also takes `args`, `if` (such as `Bash(git *)`), `async` and `timeout` in seconds (600 by default, 30 for `UserPromptSubmit`). An `async` hook is stopped at its timeout and its output is ignored. Other hook types are ignored with a note.
-
