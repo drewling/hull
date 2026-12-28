@@ -41,7 +41,7 @@ pub(super) fn shell_command(
     let executable = system_root.join("System32/WindowsPowerShell/v1.0/powershell.exe");
     // Redirected PowerShell progress records otherwise pollute command stderr with CLIXML.
     let script = format!(
-        "[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)\n[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)\n$ProgressPreference = 'SilentlyContinue'\n$global:LASTEXITCODE = $null\n{command}\n$hullSucceeded = $?\nif (-not $hullSucceeded) {{\n    if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) {{ exit $LASTEXITCODE }}\n    exit 1\n}}"
+        "$hullUtf8 = [System.Text.UTF8Encoding]::new($false)\n[Console]::InputEncoding = $hullUtf8\n[Console]::OutputEncoding = $hullUtf8\n$OutputEncoding = $hullUtf8\n$ProgressPreference = 'SilentlyContinue'\n$global:LASTEXITCODE = $null\n{command}\n$hullSucceeded = $?\nif (-not $hullSucceeded) {{\n    if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) {{ exit $LASTEXITCODE }}\n    exit 1\n}}"
     );
     let utf16le = script
         .encode_utf16()
@@ -1075,6 +1075,26 @@ fn shell_task_outcome(
 #[cfg(test)]
 mod argument_tests {
     use serde_json::json;
+
+    #[cfg(windows)]
+    #[test]
+    fn native_pipeline_preserves_utf8_text() {
+        use std::{ffi::OsString, process::Command};
+
+        let environment = vec![(
+            OsString::from("SystemRoot"),
+            std::env::var_os("SystemRoot").unwrap(),
+        )];
+        let (program, arguments) =
+            super::shell_command("'café' | git hash-object --stdin", &environment).unwrap();
+        let output = Command::new(program).args(arguments).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        // Git hashes the UTF-8 bytes for "café\r\n" as a blob.
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap().trim(),
+            "c0631715d745523f80b7e7aedb7ec53df9268442"
+        );
+    }
 
     #[test]
     fn a_refused_field_is_named_with_the_action_that_takes_it() {

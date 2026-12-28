@@ -568,18 +568,21 @@ fn loading_drops_copied_defaults_and_follows_sign_out() {
             .iter()
             .all(|route| route.has_credential_metadata)
     );
-    // A symlinked file is never rewritten, but its routes still load.
-    let linked = tempfile::tempdir().unwrap();
-    let original = directory.path().join("routes-original.json");
-    fs::write(
-        &original,
-        r#"{"routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","auth":"openai_siwc","max_output_tokens":8192}]}"#,
-    )
-    .unwrap();
-    std::os::unix::fs::symlink(&original, host_provider_routes_path(linked.path())).unwrap();
-    let linked_routes = load_host_provider_routes(linked.path()).unwrap();
-    assert_eq!(linked_routes.route_summaries.len(), 1);
-    assert!(fs::read_to_string(&original).unwrap().contains("8192"));
+    #[cfg(unix)]
+    {
+        // A symlinked file is never rewritten, but its routes still load.
+        let linked = tempfile::tempdir().unwrap();
+        let original = directory.path().join("routes-original.json");
+        fs::write(
+            &original,
+            r#"{"routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","auth":"openai_siwc","max_output_tokens":8192}]}"#,
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(&original, host_provider_routes_path(linked.path())).unwrap();
+        let linked_routes = load_host_provider_routes(linked.path()).unwrap();
+        assert_eq!(linked_routes.route_summaries.len(), 1);
+        assert!(fs::read_to_string(&original).unwrap().contains("8192"));
+    }
     let profiles = super::configured_oauth_profiles(directory.path()).unwrap();
     assert_eq!(profiles.len(), 2);
     fs::remove_file(auth).unwrap();

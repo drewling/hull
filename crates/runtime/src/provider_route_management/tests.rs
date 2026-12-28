@@ -51,6 +51,7 @@ async fn retry_provider_save_preserves_concurrent_changes_without_duplicate_rout
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn route_add_clears_api_key_after_a_real_definitive_file_write_failure() {
     use std::os::unix::fs::PermissionsExt;
