@@ -131,12 +131,17 @@ pub fn managed_install_available() -> bool {
 }
 
 fn default_managed_profile() -> io::Result<PathBuf> {
-    std::env::var_os("LOCALAPPDATA")
+    let local = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .ok_or_else(|| invalid("Windows local application data is unavailable"))?
-        .join("Hull")
-        .canonicalize()
+        .canonicalize()?;
+    let default = local.join("Hull");
+    match default.canonicalize() {
+        Ok(profile) => Ok(profile),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(default),
+        Err(error) => Err(error),
+    }
 }
 
 /// Returns the stable launcher when the desktop is running from a verified managed install.

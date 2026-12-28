@@ -202,14 +202,29 @@ fn register_in(folder: &Path, executable: &Path, data_dir: Option<&Path>) -> Res
 /// Registers the current installation under Explorer's per-user Send to menu.
 pub fn register(executable: &Path, data_dir: Option<&Path>) -> Result<(), String> {
     let executable = executable.to_owned();
-    let data_dir = data_dir.map(Path::to_owned);
+    let data_dir = absolute_profile(data_dir)?;
     in_apartment(move || register_in(&sendto_folder()?, &executable, data_dir.as_deref()))
+}
+
+fn absolute_profile(data_dir: Option<&Path>) -> Result<Option<PathBuf>, String> {
+    data_dir
+        .map(|path| {
+            fs::canonicalize(path).or_else(|error| {
+                if error.kind() == std::io::ErrorKind::NotFound {
+                    std::path::absolute(path)
+                } else {
+                    Err(error)
+                }
+            })
+        })
+        .transpose()
+        .map_err(|error| format!("resolve Explorer shortcut profile: {error}"))
 }
 
 /// Removes only the shortcut that targets this executable and data profile.
 pub fn unregister(executable: &Path, data_dir: Option<&Path>) -> Result<(), String> {
     let executable = executable.to_owned();
-    let data_dir = data_dir.map(Path::to_owned);
+    let data_dir = absolute_profile(data_dir)?;
     in_apartment(move || {
         let path = sendto_folder()?.join(LINK_NAME);
         if !path.exists() {
@@ -249,5 +264,14 @@ mod tests {
             }
         })
         .unwrap();
+    }
+
+    #[test]
+    fn relative_profile_is_resolved_before_shortcut_creation() {
+        let profile = absolute_profile(Some(Path::new("relative profile")))
+            .unwrap()
+            .unwrap();
+        assert!(profile.is_absolute());
+        assert!(profile.ends_with("relative profile"));
     }
 }
