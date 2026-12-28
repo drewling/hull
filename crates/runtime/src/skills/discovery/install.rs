@@ -1,11 +1,13 @@
 use super::{GitHubSkillCandidate, github, github::VerifiedSkillPackage};
+use std::fs::File;
+#[cfg(unix)]
 use std::{
     collections::HashSet,
-    fs::{self, DirBuilder, File, OpenOptions, Permissions},
+    fs::{self, DirBuilder, OpenOptions, Permissions},
     io::{self, Write},
     os::{
         fd::AsRawFd,
-        unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+        unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     },
     path::{Path, PathBuf},
 };
@@ -13,6 +15,10 @@ use std::{
 pub(crate) struct PackageFile {
     pub(crate) relative_path: String,
     pub(crate) bytes: Vec<u8>,
+    #[cfg_attr(
+        windows,
+        expect(dead_code, reason = "Windows has no POSIX executable mode")
+    )]
     pub(crate) executable: bool,
 }
 
@@ -27,18 +33,12 @@ pub(crate) enum PackageInstallError {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct DirectoryIdentity {
-    device: u64,
-    inode: u64,
-}
+pub(crate) struct DirectoryIdentity(u64, u128);
 
-impl DirectoryIdentity {
-    fn from_metadata(metadata: &fs::Metadata) -> Self {
-        Self {
-            device: metadata.dev(),
-            inode: metadata.ino(),
-        }
-    }
+fn directory_identity(file: &File) -> Result<DirectoryIdentity, PackageInstallError> {
+    crate::project_root::directory_identity(file)
+        .map(|(device, inode)| DirectoryIdentity(device, inode))
+        .map_err(|_| PackageInstallError::DestinationUnavailable)
 }
 
 /// Whether an install creates the skill directory or swaps in a newer copy of an existing one.
@@ -48,6 +48,7 @@ pub(crate) enum InstallTarget {
     Replace,
 }
 
+#[cfg(unix)]
 pub(crate) fn install_package(
     destination_root: &Path,
     candidate: &GitHubSkillCandidate,
@@ -66,10 +67,7 @@ pub(crate) fn install_package(
         std::ffi::CString::new(target_name).map_err(|_| PackageInstallError::UnsafePackage)?;
     let root = open_destination_root(destination_root)
         .map_err(|_| PackageInstallError::DestinationChanged)?;
-    let root_metadata = root
-        .metadata()
-        .map_err(|_| PackageInstallError::DestinationChanged)?;
-    if DirectoryIdentity::from_metadata(&root_metadata) != expected_root {
+    if directory_identity(&root)? != expected_root {
         return Err(PackageInstallError::DestinationChanged);
     }
     // Private until it is renamed into place; dropping it removes a failed install.
@@ -79,7 +77,11 @@ pub(crate) fn install_package(
         .tempdir_in(destination_root)
         .map_err(|_| PackageInstallError::FilesystemFailure)?;
     write_package(stage.path(), package)?;
-    revalidate_destination(destination_root, &root, &root_metadata)?;
+    let current = open_destination_root(destination_root)
+        .map_err(|_| PackageInstallError::DestinationChanged)?;
+    if directory_identity(&current)? != expected_root {
+        return Err(PackageInstallError::DestinationChanged);
+    }
     let stage_name = stage
         .path()
         .file_name()
@@ -112,6 +114,7 @@ pub(crate) fn install_package(
 }
 
 /// Writes and syncs every file, then every directory, into the empty stage.
+#[cfg(unix)]
 fn write_package(stage: &Path, package: VerifiedSkillPackage) -> Result<(), PackageInstallError> {
     let mut directories = Vec::new();
     let mut seen = HashSet::new();
@@ -155,6 +158,7 @@ fn write_package(stage: &Path, package: VerifiedSkillPackage) -> Result<(), Pack
     Ok(())
 }
 
+#[cfg(unix)]
 fn write_file(path: &Path, package_file: &PackageFile) -> io::Result<()> {
     let mut file = OpenOptions::new()
         .write(true)
@@ -170,6 +174,7 @@ fn write_file(path: &Path, package_file: &PackageFile) -> io::Result<()> {
     file.sync_all()
 }
 
+#[cfg(unix)]
 fn open_destination_root(path: &Path) -> Result<File, PackageInstallError> {
     let canonical =
         fs::canonicalize(path).map_err(|_| PackageInstallError::DestinationUnavailable)?;
@@ -183,22 +188,18 @@ fn open_destination_root(path: &Path) -> Result<File, PackageInstallError> {
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(path)
         .map_err(|_| PackageInstallError::DestinationUnavailable)?;
-    let root_identity = DirectoryIdentity::from_metadata(
-        &root
-            .metadata()
-            .map_err(|_| PackageInstallError::DestinationUnavailable)?,
-    );
+    let root_identity = directory_identity(&root)?;
     let current_path =
         fs::canonicalize(path).map_err(|_| PackageInstallError::DestinationUnavailable)?;
-    let current_metadata =
-        fs::metadata(path).map_err(|_| PackageInstallError::DestinationUnavailable)?;
-    if current_path != path || DirectoryIdentity::from_metadata(&current_metadata) != root_identity
-    {
+    let current = crate::project_root::open_directory_path(path)
+        .map_err(|_| PackageInstallError::DestinationUnavailable)?;
+    if current_path != path || directory_identity(&current)? != root_identity {
         return Err(PackageInstallError::DestinationChanged);
     }
     Ok(root)
 }
 
+#[cfg(unix)]
 pub(crate) fn inspect_install_target(
     destination_root: &Path,
     target_name: &str,
@@ -209,11 +210,7 @@ pub(crate) fn inspect_install_target(
     let target_name =
         std::ffi::CString::new(target_name).map_err(|_| PackageInstallError::UnsafePackage)?;
     let root = open_destination_root(destination_root)?;
-    let identity = DirectoryIdentity::from_metadata(
-        &root
-            .metadata()
-            .map_err(|_| PackageInstallError::DestinationUnavailable)?,
-    );
+    let identity = directory_identity(&root)?;
     let mut status = std::mem::MaybeUninit::<libc::stat>::uninit();
     // SAFETY: `root` is an owned directory descriptor and `target_name` is NUL-terminated.
     let result = unsafe {
@@ -234,29 +231,7 @@ pub(crate) fn inspect_install_target(
     }
 }
 
-fn revalidate_destination(
-    path: &Path,
-    original_root: &File,
-    original_metadata: &fs::Metadata,
-) -> Result<(), PackageInstallError> {
-    let current =
-        open_destination_root(path).map_err(|_| PackageInstallError::DestinationChanged)?;
-    let current_metadata = current
-        .metadata()
-        .map_err(|_| PackageInstallError::DestinationUnavailable)?;
-    let original_fd_metadata = original_root
-        .metadata()
-        .map_err(|_| PackageInstallError::DestinationUnavailable)?;
-    if current_metadata.dev() != original_metadata.dev()
-        || current_metadata.ino() != original_metadata.ino()
-        || original_fd_metadata.dev() != original_metadata.dev()
-        || original_fd_metadata.ino() != original_metadata.ino()
-    {
-        return Err(PackageInstallError::DestinationChanged);
-    }
-    Ok(())
-}
-
+#[cfg(unix)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum RenameFailure {
     Conflict,
@@ -300,7 +275,7 @@ fn rename_stage(
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn rename_stage(
     _root: &File,
     _source: &std::ffi::CString,
@@ -310,5 +285,9 @@ fn rename_stage(
     Err(RenameFailure::Unsupported)
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub(crate) use windows::{inspect_install_target, install_package};
+#[cfg(all(test, any(target_os = "macos", windows)))]
 mod tests;

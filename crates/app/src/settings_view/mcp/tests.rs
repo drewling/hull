@@ -10,11 +10,13 @@ fn server_names_drop_control_and_bidi_characters() {
 }
 
 #[test]
-fn editing_json_creates_private_file_and_rejects_symlinks_without_overwriting() {
+fn editing_json_creates_the_file_without_overwriting_existing_config() {
+    #[cfg(unix)]
     use std::os::unix::fs::{PermissionsExt as _, symlink};
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("mcp.json");
     actions::prepare_mcp_json(&path).unwrap();
+    #[cfg(unix)]
     assert_eq!(
         std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
         0o600
@@ -23,12 +25,20 @@ fn editing_json_creates_private_file_and_rejects_symlinks_without_overwriting() 
     std::fs::write(&path, b"existing configuration").unwrap();
     actions::prepare_mcp_json(&path).unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), b"existing configuration");
-    let target = root.path().join("target.json");
-    std::fs::write(&target, b"do not change").unwrap();
     std::fs::remove_file(&path).unwrap();
-    symlink(&target, &path).unwrap();
-    assert!(actions::prepare_mcp_json(&path).is_err());
-    assert_eq!(std::fs::read(&target).unwrap(), b"do not change");
+    #[cfg(unix)]
+    {
+        let target = root.path().join("target.json");
+        std::fs::write(&target, b"do not change").unwrap();
+        symlink(&target, &path).unwrap();
+        assert!(actions::prepare_mcp_json(&path).is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"do not change");
+    }
+    #[cfg(windows)]
+    {
+        std::fs::create_dir(&path).unwrap();
+        assert!(actions::prepare_mcp_json(&path).is_err());
+    }
 }
 
 #[gpui::test]

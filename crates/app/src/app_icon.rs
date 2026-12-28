@@ -1,16 +1,22 @@
 //! The Dock icon choices. `scripts/macos/build-icons` compiles the artwork into `Icons.bundle`;
 //! the choice only overrides the running app's icon, so the signed app is never written to.
 
+#[cfg(not(target_os = "macos"))]
+use std::sync::Arc;
+#[cfg(target_os = "macos")]
 use std::{
     collections::HashMap,
     sync::{Arc, LazyLock, Mutex, PoisonError},
 };
 
 use gpui::{Image, ImageFormat};
+#[cfg(target_os = "macos")]
 use objc2::{AnyThread as _, MainThreadMarker, rc::Retained};
+#[cfg(target_os = "macos")]
 use objc2_app_kit::{
     NSApplication, NSBitmapImageFileType, NSBitmapImageRep, NSBundleImageExtension as _, NSImage,
 };
+#[cfg(target_os = "macos")]
 use objc2_foundation::{NSBundle, NSDictionary, NSRect, NSString};
 
 /// Points a choice is drawn at; the bitmap is twice that for Retina screens.
@@ -62,6 +68,7 @@ impl AppIcon {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn load(icon: AppIcon) -> Option<Retained<NSImage>> {
     let resources = NSBundle::mainBundle().resourcePath()?;
     let path = resources.stringByAppendingString(&NSString::from_str("/Icons.bundle"));
@@ -70,6 +77,7 @@ fn load(icon: AppIcon) -> Option<Retained<NSImage>> {
 
 /// Puts `icon` in the Dock and app switcher. Classic removes the override, which brings back the
 /// bundled icon. Returns false when the artwork is not in this build.
+#[cfg(target_os = "macos")]
 pub(crate) fn apply(icon: AppIcon) -> bool {
     // Views and launch run on the main thread; tests that do not have no Dock to change.
     let Some(main_thread) = MainThreadMarker::new() else {
@@ -93,6 +101,7 @@ pub(crate) fn apply(icon: AppIcon) -> bool {
 }
 
 /// The choice as macOS draws it, for the picker. Drawn once per run.
+#[cfg(target_os = "macos")]
 pub(crate) fn preview(icon: AppIcon) -> Option<Arc<Image>> {
     static PREVIEWS: LazyLock<Mutex<HashMap<AppIcon, Option<Arc<Image>>>>> =
         LazyLock::new(Mutex::default);
@@ -104,6 +113,7 @@ pub(crate) fn preview(icon: AppIcon) -> Option<Arc<Image>> {
         .clone()
 }
 
+#[cfg(target_os = "macos")]
 fn draw(image: &NSImage) -> Option<Arc<Image>> {
     let side = f64::from(PREVIEW_SIZE) * 2.0;
     let mut rect = NSRect::default();
@@ -117,4 +127,35 @@ fn draw(image: &NSImage) -> Option<Arc<Image>> {
         bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
     }?;
     Some(Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec())))
+}
+
+#[cfg(windows)]
+pub(crate) fn apply(icon: AppIcon) -> bool {
+    matches!(icon, AppIcon::Classic)
+}
+
+#[cfg(windows)]
+pub(crate) fn preview(icon: AppIcon) -> Option<Arc<Image>> {
+    let bytes: &[u8] = match icon {
+        AppIcon::Classic => include_bytes!("../../../assets/icon/Hull.icon/Assets/icon.svg"),
+        AppIcon::Glass => {
+            include_bytes!("../../../assets/icon/alternates/glass.icon/Assets/icon.svg")
+        }
+        AppIcon::Midnight => {
+            include_bytes!("../../../assets/icon/alternates/midnight.icon/Assets/icon.svg")
+        }
+        AppIcon::Matte => {
+            include_bytes!("../../../assets/icon/alternates/matte.icon/Assets/icon.svg")
+        }
+        AppIcon::Iridescent => {
+            include_bytes!("../../../assets/icon/alternates/iridescent.icon/Assets/icon.svg")
+        }
+        AppIcon::Ember => {
+            include_bytes!("../../../assets/icon/alternates/ember.icon/Assets/icon.svg")
+        }
+    };
+    Some(Arc::new(Image::from_bytes(
+        ImageFormat::Svg,
+        bytes.to_vec(),
+    )))
 }

@@ -377,6 +377,7 @@ async fn close_reports_timeout_when_server_cleanup_is_still_blocked() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn stdio_server_is_found_by_bare_name_through_the_inherited_path() {
     use std::os::unix::fs::PermissionsExt;

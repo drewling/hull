@@ -8,6 +8,7 @@ use crate::skills::discovery::{
     github::VerifiedSkillPackage,
     install::{InstallTarget, PackageFile, inspect_install_target, install_package},
 };
+#[cfg(target_os = "macos")]
 use hull_core::ContentHash;
 use std::{
     fs,
@@ -37,6 +38,7 @@ fn local_edits_block_an_update_and_keep_the_users_copy() {
 }
 
 #[test]
+#[cfg(target_os = "macos")]
 fn update_replaces_the_installed_files_and_records_the_new_revision() {
     let scratch = TempDir::new().unwrap();
     let artifact_root = scratch.path().join("artifacts");
@@ -66,6 +68,23 @@ fn update_replaces_the_installed_files_and_records_the_new_revision() {
     assert_eq!(recorded_commit(&artifact_root), "e".repeat(40));
 }
 
+#[test]
+#[cfg(windows)]
+fn update_reports_unsupported_on_windows_without_changing_the_installed_skill() {
+    let scratch = TempDir::new().unwrap();
+    let artifact_root = scratch.path().join("artifacts");
+    let directory = installed_skill(&scratch, &artifact_root);
+
+    assert_eq!(
+        commit_update(update(&artifact_root, &directory)).unwrap(),
+        GitHubSkillUpdateOutcome::Rejected(
+            crate::skills::discovery::GitHubSkillIssue::AtomicNoReplaceUnsupported
+        )
+    );
+    assert_eq!(fs::read(directory.join("SKILL.md")).unwrap(), OLD_SKILL);
+    assert_eq!(recorded_commit(&artifact_root), "a".repeat(40));
+}
+
 /// Installs the old revision the way Discover does and records it.
 fn installed_skill(scratch: &TempDir, artifact_root: &Path) -> PathBuf {
     let root = scratch.path().join("skills");
@@ -86,10 +105,19 @@ fn installed_skill(scratch: &TempDir, artifact_root: &Path) -> PathBuf {
     )
     .unwrap();
     fs::create_dir_all(artifact_root).unwrap();
+    let candidate = candidate("a");
+    #[cfg(windows)]
+    let candidate = GitHubSkillCandidate {
+        directory_tree_sha: super::git_tree_sha(&directory)
+            .unwrap()
+            .unwrap()
+            .to_string(),
+        ..candidate
+    };
     record_install(
         &configuration_path(artifact_root),
         directory.clone(),
-        candidate("a"),
+        candidate,
     )
     .unwrap();
     directory

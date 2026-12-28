@@ -1,4 +1,5 @@
 use super::{ProjectId, Store, StoreError, validate_project_exists};
+use crate::seat_working_directory::decode_checkout_path;
 use hull_core::{ProjectFolder, ProjectFolders};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::path::{Path, PathBuf};
@@ -34,14 +35,10 @@ impl Store {
             for (id, name) in projects {
                 let project = crate::parse_id(&id)?;
                 let base = load_folders(connection, project)?;
-                let checkouts = checkouts
-                    .query_map([&id], |row| row.get::<_, Vec<u8>>(0))?
-                    .collect::<Result<Vec<_>, _>>()?;
-                folders.extend(checkouts.into_iter().map(|bytes| {
-                    (project, name.clone(), base.clone().with_root_at(PathBuf::from(
-                        <std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(bytes),
-                    )))
-                }));
+                for bytes in checkouts.query_map([&id], |row| row.get::<_, Vec<u8>>(0))? {
+                    let checkout = decode_checkout_path(bytes?)?;
+                    folders.push((project, name.clone(), base.clone().with_root_at(checkout)));
+                }
                 folders.push((project, name, base));
             }
             Ok(folders)
@@ -177,24 +174,24 @@ mod tests {
         let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
         let project = ProjectId::new();
         store
-            .create_project(project, "Product", Path::new("/work/app"))
+            .create_project(project, "Product", &directory.path().join("work/app"))
             .unwrap();
         store
-            .add_project_folder(project, Path::new("/repos/api"))
+            .add_project_folder(project, &directory.path().join("repos/api"))
             .unwrap();
         store
-            .add_project_folder(project, Path::new("/repos/website"))
+            .add_project_folder(project, &directory.path().join("repos/website"))
             .unwrap();
-        for taken in ["/elsewhere/app", "/other/api"] {
+        for taken in ["elsewhere/app", "other/api"] {
             assert!(matches!(
-                store.add_project_folder(project, Path::new(taken)),
+                store.add_project_folder(project, &directory.path().join(taken)),
                 Err(StoreError::Project(
                     crate::ProjectErrorKind::FolderNameTaken
                 ))
             ));
         }
         assert!(matches!(
-            store.set_project_root(project, Path::new("/moved/api")),
+            store.set_project_root(project, &directory.path().join("moved/api")),
             Err(StoreError::Project(
                 crate::ProjectErrorKind::FolderNameTaken
             ))
@@ -215,5 +212,62 @@ mod tests {
         assert_eq!(listed[0].added_folders[0].name, "website");
         assert!(store.remove_project_folder(project, "app").is_err());
         store.delete_project(project).unwrap();
+    }
+
+    #[test]
+    fn seat_checkouts_keep_native_paths_across_store_reopen() {
+        use crate::SeatId;
+        use hull_core::{Actor, CreateSeatInput};
+        use std::ffi::OsString;
+
+        #[cfg(unix)]
+        use std::os::unix::ffi::OsStringExt;
+        #[cfg(windows)]
+        use std::os::windows::ffi::OsStringExt;
+
+        let directory = TempDir::new().unwrap();
+        let database = directory.path().join("hull.sqlite3");
+        let project = ProjectId::new();
+        let store = Store::open(&database).unwrap();
+        let root = directory.path().join("app");
+        store.create_project(project, "Product", &root).unwrap();
+        #[cfg(unix)]
+        let non_unicode = OsString::from_vec(vec![0xff]);
+        #[cfg(windows)]
+        let non_unicode = OsString::from_wide(&[0xd800]);
+        let checkouts = [
+            (SeatId::new(), directory.path().join("café")),
+            (SeatId::new(), directory.path().join(non_unicode)),
+        ];
+        for (index, (seat, checkout)) in checkouts.iter().enumerate() {
+            store
+                .create_seat_configured(CreateSeatInput {
+                    project,
+                    seat: *seat,
+                    name: format!("Worker {index}"),
+                    role: "worker".into(),
+                    icon: None,
+                    role_prompt: None,
+                    actor: Actor::User,
+                    initial_model: None,
+                    checkout: Some(checkout.clone()),
+                    first_brief: None,
+                })
+                .unwrap();
+        }
+        drop(store);
+
+        let store = Store::open(&database).unwrap();
+        let folders = store.all_named_project_folders().unwrap();
+        for (seat, checkout) in checkouts {
+            let working = store.seat_working_directory(project, seat).unwrap();
+            assert_eq!(working.checkout.as_ref(), Some(&checkout));
+            assert!(
+                folders
+                    .iter()
+                    .any(|(id, _, folders)| *id == project && folders.root() == checkout)
+            );
+        }
+        assert_eq!(folders.last().unwrap().2.root(), root);
     }
 }

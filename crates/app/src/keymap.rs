@@ -182,7 +182,11 @@ pub(crate) const ACTION_BINDINGS: &[ActionBinding] = &[
     ActionBinding {
         id: ActionId::QuickEntry,
         label: "Quick Entry from any app",
-        section: "Anywhere on your Mac",
+        section: if cfg!(windows) {
+            "Anywhere on Windows"
+        } else {
+            "Anywhere on your Mac"
+        },
         chord: "secondary-ctrl-alt-shift-h",
         context: Shown(ANY_APP_CONTEXT),
     },

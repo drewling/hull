@@ -115,3 +115,18 @@ jobs:
       - *cache
       - name: Run tests
         run: scripts/test --profile ci ${{ matrix.scope }}
+
+  windows-build:
+    name: Windows x64 build
+    needs: changes
+    if: needs.changes.outputs.skip_rust != 'true'
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      RUSTC_WRAPPER: ""
+    steps:
+      - *checkout
+      - name: Check Windows app and CLI
+        run: cargo check --locked -p hull-app -p hull-cli
+      - name: Build Windows app and CLI
+        run: cargo build --locked -p hull-app -p hull-cli

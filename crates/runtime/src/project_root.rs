@@ -1,14 +1,20 @@
 //! A project capability pins the directory used by descriptor-relative operations.
 use crate::{Runtime, RuntimeError};
 use hull_core::{ProjectId, ProjectRelativePath};
-use std::{
-    ffi::CString,
-    fs::File,
-    io,
-    os::{
-        fd::{AsRawFd, FromRawFd},
-        unix::{ffi::OsStrExt, fs::MetadataExt},
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt;
+#[cfg(unix)]
+use std::os::{
+    fd::{AsRawFd, FromRawFd},
+    unix::{
+        ffi::OsStrExt,
+        fs::{MetadataExt, OpenOptionsExt},
     },
+};
+use std::{
+    ffi::{CString, OsStr},
+    fs::{File, OpenOptions},
+    io,
     path::{Component, Path, PathBuf},
     sync::Arc,
 };
@@ -53,19 +59,8 @@ pub(crate) struct BoundProjectRoot {
 impl BoundProjectRoot {
     pub(crate) fn open(path: PathBuf) -> Result<Self, RuntimeError> {
         hull_store::validate_project_root(&path).map_err(|_| RuntimeError::ProjectRootChanged)?;
-        let mut directory = File::open("/").map_err(|_| RuntimeError::ProjectRootChanged)?;
-        for component in path.components() {
-            match component {
-                Component::RootDir => {}
-                Component::Normal(name) => {
-                    let name = CString::new(name.as_bytes())
-                        .map_err(|_| RuntimeError::ProjectRootChanged)?;
-                    directory = open_directory(&directory, &name, false)
-                        .map_err(|_| RuntimeError::ProjectRootChanged)?;
-                }
-                _ => return Err(RuntimeError::ProjectRootChanged),
-            }
-        }
+        let directory =
+            open_project_directory(&path).map_err(|_| RuntimeError::ProjectRootChanged)?;
         Ok(Self { path, directory })
     }
 
@@ -75,15 +70,11 @@ impl BoundProjectRoot {
 
     pub(crate) fn verify_current(&self) -> Result<(), RuntimeError> {
         let current = Self::open(self.path.clone())?;
-        let expected = self
-            .directory
-            .metadata()
-            .map_err(|_| RuntimeError::ProjectRootChanged)?;
-        let actual = current
-            .directory
-            .metadata()
-            .map_err(|_| RuntimeError::ProjectRootChanged)?;
-        if (expected.dev(), expected.ino()) != (actual.dev(), actual.ino()) {
+        let expected =
+            directory_identity(&self.directory).map_err(|_| RuntimeError::ProjectRootChanged)?;
+        let actual =
+            directory_identity(&current.directory).map_err(|_| RuntimeError::ProjectRootChanged)?;
+        if expected != actual {
             return Err(RuntimeError::ProjectRootChanged);
         }
         Ok(())
@@ -101,7 +92,7 @@ impl BoundProjectRoot {
         let mut directory = self.directory().try_clone()?;
         let mut components = path.as_str().split('/').peekable();
         while let Some(component) = components.next() {
-            let name = CString::new(component).map_err(|_| io::ErrorKind::InvalidInput)?;
+            let name = leaf_name(OsStr::new(component))?;
             if components.peek().is_none() {
                 return Ok((directory, name));
             }
@@ -109,6 +100,127 @@ impl BoundProjectRoot {
         }
         Err(io::ErrorKind::InvalidInput.into())
     }
+}
+
+#[cfg(unix)]
+pub(crate) fn open_project_directory(path: &Path) -> io::Result<File> {
+    let mut components = path.components();
+    if !matches!(components.next(), Some(Component::RootDir)) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    open_directory_components(open_directory_path(Path::new("/"))?, components)
+}
+
+#[cfg(windows)]
+pub(crate) fn open_project_directory(path: &Path) -> io::Result<File> {
+    use std::path::Prefix;
+
+    let mut components = path.components();
+    let Some(Component::Prefix(prefix)) = components.next() else {
+        return Err(io::ErrorKind::InvalidInput.into());
+    };
+    if !matches!(
+        prefix.kind(),
+        Prefix::Disk(_) | Prefix::VerbatimDisk(_) | Prefix::UNC(_, _) | Prefix::VerbatimUNC(_, _)
+    ) || !matches!(components.next(), Some(Component::RootDir))
+    {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mut anchor = PathBuf::from(prefix.as_os_str());
+    anchor.push(r"\");
+    open_directory_components(open_directory_path(&anchor)?, components)
+}
+
+fn open_directory_components(
+    mut directory: File,
+    components: std::path::Components<'_>,
+) -> io::Result<File> {
+    for component in components {
+        let Component::Normal(name) = component else {
+            return Err(io::ErrorKind::InvalidInput.into());
+        };
+        directory = open_directory(&directory, &leaf_name(name)?, false)?;
+    }
+    Ok(directory)
+}
+
+#[cfg(unix)]
+pub(crate) fn leaf_name(name: &OsStr) -> io::Result<CString> {
+    CString::new(name.as_bytes()).map_err(|_| io::ErrorKind::InvalidInput.into())
+}
+
+#[cfg(windows)]
+pub(crate) fn leaf_name(name: &OsStr) -> io::Result<CString> {
+    let name = name.to_str().ok_or(io::ErrorKind::InvalidInput)?;
+    if matches!(name, "" | "." | "..") || name.contains(['\\', '/', ':']) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    CString::new(name).map_err(|_| io::ErrorKind::InvalidInput.into())
+}
+
+pub(crate) fn open_directory_path(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    options.custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC);
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        };
+        options.custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let directory = options.open(path)?;
+    let metadata = directory.metadata()?;
+    if !metadata.is_dir() || is_reparse_point(&metadata) {
+        return Err(io::ErrorKind::NotADirectory.into());
+    }
+    Ok(directory)
+}
+
+#[cfg(unix)]
+pub(crate) fn is_reparse_point(_: &std::fs::Metadata) -> bool {
+    false
+}
+
+#[cfg(windows)]
+pub(crate) fn is_reparse_point(metadata: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+
+    metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+#[cfg(unix)]
+pub(crate) fn directory_identity(directory: &File) -> io::Result<(u64, u128)> {
+    let metadata = directory.metadata()?;
+    Ok((metadata.dev(), u128::from(metadata.ino())))
+}
+
+#[cfg(windows)]
+pub(crate) fn directory_identity(directory: &File) -> io::Result<(u64, u128)> {
+    use std::{mem, os::windows::io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ID_INFO, FileIdInfo, GetFileInformationByHandleEx,
+    };
+
+    let mut identity = FILE_ID_INFO::default();
+    // SAFETY: the directory handle and correctly sized output buffer stay live for the call.
+    let result = unsafe {
+        GetFileInformationByHandleEx(
+            directory.as_raw_handle(),
+            FileIdInfo,
+            (&raw mut identity).cast(),
+            mem::size_of::<FILE_ID_INFO>() as u32,
+        )
+    };
+    if result == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((
+        identity.VolumeSerialNumber,
+        u128::from_le_bytes(identity.FileId.Identifier),
+    ))
 }
 
 /// A saved project folder and the directory pinned for it. Opening it can wait on a macOS folder
@@ -153,7 +265,8 @@ impl PinnedRoot {
     }
 }
 
-fn open_directory(parent: &File, name: &CString, create: bool) -> io::Result<File> {
+#[cfg(unix)]
+fn open_directory(parent: &File, name: &std::ffi::CStr, create: bool) -> io::Result<File> {
     let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
     // SAFETY: parent owns an open descriptor and name is NUL terminated.
     let mut fd = unsafe { libc::openat(parent.as_raw_fd(), name.as_ptr(), flags) };
@@ -172,6 +285,23 @@ fn open_directory(parent: &File, name: &CString, create: bool) -> io::Result<Fil
     // SAFETY: openat returns a fresh descriptor which File owns from this point.
     Ok(unsafe { File::from_raw_fd(fd) })
 }
+
+#[cfg(unix)]
+pub(crate) fn open_file_in_directory(parent: &File, name: &std::ffi::CStr) -> io::Result<File> {
+    let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK;
+    // SAFETY: parent owns an open directory descriptor and name is NUL terminated.
+    let fd = unsafe { libc::openat(parent.as_raw_fd(), name.as_ptr(), flags) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: openat returns a fresh descriptor which File owns from this point.
+    Ok(unsafe { File::from_raw_fd(fd) })
+}
+
+#[cfg(windows)]
+use hull_store::open_directory_in_directory as open_directory;
+#[cfg(windows)]
+pub(crate) use hull_store::open_file_in_directory;
 
 /// The canonical UTF-8 directory a user chose.
 fn chosen_folder(folder: PathBuf) -> Result<PathBuf, RuntimeError> {

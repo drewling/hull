@@ -13,6 +13,7 @@ use std::{
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum HostStartupIssue {
+    #[cfg(not(windows))]
     HomeDirectoryUnavailable,
     DataDirectoryUnavailable,
     LoginShellUnknown,
@@ -54,6 +55,9 @@ pub struct RuntimeHost {
     shutdown_complete: tokio::sync::Mutex<
         tokio::sync::mpsc::UnboundedReceiver<Result<(), hull_runtime::RuntimeError>>,
     >,
+    #[cfg(windows)]
+    quick_entry_requests:
+        Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<hull_cli::QuickEntryIntent>>>,
 }
 
 struct InitializedRuntime {
@@ -87,6 +91,8 @@ impl RuntimeHost {
         let (stop_tx, stop_rx) = oneshot::channel();
         let (shutdown_retry_tx, mut shutdown_retry_rx) = tokio::sync::mpsc::unbounded_channel();
         let (shutdown_complete_tx, shutdown_complete_rx) = tokio::sync::mpsc::unbounded_channel();
+        #[cfg(windows)]
+        let (quick_entry_sender, quick_entry_requests) = tokio::sync::mpsc::unbounded_channel();
         let driver = thread::Builder::new()
             .name("hull-runtime".to_owned())
             .spawn(move || {
@@ -149,7 +155,18 @@ impl RuntimeHost {
                         cli_stop.clone(),
                     );
                     async move {
-                        if let Err(error) = hull_cli::serve_cli(runtime, contexts, root, stop).await {
+                        #[cfg(windows)]
+                        let result = hull_cli::serve_cli_with_quick_entry(
+                            runtime,
+                            contexts,
+                            root,
+                            stop,
+                            quick_entry_sender,
+                        )
+                        .await;
+                        #[cfg(not(windows))]
+                        let result = hull_cli::serve_cli(runtime, contexts, root, stop).await;
+                        if let Err(error) = result {
                             tracing::error!(%error, "CLI socket stopped; the hull command runs standalone");
                         }
                     }
@@ -197,7 +214,19 @@ impl RuntimeHost {
             driver: Some(driver),
             shutdown_retry: shutdown_retry_tx,
             shutdown_complete: tokio::sync::Mutex::new(shutdown_complete_rx),
+            #[cfg(windows)]
+            quick_entry_requests: Mutex::new(Some(quick_entry_requests)),
         })
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn take_quick_entry_requests(
+        &self,
+    ) -> Option<tokio::sync::mpsc::UnboundedReceiver<hull_cli::QuickEntryIntent>> {
+        self.quick_entry_requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
     }
 
     pub(crate) fn data_reset(&self) -> Option<&str> {
@@ -334,6 +363,23 @@ fn initialize_runtime(
 ) -> Result<InitializedRuntime, HostStartupError> {
     let started = std::time::Instant::now();
     eprintln!("hull: opening data dir");
+    #[cfg(windows)]
+    let _data_root = {
+        use hull_runtime::update::windows_transaction::{
+            managed_install_available, prepare_private_data_root,
+        };
+
+        if managed_install_available() {
+            Some(
+                prepare_private_data_root(root)
+                    .map_err(|_| HostStartupIssue::DataDirectoryUnavailable)?,
+            )
+        } else {
+            fs::create_dir_all(root).map_err(|_| HostStartupIssue::DataDirectoryUnavailable)?;
+            None
+        }
+    };
+    #[cfg(not(windows))]
     fs::create_dir_all(root).map_err(|_| HostStartupIssue::DataDirectoryUnavailable)?;
     let shell_environment = hull_runtime::ShellEnvironmentState::login_shell(
         shell_path.to_owned(),
@@ -343,10 +389,20 @@ fn initialize_runtime(
     let open_host = || {
         eprintln!("hull: opening host runtime");
         tokio
-            .block_on(open_project_free_host_runtime(
-                root,
-                shell_environment.clone(),
-            ))
+            .block_on(async {
+                #[cfg(windows)]
+                if let Some(nonce) = std::env::var_os(
+                    hull_runtime::update::windows_transaction::health::ACTIVATION_NONCE_ENV,
+                ) {
+                    return hull_runtime::open_gated_update_host_runtime(
+                        root,
+                        shell_environment.clone(),
+                        nonce.to_string_lossy().into_owned(),
+                    )
+                    .await;
+                }
+                open_project_free_host_runtime(root, shell_environment.clone()).await
+            })
             .map_err(|error| {
                 let error = host_runtime_startup_error(error);
                 tracing::error!(issue = ?error.issue, "host Runtime startup failed");
@@ -391,12 +447,20 @@ fn initialize_runtime(
 }
 
 fn app_data_dir() -> Result<PathBuf, HostStartupError> {
-    let home = std::env::var_os("HOME").ok_or(HostStartupIssue::HomeDirectoryUnavailable)?;
-    Ok(PathBuf::from(home).join("Library/Application Support/Hull"))
+    #[cfg(unix)]
+    {
+        let home = std::env::var_os("HOME").ok_or(HostStartupIssue::HomeDirectoryUnavailable)?;
+        Ok(PathBuf::from(home).join("Library/Application Support/Hull"))
+    }
+    #[cfg(windows)]
+    {
+        hull_cli::default_data_dir().map_err(|_| HostStartupIssue::DataDirectoryUnavailable.into())
+    }
 }
 
 /// Dispatch threads block `SIGTERM`, `SIGINT` and `SIGHUP`. A thread inherits its creator's
 /// mask and a process its starting thread's, so without this no command can be asked to stop.
+#[cfg(unix)]
 fn unblock_signals() {
     // SAFETY: the set is initialized before use and only this thread's mask changes.
     unsafe {
@@ -406,7 +470,10 @@ fn unblock_signals() {
     }
 }
 
-#[cfg(test)]
+#[cfg(windows)]
+fn unblock_signals() {}
+
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

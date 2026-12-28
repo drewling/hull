@@ -178,9 +178,18 @@ async fn killed_tool_run_reopens_interrupted_without_replay_and_accepts_a_new_pr
         .unwrap()
         .unwrap();
     read_body(&mut first).await;
+    #[cfg(unix)]
     let shell = format!(
         "printf x >> '{}'; exec /usr/bin/nc 127.0.0.1 {}",
         marker.display(),
+        barrier.local_addr().unwrap().port()
+    );
+    #[cfg(windows)]
+    let shell = format!(
+        "[IO.File]::AppendAllText('{}', 'x'); \
+         $client = [Net.Sockets.TcpClient]::new('127.0.0.1', {}); \
+         [void]$client.GetStream().ReadByte()",
+        marker.display().to_string().replace('\'', "''"),
         barrier.local_addr().unwrap().port()
     );
     let arguments = serde_json::json!({"action":"run", "command":shell}).to_string();
@@ -233,6 +242,7 @@ async fn finished_commands_keep_their_output_when_an_mcp_server_is_slow_to_close
     let (root, _, seat, endpoint, mut received) = fixture().await;
     configured(&root, &endpoint, None);
     let server = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mcp/tests/fixtures/server.py");
+    let python = if cfg!(windows) { "python" } else { "python3" };
     // The server connects here as it exits and waits to be released, which never happens.
     let gate = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let seat = seat.as_uuid().to_string();
@@ -247,7 +257,7 @@ async fn finished_commands_keep_their_output_when_an_mcp_server_is_slow_to_close
         fs::write(
             root.path().join("data/mcp.json"),
             serde_json::json!({"mcpServers": {"fixture": {
-                "command": "python3",
+                "command": python,
                 "args": [server, "stdio"],
                 "cwd": root.path(),
                 "env": environment,
@@ -520,13 +530,7 @@ async fn mcp_client_submits_work_to_the_open_app_and_reads_the_answer() {
         data.clone(),
         stop.clone(),
     ));
-    tokio::time::timeout(Duration::from_secs(10), async {
-        while !data.join("hull.sock").exists() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .unwrap();
+    super::wait_for_app(&data).await;
 
     let initialized = io.call(
         "initialize",

@@ -2,6 +2,7 @@ use crate::runtime_data::{HostStartupError, HostStartupIssue};
 
 pub(super) fn startup_error_copy(error: HostStartupError) -> String {
     let message = match error.issue {
+        #[cfg(not(windows))]
         HostStartupIssue::HomeDirectoryUnavailable => {
             "Hull couldn’t find your home folder. Check that it is available, then retry."
         }

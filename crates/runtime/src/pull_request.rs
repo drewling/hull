@@ -1,7 +1,7 @@
 //! Read-only lookup of the GitHub pull request for a seat's checkout, through the user's `gh`.
 
 use crate::Runtime;
-use crate::bounded_process::{read_limited, terminate_process_group};
+use crate::bounded_process::{read_limited, spawn_process_tree};
 use hull_core::{ProjectId, SeatId};
 use serde::Deserialize;
 use std::{ffi::OsString, path::Path, process::Stdio, time::Duration};
@@ -141,7 +141,20 @@ async fn run_gh(
     folder: &Path,
     environment: Vec<(OsString, OsString)>,
 ) -> Result<Option<Vec<u8>>, &'static str> {
-    let mut child = Command::new("gh")
+    #[cfg(unix)]
+    let mut command = Command::new("gh");
+    #[cfg(windows)]
+    let mut command = {
+        let path = environment
+            .iter()
+            .rfind(|(key, _)| key.eq_ignore_ascii_case("Path"))
+            .map(|(_, value)| value.as_os_str())
+            .unwrap_or_default();
+        let gh = crate::bounded_process::windows_path_executable(path, "gh.exe")
+            .map_err(|_| "gh did not start")?;
+        Command::new(gh)
+    };
+    command
         .args([
             "pr",
             "view",
@@ -155,25 +168,24 @@ async fn run_gh(
         .env("NO_COLOR", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .process_group(0)
-        .spawn()
-        .map_err(|_| "gh did not start")?;
+        .stderr(Stdio::piped());
+    let mut child = spawn_process_tree(&mut command).map_err(|_| "gh did not start")?;
     let stdout = child.stdout.take().ok_or("gh output unavailable")?;
     let stderr = child.stderr.take().ok_or("gh output unavailable")?;
     let result = tokio::time::timeout(TIMEOUT, async {
         tokio::try_join!(
-            child.wait(),
+            async {
+                let status = child.wait().await?;
+                child.kill_tree();
+                Ok(status)
+            },
             read_limited(stdout, OUTPUT_LIMIT, None, CancellationToken::new()),
             read_limited(stderr, 1024, None, CancellationToken::new())
         )
     })
     .await;
     let Ok(result) = result else {
-        if let Some(id) = child.id() {
-            terminate_process_group(&mut child, id).await;
-        }
+        child.terminate().await;
         return Err("gh timed out");
     };
     let (status, (output, truncated), (error, _)) =

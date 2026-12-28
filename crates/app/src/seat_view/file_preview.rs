@@ -33,6 +33,7 @@ pub(crate) use tree::file_tree_bindings;
 
 mod changes;
 mod file_menu;
+#[cfg_attr(windows, path = "file_preview/pdf_windows.rs")]
 mod pdf;
 mod resize;
 #[cfg(test)]

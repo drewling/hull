@@ -8,15 +8,15 @@
 //! | Variable | Purpose |
 //! |---|---|
 //! | `SHERPA_ONNX_LIB_DIR` | Path to a directory that already contains the |
-//! | | pre-built native libraries (`.so` / `.dylib` / `.dll` / `.a`). |
+//! | | pre-built static native libraries (`.a` or `.lib`). |
 //! | | When set, the build script skips downloading and uses these |
 //! | | libraries directly. |
 //! | `SHERPA_ONNX_ARCHIVE_DIR` | Path to a directory that contains |
-//! | | pre-downloaded archive files (`.tar.bz2` or `.xcframework.zip`). |
+//! | | pre-downloaded archive files (`.tar.bz2`). |
 //! | | When set, the build script copies the archive from this directory |
 //! | | instead of downloading it from the internet. The archive must have |
 //! | | the same filename that would normally be downloaded (e.g. |
-//! | | `sherpa-onnx-v2.0.4-linux-x64-shared-lib.tar.bz2`). |
+//! | | `sherpa-onnx-v2.0.4-win-x64-static-MD-Release-lib.tar.bz2`). |
 
 #![allow(non_camel_case_types)]
 #![allow(non_snake_case)]

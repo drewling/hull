@@ -11,16 +11,40 @@ use std::{
 /// Resolves the same per-user data directory used by the app host.
 ///
 /// # Errors
-/// Returns an error when the home directory cannot be resolved.
+/// Returns an error when the platform's per-user data directory cannot be resolved.
 pub fn default_data_dir() -> Result<PathBuf, CliError> {
-    let home = env::var_os("HOME").ok_or_else(|| CliError("HOME is not set".into()))?;
-    Ok(PathBuf::from(home).join("Library/Application Support/Hull"))
+    #[cfg(windows)]
+    let (variable, suffix) = ("LOCALAPPDATA", "Hull");
+    #[cfg(not(windows))]
+    let (variable, suffix) = ("HOME", "Library/Application Support/Hull");
+    let root = env::var_os(variable)
+        .map(PathBuf::from)
+        .ok_or_else(|| CliError(format!("{variable} is not set")))?;
+    if cfg!(windows) && !root.is_absolute() {
+        return Err(CliError(format!("{variable} must be an absolute path")));
+    }
+    Ok(root.join(suffix))
 }
 
-pub(super) fn data_directory_creation_error() -> CliError {
-    CliError(
-        "Hull could not create its data folder, so set HULL_DATA_DIR to a writable folder.".into(),
-    )
+pub(super) fn user_home() -> Option<PathBuf> {
+    let home = env::var_os("HOME").map(PathBuf::from);
+    #[cfg(windows)]
+    let home = home.or_else(env::home_dir);
+    home
+}
+
+pub(super) fn ensure_data_directory(path: &Path) -> Result<(), CliError> {
+    #[cfg(unix)]
+    let result = fs::create_dir_all(path);
+    #[cfg(windows)]
+    let result =
+        hull_runtime::update::windows_transaction::prepare_private_data_root(path).map(drop);
+    result.map_err(|_| {
+        CliError(
+            "Hull could not create its data folder, so set HULL_DATA_DIR to a writable folder."
+                .into(),
+        )
+    })
 }
 
 /// Opens Hull's data for one command and finds its project.
@@ -34,7 +58,7 @@ pub async fn open_command_runtime(
     command: &CliCommand,
 ) -> Result<(Runtime, Option<ProjectId>), CliError> {
     let saved = with_data_dir(data_dir, |data_dir| {
-        fs::create_dir_all(data_dir).map_err(|_| data_directory_creation_error())?;
+        ensure_data_directory(data_dir)?;
         saved_project_id(data_dir)
     })
     .await?;
@@ -93,12 +117,18 @@ pub async fn open_runtime(data_dir: &Path) -> Result<(Runtime, ProjectId), CliEr
 }
 
 async fn open_project_host(data_dir: &Path, project: ProjectId) -> Result<Runtime, CliError> {
-    let inherited: Vec<_> = env::vars_os().collect();
-    let shell = inherited
-        .iter()
-        .find(|(key, _)| key == "SHELL")
-        .map(|(_, value)| PathBuf::from(value))
-        .ok_or_else(|| CliError("Login shell environment is unavailable.".into()))?;
+    #[cfg(windows)]
+    let (shell, inherited) = hull_runtime::startup_shell_inputs();
+    #[cfg(unix)]
+    let (shell, inherited) = {
+        let inherited: Vec<_> = env::vars_os().collect();
+        let shell = inherited
+            .iter()
+            .find(|(key, _)| key == "SHELL")
+            .map(|(_, value)| PathBuf::from(value));
+        (shell, inherited)
+    };
+    let shell = shell.ok_or_else(|| CliError("Login shell environment is unavailable.".into()))?;
     let shell_environment = hull_runtime::capture_login_shell_environment(
         &shell,
         inherited,

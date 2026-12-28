@@ -157,7 +157,7 @@ pub(super) fn outline_layers(
     glow: ComposerGlow,
     ((blur, alpha), ring): ((f32, f32), f32),
     accent: Rgba,
-    (glass_id, fill): (String, Rgba),
+    (_glass_id, fill): (String, Rgba),
 ) -> Vec<Div> {
     let slices = (0..GLOW_ROWS).flat_map(|row| (0..GLOW_COLUMNS).map(move |column| (row, column)));
     let mut layers: Vec<Div> = slices
@@ -210,7 +210,7 @@ pub(super) fn outline_layers(
     let panel = gpui::ParentElement::child(
         panel,
         super::control_glass::underlay(
-            glass_id,
+            _glass_id,
             COMPOSER_RADIUS - 1.0,
             fill.into(),
             false,
@@ -223,7 +223,7 @@ pub(super) fn outline_layers(
         ),
     );
     #[cfg(not(target_os = "macos"))]
-    let panel = panel.bg(fill).id(glass_id);
+    let panel = panel.bg(fill);
     layers.push(panel);
     layers
 }

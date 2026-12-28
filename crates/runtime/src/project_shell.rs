@@ -1,12 +1,61 @@
+#[cfg(unix)]
+use super::HashMap;
 use super::bounded_process::{ProcessRunConfig, run_bounded_process};
 use super::{
-    CancellationToken, ContentBlock, HashMap, PathBuf, RunContext, Runtime, ToolCall, ToolOutcome,
-    shell,
+    CancellationToken, ContentBlock, PathBuf, RunContext, Runtime, ToolCall, ToolOutcome, shell,
 };
+#[cfg(windows)]
+pub(super) use crate::shell_environment::windows_shell_environment as project_shell_environment;
 use crate::tools::messaging::Serves;
 use crate::tools::{invalid_tool_arguments, tool_error};
 use std::ffi::OsString;
 use std::sync::{PoisonError, atomic::Ordering};
+
+#[cfg(unix)]
+fn shell_command(
+    command: &str,
+    _environment: &[(OsString, OsString)],
+) -> Option<(PathBuf, Vec<String>)> {
+    // bash supports process substitution; xpg_echo enables escape expansion.
+    Some((
+        PathBuf::from("/bin/bash"),
+        vec!["-O".into(), "xpg_echo".into(), "-c".into(), command.into()],
+    ))
+}
+
+#[cfg(windows)]
+fn shell_command(
+    command: &str,
+    environment: &[(OsString, OsString)],
+) -> Option<(PathBuf, Vec<String>)> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use std::ffi::OsStr;
+
+    let (_, system_root) = environment
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(OsStr::new("SystemRoot")))?;
+    let system_root = PathBuf::from(system_root);
+    if !system_root.is_absolute() {
+        return None;
+    }
+    let executable = system_root.join("System32/WindowsPowerShell/v1.0/powershell.exe");
+    // Redirected PowerShell progress records otherwise pollute command stderr with CLIXML.
+    let script = format!(
+        "[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)\n[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)\n$ProgressPreference = 'SilentlyContinue'\n{command}"
+    );
+    let utf16le = script
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect::<Vec<_>>();
+    let arguments = vec![
+        "-NoLogo".into(),
+        "-NoProfile".into(),
+        "-NonInteractive".into(),
+        "-EncodedCommand".into(),
+        STANDARD.encode(utf16le),
+    ];
+    Some((executable, arguments))
+}
 
 /// How long a foreground command may hold its seat when nothing is waiting.
 const FOREGROUND_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
@@ -185,6 +234,12 @@ impl Runtime {
                     }
                     None => Default::default(),
                 };
+                let Some((executable, fixed_args)) = shell_command(command, &environment) else {
+                    return tool_error(
+                        "shell_environment_unavailable",
+                        "The Windows system directory is unavailable; PowerShell was not started.",
+                    );
+                };
                 let redactions = secrets.values().cloned().collect::<Vec<_>>();
                 environment.extend(
                     secrets
@@ -260,17 +315,14 @@ impl Runtime {
                 let worker_context = context.clone();
                 let worker_id = id.clone();
                 let runtime = self.clone();
-                let command = command.to_owned();
                 let task_cancellation = handle.cancellation.clone();
                 let join = tokio::spawn(async move {
                     let outcome = run_bounded_process(
                         ProcessRunConfig {
                             authority,
                             root,
-                            executable: PathBuf::from("/bin/bash"),
-                            // bash for `<(…)`; xpg_echo keeps `echo` expanding escapes as sh did.
-                            fixed_args: vec!["-O".into(), "xpg_echo".into(), "-c".into(), command]
-                                .into(),
+                            executable,
+                            fixed_args: fixed_args.into(),
                             stdin_data: None,
                             timeout,
                             environment,
@@ -879,6 +931,7 @@ pub(super) fn project_shell_argument_error(arguments: &serde_json::Value) -> Opt
     }
 }
 
+#[cfg(unix)]
 pub(super) fn project_shell_environment(
     inherited: impl IntoIterator<Item = (OsString, OsString)>,
 ) -> Vec<(OsString, OsString)> {

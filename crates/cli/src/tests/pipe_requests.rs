@@ -150,21 +150,35 @@ async fn pipe_waits_for_the_same_request_and_keeps_delegation_in_the_stream() {
 async fn hull_run_outlasts_its_idle_timeout_for_a_background_command_and_then_exits() {
     let directory = tempfile::tempdir().unwrap();
     let data = directory.path();
+    #[cfg(unix)]
+    let command = "sleep 3";
+    #[cfg(windows)]
+    let command = "Start-Sleep -Seconds 3";
     let provider = ScriptedProvider::new(vec![
         tool_turn(
             "start",
             "shell",
-            serde_json::json!({"action":"start","wake_on_exit":true,"command":"sleep 3"}),
+            serde_json::json!({"action":"start","wake_on_exit":true,"command":command}),
         ),
         text_turn("Waiting"),
         text_turn("It finished"),
     ]);
     let fixture = foreground_fixture(data, provider).await;
     let runtime = &fixture.runtime;
+    #[cfg(unix)]
+    let (shell, inherited) = (
+        Path::new("/bin/sh").to_path_buf(),
+        vec![("HOME".into(), data.as_os_str().to_owned())],
+    );
+    #[cfg(windows)]
+    let (shell, inherited) = {
+        let (shell, inherited) = hull_runtime::startup_shell_inputs();
+        (shell.expect("native Windows shell"), inherited)
+    };
     runtime.replace_shell_environment(
         hull_runtime::capture_login_shell_environment(
-            Path::new("/bin/sh"),
-            vec![("HOME".into(), data.as_os_str().to_owned())],
+            &shell,
+            inherited,
             tokio_util::sync::CancellationToken::new(),
         )
         .await

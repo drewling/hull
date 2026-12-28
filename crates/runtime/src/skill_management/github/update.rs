@@ -2,7 +2,9 @@
 
 use super::super::{
     Runtime, RuntimeError, SkillConfiguration, configuration_path,
-    storage::{current_definition_revision, read_configuration, write_configuration},
+    storage::{
+        current_definition_revision, open_regular_file, read_configuration, write_configuration,
+    },
 };
 use super::install::{candidate_target_name, package_install_issue};
 use crate::skills::{
@@ -14,13 +16,11 @@ use crate::skills::{
         install::InstallTarget,
     },
 };
+#[cfg(unix)]
+use std::os::unix::{ffi::OsStrExt, fs::PermissionsExt};
 use std::{
-    fs::{self, OpenOptions},
+    fs,
     io::{self, Read},
-    os::unix::{
-        ffi::OsStrExt,
-        fs::{OpenOptionsExt, PermissionsExt},
-    },
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -219,25 +219,39 @@ fn edited(directory: &Path, installed: &GitHubSkillCandidate) -> Result<bool, Ru
 
 /// The Git tree object ID of a directory, or `None` when Git would not record it because it is empty.
 fn git_tree_sha(directory: &Path) -> io::Result<Option<sha1_smol::Digest>> {
+    #[cfg(windows)]
+    crate::project_root::open_project_directory(directory)?;
     let mut entries = Vec::new();
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
+        #[cfg(unix)]
         let name = entry.file_name().as_bytes().to_vec();
+        #[cfg(windows)]
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| io::ErrorKind::InvalidData)?
+            .into_bytes();
         if name == FINDER_METADATA {
             continue;
         }
-        let file_type = entry.file_type()?;
-        let (mode, sha) = if file_type.is_dir() {
+        let metadata = fs::symlink_metadata(entry.path())?;
+        let (mode, sha) = if metadata.file_type().is_symlink()
+            || crate::project_root::is_reparse_point(&metadata)
+        {
+            // Hull never installs links or special files, so this can never match.
+            ("120000", git_object_sha("blob", &[]).bytes())
+        } else if metadata.is_dir() {
             match git_tree_sha(&entry.path())? {
                 Some(sha) => ("40000", sha.bytes()),
                 None => continue,
             }
-        } else if file_type.is_file() {
-            let file = OpenOptions::new()
-                .read(true)
-                .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-                .open(entry.path())?;
+        } else if metadata.is_file() {
+            let file = open_regular_file(&entry.path())?;
+            #[cfg(unix)]
             let executable = file.metadata()?.permissions().mode() & 0o111 != 0;
+            #[cfg(windows)]
+            let executable = false;
             let mut bytes = Vec::new();
             file.take(discovery::github::PACKAGE_BYTE_LIMIT + 1)
                 .read_to_end(&mut bytes)?;

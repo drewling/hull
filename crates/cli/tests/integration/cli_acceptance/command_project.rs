@@ -24,7 +24,7 @@ async fn project_of(root: &Path, folder: &str, args: &[&str]) -> Value {
     serde_json::from_str::<Value>(succeeded(&output)).unwrap()["project"].clone()
 }
 
-/// The app's side of the CLI socket over the same data.
+/// The app's side of the CLI endpoint over the same data.
 struct OpenApp {
     runtime: Runtime,
     stop: CancellationToken,
@@ -46,13 +46,7 @@ impl OpenApp {
             data.to_path_buf(),
             stop.clone(),
         ));
-        tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            while !data.join("hull.sock").exists() {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .unwrap();
+        super::wait_for_app(data).await;
         Self {
             runtime,
             stop,

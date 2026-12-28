@@ -11,6 +11,8 @@ use std::{
 
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+#[cfg(windows)]
+use std::os::windows::fs::{MetadataExt as _, OpenOptionsExt as _};
 
 const LOG_FILE: &str = "hull-panic.log";
 const ROTATED_LOG_FILE: &str = "hull-panic.log.1";
@@ -236,6 +238,30 @@ fn open_private_log(log_path: &Path) -> io::Result<fs::File> {
         ));
     }
 
+    Ok(file)
+}
+
+#[cfg(windows)]
+fn open_private_log(log_path: &Path) -> io::Result<fs::File> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE,
+        FILE_SHARE_READ, FILE_SHARE_WRITE,
+    };
+
+    let parent = log_path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    // The profile guard verifies that this log inherits an owner-private data root.
+    let guard = hull_runtime::update::windows_transaction::prepare_private_data_root(parent)?;
+    guard.verify_private()?;
+    let file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .open(log_path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
     Ok(file)
 }
 

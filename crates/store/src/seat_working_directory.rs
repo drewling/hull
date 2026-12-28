@@ -4,6 +4,7 @@ use super::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 
 /// Changes a seat's working directory on behalf of one active run attempt.
 ///
@@ -104,25 +105,70 @@ fn load_working_directory(
     Ok(SeatWorkingDirectory {
         project,
         seat,
-        checkout: checkout.map(|bytes| {
-            std::path::PathBuf::from(
-                <std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(bytes),
-            )
-        }),
+        checkout: checkout.map(decode_checkout_path).transpose()?,
         path,
     })
+}
+
+#[cfg(unix)]
+pub(crate) fn encode_checkout_path(path: &Path) -> Vec<u8> {
+    use std::os::unix::ffi::OsStrExt;
+
+    path.as_os_str().as_bytes().to_vec()
+}
+
+#[cfg(unix)]
+pub(crate) fn decode_checkout_path(bytes: Vec<u8>) -> Result<PathBuf, StoreError> {
+    use std::os::unix::ffi::OsStringExt;
+
+    Ok(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
+}
+
+// Unicode paths keep the existing byte representation. A leading NUL distinguishes
+// Windows paths containing unpaired surrogates from paths stored using native Unix bytes.
+#[cfg(windows)]
+pub(crate) fn encode_checkout_path(path: &Path) -> Vec<u8> {
+    use std::os::windows::ffi::OsStrExt;
+
+    if let Some(path) = path.to_str().filter(|path| !path.starts_with('\0')) {
+        return path.as_bytes().to_vec();
+    }
+    std::iter::once(0)
+        .chain(path.as_os_str().encode_wide().flat_map(u16::to_le_bytes))
+        .collect()
+}
+
+#[cfg(windows)]
+pub(crate) fn decode_checkout_path(bytes: Vec<u8>) -> Result<PathBuf, StoreError> {
+    use std::os::windows::ffi::OsStringExt;
+
+    let malformed = || StoreError::Persistence(crate::PersistenceError::MalformedRecord);
+    if let Some(wide) = bytes.strip_prefix(&[0]) {
+        let (units, remainder) = wide.as_chunks::<2>();
+        if !remainder.is_empty() {
+            return Err(malformed());
+        }
+        let units: Vec<u16> = units.iter().copied().map(u16::from_le_bytes).collect();
+        return Ok(PathBuf::from(std::ffi::OsString::from_wide(&units)));
+    }
+    String::from_utf8(bytes)
+        .map(PathBuf::from)
+        .map_err(|_| malformed())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{add_project, add_seat, begin_run, open_store};
+    use crate::test_support::{add_seat, begin_run, open_store};
     use hull_core::Scope;
 
     #[test]
     fn run_bound_working_directory_change_checks_scope_and_current_owner() {
-        let (_directory, store) = open_store();
-        let project = add_project(&store);
+        let (directory, store) = open_store();
+        let project = ProjectId::new();
+        store
+            .create_project(project, "Project", directory.path())
+            .unwrap();
         let seat = add_seat(&store, project, "Worker");
         let task = hull_core::TaskId::new();
         store

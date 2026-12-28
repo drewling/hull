@@ -4,6 +4,7 @@ use hull_core::{Message, ProjectId, ProjectRelativePath, Role, SeatId};
 use hull_core::{ProjectFolders, ProjectRecord};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
@@ -568,17 +569,31 @@ async fn path_exists(path: &Path) -> Result<bool, RuntimeError> {
 #[derive(Default)]
 struct InstructionLoading {
     bytes: usize,
-    files: HashSet<(u64, u64)>,
+    files: HashSet<(u64, u128)>,
     warnings: Vec<String>,
 }
 
 impl InstructionLoading {
     /// Records the file at `canonical`; false when it is already loaded.
     async fn first_load(&mut self, canonical: &Path) -> Result<bool, RuntimeError> {
-        let metadata = tokio::fs::metadata(canonical)
-            .await
-            .map_err(context_source_error)?;
-        Ok(self.files.insert((metadata.dev(), metadata.ino())))
+        #[cfg(unix)]
+        {
+            let metadata = tokio::fs::metadata(canonical)
+                .await
+                .map_err(context_source_error)?;
+            Ok(self
+                .files
+                .insert((metadata.dev(), u128::from(metadata.ino()))))
+        }
+        #[cfg(windows)]
+        {
+            let file = tokio::fs::File::open(canonical)
+                .await
+                .map_err(context_source_error)?;
+            let identity = crate::project_root::directory_identity(&file.into_std().await)
+                .map_err(context_source_error)?;
+            Ok(self.files.insert(identity))
+        }
     }
 }
 

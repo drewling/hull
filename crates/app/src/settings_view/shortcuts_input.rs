@@ -41,7 +41,7 @@ fn keymap_disk_snapshot(path: &std::path::Path) -> Option<KeymapDiskSnapshot> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;
 
 impl SettingsView {
