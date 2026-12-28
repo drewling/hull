@@ -13,6 +13,21 @@ fn words(args: &[&str]) -> Vec<String> {
     args.iter().map(|word| (*word).to_owned()).collect()
 }
 
+#[test]
+fn quick_entry_paths_follow_the_callers_directory() {
+    let directory = tempfile::tempdir().unwrap();
+    let absolute = directory.path().join("already-absolute.txt");
+    let request = QuickEntryRequest {
+        paths: vec![PathBuf::from("report.txt"), absolute.clone()],
+        ..QuickEntryRequest::default()
+    };
+    let resolved = super::super::resolve_quick_entry_paths(request, directory.path()).unwrap();
+    assert_eq!(
+        resolved.paths,
+        vec![directory.path().join("report.txt"), absolute]
+    );
+}
+
 #[tokio::test]
 async fn aliases_share_an_endpoint_and_distinct_data_roots_do_not() {
     let first = tempfile::tempdir().unwrap();
@@ -117,7 +132,7 @@ async fn routes_quick_entry_once_to_the_open_app() {
     let request = QuickEntryRequest {
         source_app: Some("Mail".into()),
         text: Some("selected text".into()),
-        paths: vec![data_dir.join("attachment.txt")],
+        paths: vec![PathBuf::from("attachment.txt")],
     };
     let client_root = data_dir.clone();
     let client_request = request.clone();
@@ -137,7 +152,12 @@ async fn routes_quick_entry_once_to_the_open_app() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(intent.request, request);
+    assert_eq!(
+        intent.request.paths,
+        vec![std::env::current_dir().unwrap().join("attachment.txt")]
+    );
+    assert_eq!(intent.request.source_app, request.source_app);
+    assert_eq!(intent.request.text, request.text);
     intent.confirm(true);
     let response = client.await.unwrap().unwrap();
     assert_eq!(response["queued"], true);

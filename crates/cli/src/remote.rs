@@ -58,6 +58,24 @@ pub struct QuickEntryRequest {
     pub paths: Vec<PathBuf>,
 }
 
+#[cfg(windows)]
+fn resolve_quick_entry_paths(
+    mut request: QuickEntryRequest,
+    cwd: &Path,
+) -> Result<QuickEntryRequest, CliError> {
+    if !cwd.is_absolute() {
+        return Err(CliError(
+            "Quick Entry caller directory is not absolute".into(),
+        ));
+    }
+    for path in &mut request.paths {
+        if path.is_relative() {
+            *path = cwd.join(&*path);
+        }
+    }
+    Ok(request)
+}
+
 /// One request to the UI, with an acknowledgement after the popup is shown.
 #[cfg(windows)]
 pub struct QuickEntryIntent {
@@ -305,6 +323,7 @@ async fn respond<R: AsyncRead + Unpin + Send + 'static>(
         if !request.args.is_empty() || request.prompt.is_some() {
             return Err(CliError("invalid Quick Entry request".into()));
         }
+        let entry = resolve_quick_entry_paths(entry, &request.cwd)?;
         return show_quick_entry(entry, quick_entry, cancellation).await;
     }
     let mut command = match parse_args(&request.args) {
