@@ -107,7 +107,13 @@ impl PdfDocument {
         reader.ReadBytes(&mut encoded).ok()?;
         let mut pixels = image::load_from_memory(&encoded).ok()?.into_rgba8();
         if pixels.dimensions() != (pixel_width, pixel_height) {
-            return None;
+            // WinRT may apply the monitor's DPI scale after accepting destination dimensions.
+            pixels = image::imageops::resize(
+                &pixels,
+                pixel_width,
+                pixel_height,
+                image::imageops::FilterType::Triangle,
+            );
         }
         // GPUI's Windows polychrome atlas consumes BGRA bytes, like the Mac PDF path.
         for pixel in pixels.pixels_mut() {

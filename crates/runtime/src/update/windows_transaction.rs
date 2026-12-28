@@ -31,7 +31,8 @@ mod staging;
 mod supervisor;
 mod windows_launch;
 pub use handoff::{
-    FixtureHandoff, ManagedHandoff, WINDOWS_UPDATE_FIXTURE_ENV, managed_install_available,
+    FixtureHandoff, ManagedHandoff, WINDOWS_UPDATE_FIXTURE_ENV, launch_managed,
+    managed_install_available, managed_launcher_for_running_install,
 };
 pub use hull_store::prepare_data_root as prepare_private_data_root;
 pub use supervisor::{SupervisedRestart, SupervisorScenario};
@@ -206,8 +207,11 @@ impl Transaction {
     /// Returns an error if either path cannot be pinned, the profile cannot be used safely,
     /// or a path lies inside a directory that may be moved by the update.
     pub fn open_for_profile(root: &Path, profile: &Path, working_dir: &Path) -> io::Result<Self> {
-        let mut transaction = Self::open(root)?;
-        let managed_root = transaction.root.canonicalize()?;
+        Self::open(root)?.bind_profile(profile, working_dir)
+    }
+
+    fn bind_profile(mut self, profile: &Path, working_dir: &Path) -> io::Result<Self> {
+        let managed_root = self.root.canonicalize()?;
         hull_store::prepare_data_root(&managed_root)?.verify_private()?;
 
         let working_dir = std::path::absolute(working_dir)?;
@@ -232,12 +236,28 @@ impl Transaction {
         {
             return Err(invalid("update paths overlap the installation slots"));
         }
-        transaction.profile = profile;
-        transaction.working_dir = working_dir;
-        transaction._profile_guard = Some(profile_guard);
-        transaction._ancestors.extend(working_pins);
-        transaction._ancestors.extend(profile_pins);
-        Ok(transaction)
+        self.profile = profile;
+        self.working_dir = working_dir;
+        self._profile_guard = Some(profile_guard);
+        self._ancestors.extend(working_pins);
+        self._ancestors.extend(profile_pins);
+        Ok(self)
+    }
+
+    /// Recovers a managed update using only its durable, verified profile binding.
+    /// The stable launcher calls this before starting the movable desktop executable.
+    pub fn recover_for_managed_launch(root: &Path) -> io::Result<(Recovery, Option<PathBuf>)> {
+        let transaction = Self::open(root)?;
+        if !transaction.marker(PENDING)? {
+            return transaction.recover().map(|recovery| (recovery, None));
+        }
+        let (profile, working_dir) = transaction
+            .pending_binding()?
+            .ok_or_else(|| invalid("pending managed update has no profile binding"))?;
+        let recovery = transaction
+            .bind_profile(&profile, &working_dir)?
+            .recover()?;
+        Ok((recovery, Some(profile)))
     }
 
     /// Records a pending switch before moving either installation directory.

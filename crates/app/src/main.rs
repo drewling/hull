@@ -273,6 +273,9 @@ fn main() {
                 std::process::exit(2);
             }
         };
+        let executable =
+            hull_runtime::update::windows_transaction::managed_launcher_for_running_install()
+                .unwrap_or(executable);
         let result = match action {
             launch::SendToAction::Register => {
                 quick_entry::register_sendto(&executable, launch.data_dir.as_deref())

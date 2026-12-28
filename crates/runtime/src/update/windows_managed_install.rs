@@ -76,7 +76,7 @@ pub fn install_managed_windows_layout() -> Result<PathBuf, UpdateError> {
     transaction
         .bootstrap_from_layout(source)
         .map_err(io_error("install Hull into", &root))?;
-    Ok(root.join("installed/hull-app.exe"))
+    Ok(root.join("hull-updater.exe"))
 }
 
 /// Copies the fixed release layout and authenticates the executable checksums.

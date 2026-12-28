@@ -2,6 +2,7 @@ use std::{
     fs::OpenOptions,
     io::{self, Read, Write},
     os::windows::fs::OpenOptionsExt,
+    path::PathBuf,
 };
 
 use hull_core::ContentHash;
@@ -12,7 +13,8 @@ use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
 
 use super::{CONFIRMED, PENDING, RETIRING, Transaction, invalid};
 
-const MAX_RECORD_BYTES: u64 = 1024;
+// Two canonical Windows paths can each approach the extended path limit.
+const MAX_RECORD_BYTES: u64 = 128 * 1024;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -20,6 +22,8 @@ struct DatabaseRecord {
     snapshot_id: Uuid,
     root_identity: (u64, [u8; 16]),
     digest: ContentHash,
+    profile: PathBuf,
+    working_dir: PathBuf,
 }
 
 fn snapshot_name(id: Uuid) -> String {
@@ -42,6 +46,8 @@ impl Transaction {
             snapshot_id,
             root_identity: store.root_identity()?,
             digest: store.snapshot(&snapshot_name(snapshot_id))?,
+            profile: self.profile.clone(),
+            working_dir: self.working_dir.clone(),
         };
         let temporary_name = format!("update-{}.pending", snapshot_id.simple());
         let mut temporary = OpenOptions::new()
@@ -56,6 +62,27 @@ impl Transaction {
     }
 
     pub(super) fn restore_pending_store(&self) -> io::Result<Option<UpdateStore>> {
+        let Some(record) = self.pending_database_record()? else {
+            return Ok(None);
+        };
+        let store = UpdateStore::lock(&self.profile)?;
+        if store.root_identity()? != record.root_identity {
+            return Err(invalid("update data root no longer matches its snapshot"));
+        }
+        store.restore(&snapshot_name(record.snapshot_id), &record.digest)?;
+        Ok(Some(store))
+    }
+
+    pub(super) fn pending_binding(&self) -> io::Result<Option<(PathBuf, PathBuf)>> {
+        self.pending_database_record()?.map_or(Ok(None), |record| {
+            if !record.profile.is_absolute() || !record.working_dir.is_absolute() {
+                return Err(invalid("update profile binding is invalid"));
+            }
+            Ok(Some((record.profile, record.working_dir)))
+        })
+    }
+
+    fn pending_database_record(&self) -> io::Result<Option<DatabaseRecord>> {
         let input = OpenOptions::new()
             .read(true)
             .share_mode(0)
@@ -70,11 +97,6 @@ impl Transaction {
             return Err(invalid("update database record is too large"));
         }
         let record: DatabaseRecord = serde_json::from_slice(&content)?;
-        let store = UpdateStore::lock(&self.profile)?;
-        if store.root_identity()? != record.root_identity {
-            return Err(invalid("update data root no longer matches its snapshot"));
-        }
-        store.restore(&snapshot_name(record.snapshot_id), &record.digest)?;
-        Ok(Some(store))
+        Ok(Some(record))
     }
 }

@@ -1,4 +1,5 @@
 //! External Windows updater. The executable stays beside, never inside, the slot being replaced.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(windows)]
 use std::{ffi::OsStr, path::PathBuf};
@@ -10,7 +11,15 @@ use hull_runtime::update::windows_transaction::Transaction;
 
 #[cfg(windows)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut args = std::env::args_os().skip(1);
+    let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if arguments
+        .first()
+        .is_none_or(|argument| argument != "--handoff")
+    {
+        return hull_runtime::update::windows_transaction::launch_managed(&arguments)
+            .map_err(Into::into);
+    }
+    let mut args = arguments.into_iter().skip(1);
     let root = PathBuf::from(args.next().ok_or("missing managed installation root")?);
     let profile = PathBuf::from(args.next().ok_or("missing Hull data profile")?);
     let working_dir = PathBuf::from(args.next().ok_or("missing original working directory")?);

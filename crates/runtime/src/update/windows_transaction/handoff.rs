@@ -130,6 +130,63 @@ pub fn managed_install_available() -> bool {
     option_env!("HULL_WINDOWS_UPDATE_PUBLIC_KEY").is_some() && managed_install_root().is_ok()
 }
 
+/// Returns the stable launcher when the desktop is running from a verified managed install.
+pub fn managed_launcher_for_running_install() -> io::Result<PathBuf> {
+    Ok(managed_install_root()?.join(MANAGED_HELPER))
+}
+
+/// Starts the managed desktop from the stable helper after completing any interrupted update.
+/// Desktop arguments, including Quick Entry and an explicit data directory, are forwarded.
+pub fn launch_managed(arguments: &[OsString]) -> io::Result<()> {
+    if arguments
+        .iter()
+        .any(|argument| argument == "--install-managed")
+    {
+        return Err(invalid("the managed launcher cannot install itself"));
+    }
+    let executable = std::env::current_exe()?.canonicalize()?;
+    let root = executable
+        .parent()
+        .ok_or_else(|| invalid("managed launcher has no installation root"))?;
+    let local = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or_else(|| invalid("Windows local application data is unavailable"))?;
+    if root != local.join("Hull Desktop").canonicalize()? || executable != root.join(MANAGED_HELPER)
+    {
+        return Err(invalid(
+            "launcher is not running from the managed installation",
+        ));
+    }
+    hull_store::prepare_data_root(root)?.verify_private()?;
+    if executable_hash(&executable)? != helper_digest(root)? {
+        return Err(invalid("managed updater digest changed"));
+    }
+    let (_, recovered_profile) = Transaction::recover_for_managed_launch(root)?;
+    let mut command = Command::new(root.join("installed/hull-app.exe"));
+    if let Some(profile) = recovered_profile {
+        let mut explicit_profile = false;
+        for (index, argument) in arguments.iter().enumerate() {
+            if argument == "--data-dir" {
+                let path = arguments
+                    .get(index + 1)
+                    .ok_or_else(|| invalid("missing launch data directory"))?;
+                if PathBuf::from(path).canonicalize()? != profile {
+                    return Err(invalid(
+                        "launch profile does not match the recovered update",
+                    ));
+                }
+                explicit_profile = true;
+            }
+        }
+        if !explicit_profile {
+            command.arg("--data-dir").arg(profile);
+        }
+    }
+    command.args(arguments).spawn()?;
+    Ok(())
+}
+
 impl ManagedHandoff {
     /// Binds the current managed desktop, profile, working directory and restart arguments.
     pub fn from_running_install(data: &Path) -> io::Result<Self> {
@@ -155,6 +212,7 @@ impl ManagedHandoff {
             return Err(invalid("staged Windows candidate digest changed"));
         }
         let process = Command::new(self.root.join(MANAGED_HELPER))
+            .arg("--handoff")
             .arg(&self.root)
             .arg(&self.profile)
             .arg(&self.working_dir)
