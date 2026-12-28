@@ -1,40 +1,47 @@
 ---
 title: MCP servers
 seoTitle: Add MCP servers and computer use
-description: Add MCP servers in Settings, how seats call their tools and Hull's built-in computer use.
+description: Give seats extra tools through MCP, use Mac apps with computer use, or connect another app to your Hull team.
 ---
 
-## Add a server
+MCP (Model Context Protocol) is a standard way to give agents extra tools, such as access to an issue tracker. Skip this page until you need a tool Hull doesn't have.
 
-In **Settings > MCP servers**, add a name and choose Stdio or Streamable HTTP.
+## Add a server [#add-a-server]
 
-- **Stdio** needs a command and an existing absolute working directory. Arguments are a JSON array and environment variables a JSON object.
-- **HTTP** needs an endpoint and optional JSON headers.
+1. Open **Settings → MCP servers** and choose **Add server**.
+2. Enter a **Name** and pick the **Server type**: **Command** for a program on your Mac, or **URL** for a remote server.
+3. Enter the command with its arguments, or the URL, and add it.
+4. Turn on its switch. Every seat can then use it, so add only servers you trust.
 
-Enable the server for all seats if appropriate, then Save. Enabled servers may start immediately. Use the switch, Edit or Remove to manage a server.
+If it shows **Sign in needed**, choose **Sign in**. The server's **More actions** menu has **Test** and **Remove**.
 
-Stored values are not displayed. Deliberately keep, replace or clear them, and clear incompatible fields when you change transport.
+For environment variables, headers or a working folder, choose **Edit in mcp.json**, then **Reload MCP servers**:
 
-If a saved change cannot refresh, restart before making further changes and do not repeat the saved change. If a change was not saved, restart first.
+```json
+{
+  "mcpServers": {
+    "tracker": {
+      "url": "https://example.com/mcp",
+      "headers": { "Authorization": "Bearer ${TRACKER_TOKEN}" }
+    }
+  }
+}
+```
 
-Hull does not read or run a project's `.mcp.json`; add its servers here.
+A local command server takes `command`, `args`, `env` and `cwd` (an existing absolute folder). A URL server takes `url` and `headers`. Don't mix the two. Both take `enabled` and `tools`; `"tools": ["search*", "!delete*"]` limits what a server offers. `${NAME}` reads a variable from your shell environment, which keeps secrets out of the file; it doesn't work in `cwd`.
 
-## How seats use MCP tools
+Hull doesn't load a project's `.mcp.json` or another app's settings. Add those servers here, or ask Hull chat to.
 
-MCP tools are not offered to the model directly. `code_mode` lists each one as a short signature, and the model calls them from JavaScript as `await tools["mcp__computer-use__list_windows"]({})`. That lets it chain calls and keep only what it needs from the results.
+## How seats use MCP tools [#how-seats-use-mcp-tools]
 
-An `mcp.json` server can limit the tools it offers with `"tools": ["name", "prefix*", "!left_out*"]`.
+Seats call MCP tools from short scripts (Code Mode), so they can chain several calls and keep only the parts of the results they need. You don't need to do anything.
 
-## Computer use
+## Computer use [#computer-use]
 
-Hull includes one server, **computer-use**, which works with native Mac windows. Agents reach it through Code Mode. Each turn starts its own worker when it first needs one. Stop ends that turn’s actions and removes its cursor. Other seats keep working.
+The built-in **computer-use** server lets seats see and operate Mac windows: click, type, scroll and take screenshots. Turn it on in **Settings → MCP servers** and allow Accessibility and Screen Recording when macOS asks.
 
-Enable or test it in **Settings > MCP servers** to request Accessibility and Screen Recording access for Hull. An agent can press a button in the background, show a labelled cursor during a demonstration and check the resulting window without moving your mouse. Screenshots and text recognition run locally.
+For web pages, seats work in your default browser, with whatever that browser is signed in to. **Stop** ends a seat's actions.
 
-For web pages, agents use your default browser. They open the page there, then read, click, type and scroll in its window. Pages can’t be narrower than the browser’s smallest window, and downloads and file choices go through the browser’s own dialogs.
+## Use Hull from another MCP client [#use-hull-from-another-mcp-client]
 
-An `mcp.json` entry with the same name and its own `command` or `url` replaces the built-in. The Settings switch saves only `{"enabled": false}`.
-
-## Use Hull from another MCP client
-
-`hull mcp` serves your Hull team to a local MCP client. See [the CLI](/cli).
+Other apps on this Mac can send work to your team. Turn on **Hull MCP server** in **Settings → MCP servers**, then follow [Serve your team over MCP](/cli#serve-your-team-over-mcp).

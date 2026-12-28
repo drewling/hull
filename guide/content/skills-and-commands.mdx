@@ -1,23 +1,32 @@
 ---
 title: Commands and skills
 seoTitle: Use slash commands and skills
-description: Where Hull finds slash commands and skills, and which wins when names collide.
+description: Save prompts and procedures you repeat, run them by name, and see which one wins when names collide.
 ---
 
-Commands and skills appear in ⌘K and as `/name` in the composer.
+Commands and skills are instructions saved as files, so you don't retype them. Type `/help` in any chat to list what's available, or `/name` to use one. In a project, **⌘K** finds them too.
 
-## Commands
+## Commands [#commands]
 
-Commands are Markdown files in a project's or your user `.agents/commands/` or `.claude/commands/` folder. The filename is the slash name. Optional frontmatter provides `description`. In the body, `$ARGUMENTS` is what was typed after the name, `$0`, `$1` are its words counted from zero, and arguments nothing takes follow the body.
+A command is a Markdown file in `.agents/commands/` or `.claude/commands/`, in a project or your home folder. The file name is the command name. For example, `.agents/commands/check.md`:
 
-## Skills
+```md
+---
+description: Check one file
+---
+Check $ARGUMENTS for mistakes. Report them and change nothing.
+```
 
-Skills live at `skills/<name>/SKILL.md` under `.agents/` or `.claude/`. Frontmatter is optional: `name` defaults to the folder's and `description` to the first line of the body.
+`/check notes.md` sends that text with `notes.md` in place of `$ARGUMENTS`. `$0`, `$1` and so on are the separate words, counted from zero. If no placeholder uses what you typed, Hull adds all of it after the text.
 
-Hull chat, leads and seats can search installed skill names and descriptions on demand. For large collections, Hull keeps the full list out of each prompt. Use `/name` to request a particular skill directly.
+Built in: `/clear` starts a fresh conversation without deleting history, `/compact` summarizes a long one, `/help` lists commands, `/init` previews project instructions and `/model` changes the model.
 
-## Precedence
+## Skills [#skills]
 
-Project skills beat user skills, which beat Hull's built-ins. Built-in commands (`/clear`, `/compact`, `/help`, `/init`, `/model`) beat commands, then skills. Hull shows collisions.
+A skill is a longer procedure in `skills/NAME/SKILL.md` under `.agents/` or `.claude/`. Optional frontmatter sets `name` (default: the folder name) and `description` (default: the first line). Seats search skills by name and description and load one when it fits the task.
 
-The built-in skills `hull-team`, `hull-work`, `hull-questions`, `hull-app` and `hull-internals` use `hull:skill/`. To change one, edit `crates/runtime/src/skills/hull-*.txt` and rebuild.
+**Settings → Skills** lists them, manages skill folders and can add skills from public GitHub repositories you choose.
+
+## Precedence [#precedence]
+
+When names match, built-in commands win over your commands, and commands over skills. When two skills share a name, Hull uses the first it finds in this order: the project's `.agents`, its `.claude`, repositories inside the project folder, then your home folder's `.agents` and `.claude`. Your skills win over Hull's own `hull-` guides. **Settings → Skills** marks a skill that isn't used.

@@ -1,47 +1,95 @@
 ---
 title: Get started
 seoTitle: Get started with Hull for Mac
-description: Install Hull, connect a provider, then turn a few notes into a workshop invitation with your first agent team.
+description: Install Hull, open a folder, ask for a team in plain English, then brief it, answer its questions and find the results.
 ---
 
-You’re putting on a free bike repair workshop. You know when it’s happening, but you’re still waiting to hear back about the venue. Here’s how to get a first draft ready while you wait.
+Hull is a Mac app where AI agents work on your projects. Tell it what you want to achieve, and it can look through a project's folder and choose a team for that goal.
 
-## Download and start
+You need a Mac with Apple silicon and macOS 26 or later, a [model provider](/providers) (a ChatGPT or Claude account, an API key or a local model) and a folder you want help with.
 
-[Download Hull for Mac](https://drewling.github.io/hull/), unzip it, move Hull to Applications and open it. You'll need Apple silicon and macOS 26 or later. Release builds are signed and notarized. If macOS blocks the download, check it against `SHA256SUMS.txt` from the same release before proceeding.
+## Five words you'll see
 
-## Connect a provider
+- **Project:** a folder you've added to Hull, with its own team.
+- **Seat:** one agent on that team, with its own chat, role and model.
+- **Lead:** the seat that runs the project. It hands work to other seats and reports back.
+- **Hull chat:** your assistant across all projects. It can add projects and set up teams.
+- **Inbox:** the one place where questions from any seat wait for you.
 
-Press **⌘,** and choose **Providers**. Sign in and check that a model is available. If you're using an API key or can't find your model, follow [Connect a provider](/providers).
+## Download and start [#download-and-start]
 
-## Open a project
+[Download Hull](https://drewling.github.io/hull/download.html), unzip it, move Hull to Applications and open it. With Homebrew you can instead run `brew install --cask drewling/tap/hull`.
 
-In Finder, make an empty folder called `Workshop`. In Hull, press **⌘O** or choose **Open folder**, pick `Workshop`, then select it in the sidebar. No Git repository or setup file is required.
+## Connect a provider [#connect-a-provider]
 
-The folder gives your team a place to read and write files. For your first try, use sample details rather than private notes. Your model provider can receive text from the files the team reads.
+Choose **Connect a provider** on the welcome screen, or press **⌘,** and open **Providers**. Sign in or add a key. When it works, a model name appears beside the message box. [Connect a provider](/providers) covers each option.
 
-## Give the lead a task
+## Open a project [#open-a-project]
 
-With the project selected, press **⌘N** or choose **Message lead**. Check that you're talking to the Workshop lead. Without a project selected, **⌘N** opens Hull chat instead.
+Press **⌘O**, or choose **Open a project folder** on the welcome screen. Pick your folder and choose **Add project**. It appears under **Projects** in the sidebar with a seat called **Lead**. No Git repository or setup file is needed.
 
-Choose **Run now** and try this:
+Seats can read, change and run things in that folder without asking before each step, and your model provider receives what they read. For a first try, use a copy or a folder with nothing private in it.
 
-```text
-Can you put together a quick invite for the free bike repair workshop on 12 June at 10am? We’re still sorting the venue so just put TBC for now.
-```
+## Ask Hull for a team
 
-## Find the answer
-
-Read the draft in the lead’s reply. If the lead saved a file, click its name to open it in the file viewer. Check the date, time and price. Look for “TBC” where the venue will go. If the team needs a decision, look in [Inbox](/inbox-and-away) with **⌘I**.
-
-The next examples use a file called `invite.md`. If you don’t have one yet, just ask:
+Choose **Hull chat** at the top of the sidebar. Copy this message and replace the two parts in brackets:
 
 ```text
-Looks good. Can you save that as invite.md in the Workshop folder?
+Staff my [project name] project. I want to [goal]. Look through the folder, choose the roles we need and tell me who you added and why. Wait before editing my project files.
 ```
 
-Once the draft looks right, [ask a second seat to review it](/seats) or [schedule a weekly check](/routines).
+**Optional example**, for a folder of recipes called Cookbook:
 
-## Update Hull
+```text
+Staff my Cookbook project. I want to make every recipe easy to cook from. Look through the folder, choose the roles we need and tell me who you added and why. Wait before editing my project files.
+```
 
-Open **About Hull → Check for updates**. Release builds also check at launch and wait for agents to be idle before restarting. Before replacing the app by hand, quit Hull and back up your [project files and Hull data](/projects-and-data). Check the [release notes](https://github.com/drewling/hull/releases) for storage changes.
+Hull reads the folder, adds seats under your project in the sidebar and explains each one. You might get a writer and an editor; a code project might get a builder and a reviewer. Click a seat to open its chat.
+
+Hull also saves the team in your folder as `.hull/team.toml`. You don't need to edit it.
+
+## Give the lead a task [#give-the-lead-a-task]
+
+Select your project and choose **Message lead** (**⌘N**). The lead has its own chat, so state the goal again:
+
+```text
+My goal is to [goal]. Suggest the most useful first step and who on the team should do it. If you need a decision from me, ask in the Inbox. Don't edit any files until I say go.
+```
+
+When you're happy with the plan, reply:
+
+```text
+Go ahead. Have a second seat check the work, then tell me what changed.
+```
+
+The lead passes work to other seats and their replies show up in its chat.
+
+## Answer questions
+
+When the number beside **Inbox** goes up, press **⌘I**, pick an option or type your answer, then choose **Answer**. The team carries on. [Inbox and Away](/inbox-and-away) has the detail.
+
+## Find the results [#find-the-answer]
+
+- **The lead's chat** has its report. Follow its file links, or open the files it names in your project folder.
+- **The project page** (click the project) shows what needs you, what's underway and **Delivered** results. Not every chat reply is listed there.
+- **Your folder** has the changed files. Open them and check them before relying on the work.
+
+## Who to talk to
+
+| You want to | Talk to |
+| --- | --- |
+| Add a project, set up a team, ask across projects | **Hull chat** |
+| Get something done in one project, or change its team | That project's **lead** |
+| Ask one seat about its own work, or correct it | That **seat** |
+
+To change the team later, say what you want to the lead:
+
+```text
+We also need someone to [new job]. Add a seat for that. If two seats overlap, suggest how to combine their work and which seat we no longer need.
+```
+
+Next: [give seats work and review it](/seats), [schedule a routine](/routines) or [learn what a project holds](/projects-and-data).
+
+## Update Hull [#update-hull]
+
+Hull checks for updates when it opens. To check yourself, choose **Hull → Check for Updates…** in the menu bar. **Update and restart** waits for running work to finish.

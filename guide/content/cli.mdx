@@ -1,39 +1,55 @@
 ---
 title: The Hull CLI
 seoTitle: Use the Hull command line
-description: Commands for auth, prompts, seats, work, Inbox and serving your team over MCP.
+description: Send prompts, check seats and answer questions from a terminal, or serve your team to other apps over MCP.
 ---
 
-The app and CLI share data. The app bundles the command at `Hull.app/Contents/MacOS/hull`.
+The `hull` command does from a terminal what you'd do in the app, and shares its projects and history. It's optional.
 
-With Hull open, status, seat, work, inbox and project commands run inside the app through `hull.sock` in the data directory, so changes appear in the app at once. With Hull closed they run standalone.
+## Install it
 
-`hull -p` sends its prompt (stdin included) to the app's CLI seat and prints the answer in the terminal. When the lead delegates a check, the command waits for the lead’s final answer. A lost connection never resubmits the prompt. Ctrl-C stops the active turns for that request, including delegated work, without stopping unrelated work. `hull run`, `auth` and `voice install` always run in the terminal and need Hull closed or another `HULL_DATA_DIR`.
+With Hull open, choose **Hull → Install Command Line Tool…** in the menu bar. This links `~/.local/bin/hull`; make sure `~/.local/bin` is on your `PATH`. Then, inside a project folder:
 
-## Which project a command uses
+```sh
+hull -p "List the files here and say what this project is for. Change nothing."
+```
 
-A command uses the project whose folder you run it in, including folders added to that project. In any other folder it uses the project `hull -p` started, if there is one. `--project ID` on the work commands overrides both.
+The answer prints in the terminal and the run is saved in Hull.
 
-Only `hull -p PROMPT` starts a project: with none to use, it creates "My workspace" in the current folder. `hull projects` needs no project. Every other command that needs one says so and creates nothing.
+## Which project a command uses [#which-project-a-command-uses]
 
-## Commands
+A command uses the project whose folder you're in, including folders added to it. Elsewhere it uses the project `hull -p` created earlier, if any. Work commands also take `--project ID`.
 
-- `hull auth login openai|anthropic [--route ID]`, `hull auth logout PROVIDER`, `hull auth status [--check]`: the check reads the saved session and sends no model request.
-- `hull -p PROMPT` runs and saves a prompt. `-v` shows tools and `--output-format stream-json` streams JSON. `hull run` starts the headless runtime; Ctrl-C stops it, or use `--idle-after-seconds N`.
-- `hull status`, `hull seats` and `hull projects` list state; add `--json`. A seat's `last_activity` is its newest saved message or tool result, or when its last run ended. Seat projection fields use `{"Ok": value}` or `{"Err": "unknown"|"unavailable"|"unsupported"}`.
-- `hull seat SEAT_ID transcript` reads one page; pass `next_cursor` to `--cursor`. `hull seat SEAT_ID send TEXT [--route ID] [--effort LEVEL] [--max-output-tokens N]` sends.
-- `hull work create [--seat ID] [--project ID] [--detach] PROMPT`, `hull work list [--project ID] [--after TASK_ID]`, `hull work status TASK_ID` and `hull work accept TASK_ID` manage work. The list is paged. `--detach` returns the task ID once work starts and needs Hull open.
-- `hull inbox` lists decisions; `hull inbox answer DECISION OPTION [RESPONSE]` answers.
-- **Settings > General** or `hull voice install` downloads the Parakeet v3 int8 dictation model (CC BY 4.0). It is never installed automatically.
+Only `hull -p` creates a project: with none to use, it makes "My workspace" in the current folder. `hull projects` needs no project.
 
-## Serve your team over MCP
+## Commands [#commands]
 
-`hull mcp` serves your Hull team to a local MCP client over stdio, with tools to list projects, submit work and read its status and final answer by the returned work ID. Hull must be open. Submitted work appears there, and work that cannot run shows as blocked with the error.
+| Command | What it does |
+| --- | --- |
+| `hull -p [-v] [--output-format stream-json] PROMPT` | Run a prompt. `-v` shows tool calls. |
+| `hull status`, `hull projects`, `hull seats` | List state. |
+| `hull seat SEAT_ID send TEXT` | Message a seat. Takes `--route`, `--effort` and `--max-output-tokens`. |
+| `hull seat SEAT_ID transcript` | Read a page of its current or latest run; continue with `--cursor`. |
+| `hull work create [--seat ID] [--detach] PROMPT` | Create work. `--detach` returns once it starts and needs Hull open. |
+| `hull work list`, `hull work status TASK_ID`, `hull work accept TASK_ID` | Follow and accept work. `list` continues with `--after`. |
+| `hull inbox` | List questions. |
+| `hull inbox answer DECISION_ID OPTION_ID [RESPONSE]` | Answer one. For a choice, pass the option's label as the response. |
+| `hull auth login openai` or `anthropic` | Sign in. Also `hull auth logout PROVIDER` and `hull auth status [--check]`. |
+| `hull voice install` | Download the dictation model (also under **Settings → General**). |
+| `hull run [--idle-after-seconds N]` | Run without the app until stopped. |
 
-In Claude Code:
+Add `--json` to subcommands for machine-readable output (`hull -p` uses `--output-format stream-json`), and `--help` to any command for its options. In JSON, some seat fields are wrapped as `{"Ok": value}` or `{"Err": reason}`.
+
+With Hull open, project, seat, work and Inbox commands run inside the app, so changes show there at once. With it closed they run on their own. `hull run`, `auth` and `voice install` always run in the terminal. `hull run` needs Hull closed or a different `HULL_DATA_DIR`.
+
+`hull -p` waits for the final answer, including work the lead delegates. With Hull open, Ctrl-C stops that prompt's work and leaves other requests running. A lost connection never resubmits the prompt.
+
+## Serve your team over MCP [#serve-your-team-over-mcp]
+
+`hull mcp` lets a local MCP client list your projects, submit work and read its status and answer. First turn on **Hull MCP server** in **Settings → MCP servers**, and keep Hull open. **Show setup** there gives a configuration to copy.
+
+For Claude Code:
 
 ```sh
 claude mcp add hull -- ~/.local/bin/hull mcp
 ```
-
-Other clients take the same command and the `mcp` argument.
