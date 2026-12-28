@@ -10,12 +10,12 @@ Static HTML, CSS and local scripts. No build step is needed to serve it.
 | `inbox-away.html` | `briefing.css`, `inner.css` | `briefing.js`, `inner.js` |
 | `models-tools.html` | `inner.css`, `pickers.css`, `editorial.css` | `pickers.js` |
 | `download.html` | | `copy.js` |
-| `compare/*.html` | `pages.css` | |
+| `compare/index.html` | `compare/compare.css` | |
 | `changelog.html` | `pages.css`, `editorial.css` | `changelog.js` |
 
 The shared header and footer are repeated in each page and in `scripts/changelog.template.html`. Keep them in sync. `navigation.js` adds dismissal to the native Features disclosure.
 
-Keep the `releases">Download` prefix for the Pages release rewrite, and `oauth/client.json` for provider sign-in. Comparison pages cite dated sources; recheck those claims when editing. `img/ui-*.webp` are crops of the app's design frames with sample content.
+Keep the `releases">Download` prefix for the Pages release rewrite, and `oauth/client.json` for provider sign-in. The comparison table links to the sources for each row. Check them when editing. The two old URLs redirect to the corresponding rows. `img/ui-*.webp` are crops of the app's design frames with sample content.
 
 The older demo loop and illustrations below are retained as reference assets, not loaded on the homepage.
 

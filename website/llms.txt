@@ -12,6 +12,7 @@ Hull is beta, free and open source (Apache 2.0). It runs on Apple silicon with m
 - [Inbox and Away](https://drewling.github.io/hull/inbox-away.html)
 - [Models, tools and routines](https://drewling.github.io/hull/models-tools.html)
 - [Download and set up](https://drewling.github.io/hull/download.html)
+- [Compare](https://drewling.github.io/hull/compare/): Hull beside other agent tools
 - [Changelog](https://drewling.github.io/hull/changelog.html)
 
 ## Guide
