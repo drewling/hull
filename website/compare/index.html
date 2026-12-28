@@ -89,6 +89,7 @@
   <link rel="stylesheet" href="../base.css">
   <link rel="stylesheet" href="../site.css">
   <link rel="stylesheet" href="compare.css">
+  <script defer src="compare.js"></script>
   <script defer src="../navigation.js"></script>
 </head>
 <body class="page comparison">
@@ -143,84 +144,382 @@
   <main id="main" class="wrap">
     <div class="comparison-intro">
       <h1>Compare AI agent tools.</h1>
-      <p>Hull brings a team of agents together on your Mac. Compare that with a workspace per ticket, a cloud assistant or a repeatable workflow.</p>
+      <p>Hull is a native Mac app built in Rust with GPUI. Mix providers across your team, all working at once. Answer every agent’s questions from one Inbox.</p>
+      <p class="footprint"><a href="https://github.com/drewling/hull/releases/tag/v0.1.1-beta.85">53.7 MB ZIP</a> · beta.85 · 28 Dec 2026<br>Apple silicon · macOS 26 or later</p>
     </div>
-    <table role="table" aria-labelledby="compare-caption">
-      <caption id="compare-caption">Hull and alternatives by use case and workflow</caption>
-      <thead role="rowgroup">
-        <tr role="row">
-          <th scope="col" role="columnheader" id="tool">Tool</th>
-          <th scope="col" role="columnheader" id="fit">Choose it if…</th>
-          <th scope="col" role="columnheader" id="work">How it works</th>
-        </tr>
-      </thead>
-      <tbody role="rowgroup">
-        <tr id="hull" role="row">
-          <th id="name-hull" role="rowheader" scope="row" headers="tool">Hull</th>
-          <td role="cell" headers="name-hull fit"><span class="field-name" aria-hidden="true">Choose it if…</span>You want a project lead to divide up the work and bring decisions back to you.</td>
-          <td role="cell" headers="name-hull work"><span class="field-name" aria-hidden="true">How it works</span>Choose a model for each agent on your Mac. Questions go to one Inbox. Away can answer routine ones and brief you when you return.
-            <div class="references"><a href="https://drewling.github.io/hull/docs/seats/" aria-label="Hull: Project leads">Project leads<svg aria-hidden="true"><use href="#arrow"/></svg></a><a href="https://drewling.github.io/hull/docs/inbox-and-away/" aria-label="Hull: Inbox and Away">Inbox and Away<svg aria-hidden="true"><use href="#arrow"/></svg></a><a href="https://drewling.github.io/hull/docs/providers/" aria-label="Hull: Models">Models<svg aria-hidden="true"><use href="#arrow"/></svg></a></div>
-          </td>
-        </tr>
-        <tr id="conductor" role="row">
-          <th id="name-conductor" role="rowheader" scope="row" headers="tool">Conductor</th>
-          <td role="cell" headers="name-conductor fit"><span class="field-name" aria-hidden="true">Choose it if…</span>You want to work on separate tickets in parallel, then review each pull request.</td>
-          <td role="cell" headers="name-conductor work"><span class="field-name" aria-hidden="true">How it works</span>Each workspace has its own Git worktree and branch. Review the diff, open a pull request and merge in Conductor.
-            <div class="references"><a href="https://www.conductor.build/docs/concepts/git-worktrees" aria-label="Conductor: Worktrees">Worktrees<svg aria-hidden="true"><use href="#arrow"/></svg></a><a href="https://www.conductor.build/docs" aria-label="Conductor: Review flow">Review flow<svg aria-hidden="true"><use href="#arrow"/></svg></a></div>
-          </td>
-        </tr>
-        <tr id="claude-code-agent-teams" role="row">
-          <th id="name-claude-code-agent-teams" role="rowheader" scope="row" headers="tool">Claude Code agent teams</th>
-          <td role="cell" headers="name-claude-code-agent-teams fit"><span class="field-name" aria-hidden="true">Choose it if…</span>You want Claude Code teammates to investigate different causes of a bug in your terminal.</td>
-          <td role="cell" headers="name-claude-code-agent-teams work"><span class="field-name" aria-hidden="true">How it works</span>One session leads. Teammates share a task list and message each other. You can work in one terminal or split panes.
-            <div class="references"><a href="https://code.claude.com/docs/en/agent-teams" aria-label="Claude Code agent teams: Agent teams">Agent teams<svg aria-hidden="true"><use href="#arrow"/></svg></a></div>
-          </td>
-        </tr>
-        <tr id="orca" role="row">
-          <th id="name-orca" role="rowheader" scope="row" headers="tool">Orca</th>
-          <td role="cell" headers="name-orca fit"><span class="field-name" aria-hidden="true">Choose it if…</span>You want coding agents to keep working on a remote machine when you close your laptop.</td>
-          <td role="cell" headers="name-orca work"><span class="field-name" aria-hidden="true">How it works</span>Run Claude Code or Codex on an SSH host or in a cloud workspace. Send failing checks or review comments back to the agent.
-            <div class="references"><a href="https://github.com/stablyai/orca" aria-label="Orca: Orca by Stably">Orca by Stably<svg aria-hidden="true"><use href="#arrow"/></svg></a></div>
-          </td>
-        </tr>
-        <tr id="t3-code" role="row">
-          <th id="name-t3-code" role="rowheader" scope="row" headers="tool">T3 Code</th>
-          <td role="cell" headers="name-t3-code fit"><span class="field-name" aria-hidden="true">Choose it if…</span>You want to switch between your computer and phone without losing the thread.</td>
-          <td role="cell" headers="name-t3-code work"><span class="field-name" aria-hidden="true">How it works</span>Desktop, web and phone clients share one server. Review changes from agents such as Claude Code and Codex, then open a pull request.
-            <div class="references"><a href="https://github.com/pingdotgg/t3code" aria-label="T3 Code: T3 Code guide">T3 Code guide<svg aria-hidden="true"><use href="#arrow"/></svg></a></div>
-          </td>
-        </tr>
-        <tr id="claude-duet" role="row">
-          <th id="name-claude-duet" role="rowheader" scope="row" headers="tool">Claude Duet</th>
-          <td role="cell" headers="name-claude-duet fit"><span class="field-name" aria-hidden="true">Choose it if…</span>You want a morning brief and help preparing for meetings without asking each time.</td>
-          <td role="cell" headers="name-claude-duet work"><span class="field-name" aria-hidden="true">How it works</span>Duet works on a cloud computer. With your permission, it can use sites you’re signed in to through Chrome.
-            <div class="references"><a href="https://claude.com/product/claude-duet" aria-label="Claude Duet: Claude Duet overview">Claude Duet overview<svg aria-hidden="true"><use href="#arrow"/></svg></a></div>
-          </td>
-        </tr>
-        <tr id="openai-dots" role="row">
-          <th id="name-openai-dots" role="rowheader" scope="row" headers="tool">OpenAI dots</th>
-          <td role="cell" headers="name-openai-dots fit"><span class="field-name" aria-hidden="true">Choose it if…</span>You want a ChatGPT agent to watch for changes and check with you before acting.</td>
-          <td role="cell" headers="name-openai-dots work"><span class="field-name" aria-hidden="true">How it works</span>Each dot has a cloud computer. Set rules for what it can do, what needs approval and what to block.
-            <div class="references"><a href="https://openai.com/index/introducing-dots/" aria-label="OpenAI dots: Introducing dots">Introducing dots<svg aria-hidden="true"><use href="#arrow"/></svg></a></div>
-          </td>
-        </tr>
-        <tr id="grok-bot" role="row">
-          <th id="name-grok-bot" role="rowheader" scope="row" headers="tool">Grok Bot</th>
-          <td role="cell" headers="name-grok-bot fit"><span class="field-name" aria-hidden="true">Choose it if…</span>You want several bots in the same group conversation on Grok.</td>
-          <td role="cell" headers="name-grok-bot work"><span class="field-name" aria-hidden="true">How it works</span>Bots run on their own machines and keep working after you leave. Return to their threads in the browser.
-            <div class="references"><a href="https://grok.com/release-notes" aria-label="Grok Bot: Grok release notes">Grok release notes<svg aria-hidden="true"><use href="#arrow"/></svg></a></div>
-          </td>
-        </tr>
-        <tr id="n8n" role="row">
-          <th id="name-n8n" role="rowheader" scope="row" headers="tool">n8n</th>
-          <td role="cell" headers="name-n8n fit"><span class="field-name" aria-hidden="true">Choose it if…</span>You want workflow automation with an agent deciding which tools to call at one step.</td>
-          <td role="cell" headers="name-n8n work"><span class="field-name" aria-hidden="true">How it works</span>Build the workflow in n8n Cloud or host it yourself. Connect a chat model and tools to the AI Agent node.
-            <div class="references"><a href="https://docs.n8n.io/integrations/builtin/cluster-nodes/root-nodes/n8n-nodes-langchain.agent/" aria-label="n8n: AI Agent node">AI Agent node<svg aria-hidden="true"><use href="#arrow"/></svg></a><a href="https://docs.n8n.io/choose-n8n/" aria-label="n8n: Hosting">Hosting<svg aria-hidden="true"><use href="#arrow"/></svg></a></div>
-          </td>
-        </tr>
-      </tbody>
-    </table>
-    <p class="checked">Sources checked <time datetime="2026-12-27">27 December 2026</time>. <a href="https://github.com/drewling/hull/issues">Suggest a correction</a></p>
+    <div class="matrix-tools">
+      <div class="legend"><span><svg aria-hidden="true"><use href="#check"/></svg> Supported</span><span><i aria-hidden="true"></i> Partial</span><span>Unknown = not confirmed</span></div>
+      <div class="rival" hidden>
+        <label for="competitor">Compare Hull with</label>
+        <select id="competitor" aria-controls="matrix" autocomplete="off">
+          <option value="conductor">Conductor</option>
+          <option value="claude-code-agent-teams">Claude Code agent teams</option>
+          <option value="orca">Orca</option>
+          <option value="t3-code">T3 Code</option>
+          <option value="claude-duet">Claude Duet</option>
+          <option value="openai-dots">OpenAI dots</option>
+          <option value="grok-bot">Grok Bot</option>
+          <option value="n8n">n8n</option>
+        </select>
+      </div>
+      <div class="move" hidden>
+        <button type="button" title="Previous products" aria-label="Previous products" aria-controls="matrix"><svg aria-hidden="true"><use href="#arrow"/></svg></button>
+        <button type="button" title="Next products" aria-label="Next products" aria-controls="matrix"><svg aria-hidden="true"><use href="#arrow"/></svg></button>
+      </div>
+    </div>
+    <div class="viewport" role="region" aria-label="Feature comparison" tabindex="0">
+      <table id="matrix">
+        <caption>Features by product. Sources checked 28 December 2026.</caption>
+        <thead>
+          <tr>
+            <th scope="col">Feature</th>
+            <th scope="col" id="hull">Hull</th>
+            <th scope="col" id="conductor">Conductor</th>
+            <th scope="col" id="claude-code-agent-teams">Claude Code agent teams</th>
+            <th scope="col" id="orca">Orca</th>
+            <th scope="col" id="t3-code">T3 Code</th>
+            <th scope="col" id="claude-duet">Claude Duet</th>
+            <th scope="col" id="openai-dots">OpenAI dots</th>
+            <th scope="col" id="grok-bot">Grok Bot</th>
+            <th scope="col" id="n8n">n8n</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="band"><th id="group-team" scope="rowgroup" colspan="10"><span>Teams and projects</span></th></tr>
+          <tr>
+            <th scope="row" id="feature-team">A lead assigns work</th>
+            <td headers="group-team feature-team hull"><svg aria-hidden="true"><use href="#check"/></svg><span class="sr">Yes. </span>Project lead</td>
+            <td headers="group-team feature-team conductor"><svg aria-hidden="true"><use href="#check"/></svg><span class="sr">Yes. </span>Starts workspaces</td>
+            <td headers="group-team feature-team claude-code-agent-teams"><svg aria-hidden="true"><use href="#check"/></svg><span class="sr">Yes. </span>Enable teams first</td>
+            <td headers="group-team feature-team orca"><svg aria-hidden="true"><use href="#check"/></svg><span class="sr">Yes. </span>Orchestration CLI</td>
+            <td headers="group-team feature-team t3-code"><svg aria-hidden="true"><use href="#check"/></svg><span class="sr">Yes. </span>Delegate tasks</td>
+            <td headers="group-team feature-team claude-duet"><i aria-hidden="true"></i><span class="sr">Partial. </span>Can start Claude Code</td>
+            <td headers="group-team feature-team openai-dots"><i aria-hidden="true"></i><span class="sr">Partial. </span>Can start Codex tasks</td>
+            <td headers="group-team feature-team grok-bot"><i aria-hidden="true"></i><span class="sr">Partial. </span>Bot handoffs</td>
+            <td headers="group-team feature-team n8n"><svg aria-hidden="true"><use href="#check"/></svg><span class="sr">Yes. </span>AI Agent Tool node</td>
+          </tr>
+          <tr>
+            <th scope="row" id="feature-peers">Agents message each other</th>
+            <td headers="group-team feature-peers hull"><svg aria-hidden="true"><use href="#check"/></svg><span class="sr">Yes. </span>On by default</td>
+            <td headers="group-team feature-peers conductor"><span class="unknown">Unknown</span></td>
+            <td headers="group-team feature-peers claude-code-agent-teams"><svg aria-hidden="true"><use href="#check"/></svg><span class="sr">Yes. </span>Within a team</td>
+            <td headers="group-team feature-peers orca"><svg aria-hidden="true"><use href="#check"/></svg><span class="sr">Yes. </span>CLI send</td>
+            <td headers="group-team feature-peers t3-code"><span class="unknown">Unknown</span></td>
+            <td headers="group-team feature-peers claude-duet"><i aria-hidden="true"></i><span class="sr">Partial. </span>Messages to Claude Code</td>
+            <td headers="group-team feature-peers openai-dots"><span class="unknown">Unknown</span></td>
+            <td headers="group-team feature-peers grok-bot"><svg aria-hidden="true"><use href="#check"/></svg><span class="sr">Yes. </span>Bot to Bot</td>
+            <td headers="group-team feature-peers n8n"><span class="unknown">Unknown</span></td>
+          </tr>
+          <tr>
+            <th scope="row" id="feature-cross">Messages across projects</th>
+            <td headers="group-team feature-cross hull"><svg aria-hidden="true"><use href="#check"/></svg><span class="sr">Yes. </span>On by default</td>
+            <td headers="group-team feature-cross conductor"><span class="unknown">Unknown</span></td>
+            <td headers="group-team feature-cross claude-code-agent-teams"><i aria-hidden="true"></i><span class="sr">Partial. </span>Separate sessions</td>
+            <td headers="group-team feature-cross orca"><span class="unknown">Unknown</span></td>
+            <td headers="group-team feature-cross t3-code"><span class="unknown">Unknown</span></td>
+            <td headers="group-team feature-cross claude-duet"><span class="unknown">Unknown</span></td>
+            <td headers="group-team feature-cross openai-dots"><span class="unknown">Unknown</span></td>
+            <td headers="group-team feature-cross grok-bot"><span class="unknown">Unknown</span></td>
+            <td headers="group-team feature-cross n8n"><span class="unknown">Unknown</span></td>
+          </tr>
+        </tbody>
+        <tbody>
+          <tr class="band"><th id="group-parallel" scope="rowgroup" colspan="10"><span>Models and providers</span></th></tr>
+          <tr>
+            <th scope="row" id="feature-parallel">Different models at once</th>
+            <td headers="group-parallel feature-parallel hull"><svg aria-hidden="true"><use href="#check"/></svg><span class="sr">Yes. </span>One per agent</td>
+            <td headers="group-parallel feature-parallel conductor"><svg aria-hidden="true"><use href="#check"/></svg><span class="sr">Yes. </span>Per chat</td>
+            <td headers="group-parallel feature-parallel claude-code-agent-teams"><svg aria-hidden="true"><use href="#check"/></svg><span class="sr">Yes. </span>Per teammate</td>
+            <td headers="group-parallel feature-parallel orca"><span class="unknown">Unknown</span></td>
+            <td headers="group-parallel feature-parallel t3-code"><svg aria-hidden="true"><use href="#check"/></svg><span class="sr">Yes. </span>Parallel delegates</td>
+            <td headers="group-parallel feature-parallel claude-duet"><span class="unknown">Unknown</span></td>
+            <td headers="group-parallel feature-parallel openai-dots"><span class="unknown">Unknown</span></td>
+            <td headers="group-parallel feature-parallel grok-bot"><span class="unknown">Unknown</span></td>
+            <td headers="group-parallel feature-parallel n8n"><i aria-hidden="true"></i><span class="sr">Partial. </span>Models in one workflow</td>
+          </tr>
+          <tr>
+            <th scope="row" id="feature-provider">Provider per agent</th>
+            <td headers="group-parallel feature-provider hull"><svg aria-hidden="true"><use href="#check"/></svg><span class="sr">Yes. </span>Mix providers</td>
+            <td headers="group-parallel feature-provider conductor"><i aria-hidden="true"></i><span class="sr">Partial. </span>Per chat</td>
+            <td headers="group-parallel feature-provider claude-code-agent-teams"><span class="unknown">Unknown</span></td>
+            <td headers="group-parallel feature-provider orca"><span class="unknown">Unknown</span></td>
+            <td headers="group-parallel feature-provider t3-code"><svg aria-hidden="true"><use href="#check"/></svg><span class="sr">Yes. </span>Per delegate</td>
+            <td headers="group-parallel feature-provider claude-duet"><span class="unknown">Unknown</span></td>
+            <td headers="group-parallel feature-provider openai-dots"><span class="unknown">Unknown</span></td>
+            <td headers="group-parallel feature-provider grok-bot">Bot picks model</td>
+            <td headers="group-parallel feature-provider n8n"><svg aria-hidden="true"><use href="#check"/></svg><span class="sr">Yes. </span>Connect model nodes</td>
+          </tr>
+          <tr>
+            <th scope="row" id="feature-local">Local models</th>
+            <td headers="group-parallel feature-local hull"><svg aria-hidden="true"><use href="#check"/></svg><span class="sr">Yes. </span>Ollama or LM Studio server</td>
+            <td headers="group-parallel feature-local conductor"><svg aria-hidden="true"><use href="#check"/></svg><span class="sr">Yes. </span>Via OpenCode</td>
+            <td headers="group-parallel feature-local claude-code-agent-teams"><span class="unknown">Unknown</span></td>
+            <td headers="group-parallel feature-local orca"><span class="unknown">Unknown</span></td>
+            <td headers="group-parallel feature-local t3-code"><span class="unknown">Unknown</span></td>
+            <td headers="group-parallel feature-local claude-duet"><span class="unknown">Unknown</span></td>
+            <td headers="group-parallel feature-local openai-dots"><span class="unknown">Unknown</span></td>
+            <td headers="group-parallel feature-local grok-bot"><span class="unknown">Unknown</span></td>
+            <td headers="group-parallel feature-local n8n"><svg aria-hidden="true"><use href="#check"/></svg><span class="sr">Yes. </span>Ollama node</td>
+          </tr>
+        </tbody>
+        <tbody>
+          <tr class="band"><th id="group-inbox" scope="rowgroup" colspan="10"><span>Supervision</span></th></tr>
+          <tr>
+            <th scope="row" id="feature-inbox">One inbox to answer questions</th>
+            <td headers="group-inbox feature-inbox hull"><svg aria-hidden="true"><use href="#check"/></svg><span class="sr">Yes. </span>Answer in place</td>
+            <td headers="group-inbox feature-inbox conductor"><i aria-hidden="true"></i><span class="sr">Partial. </span>Chat + sidebar flag</td>
+            <td headers="group-inbox feature-inbox claude-code-agent-teams"><i aria-hidden="true"></i><span class="sr">Partial. </span>Permission prompts in lead session</td>
+            <td headers="group-inbox feature-inbox orca"><i aria-hidden="true"></i><span class="sr">Partial. </span>Alerts only in cited guide</td>
+            <td headers="group-inbox feature-inbox t3-code"><i aria-hidden="true"></i><span class="sr">Partial. </span>Approvals in parent chat</td>
+            <td headers="group-inbox feature-inbox claude-duet"><i aria-hidden="true"></i><span class="sr">Partial. </span>Tasks needing input</td>
+            <td headers="group-inbox feature-inbox openai-dots"><i aria-hidden="true"></i><span class="sr">Partial. </span>Questions in chat</td>
+            <td headers="group-inbox feature-inbox grok-bot"><span class="unknown">Unknown</span></td>
+            <td headers="group-inbox feature-inbox n8n"><i aria-hidden="true"></i><span class="sr">Partial. </span>Approval via chat</td>
+          </tr>
+          <tr>
+            <th scope="row" id="feature-review">How you review</th>
+            <td headers="group-inbox feature-review hull">Ask a teammate</td>
+            <td headers="group-inbox feature-review conductor">Diff to pull request</td>
+            <td headers="group-inbox feature-review claude-code-agent-teams">Inspect teammates’ sessions</td>
+            <td headers="group-inbox feature-review orca">Annotate diffs</td>
+            <td headers="group-inbox feature-review t3-code">Review diffs</td>
+            <td headers="group-inbox feature-review claude-duet">Approval cards</td>
+            <td headers="group-inbox feature-review openai-dots">Review actions</td>
+            <td headers="group-inbox feature-review grok-bot">Review actions</td>
+            <td headers="group-inbox feature-review n8n">Approve tool calls</td>
+          </tr>
+          <tr>
+            <th scope="row" id="feature-away">Decisions while away</th>
+            <td headers="group-inbox feature-away hull"><svg aria-hidden="true"><use href="#check"/></svg><span class="sr">Yes. </span>Away on, Mac awake</td>
+            <td headers="group-inbox feature-away conductor"><span class="unknown">Unknown</span></td>
+            <td headers="group-inbox feature-away claude-code-agent-teams"><span class="unknown">Unknown</span></td>
+            <td headers="group-inbox feature-away orca"><span class="unknown">Unknown</span></td>
+            <td headers="group-inbox feature-away t3-code"><i aria-hidden="true"></i><span class="sr">Partial. </span>Auto mode</td>
+            <td headers="group-inbox feature-away claude-duet"><i aria-hidden="true"></i><span class="sr">Partial. </span>Standing rules</td>
+            <td headers="group-inbox feature-away openai-dots"><i aria-hidden="true"></i><span class="sr">Partial. </span>Custom rules</td>
+            <td headers="group-inbox feature-away grok-bot"><i aria-hidden="true"></i><span class="sr">Partial. </span>Auto Review</td>
+            <td headers="group-inbox feature-away n8n"><span class="unknown">Unknown</span></td>
+          </tr>
+          <tr>
+            <th scope="row" id="feature-schedule">Recurring work</th>
+            <td headers="group-inbox feature-schedule hull"><svg aria-hidden="true"><use href="#check"/></svg><span class="sr">Yes. </span>Hull open</td>
+            <td headers="group-inbox feature-schedule conductor"><span class="unknown">Unknown</span></td>
+            <td headers="group-inbox feature-schedule claude-code-agent-teams"><i aria-hidden="true"></i><span class="sr">Partial. </span>Claude Code /loop</td>
+            <td headers="group-inbox feature-schedule orca"><svg aria-hidden="true"><use href="#check"/></svg><span class="sr">Yes. </span>Bot schedules</td>
+            <td headers="group-inbox feature-schedule t3-code"><svg aria-hidden="true"><use href="#check"/></svg><span class="sr">Yes. </span>Scheduled tasks</td>
+            <td headers="group-inbox feature-schedule claude-duet"><svg aria-hidden="true"><use href="#check"/></svg><span class="sr">Yes. </span>Scheduled tasks</td>
+            <td headers="group-inbox feature-schedule openai-dots"><span class="unknown">Unknown</span></td>
+            <td headers="group-inbox feature-schedule grok-bot"><svg aria-hidden="true"><use href="#check"/></svg><span class="sr">Yes. </span>Routines</td>
+            <td headers="group-inbox feature-schedule n8n"><svg aria-hidden="true"><use href="#check"/></svg><span class="sr">Yes. </span>Schedule Trigger</td>
+          </tr>
+        </tbody>
+        <tbody>
+          <tr class="band"><th id="group-runtime" scope="rowgroup" colspan="10"><span>Runtime and setup</span></th></tr>
+          <tr>
+            <th scope="row" id="feature-runtime">Where work runs</th>
+            <td headers="group-runtime feature-runtime hull">On your Mac</td>
+            <td headers="group-runtime feature-runtime conductor">Local or cloud</td>
+            <td headers="group-runtime feature-runtime claude-code-agent-teams">Claude Code sessions</td>
+            <td headers="group-runtime feature-runtime orca">Local, SSH or cloud VM</td>
+            <td headers="group-runtime feature-runtime t3-code">Local or linked machines</td>
+            <td headers="group-runtime feature-runtime claude-duet">Cloud computer</td>
+            <td headers="group-runtime feature-runtime openai-dots">Cloud computer</td>
+            <td headers="group-runtime feature-runtime grok-bot">Hosted bots</td>
+            <td headers="group-runtime feature-runtime n8n">Cloud or self-hosted</td>
+          </tr>
+          <tr>
+            <th scope="row" id="feature-desktop">Desktop interface</th>
+            <td headers="group-runtime feature-desktop hull">Native Rust + GPUI</td>
+            <td headers="group-runtime feature-desktop conductor">Mac app</td>
+            <td headers="group-runtime feature-desktop claude-code-agent-teams">Terminal or split panes</td>
+            <td headers="group-runtime feature-desktop orca">Electron</td>
+            <td headers="group-runtime feature-desktop t3-code">Electron</td>
+            <td headers="group-runtime feature-desktop claude-duet">Mac app or web</td>
+            <td headers="group-runtime feature-desktop openai-dots">ChatGPT</td>
+            <td headers="group-runtime feature-desktop grok-bot">Grok web app</td>
+            <td headers="group-runtime feature-desktop n8n">Workflow editor</td>
+          </tr>
+          <tr>
+            <th scope="row" id="feature-git">Separate Git worktrees</th>
+            <td headers="group-runtime feature-git hull"><svg aria-hidden="true"><use href="#check"/></svg><span class="sr">Yes. </span>Optional per agent</td>
+            <td headers="group-runtime feature-git conductor"><svg aria-hidden="true"><use href="#check"/></svg><span class="sr">Yes. </span>Per workspace</td>
+            <td headers="group-runtime feature-git claude-code-agent-teams"><i aria-hidden="true"></i><span class="sr">Partial. </span>Separate CLI option</td>
+            <td headers="group-runtime feature-git orca"><svg aria-hidden="true"><use href="#check"/></svg><span class="sr">Yes. </span>Parallel worktrees</td>
+            <td headers="group-runtime feature-git t3-code"><svg aria-hidden="true"><use href="#check"/></svg><span class="sr">Yes. </span>Per thread</td>
+            <td headers="group-runtime feature-git claude-duet"><span class="unknown">Unknown</span></td>
+            <td headers="group-runtime feature-git openai-dots"><span class="unknown">Unknown</span></td>
+            <td headers="group-runtime feature-git grok-bot"><span class="unknown">Unknown</span></td>
+            <td headers="group-runtime feature-git n8n"><span class="unknown">Unknown</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <details class="evidence" id="sources">
+      <summary>Sources by feature · 28 December 2026</summary>
+      <p>Partial means a narrower or related feature. Unknown means the sources below didn’t confirm the feature, not that it’s missing.</p>
+      <p>Hull: <a href="https://github.com/drewling/hull/releases/tag/v0.1.1-beta.85">v0.1.1-beta.85 ZIP</a> (53,695,044 bytes), <a href="https://drewling.github.io/hull/download.html">system requirements</a> and <a href="https://github.com/drewling/hull/blob/v0.1.1-beta.85/crates/runtime/src/tools/chat_history.rs">chat history</a>. Download size is not a speed test.</p>
+      <ul class="by-feature">
+        <li><details><summary>A lead assigns work</summary><ul>
+          <li><a href="https://drewling.github.io/hull/docs/seats/" aria-label="Hull: A lead assigns work, ">Hull</a></li>
+          <li><a href="https://www.conductor.build/changelog" aria-label="Conductor: A lead assigns work, ">Conductor</a></li>
+          <li><a href="https://code.claude.com/docs/en/agent-teams" aria-label="Claude Code agent teams: A lead assigns work, ">Claude Code agent teams</a></li>
+          <li><a href="https://orca.dev/docs/cli/orchestration" aria-label="Orca: A lead assigns work, ">Orca</a></li>
+          <li><a href="https://raw.githubusercontent.com/pingdotgg/t3code/main/docs/user/subagents.md" aria-label="T3 Code: A lead assigns work, ">T3 Code</a></li>
+          <li><a href="https://support.claude.com/en/articles/17631495-get-started-with-claude-duet" aria-label="Claude Duet: A lead assigns work, ">Claude Duet</a></li>
+          <li><a href="https://openai.com/index/introducing-dots/" aria-label="OpenAI dots: A lead assigns work, ">OpenAI dots</a></li>
+          <li><a href="https://docs.grok.com/grok-bot/chat-and-collaboration" aria-label="Grok Bot: A lead assigns work, ">Grok Bot</a></li>
+          <li><a href="https://docs.n8n.io/integrations/builtin/cluster-nodes/sub-nodes/n8n-nodes-langchain.toolaiagent/" aria-label="n8n: A lead assigns work, ">n8n</a></li>
+        </ul></details></li>
+        <li><details><summary>Agents message each other</summary><ul>
+          <li><a href="https://github.com/drewling/hull/blob/v0.1.1-beta.85/crates/runtime/src/tools/messaging.rs" aria-label="Hull: Agents message each other, ">Hull</a></li>
+          <li><a href="https://www.conductor.build/docs/concepts/parallel-agents" aria-label="Conductor: Agents message each other, ">Conductor</a></li>
+          <li><a href="https://code.claude.com/docs/en/agent-teams" aria-label="Claude Code agent teams: Agents message each other, ">Claude Code agent teams</a></li>
+          <li><a href="https://orca.dev/docs/cli/orchestration" aria-label="Orca: Agents message each other, ">Orca</a></li>
+          <li><a href="https://raw.githubusercontent.com/pingdotgg/t3code/main/docs/user/subagents.md" aria-label="T3 Code: Agents message each other, ">T3 Code</a></li>
+          <li><a href="https://support.claude.com/en/articles/17631495-get-started-with-claude-duet" aria-label="Claude Duet: Agents message each other, ">Claude Duet</a></li>
+          <li><a href="https://openai.com/index/introducing-dots/" aria-label="OpenAI dots: Agents message each other, ">OpenAI dots</a></li>
+          <li><a href="https://docs.grok.com/grok-bot/chat-and-collaboration" aria-label="Grok Bot: Agents message each other, ">Grok Bot</a></li>
+          <li><a href="https://docs.n8n.io/integrations/builtin/cluster-nodes/sub-nodes/n8n-nodes-langchain.toolaiagent/" aria-label="n8n: Agents message each other, ">n8n</a></li>
+        </ul></details></li>
+        <li><details><summary>Messages across projects</summary><ul>
+          <li><a href="https://github.com/drewling/hull/blob/v0.1.1-beta.85/crates/runtime/src/tools/messaging.rs" aria-label="Hull: Messages across projects, ">Hull</a></li>
+          <li><a href="https://www.conductor.build/docs/concepts/parallel-agents" aria-label="Conductor: Messages across projects, ">Conductor</a></li>
+          <li><a href="https://code.claude.com/docs/en/cross-session-messaging" aria-label="Claude Code agent teams: Messages across projects, ">Claude Code agent teams</a></li>
+          <li><a href="https://orca.dev/docs/cli/orchestration" aria-label="Orca: Messages across projects, ">Orca</a></li>
+          <li><a href="https://raw.githubusercontent.com/pingdotgg/t3code/main/docs/user/subagents.md" aria-label="T3 Code: Messages across projects, ">T3 Code</a></li>
+          <li><a href="https://support.claude.com/en/articles/17631495-get-started-with-claude-duet" aria-label="Claude Duet: Messages across projects, ">Claude Duet</a></li>
+          <li><a href="https://openai.com/index/introducing-dots/" aria-label="OpenAI dots: Messages across projects, ">OpenAI dots</a></li>
+          <li><a href="https://docs.grok.com/grok-bot/chat-and-collaboration" aria-label="Grok Bot: Messages across projects, ">Grok Bot</a></li>
+          <li><a href="https://docs.n8n.io/integrations/builtin/cluster-nodes/sub-nodes/n8n-nodes-langchain.toolaiagent/" aria-label="n8n: Messages across projects, ">n8n</a></li>
+        </ul></details></li>
+        <li><details><summary>Different models at once</summary><ul>
+          <li><a href="https://drewling.github.io/hull/docs/providers/" aria-label="Hull: Different models at once, ">Hull</a> · <a href="https://github.com/drewling/hull/blob/v0.1.1-beta.85/crates/core/src/seat_model.rs" aria-label="Hull: Different models at once,  (more)">Hull (more)</a></li>
+          <li><a href="https://www.conductor.build/docs/reference/harnesses" aria-label="Conductor: Different models at once, ">Conductor</a> · <a href="https://www.conductor.build/docs/concepts/parallel-agents" aria-label="Conductor: Different models at once,  (more)">Conductor (more)</a></li>
+          <li><a href="https://code.claude.com/docs/en/agent-teams" aria-label="Claude Code agent teams: Different models at once, ">Claude Code agent teams</a></li>
+          <li><a href="https://github.com/stablyai/orca" aria-label="Orca: Different models at once, ">Orca</a></li>
+          <li><a href="https://raw.githubusercontent.com/pingdotgg/t3code/main/docs/user/subagents.md" aria-label="T3 Code: Different models at once, ">T3 Code</a></li>
+          <li><a href="https://claude.com/product/claude-duet" aria-label="Claude Duet: Different models at once, ">Claude Duet</a></li>
+          <li><a href="https://openai.com/index/introducing-dots/" aria-label="OpenAI dots: Different models at once, ">OpenAI dots</a></li>
+          <li><a href="https://docs.grok.com/grok-bot/faq" aria-label="Grok Bot: Different models at once, ">Grok Bot</a></li>
+          <li><a href="https://docs.n8n.io/advanced-ai/" aria-label="n8n: Different models at once, ">n8n</a></li>
+        </ul></details></li>
+        <li><details><summary>Provider per agent</summary><ul>
+          <li><a href="https://drewling.github.io/hull/docs/providers/" aria-label="Hull: Provider per agent, ">Hull</a> · <a href="https://github.com/drewling/hull/blob/v0.1.1-beta.85/crates/core/src/seat_model.rs" aria-label="Hull: Provider per agent,  (more)">Hull (more)</a></li>
+          <li><a href="https://www.conductor.build/docs/reference/harnesses" aria-label="Conductor: Provider per agent, ">Conductor</a></li>
+          <li><a href="https://code.claude.com/docs/en/agent-teams" aria-label="Claude Code agent teams: Provider per agent, ">Claude Code agent teams</a></li>
+          <li><a href="https://github.com/stablyai/orca" aria-label="Orca: Provider per agent, ">Orca</a></li>
+          <li><a href="https://raw.githubusercontent.com/pingdotgg/t3code/main/docs/user/subagents.md" aria-label="T3 Code: Provider per agent, ">T3 Code</a></li>
+          <li><a href="https://claude.com/product/claude-duet" aria-label="Claude Duet: Provider per agent, ">Claude Duet</a></li>
+          <li><a href="https://openai.com/index/introducing-dots/" aria-label="OpenAI dots: Provider per agent, ">OpenAI dots</a></li>
+          <li><a href="https://docs.grok.com/grok-bot/faq" aria-label="Grok Bot: Provider per agent, ">Grok Bot</a></li>
+          <li><a href="https://docs.n8n.io/advanced-ai/" aria-label="n8n: Provider per agent, ">n8n</a> · <a href="https://docs.n8n.io/integrations/builtin/cluster-nodes/sub-nodes/n8n-nodes-langchain.toolaiagent/" aria-label="n8n: Provider per agent,  (more)">n8n (more)</a></li>
+        </ul></details></li>
+        <li><details><summary>Local models</summary><ul>
+          <li><a href="https://github.com/drewling/hull/blob/v0.1.1-beta.85/crates/providers/src/adapters/chat_completions.rs" aria-label="Hull: Local models, ">Hull</a></li>
+          <li><a href="https://www.conductor.build/docs/reference/harnesses" aria-label="Conductor: Local models, ">Conductor</a></li>
+          <li><a href="https://code.claude.com/docs/en/agent-teams" aria-label="Claude Code agent teams: Local models, ">Claude Code agent teams</a></li>
+          <li><a href="https://github.com/stablyai/orca" aria-label="Orca: Local models, ">Orca</a></li>
+          <li><a href="https://github.com/pingdotgg/t3code" aria-label="T3 Code: Local models, ">T3 Code</a></li>
+          <li><a href="https://claude.com/product/claude-duet" aria-label="Claude Duet: Local models, ">Claude Duet</a></li>
+          <li><a href="https://openai.com/index/introducing-dots/" aria-label="OpenAI dots: Local models, ">OpenAI dots</a></li>
+          <li><a href="https://docs.grok.com/grok-bot/faq" aria-label="Grok Bot: Local models, ">Grok Bot</a></li>
+          <li><a href="https://docs.n8n.io/integrations/builtin/cluster-nodes/sub-nodes/n8n-nodes-langchain.lmchatollama/" aria-label="n8n: Local models, ">n8n</a></li>
+        </ul></details></li>
+        <li><details><summary>One inbox to answer questions</summary><ul>
+          <li><a href="https://drewling.github.io/hull/docs/inbox-and-away/" aria-label="Hull: One inbox to answer questions, ">Hull</a></li>
+          <li><a href="https://www.conductor.build/changelog" aria-label="Conductor: One inbox to answer questions, ">Conductor</a></li>
+          <li><a href="https://code.claude.com/docs/en/agent-teams" aria-label="Claude Code agent teams: One inbox to answer questions, ">Claude Code agent teams</a></li>
+          <li><a href="https://orca.dev/docs/notifications" aria-label="Orca: One inbox to answer questions, ">Orca</a></li>
+          <li><a href="https://raw.githubusercontent.com/pingdotgg/t3code/main/docs/user/permission-modes.md" aria-label="T3 Code: One inbox to answer questions, ">T3 Code</a></li>
+          <li><a href="https://support.claude.com/en/articles/17631495-get-started-with-claude-duet" aria-label="Claude Duet: One inbox to answer questions, ">Claude Duet</a></li>
+          <li><a href="https://openai.com/index/introducing-dots/" aria-label="OpenAI dots: One inbox to answer questions, ">OpenAI dots</a></li>
+          <li><a href="https://docs.grok.com/grok-bot/approvals-security-and-privacy" aria-label="Grok Bot: One inbox to answer questions, ">Grok Bot</a></li>
+          <li><a href="https://docs.n8n.io/advanced-ai/human-in-the-loop-tools/" aria-label="n8n: One inbox to answer questions, ">n8n</a></li>
+        </ul></details></li>
+        <li><details><summary>How you review</summary><ul>
+          <li><a href="https://drewling.github.io/hull/docs/seats/" aria-label="Hull: How you review, ">Hull</a></li>
+          <li><a href="https://www.conductor.build/docs" aria-label="Conductor: How you review, ">Conductor</a></li>
+          <li><a href="https://code.claude.com/docs/en/agent-teams" aria-label="Claude Code agent teams: How you review, ">Claude Code agent teams</a></li>
+          <li><a href="https://github.com/stablyai/orca" aria-label="Orca: How you review, ">Orca</a></li>
+          <li><a href="https://github.com/pingdotgg/t3code" aria-label="T3 Code: How you review, ">T3 Code</a></li>
+          <li><a href="https://support.claude.com/en/articles/17631495-get-started-with-claude-duet" aria-label="Claude Duet: How you review, ">Claude Duet</a></li>
+          <li><a href="https://openai.com/index/introducing-dots/" aria-label="OpenAI dots: How you review, ">OpenAI dots</a></li>
+          <li><a href="https://docs.grok.com/grok-bot/approvals-security-and-privacy" aria-label="Grok Bot: How you review, ">Grok Bot</a></li>
+          <li><a href="https://docs.n8n.io/advanced-ai/human-in-the-loop-tools/" aria-label="n8n: How you review, ">n8n</a></li>
+        </ul></details></li>
+        <li><details><summary>Decisions while away</summary><ul>
+          <li><a href="https://drewling.github.io/hull/docs/inbox-and-away/" aria-label="Hull: Decisions while away, ">Hull</a></li>
+          <li><a href="https://www.conductor.build/changelog" aria-label="Conductor: Decisions while away, ">Conductor</a></li>
+          <li><a href="https://code.claude.com/docs/en/agent-teams" aria-label="Claude Code agent teams: Decisions while away, ">Claude Code agent teams</a></li>
+          <li><a href="https://orca.dev/docs/bots" aria-label="Orca: Decisions while away, ">Orca</a></li>
+          <li><a href="https://raw.githubusercontent.com/pingdotgg/t3code/main/docs/user/permission-modes.md" aria-label="T3 Code: Decisions while away, ">T3 Code</a></li>
+          <li><a href="https://claude.com/product/claude-duet" aria-label="Claude Duet: Decisions while away, ">Claude Duet</a></li>
+          <li><a href="https://openai.com/index/introducing-dots/" aria-label="OpenAI dots: Decisions while away, ">OpenAI dots</a></li>
+          <li><a href="https://docs.grok.com/grok-bot/approvals-security-and-privacy" aria-label="Grok Bot: Decisions while away, ">Grok Bot</a></li>
+          <li><a href="https://docs.n8n.io/advanced-ai/human-in-the-loop-tools/" aria-label="n8n: Decisions while away, ">n8n</a></li>
+        </ul></details></li>
+        <li><details><summary>Recurring work</summary><ul>
+          <li><a href="https://drewling.github.io/hull/docs/routines/" aria-label="Hull: Recurring work, ">Hull</a></li>
+          <li><a href="https://www.conductor.build/changelog" aria-label="Conductor: Recurring work, ">Conductor</a></li>
+          <li><a href="https://code.claude.com/docs/en/scheduled-tasks" aria-label="Claude Code agent teams: Recurring work, ">Claude Code agent teams</a></li>
+          <li><a href="https://github.com/stablyai/orca" aria-label="Orca: Recurring work, ">Orca</a></li>
+          <li><a href="https://raw.githubusercontent.com/pingdotgg/t3code/main/docs/user/workflows.md" aria-label="T3 Code: Recurring work, ">T3 Code</a></li>
+          <li><a href="https://claude.com/product/claude-duet" aria-label="Claude Duet: Recurring work, ">Claude Duet</a></li>
+          <li><a href="https://openai.com/index/introducing-dots/" aria-label="OpenAI dots: Recurring work, ">OpenAI dots</a></li>
+          <li><a href="https://docs.grok.com/grok-bot/skills-routines-and-automations" aria-label="Grok Bot: Recurring work, ">Grok Bot</a></li>
+          <li><a href="https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.scheduletrigger/" aria-label="n8n: Recurring work, ">n8n</a></li>
+        </ul></details></li>
+        <li><details><summary>Where work runs</summary><ul>
+          <li><a href="https://drewling.github.io/hull/download.html" aria-label="Hull: Where work runs, ">Hull</a></li>
+          <li><a href="https://www.conductor.build/docs/reference/harnesses" aria-label="Conductor: Where work runs, ">Conductor</a></li>
+          <li><a href="https://code.claude.com/docs/en/agent-teams" aria-label="Claude Code agent teams: Where work runs, ">Claude Code agent teams</a></li>
+          <li><a href="https://github.com/stablyai/orca" aria-label="Orca: Where work runs, ">Orca</a></li>
+          <li><a href="https://raw.githubusercontent.com/pingdotgg/t3code/main/docs/user/subagents.md" aria-label="T3 Code: Where work runs, ">T3 Code</a> · <a href="https://github.com/pingdotgg/t3code" aria-label="T3 Code: Where work runs,  (more)">T3 Code (more)</a></li>
+          <li><a href="https://claude.com/product/claude-duet" aria-label="Claude Duet: Where work runs, ">Claude Duet</a></li>
+          <li><a href="https://openai.com/index/introducing-dots/" aria-label="OpenAI dots: Where work runs, ">OpenAI dots</a></li>
+          <li><a href="https://grok.com/release-notes" aria-label="Grok Bot: Where work runs, ">Grok Bot</a></li>
+          <li><a href="https://docs.n8n.io/choose-n8n/" aria-label="n8n: Where work runs, ">n8n</a></li>
+        </ul></details></li>
+        <li><details><summary>Desktop interface</summary><ul>
+          <li><a href="https://github.com/drewling/hull/blob/v0.1.1-beta.85/Cargo.toml" aria-label="Hull: Desktop interface, ">Hull</a></li>
+          <li><a href="https://www.conductor.build/docs" aria-label="Conductor: Desktop interface, ">Conductor</a></li>
+          <li><a href="https://code.claude.com/docs/en/agent-teams" aria-label="Claude Code agent teams: Desktop interface, ">Claude Code agent teams</a></li>
+          <li><a href="https://raw.githubusercontent.com/stablyai/orca/main/package.json" aria-label="Orca: Desktop interface, ">Orca</a></li>
+          <li><a href="https://raw.githubusercontent.com/pingdotgg/t3code/main/apps/desktop/package.json" aria-label="T3 Code: Desktop interface, ">T3 Code</a></li>
+          <li><a href="https://claude.com/product/claude-duet" aria-label="Claude Duet: Desktop interface, ">Claude Duet</a></li>
+          <li><a href="https://openai.com/index/introducing-dots/" aria-label="OpenAI dots: Desktop interface, ">OpenAI dots</a></li>
+          <li><a href="https://grok.com/release-notes" aria-label="Grok Bot: Desktop interface, ">Grok Bot</a></li>
+          <li><a href="https://docs.n8n.io/advanced-ai/" aria-label="n8n: Desktop interface, ">n8n</a></li>
+        </ul></details></li>
+        <li><details><summary>Separate Git worktrees</summary><ul>
+          <li><a href="https://github.com/drewling/hull/blob/v0.1.1-beta.85/crates/runtime/src/seat_checkout.rs" aria-label="Hull: Separate Git worktrees, ">Hull</a></li>
+          <li><a href="https://www.conductor.build/docs/concepts/git-worktrees" aria-label="Conductor: Separate Git worktrees, ">Conductor</a></li>
+          <li><a href="https://code.claude.com/docs/en/worktrees" aria-label="Claude Code agent teams: Separate Git worktrees, ">Claude Code agent teams</a></li>
+          <li><a href="https://github.com/stablyai/orca" aria-label="Orca: Separate Git worktrees, ">Orca</a></li>
+          <li><a href="https://github.com/pingdotgg/t3code" aria-label="T3 Code: Separate Git worktrees, ">T3 Code</a></li>
+          <li><a href="https://claude.com/product/claude-duet" aria-label="Claude Duet: Separate Git worktrees, ">Claude Duet</a></li>
+          <li><a href="https://openai.com/index/introducing-dots/" aria-label="OpenAI dots: Separate Git worktrees, ">OpenAI dots</a></li>
+          <li><a href="https://grok.com/release-notes" aria-label="Grok Bot: Separate Git worktrees, ">Grok Bot</a></li>
+          <li><a href="https://docs.n8n.io/advanced-ai/" aria-label="n8n: Separate Git worktrees, ">n8n</a></li>
+        </ul></details></li>
+      </ul>
+    </details>
+    <section class="handoff" aria-labelledby="example-title">
+      <h2 id="example-title">One stock check, two projects.</h2>
+      <p>Agents can message each other, across projects too, and get the answer back.</p>
+      <p>Open two folders as projects, Shop and Warehouse. In Warehouse, put “42 blue mugs” in <code>stock.txt</code>. Ask the Shop lead to get the count from the Warehouse lead.</p>
+      <div class="example">
+        <blockquote><strong>Shop lead → Warehouse lead</strong>How many blue mugs are in stock? Check stock.txt.</blockquote>
+        <blockquote><strong>Warehouse lead → Shop lead</strong>42 blue mugs.</blockquote>
+      </div>
+      <p>Messages carry what an agent sends, not its whole chat. Teammates in a project can search each other’s chats.</p>
+    </section>
+    <section class="tradeoffs" aria-labelledby="trade-h">
+      <h2 id="trade-h">When another tool fits better</h2>
+      <p>For a separate branch and pull request per ticket, <a href="https://www.conductor.build/docs">Conductor</a> takes you from diff to merge. For a team in your terminal, <a href="https://code.claude.com/docs/en/agent-teams">Claude Code</a> lets you talk to teammates in split panes.</p>
+      <p>For coding on a remote machine, try <a href="https://github.com/stablyai/orca">Orca</a>. For a workflow you can host yourself, <a href="https://docs.n8n.io/choose-n8n/">n8n</a> gives you that choice.</p>
+    </section>
+    <p class="checked">Sources checked <time datetime="2026-12-28">28 December 2026</time>. <a href="https://github.com/drewling/hull/issues">Suggest a correction</a></p>
     <div class="compare-end">
       <a class="more" href="../teams.html">How teams work in Hull<svg aria-hidden="true"><use href="#arrow"/></svg></a>
       <a class="download" href="https://github.com/drewling/hull/releases">Download for Mac<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M17.5 1a5.8 5.8 0 0 1-1.3 3.8C15.2 6 14 6.6 12.6 6.5c-.1-1.3.5-2.7 1.4-3.7A6.3 6.3 0 0 1 17.5 1ZM21 8.4c-1.8 1.2-2.6 2.7-2.6 4.5 0 2 1.1 3.7 3.2 4.6-.6 1.6-1.2 2.7-2.1 3.9-1.1 1.4-1.8 2.1-3.1 2.1-1.2 0-2.1-.8-3.8-.8-1.6 0-2.6.8-3.8.8-1.3 0-2.3-.9-3.3-2.3-1.6-2.3-2.8-5.3-2.8-8.1 0-3.9 2.5-6.6 5.8-6.6 1.7 0 3 1 4.1 1 1 0 2.5-1.1 4.3-1.1 1.7 0 3.1.7 4.1 2Z"/></svg></a>
