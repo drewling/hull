@@ -190,49 +190,6 @@ impl UpdatePlatform {
     }
 }
 
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub fn windows_update_fixture() -> AvailableUpdate {
-    synthetic_windows_update("v0.1.0-alpha.6", "- Windows fixture release")
-}
-
-#[cfg(all(windows, feature = "test-support"))]
-#[doc(hidden)]
-pub fn windows_handoff_release() -> AvailableUpdate {
-    synthetic_windows_update(
-        "v0.1.0-alpha.11",
-        "- Windows restart and recovery.\n- Preserve the project, instructions, and data.",
-    )
-}
-
-#[cfg(feature = "test-support")]
-fn synthetic_windows_update(tag: &str, notes: &str) -> AvailableUpdate {
-    let platform = UpdatePlatform::WindowsX64;
-    let archive_name = platform.archive_name(tag);
-    let asset = |name: &str| ReleaseAsset {
-        browser_download_url: format!("{DOWNLOAD_PREFIX}{tag}/{name}"),
-        name: name.to_owned(),
-    };
-    select_update(
-        "v0.1.0-alpha.5",
-        vec![Release {
-            tag_name: tag.to_owned(),
-            draft: false,
-            prerelease: true,
-            body: Some(notes.to_owned()),
-            assets: vec![
-                asset(&archive_name),
-                asset("SHA256SUMS.txt"),
-                asset(WINDOWS_MANIFEST),
-                asset(WINDOWS_SIGNATURE),
-            ],
-        }],
-        platform,
-    )
-    .unwrap()
-    .unwrap()
-}
-
 /// One release's notes in Markdown.
 #[derive(Clone, Debug)]
 pub struct VersionNotes {
