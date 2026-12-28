@@ -10,15 +10,17 @@
 .matrix-tools{margin-bottom:12px}
 .legend{gap:6px 16px;flex-wrap:wrap;font-size:14px;color:var(--quiet)}
 .legend span{gap:6px}
-.legend svg,#matrix svg{color:#116a4d;stroke-width:2.5;font-size:18px}
-.legend i,#matrix i{display:block;box-sizing:border-box;width:14px;height:14px;border:1.5px solid #785120;border-radius:50%;background:linear-gradient(to right,#785120 50%,transparent 50%)}
+.legend svg,#matrix svg{width:20px;height:20px;stroke-width:2.5}
+.mark-yes{color:#116a4d}
+.mark-no{color:#634d48}
+.mark-partial{color:#785120}
 .move{gap:8px}
 .comparison .move button{display:grid;place-items:center;margin:0;width:44px;height:44px;padding:0;background:white;color:var(--ink);box-shadow:inset 0 0 0 1px #bbb6ae;font-size:18px}
 .move button:first-child svg{transform:rotate(180deg)}
 .comparison .move button:hover:not(:disabled){background:#f5f2ef}
 .comparison .move button:active:not(:disabled){background:#ebe6dd}
 .comparison .move button:disabled{opacity:.4;cursor:default}
-.viewport{position:relative;--label:12rem;--column:10rem;scroll-snap-type:x mandatory;max-height:74vh;max-height:74dvh;overflow:auto;isolation:isolate;scroll-padding:84px 0 0 calc(var(--label) + var(--column));scroll-margin-top:1rem;scrollbar-width:thin;scrollbar-color:#a9a59f #f4f2ef}
+.viewport{position:relative;--label:14rem;--column:10rem;scroll-snap-type:x mandatory;max-height:74vh;max-height:74dvh;overflow:auto;isolation:isolate;scroll-padding:84px 0 0 calc(var(--label) + var(--column));scroll-margin-top:1rem;scrollbar-width:thin;scrollbar-color:#a9a59f #f4f2ef}
 #matrix{table-layout:fixed;border-spacing:0;width:calc(var(--label) + 9 * var(--column));font-size:15px;line-height:1.36;color:#383733;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 #matrix th,#matrix td{vertical-align:middle;text-align:center;padding:15px 12px;background:white;border-bottom:1px solid var(--rule)}
 #matrix th{font-weight:550;color:var(--ink)}
@@ -29,25 +31,14 @@
 #matrix thead th:nth-child(2){z-index:5;font-size:22px;color:#a23200;border-radius:14px 14px 0 0;background:#ffe8ce}
 #matrix .band th{position:static;padding:0;background:#f6f5f2;border:0}
 #matrix .band span{display:block;position:sticky;left:0;width:fit-content;max-width:80vw;padding:12px 10px;color:#514e49;font:550 14px/1.4 Aspekta,sans-serif}
-#matrix :is(svg,i){margin:0 auto 5px;display:block}
-#matrix .unknown{color:#68655f;font-size:.92em}
+#matrix svg{margin:auto;display:block}
 #matrix tbody tr:not(.band):hover>*{background-color:#f8f7f5}
 #matrix tbody tr:not(.band):hover td:nth-child(2){background-color:#ffebd4}
 #matrix th:target{text-decoration:underline;text-decoration-color:var(--action);text-underline-offset:5px}
 .comparison main :focus-visible{outline:2px solid #ad3500;outline-offset:3px}
-.comparison .evidence{margin:22px 0 0;color:var(--body);font-size:15px}
-.evidence summary{cursor:pointer;min-height:44px;padding-block:10px;font-weight:550;width:fit-content}
-.comparison .evidence p{font-size:15px;max-width:45em}
-.by-feature,.by-feature ul{margin:0;padding:0;list-style:none}
-.by-feature>li{border-bottom:1px solid var(--rule)}
-.by-feature{margin-top:20px;max-width:56rem}
-.by-feature ul{display:flex;flex-wrap:wrap;gap:0 18px}
-.comparison main :is(.evidence,.tradeoffs,.checked) a{color:var(--action);text-decoration:underline;text-underline-offset:3px}
-.by-feature a{display:inline-block;min-height:44px;line-height:44px;text-align:center}
 .comparison main section{padding:clamp(28px,4vw,60px) 0 16px;max-width:48rem}
 .comparison main h2{font-size:clamp(26px,3vw,38px);text-wrap:pretty}
 .comparison section p{margin-top:1em}
-.comparison .checked{font-size:14px;margin-top:22px}
 .compare-end{padding:44px 0}
 .comparison .more{margin:0}
 .comparison .footer .made-with{position:static;grid-column:1/-1;justify-self:end}
@@ -58,7 +49,7 @@
  .comparison .rival label{padding:0;min-height:0;font-weight:550;background:none;box-shadow:none;font-size:15px;cursor:default}
  .rival select{font:inherit;appearance:none;-webkit-appearance:none;border-radius:12px;background-image:none;font-size:16px;min-height:44px;padding:0 36px 0 13px;border:1px solid #908b84;color:var(--ink);background:white;border-radius:12px;max-width:100%;min-width:0;flex:1 1 16rem}
  .viewport{--label:min(29vw,145px);--column:min(30vw,155px)}
- .viewport.pair{--label:min(33%,145px);--column:min(31%,155px);max-height:none;overflow:visible}
+ .viewport.pair{--label:min(40%,180px);--column:min(24%,155px);max-height:none;overflow:visible}
  #matrix{font-size:14px}
  .pair #matrix{width:100%}
  #matrix thead th{font-size:15px}
@@ -73,7 +64,7 @@
  #matrix :is(td,th){padding:12px 4px}
  .comparison .rival label{font-size:14px}
 }
-@media(forced-colors:active){.legend i,#matrix i{border-color:CanvasText;border-left-width:6px}#matrix :is(td,th):nth-child(2){outline:1px solid CanvasText}}
+@media(forced-colors:active){.legend svg,#matrix svg{color:CanvasText}#matrix :is(td,th):nth-child(2){outline:1px solid CanvasText}}
 
 @media(min-width:861px){
  .viewport{container-type:inline-size}
@@ -88,5 +79,3 @@
 .example blockquote:first-child{margin:0 0 18px auto;background:var(--ink);color:white;border-radius:14px 14px 4px 14px}
 .example strong{display:block;font-size:14px;margin-bottom:4px}
 .comparison-intro .footprint{font-size:14px;line-height:1.55;color:var(--quiet);margin-top:12px}
-.footprint a{text-decoration:underline;text-underline-offset:3px}
-.comparison .evidence p+p{margin-top:12px}

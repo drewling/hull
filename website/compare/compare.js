@@ -1,4 +1,4 @@
-// The full table and all its citations are available without JavaScript.
+// The full table is available without JavaScript.
 (() => {
   const table = document.getElementById('matrix');
   const region = table.parentElement;
