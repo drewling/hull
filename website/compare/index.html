@@ -5,10 +5,10 @@
   <meta http-equiv="Content-Security-Policy" content="form-action 'none'; connect-src 'none'">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Hull vs Conductor, Claude Code agent teams and other AI tools</title>
-  <meta name="description" content="Compare Hull, Conductor, Claude Code agent teams, Orca, T3 Code, Claude Duet, OpenAI dots, Grok Bot and n8n by how you run and review work.">
+  <meta name="description" content="Compare Hull, Conductor, Claude Code agent teams, Orca, T3 Code, Claude Duet, OpenAI dots, Grok Bot and n8n on delegation, inbox, models, scheduling and where work runs.">
   <link rel="canonical" href="https://drewling.github.io/hull/compare/">
   <meta property="og:title" content="Hull vs Conductor, Claude Code agent teams and other AI tools">
-  <meta property="og:description" content="Compare Hull, Conductor, Claude Code agent teams, Orca, T3 Code, Claude Duet, OpenAI dots, Grok Bot and n8n by how you run and review work.">
+  <meta property="og:description" content="Compare Hull, Conductor, Claude Code agent teams, Orca, T3 Code, Claude Duet, OpenAI dots, Grok Bot and n8n on delegation, inbox, models, scheduling and where work runs.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://drewling.github.io/hull/compare/">
   <meta property="og:image" content="https://drewling.github.io/hull/og.png">
@@ -19,7 +19,7 @@
   "@type": "WebPage",
   "url": "https://drewling.github.io/hull/compare/",
   "name": "Hull vs Conductor, Claude Code agent teams and other AI tools",
-  "description": "Compare Hull, Conductor, Claude Code agent teams, Orca, T3 Code, Claude Duet, OpenAI dots, Grok Bot and n8n by how you run and review work.",
+  "description": "Compare Hull, Conductor, Claude Code agent teams, Orca, T3 Code, Claude Duet, OpenAI dots, Grok Bot and n8n on delegation, inbox, models, scheduling and where work runs.",
   "inLanguage": "en",
   "mainEntity": {
     "@type": "ItemList",
@@ -257,8 +257,8 @@
             <td headers="group-runtime feature-sleep hull"><svg aria-hidden="true" class="mark-no" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg><span class="sr">No</span></td>
             <td headers="group-runtime feature-sleep conductor"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
             <td headers="group-runtime feature-sleep claude-code-agent-teams"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
-            <td headers="group-runtime feature-sleep orca"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
-            <td headers="group-runtime feature-sleep t3-code"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
+            <td headers="group-runtime feature-sleep orca"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
+            <td headers="group-runtime feature-sleep t3-code"><svg aria-hidden="true" class="mark-partial" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg><span class="sr">Partial</span></td>
             <td headers="group-runtime feature-sleep claude-duet"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
             <td headers="group-runtime feature-sleep openai-dots"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
             <td headers="group-runtime feature-sleep grok-bot"><svg aria-hidden="true" class="mark-yes" viewBox="0 0 24 24"><use href="#check"/></svg><span class="sr">Yes</span></td>
@@ -267,23 +267,7 @@
         </tbody>
       </table>
     </div>
-    <section class="handoff" aria-labelledby="example-title">
-      <h2 id="example-title">One stock check, two projects.</h2>
-      <p>Agents can message teammates directly. By default they can also message agents in other projects and get a reply.</p>
-      <p>Open two folders as projects, Shop and Warehouse. In Warehouse, put “42 blue mugs” in <code>stock.txt</code>. Ask the Shop lead to get the count from the Warehouse lead.</p>
-      <div class="example">
-        <blockquote><strong>Shop lead → Warehouse lead</strong>How many blue mugs are in stock? Check stock.txt.</blockquote>
-        <blockquote><strong>Warehouse lead → Shop lead</strong>42 blue mugs.</blockquote>
-      </div>
-      <p>Messages carry what an agent sends, not its whole chat. Teammates in a project can search each other’s chats.</p>
-    </section>
-    <section class="tradeoffs" aria-labelledby="trade-h">
-      <h2 id="trade-h">When another tool fits better</h2>
-      <p>Conductor gives each workspace its own branch and takes you from diff to merge. Claude Code agent teams let you talk to teammates in split terminal panes.</p>
-      <p>Orca can keep coding on a remote machine while your laptop sleeps. With n8n you can host a workflow yourself and call an agent for just one step.</p>
-    </section>
     <div class="compare-end">
-      <a class="more" href="../teams.html">How teams work in Hull<svg aria-hidden="true"><use href="#arrow"/></svg></a>
       <a class="download" href="https://github.com/drewling/hull/releases">Download for Mac<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M17.5 1a5.8 5.8 0 0 1-1.3 3.8C15.2 6 14 6.6 12.6 6.5c-.1-1.3.5-2.7 1.4-3.7A6.3 6.3 0 0 1 17.5 1ZM21 8.4c-1.8 1.2-2.6 2.7-2.6 4.5 0 2 1.1 3.7 3.2 4.6-.6 1.6-1.2 2.7-2.1 3.9-1.1 1.4-1.8 2.1-3.1 2.1-1.2 0-2.1-.8-3.8-.8-1.6 0-2.6.8-3.8.8-1.3 0-2.3-.9-3.3-2.3-1.6-2.3-2.8-5.3-2.8-8.1 0-3.9 2.5-6.6 5.8-6.6 1.7 0 3 1 4.1 1 1 0 2.5-1.1 4.3-1.1 1.7 0 3.1.7 4.1 2Z"/></svg></a>
     </div>
   </main>
