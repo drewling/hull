@@ -58,13 +58,14 @@ impl FileCredentialStore {
         #[cfg(windows)]
         std::fs::create_dir_all(directory)?;
         let mut file = tempfile::NamedTempFile::new_in(directory)?;
-        let mut plaintext = serde_json::to_vec(credentials).map_err(io::Error::other)?;
+        let plaintext = serde_json::to_vec(credentials).map_err(io::Error::other)?;
         #[cfg(windows)]
-        let result = hull_dpapi::protect_current_user(Purpose::McpOAuthCredential, &plaintext);
-        #[cfg(windows)]
-        plaintext.fill(0);
-        #[cfg(windows)]
-        let bytes = result?;
+        let bytes = {
+            let mut plaintext = plaintext;
+            let result = hull_dpapi::protect_current_user(Purpose::McpOAuthCredential, &plaintext);
+            plaintext.fill(0);
+            result?
+        };
         #[cfg(unix)]
         let bytes = plaintext;
         file.write_all(&bytes)?;
