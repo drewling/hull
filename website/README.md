@@ -10,7 +10,7 @@ Static HTML, CSS and local scripts. No build step is needed to serve it.
 | `inbox-away.html` | `briefing.css`, `inner.css` | `briefing.js`, `inner.js` |
 | `models-tools.html` | `inner.css`, `pickers.css`, `editorial.css` | `pickers.js` |
 | `download.html` | | `copy.js` |
-| `compare/index.html` | `compare/compare.css` | |
+| `compare/index.html` | `compare/compare.css` | `compare/compare.js` |
 | `changelog.html` | `pages.css`, `editorial.css` | `changelog.js` |
 
 The shared header and footer are repeated in each page and in `scripts/changelog.template.html`. Keep them in sync. `navigation.js` adds dismissal to the native Features disclosure.
