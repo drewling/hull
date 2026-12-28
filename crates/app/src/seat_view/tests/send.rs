@@ -709,6 +709,7 @@ impl HullChatResponseFixture {
                 id: route_id,
                 provider_id: "hull-chat-focus-provider".into(),
                 model: "claude-haiku-5-5".into(),
+                hidden_models: Vec::new(),
                 provider_name: "Anthropic",
                 oauth_provider: None,
                 supports_effort: true,

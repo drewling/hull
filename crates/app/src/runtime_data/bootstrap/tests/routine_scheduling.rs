@@ -138,6 +138,7 @@ fn route_settings(route: RouteId) -> HostProviderRouteSettings {
             id: route,
             provider_id: "routine-proof-provider".into(),
             model: "fixture-model".into(),
+            hidden_models: Vec::new(),
             provider_name: "OpenAI",
             oauth_provider: None,
             supports_effort: true,

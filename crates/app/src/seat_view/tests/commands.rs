@@ -48,6 +48,7 @@ async fn project_command_failure_keeps_draft_then_user_can_send_once(
                 id: route,
                 provider_id: "fixture".into(),
                 model: "model".into(),
+                hidden_models: Vec::new(),
                 provider_name: "fixture",
                 oauth_provider: None,
                 supports_effort: false,

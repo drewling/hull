@@ -68,6 +68,8 @@ struct ProviderProfileRow {
     feedback_dismissed: bool,
     observation_task: Option<Task<()>>,
     code_input: Option<gpui::Entity<InputState>>,
+    /// What the account's last access check listed.
+    models: Vec<String>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -212,6 +214,7 @@ impl ProviderProfiles {
                 feedback_dismissed: previous.is_some_and(|row| row.feedback_dismissed),
                 observation_task: None,
                 code_input: self.code_input.clone(),
+                models: previous.map_or_else(Vec::new, |row| row.models.clone()),
             });
         }
 
@@ -536,6 +539,11 @@ impl ProviderProfiles {
                 crate::model_catalog::live(&data, account, &CancellationToken::new()).await;
             this.update(cx, |view, cx| {
                 if let Some(answer) = answer {
+                    if let (Ok(models), Some(row)) =
+                        (&answer, view.provider_profiles.row_mut(&route_id))
+                    {
+                        row.models = models.iter().map(|model| model.id.clone()).collect();
+                    }
                     view.provider_profiles
                         .apply_verification(&route_id, saved, answer.err(), cx);
                 }
@@ -555,6 +563,66 @@ impl ProviderProfiles {
             row.status = verified_status(saved, error.as_ref());
             cx.notify();
         }
+    }
+
+    /// The models this account's menu leaves out, and the one a new seat starts on.
+    fn model_settings(&self, route: &hull_runtime::RouteId) -> Option<(Vec<String>, String)> {
+        let settings = self.data.as_ref()?.current_route_settings().ok()?;
+        settings
+            .route_summaries
+            .into_iter()
+            .find(|summary| &summary.id == route)
+            .map(|summary| (summary.hidden_models, summary.model))
+    }
+
+    fn show_model(
+        &self,
+        route: hull_runtime::RouteId,
+        model: &str,
+        show: bool,
+        window: &mut Window,
+        cx: &mut Context<SettingsView>,
+    ) {
+        let (Some(data), Some((mut hidden, starting))) =
+            (self.data.clone(), self.model_settings(&route))
+        else {
+            return;
+        };
+        hidden.retain(|id| id != model);
+        if !show {
+            hidden.push(model.to_owned());
+        }
+        // A new seat must not start on a model the user just hid.
+        let starting = hidden.contains(&starting).then(|| {
+            self.rows
+                .iter()
+                .find(|row| row.option.route_id == route)
+                .and_then(|row| row.models.iter().find(|id| !hidden.contains(id)))
+                .cloned()
+        });
+        let window_handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            let result = data
+                .set_hidden_models(route, hidden, starting.flatten())
+                .await;
+            cx.update_window(window_handle, |_, window, cx| {
+                if result.is_err() {
+                    use crate::toast_stack::ToastWindowExt as _;
+                    window.push_toast(
+                        crate::toast_stack::Notice::error()
+                            .message("Couldn’t save the model choice."),
+                        cx,
+                    );
+                }
+                this.update(cx, |_, cx| {
+                    cx.emit(super::SettingsEvent::ProviderChanged);
+                    cx.notify();
+                })
+                .ok();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Hands the pasted code to the Claude sign-in waiting on this row and empties the field.

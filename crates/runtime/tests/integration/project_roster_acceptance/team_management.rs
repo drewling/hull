@@ -86,6 +86,7 @@ async fn team_fixture(
                     id: RouteId::from(*id),
                     provider_id: "primary".into(),
                     model: (*model).into(),
+                    hidden_models: Vec::new(),
                     provider_name: "OpenAI",
                     oauth_provider: None,
                     allows_keyless: false,

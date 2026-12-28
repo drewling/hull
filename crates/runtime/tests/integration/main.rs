@@ -82,6 +82,7 @@ pub(crate) fn signed_in(id: &str) -> hull_runtime::ConfiguredRouteSummary {
         id: hull_providers::RouteId::from(id),
         provider_id: "scripted".into(),
         model: id.into(),
+        hidden_models: Vec::new(),
         provider_name: "Scripted",
         oauth_provider: None,
         allows_keyless: true,

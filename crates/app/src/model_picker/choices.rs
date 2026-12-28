@@ -68,6 +68,7 @@ pub(crate) fn choices(
             if models.is_empty() {
                 models.push(&account.model);
             }
+            models.retain(|model| !account.hidden_models.iter().any(|hidden| hidden == model));
         }
         if let Some(chosen) = chosen.filter(|chosen| !models.contains(chosen)) {
             models.insert(0, chosen);

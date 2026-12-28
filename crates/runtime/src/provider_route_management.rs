@@ -185,6 +185,41 @@ impl Runtime {
         Ok(())
     }
 
+    /// Saves which of an account's models the model menu leaves out. `starting` replaces the
+    /// model a new seat starts on, for when the user hid the current one.
+    ///
+    /// # Errors
+    /// Returns an error when the account is gone or settings cannot be read or written.
+    pub fn set_hidden_models(
+        &self,
+        data_dir: &Path,
+        route: &crate::RouteId,
+        hidden: &[String],
+        starting: Option<&str>,
+    ) -> Result<(), HostProviderConfigError> {
+        let _operation = self
+            .begin_public_operation()
+            .map_err(HostProviderConfigError::Runtime)?;
+        let _writes = self
+            .inner
+            .provider_config_writes
+            .lock()
+            .map_err(|_| HostProviderConfigError::Runtime(RuntimeError::StoreWorkerFailed))?;
+        let mut editor = RouteEditor::open(data_dir)?;
+        let entry = editor
+            .routes_mut()?
+            .iter_mut()
+            .find(|entry| entry["id"] == route.as_str())
+            .ok_or(HostProviderConfigError::Invalid)?;
+        entry["hidden_models"] = hidden.into();
+        if let Some(starting) = starting {
+            entry["model"] = starting.into();
+        }
+        editor.save()?;
+        self.refresh_host_provider_routes_admitted(data_dir)?;
+        Ok(())
+    }
+
     /// Lists configured routes without returning raw route IDs, provider IDs, endpoints, or keys.
     ///
     /// # Errors

@@ -6,7 +6,8 @@ use super::{
 };
 use crate::{
     components::{
-        back_button, settings_row_box, settings_row_shell, settings_row_text, settings_tile,
+        back_button, settings_group, settings_row, settings_row_box, settings_row_shell,
+        settings_row_text, settings_section, settings_tile,
     },
     hull_row::HullRow,
     settings_view::SettingsView,
@@ -608,6 +609,7 @@ pub(super) fn render_account_page(
             })
     });
     let title = provider_label(row.option.provider).to_owned();
+    let models = render_models(profiles, row, cx);
     let disconnect = render_disconnect(index, row, cx);
     let back = back_button("provider-account-back", "Providers")
         .when_some(profiles.back_focus.as_ref(), |button, focus| {
@@ -623,11 +625,53 @@ pub(super) fn render_account_page(
             .gap(px(spacing::LG))
             .child(back)
             .child(
-                crate::components::settings_page(title, "Subscription", None, cx).children(status),
+                crate::components::settings_page(title, "Subscription", None, cx)
+                    .children(status)
+                    .children(models),
             )
             .children(disconnect)
             .into_any_element(),
     )
+}
+
+/// A switch for each model the account lists; switched-off ones leave the model menu.
+fn render_models(
+    profiles: &ProviderProfiles,
+    row: &ProviderProfileRow,
+    cx: &mut Context<SettingsView>,
+) -> Option<gpui::AnyElement> {
+    if row.models.is_empty() || !has_saved_session(row.status) {
+        return None;
+    }
+    let route = &row.option.route_id;
+    let (hidden, _) = profiles.model_settings(route)?;
+    let shown = row.models.iter().filter(|id| !hidden.contains(id)).count();
+    let rows = row.models.iter().enumerate().map(|(index, model)| {
+        let name = crate::model_display::name(model);
+        let checked = !hidden.contains(model);
+        let (route, model) = (route.clone(), model.clone());
+        let weak = cx.weak_entity();
+        settings_row(name.clone(), None::<&str>, cx).child(
+            crate::components::toggle(
+                format!("provider-model-{index}"),
+                checked,
+                // The last one stays, so the menu always offers something.
+                checked && shown == 1,
+                cx,
+            )
+            .flex_shrink_0()
+            .accessibility_label(name)
+            .on_change(move |show, _, window, cx| {
+                weak.update(cx, |view, cx| {
+                    view.provider_profiles
+                        .show_model(route.clone(), &model, show, window, cx);
+                })
+                .ok();
+            }),
+        )
+    });
+    let group = settings_group(cx).children(rows);
+    Some(settings_section("Models in the menu", None, group, cx).into_any_element())
 }
 
 fn provider_row_reveal(

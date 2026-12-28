@@ -247,6 +247,7 @@ async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
                 id: RouteId::from("team-route"),
                 provider_id: "team-provider".into(),
                 model: "claude-haiku-5-5".into(),
+                hidden_models: Vec::new(),
                 provider_name: "Anthropic",
                 oauth_provider: None,
                 supports_effort: true,

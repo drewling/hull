@@ -61,6 +61,7 @@ mod tests {
                 id: route.clone(),
                 provider_id: "test".into(),
                 model: "model".into(),
+                hidden_models: Vec::new(),
                 provider_name: "Provider",
                 oauth_provider: None,
                 supports_effort: false,
