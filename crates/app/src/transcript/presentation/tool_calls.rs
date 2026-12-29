@@ -780,6 +780,7 @@ fn render_tool_call_card(
         message_key.suffix(),
         call.id()
     );
+    let link_id = id.clone();
     let weak = render_context.weak.clone();
     let failed_or_denied = is_failure_or_denied(result);
     let research = match result.map(ToolResult::outcome) {
@@ -952,8 +953,15 @@ fn render_tool_call_card(
             _ => describe(),
         };
         if !details.is_empty() || thumbnails.is_some() {
-            let result_block = (!details.is_empty())
-                .then(|| render_tool_result_block(&details, prose, message_success, cx));
+            // Search results keep their links; everything else reads as text.
+            let result_block = (!details.is_empty()).then(|| {
+                let linked = research.as_ref().map(|research| {
+                    let links = (call.name() == "web_search").then_some(link_id.as_str());
+                    super::research::render_research_result_details(research, links, true, cx)
+                });
+                let prose = prose || linked.is_some();
+                render_tool_result_block(&details, linked, prose, message_success, cx)
+            });
             let result_card = div()
                 .w_full()
                 .min_w_0()
@@ -1048,7 +1056,13 @@ fn sentence_case_tool_name(name: &str) -> String {
         .join(" ")
 }
 
-fn render_tool_result_block(text: &str, prose: bool, message: bool, cx: &gpui::App) -> gpui::Div {
+fn render_tool_result_block(
+    text: &str,
+    linked: Option<gpui::Div>,
+    prose: bool,
+    message: bool,
+    cx: &gpui::App,
+) -> gpui::Div {
     let theme = cx.hull_theme();
     let mut content = div()
         .w_full()
@@ -1081,7 +1095,10 @@ fn render_tool_result_block(text: &str, prose: bool, message: bool, cx: &gpui::A
             .aria_label(text.to_owned())
             .test_support()
     };
-    div().w_full().child(content.child(text.to_owned()))
+    div().w_full().child(match linked {
+        Some(linked) => content.child(linked),
+        None => content.child(text.to_owned()),
+    })
 }
 
 pub(in crate::transcript) fn tool_result_details_text(result: Option<&ToolResult>) -> String {

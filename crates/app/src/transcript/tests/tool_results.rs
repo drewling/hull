@@ -21,11 +21,11 @@ fn research_transcript_surfaces_hide_queries_and_raw_urls() {
     .expect("structured search result should be recognized");
     let copied = result.copy_text();
     assert!(copied.contains("Some sources were unavailable"));
-    assert!(copied.contains("Source: Example"));
+    assert!(copied.contains("search.example"));
+    assert!(copied.contains("Searched with Search provider"));
     assert!(copied.contains("[URL redacted]"));
     for secret in [
         "private query",
-        "search.example",
         "raw-secret",
         "/path",
         "title-secret",
@@ -52,7 +52,8 @@ fn research_transcript_surfaces_hide_queries_and_raw_urls() {
     let research = research_result_for_message(&message)
         .expect("persisted standalone tool result should be recognized");
     assert!(research.summary.contains("1 result"));
-    assert!(!message_text(&message).contains("example.com"));
+    // The domain names the source; its path and query stay private.
+    assert!(message_text(&message).contains("example.com"));
     assert!(!message_text(&message).contains("private"));
 
     let ContentBlock::ToolResult(result) = &message.content()[0] else {
@@ -60,7 +61,7 @@ fn research_transcript_surfaces_hide_queries_and_raw_urls() {
     };
     let expanded_details = tool_result_details_text(Some(result));
     assert!(expanded_details.contains("Web search · 1 result"));
-    assert!(!expanded_details.contains("example.com"));
+    assert!(expanded_details.contains("example.com"));
     assert!(!expanded_details.contains("private"));
     assert!(!expanded_details.contains("token=secret"));
 }
@@ -295,14 +296,14 @@ fn research_summaries_mask_credentials_in_visible_and_copied_text() {
         result
             .details
             .iter()
-            .any(|detail| detail.contains("Before") && detail.contains("After"))
+            .any(|detail| detail.text.contains("Before") && detail.text.contains("After"))
     );
     assert!(!result.copy_text().contains("fixture-value-123"));
     assert!(
         result
             .details
             .iter()
-            .all(|detail| !detail.contains("fixture-value-123"))
+            .all(|detail| !detail.text.contains("fixture-value-123"))
     );
 }
 
