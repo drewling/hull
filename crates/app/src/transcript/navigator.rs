@@ -11,6 +11,7 @@ use super::{
 };
 use crate::theme::{ActiveHullTheme as _, LABEL_SIZE, META_SIZE, spacing};
 
+/// From the pane's left and top edges to the first mark.
 const RAIL_INSET: f32 = 16.0;
 const RAIL_WIDTH: f32 = 18.0;
 const RAIL_HIT_WIDTH: f32 = 28.0;
@@ -312,7 +313,7 @@ impl TranscriptView {
         let theme = cx.hull_theme();
         let scroll = self.navigator.scroll.0.borrow().base_handle.clone();
         let available_height = self.list.viewport_bounds().size.height
-            - px(spacing::MD * 2.0 + PREVIEW_HEIGHT + self.title_strip_inset());
+            - px(self.turn_rail_top(cx) + spacing::MD + PREVIEW_HEIGHT);
         let preview_top = (px(MARK_PITCH * position) + scroll.offset().y)
             .max(gpui::Pixels::ZERO)
             .min(available_height.max(gpui::Pixels::ZERO));
@@ -411,6 +412,17 @@ impl TranscriptView {
             .into_any_element()
     }
 
+    /// The rail starts [`RAIL_INSET`] below the pane's top, or below the title strip where the
+    /// strip's window controls reach over it. A mark sits in the middle of its pitch.
+    fn turn_rail_top(&self, cx: &gpui::App) -> f32 {
+        let strip = if crate::shell::title_strip_controls(cx) > RAIL_INSET {
+            self.title_strip_inset()
+        } else {
+            0.
+        };
+        strip + RAIL_INSET - (MARK_PITCH - MARK_HEIGHT) / 2.
+    }
+
     /// Reads without the turn rail and its gutter, keeping the tile's text inset.
     pub(crate) fn set_turn_navigator_hidden(&mut self, hidden: bool) {
         self.navigator.hidden = hidden;
@@ -489,7 +501,7 @@ impl TranscriptView {
             div()
                 .absolute()
                 .left(px(RAIL_INSET))
-                .top(px(spacing::MD + self.title_strip_inset()))
+                .top(px(self.turn_rail_top(cx)))
                 .bottom(px(spacing::MD))
                 .w(px(RAIL_HIT_WIDTH))
                 .child(rail)

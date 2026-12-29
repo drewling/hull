@@ -164,9 +164,7 @@ pub(super) fn render_titlebar(
                     .bottom_0()
                     .left_0()
                     .w(px(surface_width))
-                    .bg(crate::sidebar::sidebar_surface(false, cx))
-                    .border_r_1()
-                    .border_color(theme.border),
+                    .bg(crate::sidebar::sidebar_surface(false, cx)),
             )
         })
         .child(toggle)

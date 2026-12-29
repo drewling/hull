@@ -364,10 +364,8 @@ impl AppShell {
                     .track_focus(&self.sidebar_region_focus)
                     .tab_stop(false)
                     .child(panel)
-                    // The title strip paints only the wide sidebar's edge.
-                    .when(layout.narrow, |sidebar| {
-                        sidebar.child(crate::components::titlebar_divider(cx).right_0())
-                    }),
+                    // Settings draws an edge, unlike the wide project sidebar.
+                    .child(crate::components::titlebar_divider(cx).right_0()),
             );
         } else if layout.sidebar_visible {
             if layout.narrow || layout.sidebar_collapsed {
