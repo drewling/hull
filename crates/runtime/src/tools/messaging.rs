@@ -54,8 +54,8 @@ struct SendMessageArguments {
     wait_for_reply: bool,
     #[serde(default)]
     interrupt: bool,
-    #[serde(default)]
-    no_reply: bool,
+    /// False asks even whoever the sender is answering for work or an answer.
+    no_reply: Option<bool>,
     on_behalf_of: Option<String>,
     adds_to: Option<TaskId>,
 }
@@ -82,7 +82,7 @@ pub(crate) struct SendSeatMessageInput<'a> {
     pub content: (String, Option<String>),
     /// The sender's run and, when the work is not for the turn's own request, which it is for.
     pub run: Option<(RunId, Result<Option<Serves>, ToolOutcome>)>,
-    /// The sender waits for a reply, so the message is a question even to whoever it is answering.
+    /// The sender said it wants work or an answer, even from whoever it is answering.
     pub asks: bool,
     /// An existing mission the recipient's task belongs to.
     pub mission: Option<MissionId>,
@@ -118,14 +118,14 @@ pub(crate) fn tool_schema() -> ToolSchema {
         "send_message",
         serde_json::json!({
             "type": "object",
-            "description": "Send a task, decision, blocker or new evidence. Whoever you are answering only reads what you send, unless you set wait_for_reply or mission_id. Start work without announcing readiness, acknowledging instructions or relaying status. Your final answer goes back automatically. Do not send the result as a progress update first. A delivered result needs no acknowledgement unless it adds a decision, question, evidence or assignment. Your own chat is not visible to the requester: send a requested progress update to Hull with `to: \"Hull\"`. Hull only reads it; your final answer is what it answers. For a project's designated lead, give project_id alone; it is created if not yet initialized. For one of its seats, add to.",
+            "description": "Send a task, decision, blocker or new evidence. Whoever you are answering only reads what you send, unless you set no_reply false, wait_for_reply or mission_id. Start work without announcing readiness, acknowledging instructions or relaying status. Your final answer goes back automatically. Do not send the result as a progress update first. A delivered result needs no acknowledgement unless it adds a decision, question, evidence or assignment. Your own chat is not visible to the requester: send a requested progress update to Hull with `to: \"Hull\"`. Hull only reads it; your final answer is what it answers. For a project's designated lead, give project_id alone; it is created if not yet initialized. For one of its seats, add to.",
             "properties": {
                 "to": {"type": "string", "description": "With project_id, the exact seat name. Without it, a teammate, Hull, or `<project name> lead`."},
                 "project_id": {"type": "string", "description": "Target project ID."},
                 "mission_id": {"type": "string", "description": "An existing mission of the recipient's project this assignment belongs to. Omit for ordinary work."},
                 "text": {"type": "string", "description": "Give the worker only their task. Keep any request to delegate to that same worker, including a quoted full user request, in your own turn. Preserve the worker's exact procedure and reply instructions. Exclude your own checks and other workers’ instructions. For updates or answers, give the message itself."},
                 "interrupt": {"type": "boolean", "description": "A working recipient reads every message at its next model call, so leave this out. Set true only to stop obsolete work at once. This cancels the recipient’s active turn and runs this message next. Do not use for routine updates or final answers."},
-                "no_reply": {"type": "boolean", "description": "Set true to send an FYI the recipient reads but does no work for. Omit for an assignment or question; it expects an answer."},
+                "no_reply": {"type": "boolean", "description": "Set true to send an FYI the recipient reads but does no work for. Omit for an assignment or question; it expects an answer. Whoever you are answering gets an FYI by default: set false to ask them for work or an answer."},
                 "on_behalf_of": {"type": "string", "description": "Whose request this work is for: the sender's name, `user`, or the work ID when one sender has several. Needed only when several requests share your turn; that one then waits for the result."},
                 "wait_for_reply": {"type": "boolean", "description": "Set true when only the assignment's reply remains before your report. Messages to Hull never wait."},
                 "adds_to": {"type": "string", "description": "The `task` an earlier send_message to this recipient returned, when this message changes or adds to that assignment and its answer has not reached you. It stays one assignment with one answer. Omit for separate work."},
@@ -188,14 +188,15 @@ pub(crate) async fn send_message(
             "Interrupt is for urgent instructions to project seats only.",
         );
     }
-    if arguments.no_reply && arguments.wait_for_reply {
+    let no_reply = arguments.no_reply == Some(true);
+    if no_reply && arguments.wait_for_reply {
         return tool_error(
             "invalid_message",
             "no_reply cannot be combined with wait_for_reply.",
         );
     }
     if arguments.adds_to.is_some()
-        && (arguments.no_reply || arguments.interrupt || arguments.mission_id.is_some())
+        && (no_reply || arguments.interrupt || arguments.mission_id.is_some())
     {
         return tool_error(
             "invalid_message",
@@ -253,7 +254,7 @@ pub(crate) async fn send_message(
     let mut serves = Ok(None);
     // Only a project seat's turn is joined by other senders' requests.
     if project.is_some()
-        && !arguments.no_reply
+        && !no_reply
         && !to_hull
         && (arguments.adds_to.is_none() || arguments.wait_for_reply)
     {
@@ -271,8 +272,8 @@ pub(crate) async fn send_message(
             content: (arguments.text, None),
             run: Some((context.run.run, serves.clone())),
             mission: arguments.mission_id,
-            asks: arguments.wait_for_reply,
-            settles: match (arguments.interrupt, arguments.no_reply, arguments.adds_to) {
+            asks: arguments.wait_for_reply || arguments.no_reply == Some(false),
+            settles: match (arguments.interrupt, no_reply, arguments.adds_to) {
                 (true, true, _) => Settle::Interrupt(Answer::NotOwed),
                 (true, false, _) => Settle::Interrupt(Answer::Owed),
                 (false, true, _) => Settle::Inform,
@@ -286,7 +287,7 @@ pub(crate) async fn send_message(
             // The turn still owes its own request an answer when the work is for one that joined.
             let wait_for_reply =
                 arguments.wait_for_reply && work.is_some() && matches!(serves, Ok(None));
-            if work.filter(|_| !arguments.no_reply).is_some() {
+            if work.filter(|_| !no_reply).is_some() {
                 context.effect.get_or_init(|| super::TurnEffect::Assigned {
                     wait: wait_for_reply,
                 });
@@ -298,10 +299,10 @@ pub(crate) async fn send_message(
                     if recipient.eq_ignore_ascii_case("hull") {
                         ""
                     } else {
-                        " To ask something you need answered first, set wait_for_reply."
+                        " To ask them for work or an answer instead, send it with no_reply false."
                     }
                 ),
-                _ if arguments.no_reply => "No answer will come back.".to_owned(),
+                _ if no_reply => "No answer will come back.".to_owned(),
                 // Said at the point of use: models otherwise sleep for the answer, or send a
                 // change as a second assignment.
                 Some((_, task)) => format!(
