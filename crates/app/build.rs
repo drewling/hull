@@ -8,6 +8,8 @@ fn main() {
             .file("src/quick_entry/service.m")
             .file("src/timing.m")
             .flag("-fobjc-arc")
+            // An unchecked call to a newer macOS than we ship to crashes there.
+            .flag("-Werror=unguarded-availability-new")
             .compile("hull_appkit");
         println!("cargo:rustc-link-lib=framework=AppKit");
         println!("cargo:rustc-link-lib=framework=Carbon");
