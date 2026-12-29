@@ -195,6 +195,7 @@ fn controlled_shell() -> std::io::Result<(tempfile::TempDir, std::path::PathBuf)
     Ok((directory, shell))
 }
 
+#[cfg(unix)]
 fn controlled_shell_at(directory: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
     use std::os::unix::fs::PermissionsExt;
 
@@ -208,7 +209,23 @@ fn controlled_shell_at(directory: &std::path::Path) -> std::io::Result<std::path
     Ok(shell)
 }
 
+#[cfg(windows)]
+fn controlled_shell_at(directory: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    std::fs::create_dir_all(directory)?;
+    Ok(std::env::var_os("COMSPEC")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("cmd.exe")))
+}
+
 fn test_environment(root: &std::path::Path) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    #[cfg(windows)]
+    {
+        let mut inherited = hull_runtime::startup_shell_inputs().1;
+        inherited.push(("USERPROFILE".into(), root.as_os_str().to_owned()));
+        inherited.push(("HOME".into(), root.as_os_str().to_owned()));
+        return inherited;
+    }
+    #[cfg(unix)]
     vec![
         ("HOME".into(), root.as_os_str().to_owned()),
         ("PATH".into(), "/usr/bin:/bin".into()),

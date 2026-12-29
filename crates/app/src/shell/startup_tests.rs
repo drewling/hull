@@ -3,8 +3,11 @@ use crate::seat_view::tests::{provider_recovery_id, settle_toasts};
 
 mod tests;
 use gpui::AppContext as _;
-use std::{os::unix::fs::PermissionsExt, path::Path};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 
+#[cfg(unix)]
 pub(super) fn controlled_shell(root: &Path, body: &str) -> std::path::PathBuf {
     let shell = root.join("login-shell");
     std::fs::write(
@@ -14,6 +17,13 @@ pub(super) fn controlled_shell(root: &Path, body: &str) -> std::path::PathBuf {
     .unwrap();
     std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o700)).unwrap();
     shell
+}
+
+#[cfg(windows)]
+pub(super) fn controlled_shell(_root: &Path, _body: &str) -> std::path::PathBuf {
+    std::env::var_os("COMSPEC")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("cmd.exe"))
 }
 
 fn initialized_scratch_launch(
@@ -47,7 +57,21 @@ fn emit_connection_completion(
 pub(super) fn scratch_launch(root: &Path, shell: &Path) -> crate::launch::AppLaunch {
     crate::launch::AppLaunch {
         data_dir: Some(root.to_owned()),
+        #[cfg(windows)]
+        install_managed: false,
+        #[cfg(windows)]
+        quick_entry: None,
+        #[cfg(windows)]
+        sendto_action: None,
         shell_path: Some(shell.to_owned()),
+        #[cfg(windows)]
+        inherited_shell_environment: {
+            let mut inherited = hull_runtime::startup_shell_inputs().1;
+            inherited.push(("USERPROFILE".into(), root.as_os_str().to_owned()));
+            inherited.push(("HOME".into(), root.as_os_str().to_owned()));
+            inherited
+        },
+        #[cfg(unix)]
         inherited_shell_environment: vec![
             ("HOME".into(), root.as_os_str().to_owned()),
             ("PATH".into(), "/usr/bin:/bin".into()),

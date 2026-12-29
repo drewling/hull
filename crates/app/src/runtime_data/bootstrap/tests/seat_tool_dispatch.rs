@@ -73,9 +73,14 @@ fn app_runtime_host_records_prompt_hook_veto_without_dispatching_provider_reques
     );
     control_server.join().unwrap();
 
+    let veto_command = if cfg!(windows) {
+        "$null = [Console]::In.ReadToEnd(); cmd /d /c exit 2"
+    } else {
+        "cat >/dev/null; exit 2"
+    };
     fs::write(
         project_root.join("hooks.json"),
-        r#"{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"cat >/dev/null; exit 2"}]}]}}"#,
+        serde_json::to_vec(&json!({"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":veto_command}]}]}})).unwrap(),
     )
     .unwrap();
     let veto = run_app_hook_child("veto", &data_dir, true);

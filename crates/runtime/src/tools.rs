@@ -877,11 +877,16 @@ fn schema(name: &str, schema: serde_json::Value) -> ToolSchema {
 }
 
 pub(crate) fn project_shell_schema() -> hull_core::ToolSchema {
+    let description = if cfg!(windows) {
+        "Run native Windows PowerShell with the user's Windows logon environment. Use PowerShell syntax for paths, quoting, and pipelines. Only your own project's shell gets its secrets. Use saved routines for future work. Use Get-ChildItem Env: | Select-Object -ExpandProperty Name for environment variable names and reference values as $env:NAME. Never print values or ask for them in chat."
+    } else {
+        "Run /bin/bash (3.2) with the login environment on macOS, whose tools are BSD, not GNU: there is no `cat -A` (use `cat -et`). Only your own project's shell gets its secrets. Work asked for at a later time is a saved routine (project.create_routine, or ask the project lead), not sleep: a sleep is lost when Hull quits. A short pause between steps of work under way may sleep. Use compgen -e for names and reference $NAME directly. Never print values or ask for them in chat."
+    };
     schema(
         "shell",
         serde_json::json!({
             "type": "object",
-            "description": "Run /bin/bash (3.2) with the login environment on macOS, whose tools are BSD, not GNU: there is no `cat -A` (use `cat -et`). Only your own project's shell gets its secrets. Work asked for at a later time is a saved routine (project.create_routine, or ask the project lead), not sleep: a sleep is lost when Hull quits. A short pause between steps of work under way may sleep. Use compgen -e for names and reference $NAME directly. Never print values or ask for them in chat.",
+            "description": description,
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project. Hull chat runs in the user's home folder when omitted."},
                 "action": {

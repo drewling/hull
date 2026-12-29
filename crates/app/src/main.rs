@@ -69,6 +69,7 @@ use gpui::{
 use launch::{AppLaunch, usage};
 use quit_warning::QuitWarningState;
 use shell::AppShell;
+#[cfg(unix)]
 use std::{
     io::Read as _,
     os::fd::IntoRawFd as _,
@@ -116,12 +117,15 @@ fn init_diagnostics() {
 }
 
 /// Write end of the pipe that asks a running app to quit; -1 until there is one.
+#[cfg(unix)]
 static SIGTERM_PIPE: AtomicI32 = AtomicI32::new(-1);
 /// How long a SIGTERM quit may take before the process is ended anyway.
+#[cfg(unix)]
 const SIGTERM_QUIT_SECONDS: libc::c_uint = 10;
 
 /// The first SIGTERM quits as ⌘Q does, so background commands stop with Hull. A second one, or
 /// one before the app is running, ends the process.
+#[cfg(unix)]
 extern "C" fn report_sigterm(signal: libc::c_int) {
     const MESSAGE: &[u8] = b"hull: received SIGTERM\n";
     let quit = SIGTERM_PIPE.swap(-1, Ordering::Relaxed);
@@ -142,6 +146,7 @@ extern "C" fn report_sigterm(signal: libc::c_int) {
     end_process(signal);
 }
 
+#[cfg(unix)]
 extern "C" fn end_process(_: libc::c_int) {
     // SAFETY: getpgrp, getpid, kill and _exit are async-signal-safe.
     unsafe {
@@ -155,12 +160,14 @@ extern "C" fn end_process(_: libc::c_int) {
 }
 
 /// A quit that stops to ask the user waits for the answer. A second SIGTERM still ends Hull.
+#[cfg(unix)]
 fn cancel_sigterm_deadline() {
     // SAFETY: alarm(0) only clears this process's pending alarm.
     unsafe { libc::alarm(0) };
 }
 
 /// Start graceful shutdown on the app thread after a SIGTERM.
+#[cfg(unix)]
 fn quit_on_sigterm(cx: &mut App) {
     let Ok((mut reader, writer)) = std::io::pipe() else {
         tracing::warn!("SIGTERM will end Hull without stopping its work");
@@ -187,6 +194,7 @@ fn quit_on_sigterm(cx: &mut App) {
     .detach();
 }
 
+#[cfg(unix)]
 fn init_startup_diagnostics() {
     // SAFETY: sigaction is initialized before installation; getpgrp/getppid only read process IDs.
     unsafe {
@@ -221,6 +229,7 @@ fn main() {
             objc2_foundation::NSActivityOptions::UserInitiatedAllowingIdleSystemSleep,
             objc2_foundation::ns_string!("Agents run in the background"),
         );
+    #[cfg(unix)]
     init_startup_diagnostics();
     let mut launch = match AppLaunch::parse(std::env::args_os().skip(1)) {
         Ok(launch) => launch,
@@ -233,19 +242,79 @@ fn main() {
             std::process::exit(2);
         }
     };
-    // Capture only the shell inputs Hull passes to child processes, once at startup.
-    launch.inherited_shell_environment = std::env::vars_os()
-        .filter(|(name, _)| {
-            ["PATH", "HOME", "USER", "SHELL", "LANG", "TERM", "TMPDIR"]
-                .iter()
-                .any(|allowed| name == std::ffi::OsStr::new(allowed))
-        })
-        .collect();
-    launch.shell_path = launch
-        .inherited_shell_environment
-        .iter()
-        .find(|(name, _)| name == std::ffi::OsStr::new("SHELL"))
-        .map(|(_, value)| std::path::PathBuf::from(value));
+    #[cfg(windows)]
+    if launch.install_managed {
+        let installed = match hull_runtime::update::install_managed_windows_layout() {
+            Ok(path) => path,
+            Err(error) => {
+                eprintln!("Hull installation failed: {error}");
+                std::process::exit(2);
+            }
+        };
+        if let Err(error) = quick_entry::register_sendto(&installed, launch.data_dir.as_deref()) {
+            eprintln!("Hull Explorer Send to registration failed: {error}");
+        }
+        let mut command = std::process::Command::new(installed);
+        if let Some(data_dir) = &launch.data_dir {
+            command.arg("--data-dir").arg(data_dir);
+        }
+        if let Err(error) = command.spawn() {
+            eprintln!("Hull could not start after installation: {error}");
+            std::process::exit(2);
+        }
+        return;
+    }
+    #[cfg(windows)]
+    if let Some(action) = launch.sendto_action {
+        let executable = match std::env::current_exe() {
+            Ok(path) => path,
+            Err(error) => {
+                eprintln!("Hull executable path is unavailable: {error}");
+                std::process::exit(2);
+            }
+        };
+        let executable =
+            hull_runtime::update::windows_transaction::managed_launcher_for_running_install()
+                .unwrap_or(executable);
+        let result = match action {
+            launch::SendToAction::Register => {
+                quick_entry::register_sendto(&executable, launch.data_dir.as_deref())
+            }
+            launch::SendToAction::Unregister => {
+                quick_entry::unregister_sendto(&executable, launch.data_dir.as_deref())
+            }
+        };
+        if let Err(error) = result {
+            eprintln!("Hull Explorer Send to action: {error}");
+            std::process::exit(2);
+        }
+        return;
+    }
+    #[cfg(windows)]
+    if let Some(request) = launch.quick_entry.clone() {
+        let data_dir = launch
+            .data_dir
+            .clone()
+            .map_or_else(hull_cli::default_data_dir, Ok);
+        let data_dir = match data_dir {
+            Ok(path) => path,
+            Err(error) => {
+                eprintln!("Hull data directory is unavailable: {error}");
+                std::process::exit(2);
+            }
+        };
+        let tokio = tokio::runtime::Runtime::new().expect("Quick Entry runtime");
+        match tokio.block_on(hull_cli::open_quick_entry_in_app(&data_dir, request)) {
+            Ok(Some(_)) => return,
+            Ok(None) => {}
+            Err(error) => {
+                eprintln!("Hull Quick Entry could not reach the app: {error}");
+                std::process::exit(2);
+            }
+        }
+    }
+    // Capture only the native shell inputs Hull passes to child processes.
+    (launch.shell_path, launch.inherited_shell_environment) = hull_runtime::startup_shell_inputs();
     let panic_data_dir = launch
         .data_dir
         .clone()
@@ -294,6 +363,7 @@ fn main() {
             timing::watch_frames();
             cx.set_app_identity("com.hull.desktop.app", "Hull");
             gpui_kit::init(cx);
+            #[cfg(target_os = "macos")]
             cx.set_global(gpui_component::dialog::DialogSurfaceOverlay(
                 |id, amount| {
                     gpui::IntoElement::into_any_element(
@@ -326,8 +396,12 @@ fn main() {
                 cx.set_global(startup_trace);
             }
             install_app_commands(cx, launch.data_dir.as_deref());
+            #[cfg(windows)]
+            quick_entry::install_with_request(cx, launch.quick_entry.clone());
+            #[cfg(target_os = "macos")]
             quick_entry::install(cx);
             cx.set_global(QuitWarningState::default());
+            #[cfg(unix)]
             quit_on_sigterm(cx);
             let updater = cx.new(|_| updater::Updater::new(RELEASE_VERSION));
             cx.set_global(updater::UpdaterGlobal(updater));
@@ -335,6 +409,7 @@ fn main() {
                 launch.data_dir.as_deref(),
             ));
             // A missing icon is logged; the bundled one stays.
+            #[cfg(target_os = "macos")]
             app_icon::apply(cx.global::<voice_preferences::VoicePreferences>().app_icon);
             #[cfg(target_os = "macos")]
             {
@@ -437,6 +512,11 @@ fn open_main_window(
             if let Err(error) = cx.update(|cx| {
                 window.update(cx, |_, window, cx| {
                     configure_sidebar_material(window, cx);
+                    #[cfg(windows)]
+                    if !app_icon::apply(cx.global::<voice_preferences::VoicePreferences>().app_icon)
+                    {
+                        tracing::error!("saved Windows app icon artwork is missing");
+                    }
                     window.on_next_frame(|_, _| {});
                 })
             }) {
@@ -728,6 +808,7 @@ async fn prompt_save_failure(
             })
             .ok()?;
         cx.global_mut::<QuitWarningState>().saving_prompt_open = true;
+        #[cfg(unix)]
         cancel_sigterm_deadline();
         Some(response)
     });
@@ -779,6 +860,7 @@ mod tests {
         AppContext, Context, Render, TestAppContext, VisualTestContext, Window, WindowOptions,
     };
 
+    #[cfg(unix)]
     #[test]
     fn startup_sigterm_handler_reports_and_exits() {
         const CHILD: &str = "HULL_STARTUP_SIGTERM_TEST_CHILD";

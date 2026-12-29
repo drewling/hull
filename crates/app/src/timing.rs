@@ -1,10 +1,14 @@
 //! Finder launches discard stderr. Retain only timing events in the macOS system log.
+#[cfg(target_os = "macos")]
 use std::ffi::{CString, c_char};
+#[cfg(target_os = "macos")]
 use tracing::{
     Event, Subscriber,
     field::{Field, Visit},
 };
-use tracing_subscriber::{Layer, layer::Context, registry::LookupSpan};
+use tracing_subscriber::Layer;
+#[cfg(target_os = "macos")]
+use tracing_subscriber::{layer::Context, registry::LookupSpan};
 #[cfg(target_os = "macos")]
 use {
     core_foundation::{
@@ -24,6 +28,7 @@ use {
     },
 };
 
+#[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn hull_log_timing(stage: *const c_char, turn: u64, milliseconds: u64);
 }
@@ -39,6 +44,7 @@ pub(crate) fn view_loaded(view: &'static str, started: std::time::Instant) {
     );
 }
 
+#[cfg(target_os = "macos")]
 struct Milliseconds {
     ms: u64,
     /// A fixed reason name, such as why a provider connection failed.
@@ -47,6 +53,7 @@ struct Milliseconds {
     details: String,
 }
 
+#[cfg(target_os = "macos")]
 impl Visit for Milliseconds {
     fn record_str(&mut self, field: &Field, value: &str) {
         match field.name() {
@@ -79,6 +86,7 @@ impl Visit for Milliseconds {
     fn record_debug(&mut self, _: &Field, _: &dyn std::fmt::Debug) {}
 }
 
+#[cfg(target_os = "macos")]
 impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for Timings {
     fn on_event(&self, event: &Event<'_>, ctx: Context<'_, S>) {
         let Some(name) = event.metadata().name().strip_prefix("hull.timing.") else {
@@ -109,6 +117,9 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for Timings {
         unsafe { hull_log_timing(stage.as_ptr(), turn, timing.ms) };
     }
 }
+
+#[cfg(windows)]
+impl<S: tracing::Subscriber> Layer<S> for Timings {}
 
 /// Logs a late frame or a stalled main thread, so a frozen window can be told apart afterwards.
 /// Call once, on the main thread. Nothing here restarts drawing.

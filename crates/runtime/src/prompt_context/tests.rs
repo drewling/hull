@@ -269,6 +269,7 @@ async fn claude_code_imports_local_file_and_rules_load_within_the_project() {
     }
 
     // A rules folder linked out of the project is named and not walked.
+    #[cfg(unix)]
     std::os::unix::fs::symlink(outside.path(), root.join(".claude/rules/zz")).unwrap();
 
     let loaded = load_prompt_instructions(Some(&root), Some((&root, &root)), Some(data.path()))

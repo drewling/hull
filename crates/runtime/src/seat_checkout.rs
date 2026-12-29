@@ -190,7 +190,20 @@ impl Git<'_> {
         arguments: &[impl AsRef<std::ffi::OsStr>],
         cancellation: &CancellationToken,
     ) -> Result<std::process::Output, String> {
+        #[cfg(unix)]
         let mut command = Command::new("git");
+        #[cfg(windows)]
+        let mut command = {
+            let path = self
+                .environment
+                .iter()
+                .rfind(|(key, _)| key.eq_ignore_ascii_case("Path"))
+                .map(|(_, value)| value.as_os_str())
+                .unwrap_or_default();
+            let git = crate::bounded_process::windows_path_executable(path, "git.exe")
+                .map_err(|_| "git could not start".to_owned())?;
+            Command::new(git)
+        };
         command
             .arg("-C")
             .arg(directory)

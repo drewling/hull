@@ -149,6 +149,7 @@ mod tests {
         assert_eq!(tools[0].input["new_string"], "keep\nnew\n");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_file_path_names_the_file_the_writer_changes() {
         let root = tempfile::tempdir().unwrap();

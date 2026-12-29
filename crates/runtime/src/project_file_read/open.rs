@@ -1,26 +1,18 @@
 //! Public reads use direct paths; mutations stay descriptor-relative.
 use super::{RuntimeError, project_read_cause};
-use crate::project_root::BoundProjectRoot;
+use crate::project_root::{BoundProjectRoot, is_reparse_point, open_file_in_directory};
 use hull_core::ProjectRelativePath;
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt;
 use std::{
     fs::{File, OpenOptions},
     path::Path,
 };
 
-struct OpenFailure {
-    error: RuntimeError,
-}
-
-#[cfg(unix)]
 pub fn open(root: &Path, relative: &ProjectRelativePath) -> Result<File, RuntimeError> {
-    open_inner(root, relative).map_err(|failure| failure.error)
-}
-
-#[cfg(unix)]
-fn open_inner(root: &Path, relative: &ProjectRelativePath) -> Result<File, OpenFailure> {
-    let root = BoundProjectRoot::open(root.to_path_buf()).map_err(|error| OpenFailure { error })?;
+    let root = BoundProjectRoot::open(root.to_path_buf())?;
     open_bound_inner(&root, relative)
 }
 
@@ -29,8 +21,27 @@ pub(crate) fn open_path(path: &Path) -> Result<File, RuntimeError> {
     options.read(true);
     #[cfg(unix)]
     options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW); // Avoid FIFOs and symlink swaps.
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+
+        if let Some(Component::Prefix(prefix)) = path.components().next()
+            && !matches!(
+                prefix.kind(),
+                Prefix::Disk(_)
+                    | Prefix::VerbatimDisk(_)
+                    | Prefix::UNC(_, _)
+                    | Prefix::VerbatimUNC(_, _)
+            )
+        {
+            return Err(RuntimeError::ArtifactWrite);
+        }
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
     let file = options.open(path).map_err(project_read_cause)?;
-    if !file.metadata().map_err(project_read_cause)?.is_file() {
+    let metadata = file.metadata().map_err(project_read_cause)?;
+    if !metadata.is_file() || is_reparse_point(&metadata) {
         return Err(RuntimeError::ArtifactWrite);
     }
     Ok(file)
@@ -39,31 +50,13 @@ pub(crate) fn open_path(path: &Path) -> Result<File, RuntimeError> {
 fn open_bound_inner(
     root: &BoundProjectRoot,
     relative: &ProjectRelativePath,
-) -> Result<File, OpenFailure> {
-    use std::os::fd::{AsRawFd, FromRawFd};
+) -> Result<File, RuntimeError> {
     let (directory, name) = root
         .open_parent(relative, false)
-        .map_err(|error| OpenFailure {
-            error: project_read_cause(error),
-        })?;
-    let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK;
-    // SAFETY: name is NUL-terminated and directory owns a live descriptor.
-    let descriptor = unsafe { libc::openat(directory.as_raw_fd(), name.as_ptr(), flags) };
-    if descriptor < 0 {
-        let error = std::io::Error::last_os_error();
-        return Err(OpenFailure {
-            error: project_read_cause(error),
-        });
-    }
-    // SAFETY: successful openat returns a fresh descriptor transferred to File exactly once.
-    let file = unsafe { File::from_raw_fd(descriptor) };
-    let metadata = file.metadata().map_err(|error| OpenFailure {
-        error: project_read_cause(error),
-    })?;
-    if !metadata.is_file() {
-        return Err(OpenFailure {
-            error: RuntimeError::ArtifactWrite,
-        });
+        .map_err(project_read_cause)?;
+    let file = open_file_in_directory(&directory, &name).map_err(project_read_cause)?;
+    if !file.metadata().map_err(project_read_cause)?.is_file() {
+        return Err(RuntimeError::ArtifactWrite);
     }
     Ok(file)
 }
@@ -89,9 +82,7 @@ mod tests {
         fs::rename(&root, scratch.path().join("moved")).unwrap();
         symlink(&outside, &root).unwrap();
         let path = ProjectRelativePath::new("file.txt").unwrap();
-        let mut file = open_bound_inner(&bound, &path)
-            .map_err(|failure| failure.error)
-            .unwrap();
+        let mut file = open_bound_inner(&bound, &path).unwrap();
         let mut text = String::new();
         file.read_to_string(&mut text).unwrap();
         assert_eq!(text, "original");
@@ -103,5 +94,37 @@ mod tests {
         bound.open_parent(&nested, true).unwrap();
         assert!(scratch.path().join("moved/new/child").is_dir());
         assert!(!outside.join("new").exists());
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::{BoundProjectRoot, open_bound_inner};
+    use hull_core::ProjectRelativePath;
+    use std::{fs, io::Read};
+
+    #[test]
+    fn a_bound_root_keeps_using_its_original_directory_after_rename() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().join("project");
+        let moved = scratch.path().join("moved");
+        fs::create_dir_all(root.join("child")).unwrap();
+        fs::write(root.join("child/file.txt"), "original").unwrap();
+        let bound = BoundProjectRoot::open(fs::canonicalize(&root).unwrap()).unwrap();
+        fs::rename(&root, &moved).unwrap();
+        fs::create_dir_all(root.join("child")).unwrap();
+        fs::write(root.join("child/file.txt"), "replacement").unwrap();
+
+        let relative = ProjectRelativePath::new("child/file.txt").unwrap();
+        let mut file = open_bound_inner(&bound, &relative).unwrap();
+        let mut content = String::new();
+        file.read_to_string(&mut content).unwrap();
+        assert_eq!(content, "original");
+        assert!(bound.verify_current().is_err());
+
+        let relative = ProjectRelativePath::new("new/child/file.txt").unwrap();
+        bound.open_parent(&relative, true).unwrap();
+        assert!(moved.join("new/child").is_dir());
+        assert!(!root.join("new").exists());
     }
 }

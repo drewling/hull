@@ -1,11 +1,10 @@
 //! Seat-send requests and slash-command message expansion for the CLI.
 
 use super::{
-    CliError, Message, MessageId, Path, PathBuf, ProjectId, ProviderEffort, ROSTER_LIMIT, Role,
-    RunId, Runtime, Scope, SeatId, SeatModelRoute, TaskId, parse_id,
+    CliError, Message, MessageId, Path, ProjectId, ProviderEffort, ROSTER_LIMIT, Role, RunId,
+    Runtime, Scope, SeatId, SeatModelRoute, TaskId, parse_id,
 };
 use serde_json::{Value, json};
-use std::env;
 
 pub(super) async fn send(
     runtime: &Runtime,
@@ -439,7 +438,7 @@ pub(super) async fn message_for_send(
     if !trimmed_text.starts_with('/') {
         return Ok(Message::from_text(Role::User, text.to_owned()));
     }
-    let home = env::var_os("HOME").map(PathBuf::from);
+    let home = super::runtime_setup::user_home();
     let registry = runtime.command_registry(project, home.as_deref()).await?;
     let entry = registry.matching_entry(text);
     let name = entry.map(|entry| entry.name.clone()).or_else(|| {

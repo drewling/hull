@@ -1,5 +1,10 @@
 use hull_core::{ContentBlock, ProjectId, RunContext, ToolOutcome};
-use std::{ffi::OsString, path::PathBuf, process::Stdio, sync::Arc};
+use std::{
+    ffi::OsString,
+    path::PathBuf,
+    process::{ExitStatus, Output, Stdio},
+    sync::Arc,
+};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     process::Command as TokioCommand,
@@ -52,6 +57,7 @@ pub(super) enum ProcessScope<'a> {
         authority: ProcessAuthority,
         context: &'a RunContext,
     },
+    #[cfg(unix)]
     StartupEnvironment,
 }
 
@@ -64,20 +70,255 @@ pub(super) fn spawn_sanitized_process(
     mut command: TokioCommand,
     environment: Vec<(OsString, OsString)>,
     scope: ProcessScope<'_>,
-) -> Result<tokio::process::Child, ProcessSpawnError> {
-    use std::os::unix::process::CommandExt;
-    if let ProcessScope::Run { authority, context } = scope
-        && !authority.permits(context)
-    {
-        return Err(ProcessSpawnError::Unauthorized);
+) -> Result<ProcessChild, ProcessSpawnError> {
+    match scope {
+        ProcessScope::Run { authority, context } if !authority.permits(context) => {
+            return Err(ProcessSpawnError::Unauthorized);
+        }
+        _ => {}
     }
-    command.env_clear().envs(environment).kill_on_drop(true);
-    command.as_std_mut().process_group(0);
-    command.spawn().map_err(|_| ProcessSpawnError::Failed)
+    command.env_clear().envs(environment);
+    spawn_process_tree(&mut command).map_err(|_| ProcessSpawnError::Failed)
+}
+
+/// A child and the platform object used to clean up any descendants.
+pub(super) struct ProcessChild {
+    #[cfg(windows)]
+    job: Option<std::os::windows::io::OwnedHandle>,
+    #[cfg(unix)]
+    group: Option<u32>,
+    child: tokio::process::Child,
+}
+
+impl std::ops::Deref for ProcessChild {
+    type Target = tokio::process::Child;
+
+    fn deref(&self) -> &Self::Target {
+        &self.child
+    }
+}
+
+impl std::ops::DerefMut for ProcessChild {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.child
+    }
+}
+
+impl ProcessChild {
+    pub(super) fn kill_tree(&mut self) {
+        #[cfg(unix)]
+        if let Some(group) = self.group.take() {
+            kill_group_best_effort(group, libc::SIGKILL);
+        }
+        #[cfg(windows)]
+        drop(self.job.take());
+    }
+
+    pub(super) async fn terminate(&mut self) {
+        self.kill_tree();
+        #[cfg(unix)]
+        if let Err(error) = self.child.start_kill() {
+            tracing::warn!(kind = ?error.kind(), "could not kill child process");
+        }
+        match tokio::time::timeout(POST_EXIT_LIMIT, self.child.wait()).await {
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => {
+                tracing::warn!(kind = ?error.kind(), "could not reap child process");
+            }
+            Err(_) => tracing::warn!("timed out reaping child process"),
+        }
+    }
+
+    pub(super) async fn wait_with_output(mut self) -> std::io::Result<Output> {
+        async fn drain<R: AsyncRead + Unpin>(reader: Option<R>) -> std::io::Result<Vec<u8>> {
+            let mut bytes = Vec::new();
+            if let Some(mut reader) = reader {
+                reader.read_to_end(&mut bytes).await?;
+            }
+            Ok(bytes)
+        }
+
+        drop(self.stdin.take());
+        let stdout = self.stdout.take();
+        let stderr = self.stderr.take();
+        let (status, stdout, stderr) = tokio::try_join!(
+            async {
+                let status = self.wait().await?;
+                self.kill_tree();
+                Ok(status)
+            },
+            drain(stdout),
+            drain(stderr),
+        )?;
+        Ok(Output {
+            status,
+            stdout,
+            stderr,
+        })
+    }
+}
+
+impl Drop for ProcessChild {
+    fn drop(&mut self) {
+        self.kill_tree();
+    }
+}
+
+#[cfg(unix)]
+pub(super) fn spawn_process_tree(command: &mut TokioCommand) -> std::io::Result<ProcessChild> {
+    let child = command.kill_on_drop(true).process_group(0).spawn()?;
+    let group = child.id();
+    Ok(ProcessChild { child, group })
+}
+
+#[cfg(windows)]
+pub(super) fn spawn_process_tree(command: &mut TokioCommand) -> std::io::Result<ProcessChild> {
+    windows::spawn_process_tree(command)
+}
+
+#[cfg(windows)]
+pub(super) fn windows_path_executable(
+    path: &std::ffi::OsStr,
+    name: &str,
+) -> std::io::Result<PathBuf> {
+    std::env::split_paths(path)
+        .filter(|entry| entry.is_absolute())
+        .map(|entry| entry.join(name))
+        .find(|candidate| candidate.is_file())
+        .ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::NotFound, "executable not found on PATH")
+        })
+}
+
+#[cfg(windows)]
+mod windows {
+    use super::{ProcessChild, TokioCommand};
+    use std::{
+        io,
+        mem::size_of,
+        os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+        ptr,
+    };
+    use windows_sys::Win32::{
+        Foundation::INVALID_HANDLE_VALUE,
+        System::{
+            Diagnostics::ToolHelp::{
+                CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First,
+                Thread32Next,
+            },
+            JobObjects::{
+                AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+                SetInformationJobObject,
+            },
+            Threading::{
+                CREATE_NO_WINDOW, CREATE_SUSPENDED, GetProcessIdOfThread, OpenThread, ResumeThread,
+                THREAD_QUERY_LIMITED_INFORMATION, THREAD_SUSPEND_RESUME,
+            },
+        },
+    };
+
+    pub(in crate::bounded_process) fn spawn_process_tree(
+        command: &mut TokioCommand,
+    ) -> io::Result<ProcessChild> {
+        let job = kill_on_close_job()?;
+        // The initial thread cannot launch a descendant before assignment succeeds.
+        let child = command
+            .kill_on_drop(true)
+            .creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW)
+            .spawn()?;
+        let process = child
+            .raw_handle()
+            .ok_or_else(|| io::Error::other("process handle unavailable"))?;
+        // SAFETY: both handles are live, and job assignment accepts a suspended process.
+        if unsafe { AssignProcessToJobObject(job.as_raw_handle(), process) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let pid = child
+            .id()
+            .ok_or_else(|| io::Error::other("process ID unavailable"))?;
+        let thread = suspended_thread(pid)?;
+        // SAFETY: the thread handle belongs to the suspended child in the owned job.
+        if unsafe { ResumeThread(thread.as_raw_handle()) } != 1 {
+            return Err(io::Error::other(
+                "could not resume the initial process thread",
+            ));
+        }
+        Ok(ProcessChild {
+            job: Some(job),
+            child,
+        })
+    }
+
+    fn kill_on_close_job() -> io::Result<OwnedHandle> {
+        // SAFETY: null arguments create a new unnamed, non-inheritable job.
+        let handle = unsafe { CreateJobObjectW(ptr::null(), ptr::null()) };
+        if handle.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: a non-null result transfers ownership of the job handle to us.
+        let job = unsafe { OwnedHandle::from_raw_handle(handle) };
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        // SAFETY: limits is initialized and remains live for the call on the owned job handle.
+        if unsafe {
+            SetInformationJobObject(
+                job.as_raw_handle(),
+                JobObjectExtendedLimitInformation,
+                ptr::from_ref(&limits).cast(),
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(job)
+    }
+
+    fn suspended_thread(pid: u32) -> io::Result<OwnedHandle> {
+        // SAFETY: the OS returns an owned snapshot, or INVALID_HANDLE_VALUE.
+        let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+        if snapshot == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: a successful snapshot is a closeable handle.
+        let snapshot = unsafe { OwnedHandle::from_raw_handle(snapshot) };
+        let mut entry = THREADENTRY32 {
+            dwSize: size_of::<THREADENTRY32>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: the snapshot is live and the thread entry advertises the correct buffer size.
+        let mut found = unsafe { Thread32First(snapshot.as_raw_handle(), &mut entry) };
+        while found != 0 {
+            if entry.th32OwnerProcessID == pid {
+                // SAFETY: the identifier comes from the snapshot; verify ownership after opening.
+                let thread = unsafe {
+                    OpenThread(
+                        THREAD_QUERY_LIMITED_INFORMATION | THREAD_SUSPEND_RESUME,
+                        0,
+                        entry.th32ThreadID,
+                    )
+                };
+                if thread.is_null() {
+                    return Err(io::Error::last_os_error());
+                }
+                // SAFETY: OpenThread returned a valid handle that we now own.
+                let thread = unsafe { OwnedHandle::from_raw_handle(thread) };
+                // SAFETY: the owned handle permits querying its process identifier.
+                if unsafe { GetProcessIdOfThread(thread.as_raw_handle()) } == pid {
+                    return Ok(thread);
+                }
+            }
+            entry.dwSize = size_of::<THREADENTRY32>() as u32;
+            // SAFETY: the same live snapshot and correctly sized thread entry are reused.
+            found = unsafe { Thread32Next(snapshot.as_raw_handle(), &mut entry) };
+        }
+        Err(io::Error::other("initial process thread unavailable"))
+    }
 }
 
 enum ProcessWait {
-    Exited(std::io::Result<std::process::ExitStatus>),
+    Exited(std::io::Result<ExitStatus>),
     Cancelled,
     TimedOut,
 }
@@ -157,17 +398,8 @@ pub(super) async fn run_bounded_process(
                 None,
             );
         };
-        let Some(process_group) = child.id() else {
-            return (ToolOutcome::Error {
-                code: "outcome_unknown".into(),
-                message: "process started without a recoverable process identity; outcome unknown; it may have partly run. Inspect state before retrying.".into(),
-            }, None);
-        };
         let Some(mut stdin) = child.stdin.take() else {
-            kill_group_best_effort(process_group, libc::SIGKILL);
-            if let Err(error) = child.wait().await {
-                tracing::warn!(kind = ?error.kind(), "could not reap process after stdin setup failed");
-            }
+            child.terminate().await;
             return (
                 ToolOutcome::Error {
                     code: "process_io_unavailable".into(),
@@ -179,10 +411,7 @@ pub(super) async fn run_bounded_process(
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
         let Some(stdout) = stdout else {
-            kill_group_best_effort(process_group, libc::SIGKILL);
-            if let Err(error) = child.wait().await {
-                tracing::warn!(kind = ?error.kind(), "could not reap process after stdout setup failed");
-            }
+            child.terminate().await;
             return (
                 ToolOutcome::Error {
                     code: "process_io_unavailable".into(),
@@ -192,10 +421,7 @@ pub(super) async fn run_bounded_process(
             );
         };
         let Some(stderr) = stderr else {
-            kill_group_best_effort(process_group, libc::SIGKILL);
-            if let Err(error) = child.wait().await {
-                tracing::warn!(kind = ?error.kind(), "could not reap process after stderr setup failed");
-            }
+            child.terminate().await;
             return (
                 ToolOutcome::Error {
                     code: "process_io_unavailable".into(),
@@ -235,7 +461,7 @@ pub(super) async fn run_bounded_process(
             ProcessWait::Cancelled => match child.try_wait() {
                 Ok(Some(status)) if task_output.is_some() => Some(status),
                 _ => {
-                    terminate_process_group(&mut child, process_group).await;
+                    child.terminate().await;
                     stdin_task.abort();
                     reader_cancellation.cancel();
                     drop(tokio::join!(&mut stdout_task, &mut stderr_task));
@@ -243,7 +469,7 @@ pub(super) async fn run_bounded_process(
                 }
             },
             ProcessWait::TimedOut => {
-                terminate_process_group(&mut child, process_group).await;
+                child.terminate().await;
                 stdin_task.abort();
                 let drained = if task_output.is_some() {
                     reader_cancellation.cancel();
@@ -288,7 +514,7 @@ pub(super) async fn run_bounded_process(
         let post_exit = tokio::time::Instant::now() + POST_EXIT_LIMIT;
         let deadline = Some(deadline.map_or(post_exit, |deadline| deadline.min(post_exit)));
         // Anything the command left running in its group ends with it.
-        kill_group_best_effort(process_group, libc::SIGKILL);
+        child.kill_tree();
         let drained = {
             let drain = async { tokio::join!(&mut stdin_task, &mut stdout_task, &mut stderr_task) };
             tokio::pin!(drain);
@@ -375,7 +601,6 @@ pub(super) async fn run_bounded_process(
     }
 }
 
-#[cfg(unix)]
 async fn wait_for_deadline(deadline: Option<tokio::time::Instant>) {
     match deadline {
         Some(deadline) => tokio::time::sleep_until(deadline).await,
@@ -437,21 +662,6 @@ where
 }
 
 #[cfg(unix)]
-pub(super) async fn terminate_process_group(child: &mut tokio::process::Child, process_group: u32) {
-    kill_group_best_effort(process_group, libc::SIGKILL);
-    if let Err(error) = child.start_kill() {
-        tracing::warn!(kind = ?error.kind(), "could not kill child process");
-    }
-    match tokio::time::timeout(std::time::Duration::from_secs(5), child.wait()).await {
-        Ok(Ok(_)) => {}
-        Ok(Err(error)) => {
-            tracing::warn!(kind = ?error.kind(), "could not reap child process");
-        }
-        Err(_) => tracing::warn!("timed out reaping child process"),
-    }
-}
-
-#[cfg(unix)]
 fn signalable_process_group(process_group: u32) -> bool {
     let Ok(group) = i32::try_from(process_group) else {
         return false;
@@ -466,7 +676,7 @@ fn signalable_process_group(process_group: u32) -> bool {
 }
 
 #[cfg(unix)]
-pub(super) fn kill_group_best_effort(process_group: u32, signal: i32) {
+fn kill_group_best_effort(process_group: u32, signal: i32) {
     if !signalable_process_group(process_group) {
         tracing::warn!(process_group, "refusing to signal an unsafe process group");
         return;

@@ -1,15 +1,16 @@
 use super::*;
-use std::{
-    fs,
-    os::unix::fs::{PermissionsExt, symlink},
-};
+use std::fs;
+#[cfg(unix)]
+use std::os::unix::fs::{PermissionsExt, symlink};
 
 /// Runs a filesystem change before yielding the first byte, in the middle of a write.
+#[cfg(unix)]
 struct SwapReader<F> {
     swap: Option<F>,
     content: &'static [u8],
 }
 
+#[cfg(unix)]
 impl<F: FnOnce() -> io::Result<()>> Read for SwapReader<F> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         if let Some(swap) = self.swap.take() {
@@ -44,6 +45,7 @@ fn failed_write_leaves_original_and_removes_temporary_file() {
 }
 
 #[test]
+#[cfg(unix)]
 fn replacement_preserves_mode_and_follows_symlink_targets() {
     let root = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();
@@ -81,6 +83,7 @@ fn replacement_preserves_mode_and_follows_symlink_targets() {
 }
 
 #[test]
+#[cfg(unix)]
 fn target_identity_resolves_aliases_but_distinguishes_hard_links() {
     let root = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();
@@ -123,6 +126,7 @@ fn delete_requires_the_observed_hash() {
 }
 
 #[test]
+#[cfg(unix)]
 fn replacement_rejects_a_replaced_temporary_entry() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("file");
@@ -171,6 +175,7 @@ fn replacement_rejects_a_replaced_temporary_entry() {
 }
 
 #[test]
+#[cfg(unix)]
 fn opened_parent_anchors_writes_after_a_symlink_swap() {
     let root = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();
@@ -199,6 +204,7 @@ fn opened_parent_anchors_writes_after_a_symlink_swap() {
 }
 
 #[test]
+#[cfg(unix)]
 fn opened_parent_anchors_deletes_after_a_symlink_swap() {
     let root = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();
@@ -222,4 +228,13 @@ fn opened_parent_anchors_deletes_after_a_symlink_swap() {
 
     assert!(!moved.join("file").exists());
     assert_eq!(fs::read(outside.path().join("file")).unwrap(), b"outside");
+}
+
+#[test]
+#[cfg(windows)]
+fn mutation_rejects_alternate_stream_paths_before_creating_a_parent() {
+    let root = tempfile::tempdir().unwrap();
+    let result = resolve_project_mutation_target(root.path(), "created/file:stream", true);
+    assert_eq!(result, Err(ProjectFileWriteError::InvalidPath));
+    assert!(!root.path().join("created").exists());
 }

@@ -480,10 +480,15 @@ impl Runtime {
                     args.iter().map(|arg| fill(arg)).collect(),
                 )
             }
+            #[cfg(unix)]
             None => (
                 PathBuf::from("/bin/sh"),
                 vec!["-c".into(), handler.command.clone()],
             ),
+            #[cfg(windows)]
+            None => super::project_shell::shell_command(&handler.command, &environment).ok_or(
+                RuntimeError::LoginShellEnvironment("Windows system directory is unavailable"),
+            )?,
         };
         let cwd = self.hook_cwd(paths, context).await;
         let invocation = Self::prepare_hook_invocation(&cwd, handler, context, event_input)?;

@@ -1,13 +1,21 @@
 //! The right-click menu shared by the file tree and the open file, and what its actions do.
 
 use std::{
-    ffi::{CStr, OsString},
+    ffi::OsString,
     path::{Path, PathBuf},
 };
 
 use gpui::{Context, WeakEntity, Window, prelude::FluentBuilder as _};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
+#[cfg(target_os = "macos")]
 use objc2_foundation::{NSFileManager, NSString, NSURL};
+#[cfg(target_os = "macos")]
+use std::ffi::CStr;
+
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows::trash;
 
 use super::{FileContent, FilePreview};
 use crate::{format::without_control_and_bidi, transcript::links};
@@ -32,6 +40,8 @@ pub(super) fn file_menu(
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
+    #[cfg(windows)]
+    let _ = (window, cx);
     let item =
         |label: &'static str,
          run: fn(&mut FilePreview, PathBuf, &mut Window, &mut Context<FilePreview>)| {
@@ -53,6 +63,33 @@ pub(super) fn file_menu(
                     links::open_external_file(path, window, cx);
                 });
                 let menu = menu.item(open.disabled(openable.is_none()));
+                #[cfg(windows)]
+                {
+                    return menu
+                        .item(
+                            item("Open With…", |this, path, window, cx| {
+                                use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+                                let owner = HasWindowHandle::window_handle(window)
+                                    .ok()
+                                    .and_then(|handle| match handle.as_raw() {
+                                        RawWindowHandle::Win32(handle) => {
+                                            Some(handle.hwnd.get().cast_unsigned())
+                                        }
+                                        _ => None,
+                                    })
+                                    .unwrap_or_default();
+                                this.run_file_action(
+                                    path,
+                                    move |path| windows::open_with(path, owner),
+                                    window,
+                                    cx,
+                                );
+                            })
+                            .disabled(openable.is_none()),
+                        )
+                        .separator();
+                }
+                #[cfg(target_os = "macos")]
                 match openable {
                     Some(file) => {
                         let weak = weak.clone();
@@ -69,14 +106,30 @@ pub(super) fn file_menu(
             menu.item(item("Duplicate", |this, path, window, cx| {
                 this.run_file_action(path, duplicate, window, cx);
             }))
-            .item(item("Move to Trash", |this, path, window, cx| {
-                this.run_file_action(path, trash, window, cx);
-            }))
+            .item(item(
+                if cfg!(windows) {
+                    "Move to Recycle Bin"
+                } else {
+                    "Move to Trash"
+                },
+                |this, path, window, cx| {
+                    this.run_file_action(path, trash, window, cx);
+                },
+            ))
             .separator()
         })
-        .item(item("Reveal in Finder", |_, path, _, cx| {
-            cx.reveal_path(&path);
-        }))
+        .item(item(
+            if cfg!(windows) {
+                "Reveal in File Explorer"
+            } else {
+                "Reveal in Finder"
+            },
+            |_, path, _, cx| {
+                #[cfg(windows)]
+                let path = dunce::simplified(&path).to_path_buf();
+                cx.reveal_path(&path);
+            },
+        ))
         .item(item("Copy Path", |_, path, _, cx| {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(
                 path.to_string_lossy().into_owned(),
@@ -99,6 +152,7 @@ pub(super) fn file_menu(
 }
 
 /// The apps macOS offers for `file`, its default first, then a picker for any other.
+#[cfg(target_os = "macos")]
 fn open_with_menu(menu: PopupMenu, file: &Path, weak: &WeakEntity<FilePreview>) -> PopupMenu {
     let apps = applications_for(file);
     let listed = !apps.is_empty();
@@ -209,6 +263,7 @@ impl FilePreview {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn url(path: &Path) -> objc2::rc::Retained<NSURL> {
     NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()))
 }
@@ -242,16 +297,27 @@ fn duplicate(path: &Path) -> Result<Option<String>, String> {
         if std::fs::symlink_metadata(&copy).is_ok() {
             continue;
         }
+        #[cfg(target_os = "macos")]
         match NSFileManager::defaultManager().copyItemAtURL_toURL_error(&url(path), &url(&copy)) {
             Ok(()) => return Ok(Some(format!("Duplicated as {}", item_name(&copy)))),
             // NSFileWriteFileExistsError: another copy took this name first.
             Err(error) if error.code() == 516 => {}
             Err(error) => return Err(failed(error.localizedDescription().to_string())),
         }
+        #[cfg(windows)]
+        match windows::stage_duplicate(path, &copy) {
+            Ok(()) => return Ok(Some(format!("Duplicated as {}", item_name(&copy)))),
+            Err(error)
+                if error.kind() == std::io::ErrorKind::AlreadyExists
+                    || std::fs::symlink_metadata(&copy).is_ok() => {}
+
+            Err(error) => return Err(failed(error.to_string())),
+        }
     }
     Err(failed("no free name".to_owned()))
 }
 
+#[cfg(target_os = "macos")]
 fn trash(path: &Path) -> Result<Option<String>, String> {
     NSFileManager::defaultManager()
         .trashItemAtURL_resultingItemURL_error(&url(path), None)
@@ -265,6 +331,7 @@ fn trash(path: &Path) -> Result<Option<String>, String> {
     Ok(Some(format!("Moved {} to the Trash", item_name(path))))
 }
 
+#[cfg(target_os = "macos")]
 fn open_with(file: &Path, app: &Path) -> Result<Option<String>, String> {
     // The file may have changed while the menu or picker was open.
     let opened = links::safe_external_file(file).map(|file| {
@@ -283,6 +350,7 @@ fn open_with(file: &Path, app: &Path) -> Result<Option<String>, String> {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn applications_for(file: &Path) -> Vec<(String, PathBuf)> {
     use std::os::unix::ffi::OsStrExt as _;
     let workspace = objc2_app_kit::NSWorkspace::sharedWorkspace();
@@ -318,6 +386,7 @@ mod tests {
         std::fs::create_dir(at("folder.old")).unwrap();
         std::fs::write(at("folder.old/file"), "nested").unwrap();
         std::fs::create_dir(at("folder.old copy")).unwrap();
+        #[cfg(unix)]
         std::os::unix::fs::symlink("missing", at("alias")).unwrap();
 
         std::thread::scope(|scope| {
@@ -326,6 +395,7 @@ mod tests {
             }
         });
         duplicate(&at("folder.old")).unwrap();
+        #[cfg(unix)]
         duplicate(&at("alias")).unwrap();
 
         let read = |name: &str| std::fs::read_to_string(at(name)).unwrap();
@@ -334,6 +404,7 @@ mod tests {
         assert_eq!(read("notes copy 3.txt"), "source");
         assert_eq!(read("folder.old copy 2/file"), "nested");
         assert!(!at("folder.old copy/file").exists());
+        #[cfg(unix)]
         assert_eq!(
             std::fs::read_link(at("alias copy")).unwrap(),
             std::path::Path::new("missing")

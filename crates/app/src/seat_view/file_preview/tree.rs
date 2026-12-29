@@ -1354,7 +1354,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let folder = root.path().canonicalize().unwrap();
         std::fs::create_dir(folder.join("notes")).unwrap();
-        let git = std::process::Command::new("/usr/bin/git")
+        let git = std::process::Command::new(if cfg!(windows) { "git" } else { "/usr/bin/git" })
             .args(["init", "--quiet"])
             .current_dir(&folder)
             .status()
@@ -1400,6 +1400,7 @@ mod tests {
         std::fs::write(&made, "hello").unwrap();
         std::fs::write(folder.join("second.md"), "world").unwrap();
         // Finder's folder icon file: a name that costs only its own diff.
+        #[cfg(unix)]
         std::fs::write(folder.join("Icon\r"), "").unwrap();
         preview.update(window, |preview, cx| preview.project_files_changed(cx));
         window
@@ -1432,7 +1433,8 @@ mod tests {
                 preview.picked_change().as_ref() == Some(&made)
                     && text.contains("made-by-agent.md · Untracked\n@@")
                     && text.contains("second.md · Untracked\n@@")
-                    && text.contains("Couldn’t show this diff. Invalid file path")
+                    && (cfg!(windows)
+                        || text.contains("Couldn’t show this diff. Invalid file path"))
             })
             .await;
         // Change Git status without triggering a write to the watched file.

@@ -4,7 +4,7 @@ name = "sherpa-onnx-sys"
 version = "2.0.4"
 build = "build.rs"
 links = "sherpa-onnx"
-description = "Raw FFI bindings to the sherpa-onnx C API, trimmed to macOS static linking"
+description = "Raw FFI bindings to the sherpa-onnx C API, trimmed to macOS and Windows static linking"
 readme = "README.md"
 keywords = [
     "ffi",

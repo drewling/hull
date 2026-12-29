@@ -411,10 +411,10 @@ fn read_exact_file_body(
     let source_root = skill_source_root(path)?;
     validate_exact_skill_path(source_root, path)?;
     let relative = path
-        .strip_prefix(source_root)
-        .ok()
-        .and_then(Path::to_str)
-        .and_then(|relative| ProjectRelativePath::new(relative).ok())
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(std::ffi::OsStr::to_str)
+        .and_then(|directory| ProjectRelativePath::new(format!("{directory}/SKILL.md")).ok())
         .ok_or_else(|| RuntimeError::SkillDefinitionChanged(path.to_path_buf()))?;
     let file = crate::open_project_file(source_root, &relative)
         .map_err(|_| RuntimeError::SkillDefinitionChanged(path.to_path_buf()))?;

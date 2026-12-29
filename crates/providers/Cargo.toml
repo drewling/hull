@@ -31,6 +31,9 @@ tokio-util = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }
 
+[target.'cfg(windows)'.dependencies]
+hull-dpapi = { path = "../dpapi" }
+
 [dev-dependencies]
 # A server whose flow control and pace the upload tests set, as the real ones do.
 h2 = { workspace = true }

@@ -1,9 +1,16 @@
+#[cfg(windows)]
+use std::os::windows::fs::{MetadataExt as _, OpenOptionsExt as _};
+#[cfg(unix)]
+use std::os::{fd::AsRawFd as _, unix::fs::OpenOptionsExt as _};
 use std::{
     collections::BTreeMap,
     fs::{self, OpenOptions},
     io::{self, Read, Write},
-    os::{fd::AsRawFd as _, unix::fs::OpenOptionsExt as _},
     path::Path,
+};
+#[cfg(windows)]
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
 };
 
 use serde_json::{Map, Value};
@@ -18,18 +25,25 @@ fn invalid_config() -> io::Error {
 }
 
 fn read_document(data_dir: &Path) -> io::Result<Value> {
-    let file = match OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
-        .open(data_dir.join("mcp.json"))
-    {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
+    #[cfg(windows)]
+    options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    let file = match options.open(data_dir.join("mcp.json")) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return Ok(serde_json::json!({"mcpServers": {}}));
         }
         Err(error) => return Err(error),
     };
-    if !file.metadata()?.is_file() {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(invalid_config());
+    }
+    #[cfg(windows)]
+    if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
         return Err(invalid_config());
     }
     let mut bytes = Vec::new();
@@ -63,21 +77,30 @@ pub(crate) fn apply_host_mcp_changes(
         return Err(invalid_config());
     }
     fs::create_dir_all(data_dir)?;
-    let lock = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    options
         .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(data_dir.join("mcp.lock"))?;
-    if !lock.metadata()?.is_file() {
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+    #[cfg(windows)]
+    options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    let lock = options.open(data_dir.join("mcp.lock"))?;
+    let metadata = lock.metadata()?;
+    if !metadata.is_file() {
         return Err(invalid_config());
     }
+    #[cfg(windows)]
+    if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(invalid_config());
+    }
+    #[cfg(unix)]
     // SAFETY: lock is a live file descriptor held until the update finishes.
     if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) } != 0 {
         return Err(io::Error::last_os_error());
     }
+    #[cfg(windows)]
+    lock.lock()?;
     let mut document = read_document(data_dir)?;
     let root = document.as_object_mut().ok_or_else(invalid_config)?;
     let servers = root

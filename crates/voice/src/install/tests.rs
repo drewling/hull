@@ -133,7 +133,21 @@ fn a_verified_model_replaces_whatever_is_in_its_place_without_following_links() 
         match case {
             1 => write_model(&destination, &MODEL_FILES[..1], b"old"),
             2 => fs::write(&destination, b"not a folder").expect("write plain file"),
-            3 => std::os::unix::fs::symlink(&elsewhere, &destination).expect("create symlink"),
+            3 => {
+                #[cfg(unix)]
+                let link = std::os::unix::fs::symlink(&elsewhere, &destination);
+                #[cfg(windows)]
+                let link = std::os::windows::fs::symlink_dir(&elsewhere, &destination);
+                #[cfg(windows)]
+                // ERROR_PRIVILEGE_NOT_HELD: this host requires Developer Mode or elevation.
+                if link
+                    .as_ref()
+                    .is_err_and(|error| error.raw_os_error() == Some(1314))
+                {
+                    continue;
+                }
+                link.expect("create symlink");
+            }
             _ => {}
         }
         assert!(!model_files_are_complete(&destination), "{existing}");

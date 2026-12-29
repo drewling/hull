@@ -359,8 +359,14 @@ async fn a_skill_row_opens_and_its_switch_only_toggles(cx: &mut gpui::TestAppCon
     let row = bounds(window, "View demo skill details");
     window.simulate_click(row.center(), gpui::Modifiers::default());
     window
-        .real_condition(&view, "skill details open", |view, _| view.detail.is_some())
+        .real_condition(&view, "skill details read", |view, _| {
+            view.detail.is_some() || view.error.is_some()
+        })
         .await;
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(view.detail.is_some(), "skill read failed: {:?}", view.error);
+    });
     fixture
         .executor
         .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))

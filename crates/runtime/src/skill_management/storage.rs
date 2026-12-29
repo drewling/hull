@@ -1,21 +1,19 @@
 use super::RuntimeError;
 use hull_core::ContentHash;
 use serde::{Serialize, de::DeserializeOwned};
+#[cfg(unix)]
+use std::{fs::OpenOptions, os::unix::fs::OpenOptionsExt, path::Component};
 use std::{
-    fs::{self, OpenOptions},
-    io::Read,
-    os::unix::fs::OpenOptionsExt,
-    path::{Component, Path, PathBuf},
+    fs::{self, File},
+    io::{self, Read},
+    path::{Path, PathBuf},
 };
 
 const CONFIG_FILE: &str = "skill-sources.json";
 pub(super) const CONFIGURATION_BYTE_LIMIT: u64 = 1_048_576;
 
 pub(super) fn current_definition_revision(path: &Path) -> Result<ContentHash, RuntimeError> {
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(path)
+    let file = open_regular_file(path)
         .map_err(|_| RuntimeError::SkillDefinitionChanged(path.to_path_buf()))?;
     if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
         return Err(RuntimeError::SkillDefinitionChanged(path.to_path_buf()));
@@ -66,7 +64,8 @@ pub(super) fn validate_selected_root(path: &Path) -> Result<PathBuf, RuntimeErro
     Ok(canonical)
 }
 
-fn reject_symlink_components(path: &Path) -> Result<(), std::io::Error> {
+#[cfg(unix)]
+fn reject_symlink_components(path: &Path) -> Result<(), io::Error> {
     let mut current = PathBuf::new();
     for component in path.components() {
         match component {
@@ -84,6 +83,45 @@ fn reject_symlink_components(path: &Path) -> Result<(), std::io::Error> {
         }
     }
     Ok(())
+}
+
+#[cfg(windows)]
+fn reject_symlink_components(path: &Path) -> io::Result<()> {
+    open_regular_file(path).map(|_| ())
+}
+
+#[cfg(unix)]
+pub(super) fn open_regular_file(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(path)
+}
+
+#[cfg(windows)]
+pub(super) fn open_regular_file(path: &Path) -> io::Result<File> {
+    let (parent, name) = open_parent(path)?;
+    crate::project_root::open_file_in_directory(&parent, &name)
+}
+
+#[cfg(windows)]
+fn open_parent(path: &Path) -> io::Result<(File, std::ffi::CString)> {
+    use crate::project_root::{leaf_name, open_project_directory};
+
+    let path = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()?.join(path)
+    };
+    let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    Ok((open_project_directory(parent)?, leaf_name(name)?))
+}
+
+fn invalid_configuration_entry(metadata: &fs::Metadata) -> bool {
+    metadata.file_type().is_symlink()
+        || crate::project_root::is_reparse_point(metadata)
+        || !metadata.is_file()
 }
 
 pub(crate) fn configuration_path(artifact_root: &Path) -> PathBuf {
@@ -113,15 +151,11 @@ pub(super) fn read_configuration<T: DeserializeOwned + Default>(
     match fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
         Err(error) => Err(RuntimeError::SkillConfigurationIo(error)),
-        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+        Ok(metadata) if invalid_configuration_entry(&metadata) => {
             Err(RuntimeError::SkillConfigurationInvalid)
         }
         Ok(_) => {
-            let file = OpenOptions::new()
-                .read(true)
-                .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-                .open(path)
-                .map_err(RuntimeError::SkillConfigurationIo)?;
+            let file = open_regular_file(path).map_err(RuntimeError::SkillConfigurationIo)?;
             if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
                 return Err(RuntimeError::SkillConfigurationInvalid);
             }
@@ -146,10 +180,35 @@ pub(super) fn write_configuration<T: Serialize>(
     if bytes.len() as u64 > CONFIGURATION_BYTE_LIMIT {
         return Err(RuntimeError::SkillConfigurationTooLarge);
     }
-    if fs::symlink_metadata(path)
-        .is_ok_and(|metadata| metadata.file_type().is_symlink() || !metadata.is_file())
-    {
+    if fs::symlink_metadata(path).is_ok_and(|metadata| invalid_configuration_entry(&metadata)) {
         return Err(RuntimeError::SkillConfigurationInvalid);
     }
-    crate::host_config::write_atomically(path, &bytes).map_err(RuntimeError::SkillConfigurationIo)
+    write_configuration_bytes(path, &bytes)
+}
+
+#[cfg(unix)]
+fn write_configuration_bytes(path: &Path, bytes: &[u8]) -> Result<(), RuntimeError> {
+    crate::host_config::write_atomically(path, bytes).map_err(RuntimeError::SkillConfigurationIo)
+}
+
+#[cfg(windows)]
+fn write_configuration_bytes(path: &Path, bytes: &[u8]) -> Result<(), RuntimeError> {
+    let (parent, name) = open_parent(path).map_err(RuntimeError::SkillConfigurationIo)?;
+    let previous = match crate::project_root::open_file_in_directory(&parent, &name) {
+        Ok(file) => {
+            let mut previous = Vec::new();
+            file.take(CONFIGURATION_BYTE_LIMIT + 1)
+                .read_to_end(&mut previous)
+                .map_err(RuntimeError::SkillConfigurationIo)?;
+            if previous.len() as u64 > CONFIGURATION_BYTE_LIMIT {
+                return Err(RuntimeError::SkillConfigurationInvalid);
+            }
+            Some(ContentHash::sha256(&previous))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(RuntimeError::SkillConfigurationIo(error)),
+    };
+    hull_store::replace_in_directory(&parent, &name, previous.as_ref(), Some(bytes))
+        .map(|_| ())
+        .map_err(|error| RuntimeError::SkillConfigurationIo(io::Error::other(format!("{error:?}"))))
 }

@@ -7,6 +7,9 @@ use std::{
 
 use super::{TranscriptEvent, TranscriptView, without_control_and_bidi};
 
+#[cfg(windows)]
+mod windows;
+
 pub(crate) fn suppress_image(_: &gpui::SharedUri) -> gpui::ImageSource {
     gpui::ImageSource::Custom(Arc::new(|_, _| None))
 }
@@ -100,6 +103,15 @@ fn without_location(value: &str) -> &str {
 /// `~/notes.md`, `/tmp/out.log` or `Cargo.toml`.
 fn looks_like_path(word: &str, known_file_names: &[&str]) -> bool {
     let path = without_location(word);
+    #[cfg(windows)]
+    let normalized = path.replace('\\', "/");
+    #[cfg(windows)]
+    let path = if matches!(normalized.as_bytes(), [drive, b':', b'/', ..] if drive.is_ascii_alphabetic())
+    {
+        normalized.get(2..).unwrap_or(&normalized)
+    } else {
+        &normalized
+    };
     if !path.contains("://")
         && is_html_path(Path::new(
             path.split_once('#').map_or(path, |(file, _)| file),
@@ -393,6 +405,11 @@ fn link_target(value: &str) -> Option<LinkTarget> {
     if value.is_empty() || value.starts_with('#') {
         return None;
     }
+    #[cfg(windows)]
+    if windows::has_native_prefix(Path::new(value)) {
+        let path = local_link_path(value)?;
+        return windows::is_shell_path(&path).then_some(LinkTarget::File(path));
+    }
     match url::Url::parse(value) {
         Ok(url)
             if matches!(url.scheme(), "http" | "https")
@@ -406,18 +423,28 @@ fn link_target(value: &str) -> Option<LinkTarget> {
         Ok(url) if url.scheme() == "file" && valid_escapes(value) => {
             let path = url.to_file_path().ok()?;
             let text = path.to_str()?;
+            #[cfg(windows)]
+            if !windows::is_shell_path(&path) {
+                return None;
+            }
             (without_control_and_bidi(text) == text).then_some(LinkTarget::File(path))
         }
         Ok(_) => None,
-        Err(url::ParseError::RelativeUrlWithoutBase) if valid_escapes(value) => {
-            let decoded = percent_encoding::percent_decode_str(value)
-                .decode_utf8()
-                .ok()?;
-            (without_control_and_bidi(&decoded) == decoded)
-                .then(|| LinkTarget::File(PathBuf::from(decoded.as_ref())))
+        Err(url::ParseError::RelativeUrlWithoutBase) => {
+            local_link_path(value).map(LinkTarget::File)
         }
         Err(_) => None,
     }
+}
+
+fn local_link_path(value: &str) -> Option<PathBuf> {
+    if !valid_escapes(value) {
+        return None;
+    }
+    let decoded = percent_encoding::percent_decode_str(value)
+        .decode_utf8()
+        .ok()?;
+    (without_control_and_bidi(&decoded) == decoded).then(|| PathBuf::from(decoded.as_ref()))
 }
 
 fn valid_escapes(value: &str) -> bool {
@@ -563,6 +590,27 @@ pub(crate) fn is_html_path(path: &Path) -> bool {
         })
 }
 
+#[cfg(windows)]
+pub(crate) fn open_html(path: &Path, fragment: Option<&str>, window: &mut Window, cx: &mut App) {
+    let handle = window.window_handle();
+    let (path, fragment) = (path.to_owned(), fragment.map(str::to_owned));
+    cx.spawn(async move |cx| {
+        let opened = cx
+            .background_executor()
+            .spawn(async move { windows::open_html(&path, fragment.as_deref()).is_some() })
+            .await;
+        if !opened {
+            cx.update(|cx| {
+                handle
+                    .update(cx, |_, window, cx| notify_file_unavailable(window, cx))
+                    .ok();
+            });
+        }
+    })
+    .detach();
+}
+
+#[cfg(target_os = "macos")]
 pub(crate) fn open_html(path: &Path, fragment: Option<&str>, window: &mut Window, cx: &mut App) {
     use objc2_app_kit::{NSWorkspace, NSWorkspaceOpenConfiguration};
     use objc2_foundation::{NSAppleEventDescriptor, NSString, NSURL};
@@ -627,8 +675,12 @@ pub(crate) fn open_external_file(path: PathBuf, window: &mut Window, cx: &mut Ap
     if let Some((folder, metadata)) = checked_target(&path)
         && metadata.is_dir()
     {
+        #[cfg(windows)]
+        let folder = dunce::simplified(&folder).to_path_buf();
         cx.reveal_path(&folder);
     } else if let Some(file) = safe_external_file(&path) {
+        #[cfg(windows)]
+        let file = dunce::simplified(&file).to_path_buf();
         cx.open_with_system(&file);
     } else {
         notify_file_unavailable(window, cx);
@@ -646,16 +698,36 @@ pub(crate) fn notify_file_unavailable(window: &mut Window, cx: &mut App) {
 }
 
 pub(crate) fn safe_external_file(path: &Path) -> Option<PathBuf> {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let (canonical, metadata) = checked_target(path)?;
-    (metadata.is_file() && metadata.permissions().mode() & 0o111 == 0).then_some(canonical)
+    if !metadata.is_file() {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        if metadata.permissions().mode() & 0o111 != 0 {
+            return None;
+        }
+    }
+    #[cfg(windows)]
+    if windows::executable(&canonical) {
+        return None;
+    }
+    Some(canonical)
 }
 
 /// The canonical target, unless its path has control or bidi characters or names a script,
 /// app or installer anywhere along it.
 fn checked_target(path: &Path) -> Option<(PathBuf, std::fs::Metadata)> {
+    #[cfg(windows)]
+    if !windows::is_shell_path(path) {
+        return None;
+    }
     let canonical = path.canonicalize().ok()?;
+    #[cfg(windows)]
+    if !windows::is_shell_path(&canonical) {
+        return None;
+    }
     let text = canonical.to_str()?;
     if without_control_and_bidi(text) != text
         || [path, canonical.as_path()].into_iter().any(|path| {
@@ -663,8 +735,13 @@ fn checked_target(path: &Path) -> Option<(PathBuf, std::fs::Metadata)> {
                 part.extension()
                     .and_then(|extension| extension.to_str())
                     .is_some_and(|extension| {
+                        let extension = extension.to_ascii_lowercase();
+                        #[cfg(windows)]
+                        if windows::executable_extension(&extension) {
+                            return true;
+                        }
                         matches!(
-                            extension.to_ascii_lowercase().as_str(),
+                            extension.as_str(),
                             "app"
                                 | "command"
                                 | "sh"
@@ -709,8 +786,13 @@ mod tests {
                 if path == std::path::Path::new("/project/old/brief.md") && lines == (12..=12)
         ));
         assert!(resolve_message_link("brief.md", None).is_none());
+        let absolute = if cfg!(windows) {
+            "C:/project/new/brief.md"
+        } else {
+            "/project/new/brief.md"
+        };
         assert!(matches!(
-            resolve_message_link("/project/new/brief.md", None),
+            resolve_message_link(absolute, None),
             Some(OpenLink::File(_, _))
         ));
     }
@@ -718,6 +800,11 @@ mod tests {
     fn html_links_resolve_paths_and_preserve_fragments() {
         use super::{OpenLink, resolve_link};
         let base = std::path::Path::new("/project");
+        let (file_url, file_path) = if cfg!(windows) {
+            ("file:///C:/tmp/my%20page.html#part", "C:/tmp/my page.html")
+        } else {
+            ("file:///tmp/my%20page.html#part", "/tmp/my page.html")
+        };
         for (value, expected, fragment) in [
             (
                 "docs/my%20page.html#intro",
@@ -725,11 +812,7 @@ mod tests {
                 Some("intro"),
             ),
             ("/tmp/page.HTM#L12", "/tmp/page.HTM", Some("L12")),
-            (
-                "file:///tmp/my%20page.html#part",
-                "/tmp/my page.html",
-                Some("part"),
-            ),
+            (file_url, file_path, Some("part")),
             ("index.html", "/project/index.html", None),
         ] {
             assert!(
@@ -828,8 +911,16 @@ mod tests {
             Some(LinkTarget::File(PathBuf::from("/tmp/readme.md")))
         );
         assert_eq!(
-            link_target("file:///tmp/a%20b.md"),
-            Some(LinkTarget::File(PathBuf::from("/tmp/a b.md")))
+            link_target(if cfg!(windows) {
+                "file:///C:/tmp/a%20b.md"
+            } else {
+                "file:///tmp/a%20b.md"
+            }),
+            Some(LinkTarget::File(PathBuf::from(if cfg!(windows) {
+                "C:/tmp/a b.md"
+            } else {
+                "/tmp/a b.md"
+            })))
         );
         assert_eq!(
             link_target("https://example.com/a"),
@@ -872,6 +963,7 @@ mod tests {
 
     #[test]
     fn system_open_refuses_executables_and_symlinks_to_them() {
+        #[cfg(unix)]
         use std::os::unix::fs::{PermissionsExt as _, symlink};
 
         let directory = tempfile::tempdir().unwrap();
@@ -905,13 +997,29 @@ mod tests {
             std::fs::write(&path, b"test").unwrap();
             assert!(super::safe_external_file(&path).is_none(), "{name}");
         }
-        let executable = directory.path().join("program");
-        std::fs::write(&executable, b"test").unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let link = directory.path().join("report.txt");
-        symlink(&executable, &link).unwrap();
-        assert!(super::safe_external_file(&executable).is_none());
-        assert!(super::safe_external_file(&link).is_none());
+        #[cfg(unix)]
+        {
+            let executable = directory.path().join("program");
+            std::fs::write(&executable, b"test").unwrap();
+            std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let link = directory.path().join("report.txt");
+            symlink(&executable, &link).unwrap();
+            assert!(super::safe_external_file(&executable).is_none());
+            assert!(super::safe_external_file(&link).is_none());
+        }
+        #[cfg(windows)]
+        for name in [
+            "run.cmd",
+            "run.ps1",
+            "open.lnk",
+            "open.url",
+            "installer.msi",
+            "run.scr",
+        ] {
+            let path = directory.path().join(name);
+            std::fs::write(&path, b"test").unwrap();
+            assert!(super::safe_external_file(&path).is_none(), "{name}");
+        }
     }
 
     #[test]
@@ -987,6 +1095,30 @@ mod tests {
             link_target("a.rs#L3-L9"),
             Some(LinkTarget::File(PathBuf::from("a.rs")))
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_file_links_resolve_drive_paths_and_refuse_device_paths() {
+        use super::{OpenLink, resolve_link};
+        use std::path::Path;
+
+        assert!(matches!(
+            resolve_link(r"C:\Reports\readme.md:12", None),
+            Some(OpenLink::File(path, Some(lines)))
+                if path == Path::new(r"C:\Reports\readme.md") && lines == (12..=12)
+        ));
+        assert!(matches!(
+            resolve_link("C:/Reports/january.html#totals", None),
+            Some(OpenLink::Html(path, Some(fragment)))
+                if path == Path::new(r"C:\Reports\january.html") && fragment == "totals"
+        ));
+        assert_eq!(
+            super::linkify_paths(r"Read C:\Reports\readme.md:12.", &[]),
+            r"Read [C:\Reports\readme.md:12](<C:\Reports\readme.md:12>)."
+        );
+        assert!(resolve_link(r"\\.\PhysicalDrive0", None).is_none());
+        assert!(resolve_link(r"C:\Reports\readme.md:stream", None).is_none());
     }
 
     #[test]

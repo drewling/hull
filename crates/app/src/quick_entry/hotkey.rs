@@ -53,15 +53,16 @@ pub(crate) fn register(chord: &str) -> Result<(), String> {
         format!("{shown} can’t be used as a global shortcut. Record a different one.")
     })?;
     service::register_hotkey(key_code, modifiers).map_err(|status| {
-        tracing::warn!(status, "macOS refused the Quick Entry shortcut");
-        format!("macOS couldn’t register {shown}. Another app may be using it. Record a different shortcut.")
+        let system = if cfg!(windows) { "Windows" } else { "macOS" };
+        tracing::warn!(status, %system, "Quick Entry shortcut registration failed");
+        format!("{system} couldn’t register {shown}. Another app may be using it. Record a different shortcut.")
     })
 }
 
-const COMMAND: u32 = 0x100;
-const SHIFT: u32 = 0x200;
-const OPTION: u32 = 0x800;
-const CONTROL: u32 = 0x1000;
+pub(super) const COMMAND: u32 = 0x100;
+pub(super) const SHIFT: u32 = 0x200;
+pub(super) const OPTION: u32 = 0x800;
+pub(super) const CONTROL: u32 = 0x1000;
 
 /// The Carbon key code and modifier flags for a saved chord, if it is one macOS can hold.
 fn carbon_hotkey(chord: &str) -> Option<(u32, u32)> {
@@ -106,7 +107,10 @@ mod tests {
 
     #[test]
     fn a_key_the_system_cannot_hold_is_refused() {
+        #[cfg(target_os = "macos")]
         assert_eq!(carbon_hotkey("secondary-pageup"), None);
+        #[cfg(windows)]
+        assert!(carbon_hotkey("secondary-pageup").is_some());
     }
 
     #[test]

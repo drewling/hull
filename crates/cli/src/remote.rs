@@ -1,4 +1,4 @@
-//! Routes CLI commands through the running Hull app over a Unix socket in the data directory.
+//! Routes CLI commands through the running Hull app over a local socket or Windows named pipe.
 //!
 //! The client sends its argv and working directory as one JSON line. The app parses the same
 //! argv, runs the same `execute` path on its own Runtime and answers `{"ok": value}` or
@@ -13,17 +13,27 @@ use super::{
 };
 use hull_runtime::ProjectRuntimeContexts;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-use std::{
-    io::ErrorKind,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use serde_json::Value;
+#[cfg(unix)]
+use serde_json::json;
+use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::{io::ErrorKind, sync::Arc};
+use tokio::io::{AsyncRead, AsyncReadExt};
+#[cfg(windows)]
+use tokio::sync::{mpsc::UnboundedSender, oneshot};
+#[cfg(unix)]
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     net::{UnixListener, UnixStream},
 };
-use tokio_util::{sync::CancellationToken, task::TaskTracker};
+use tokio_util::sync::CancellationToken;
+#[cfg(unix)]
+use tokio_util::task::TaskTracker;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::{serve_cli, serve_cli_with_quick_entry};
 
 // Room for a 1 MiB piped prompt after JSON escaping.
 const MAX_REQUEST_BYTES: u64 = 8 * 1_048_576;
@@ -35,6 +45,50 @@ struct Request {
     /// The prompt for `hull -p`, already joined with stdin by the client.
     #[serde(default)]
     prompt: Option<String>,
+    #[cfg(windows)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    quick_entry: Option<QuickEntryRequest>,
+}
+
+/// Content sent to the desktop Quick Entry composer.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuickEntryRequest {
+    pub source_app: Option<String>,
+    pub text: Option<String>,
+    pub paths: Vec<PathBuf>,
+}
+
+#[cfg(windows)]
+fn resolve_quick_entry_paths(
+    mut request: QuickEntryRequest,
+    cwd: &Path,
+) -> Result<QuickEntryRequest, CliError> {
+    if !cwd.is_absolute() {
+        return Err(CliError(
+            "Quick Entry caller directory is not absolute".into(),
+        ));
+    }
+    for path in &mut request.paths {
+        if path.is_relative() {
+            *path = cwd.join(&*path);
+        }
+    }
+    Ok(request)
+}
+
+/// One request to the UI, with an acknowledgement after the popup is shown.
+#[cfg(windows)]
+pub struct QuickEntryIntent {
+    pub request: QuickEntryRequest,
+    confirmation: oneshot::Sender<bool>,
+}
+
+#[cfg(windows)]
+impl QuickEntryIntent {
+    /// Confirms whether the UI was able to show the popup.
+    pub fn confirm(self, shown: bool) {
+        let _ = self.confirmation.send(shown);
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -43,6 +97,7 @@ struct Response {
     error: Option<String>,
 }
 
+#[cfg(unix)]
 fn socket_path(data_dir: &Path) -> PathBuf {
     data_dir.join("hull.sock")
 }
@@ -75,6 +130,20 @@ pub async fn execute_pipe_in_app(data_dir: &Path, prompt: &str) -> Result<Option
     request_in_app(data_dir, &["-p".to_owned()], Some(prompt.to_owned())).await
 }
 
+/// Shows the running Windows app's Quick Entry composer.
+/// Returns `None` when no app is listening.
+///
+/// # Errors
+/// Returns an error if a connection fails or the desktop cannot show the composer.
+#[cfg(windows)]
+pub async fn open_quick_entry_in_app(
+    data_dir: &Path,
+    request: QuickEntryRequest,
+) -> Result<Option<Value>, CliError> {
+    windows::execute_quick_entry_in_app(data_dir, request).await
+}
+
+#[cfg(unix)]
 async fn request_in_app(
     data_dir: &Path,
     args: &[String],
@@ -126,6 +195,9 @@ async fn request_in_app(
     }
 }
 
+#[cfg(windows)]
+use windows::execute_in_app as request_in_app;
+
 /// Serves CLI requests for the app that owns `data_dir` until `cancellation` fires.
 ///
 /// The caller holds the Store lock, so a socket left by a crashed app is stale and replaced.
@@ -133,6 +205,7 @@ async fn request_in_app(
 ///
 /// # Errors
 /// Returns an error when the socket cannot be bound.
+#[cfg(unix)]
 pub async fn serve_cli(
     runtime: Runtime,
     contexts: Arc<ProjectRuntimeContexts>,
@@ -176,6 +249,7 @@ pub async fn serve_cli(
     tokio::fs::remove_file(&path).await
 }
 
+#[cfg(unix)]
 async fn handle(
     stream: UnixStream,
     runtime: &Runtime,
@@ -225,6 +299,7 @@ async fn handle(
     }
 }
 
+#[cfg(unix)]
 fn prompts(args: &[String]) -> bool {
     matches!(
         parse_args(args).map(|parsed| parsed.command),
@@ -232,16 +307,25 @@ fn prompts(args: &[String]) -> bool {
     )
 }
 
-async fn respond(
+async fn respond<R: AsyncRead + Unpin + Send + 'static>(
     line: &str,
-    mut read: tokio::net::unix::OwnedReadHalf,
+    mut read: R,
     runtime: &Runtime,
     contexts: &ProjectRuntimeContexts,
     data_dir: &Path,
     cancellation: CancellationToken,
+    #[cfg(windows)] quick_entry: Option<&UnboundedSender<QuickEntryIntent>>,
 ) -> Result<Value, CliError> {
     let request: Request =
         serde_json::from_str(line).map_err(|_| CliError("invalid CLI request".into()))?;
+    #[cfg(windows)]
+    if let Some(entry) = request.quick_entry {
+        if !request.args.is_empty() || request.prompt.is_some() {
+            return Err(CliError("invalid Quick Entry request".into()));
+        }
+        let entry = resolve_quick_entry_paths(entry, &request.cwd)?;
+        return show_quick_entry(entry, quick_entry, cancellation).await;
+    }
     let mut command = match parse_args(&request.args) {
         Ok(parsed) => parsed.command,
         Err(ParseError::Usage(message) | ParseError::Display(message)) => {
@@ -295,5 +379,31 @@ async fn respond(
     result
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;
+
+#[cfg(windows)]
+async fn show_quick_entry(
+    request: QuickEntryRequest,
+    quick_entry: Option<&UnboundedSender<QuickEntryIntent>>,
+    cancellation: CancellationToken,
+) -> Result<Value, CliError> {
+    let (confirmation, shown) = oneshot::channel();
+    quick_entry
+        .ok_or_else(|| CliError("the Hull app cannot open Quick Entry".into()))?
+        .send(QuickEntryIntent {
+            request,
+            confirmation,
+        })
+        .map_err(|_| CliError("the Hull app stopped listening for Quick Entry".into()))?;
+    let shown = tokio::select! {
+        () = cancellation.cancelled() => return Err(CliError("the Hull app is closing".into())),
+        result = tokio::time::timeout(std::time::Duration::from_secs(30), shown) => result
+            .map_err(|_| CliError("the Hull app did not confirm Quick Entry".into()))?
+            .map_err(|_| CliError("the Hull app closed before showing Quick Entry".into()))?,
+    };
+    if !shown {
+        return Err(CliError("the Hull app could not show Quick Entry".into()));
+    }
+    Ok(serde_json::json!({ "queued": true }))
+}

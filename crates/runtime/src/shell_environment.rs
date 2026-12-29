@@ -1,19 +1,77 @@
 //! Captured login-shell environment shared by user process launches.
 
 use crate::RuntimeError;
-use crate::bounded_process::{
-    ProcessScope, kill_group_best_effort, read_limited, spawn_sanitized_process,
-    terminate_process_group,
-};
+#[cfg(unix)]
+use crate::bounded_process::{ProcessScope, read_limited, spawn_sanitized_process};
+#[cfg(unix)]
+use std::process::Stdio;
 use std::{
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     mem::DropGuard,
     path::{Path, PathBuf},
-    process::Stdio,
     sync::{Arc, RwLock},
 };
+#[cfg(unix)]
 use tokio::process::Command as TokioCommand;
 use tokio_util::sync::CancellationToken;
+
+#[cfg(unix)]
+const SHELL_VARIABLES: &[&str] = &["PATH", "HOME", "USER", "SHELL", "LANG", "TERM", "TMPDIR"];
+#[cfg(windows)]
+const SHELL_VARIABLES: &[&str] = &[
+    "Path",
+    "SystemRoot",
+    "ComSpec",
+    "USERPROFILE",
+    "USERNAME",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "PATHEXT",
+    "TEMP",
+    "TMP",
+];
+
+/// Selects the native shell path and only the inherited variables passed to startup.
+#[must_use]
+pub fn startup_shell_inputs() -> (Option<PathBuf>, Vec<(OsString, OsString)>) {
+    let inherited = std::env::vars_os()
+        .filter(|(name, _)| {
+            SHELL_VARIABLES
+                .iter()
+                .any(|key| matches_variable(name, key))
+        })
+        .collect::<Vec<_>>();
+    let lookup = |key| {
+        inherited
+            .iter()
+            .find(|(name, _)| matches_variable(name, key))
+            .map(|(_, value)| PathBuf::from(value))
+    };
+    #[cfg(unix)]
+    let shell = lookup("SHELL");
+    #[cfg(windows)]
+    let shell = lookup("ComSpec")
+        .filter(|path| path.is_absolute())
+        .or_else(|| {
+            lookup("SystemRoot")
+                .filter(|path| path.is_absolute())
+                .map(|root| root.join("System32/cmd.exe"))
+        });
+    (shell, inherited)
+}
+
+fn matches_variable(name: &OsStr, key: &str) -> bool {
+    #[cfg(unix)]
+    {
+        name == OsStr::new(key)
+    }
+    #[cfg(windows)]
+    {
+        name.eq_ignore_ascii_case(OsStr::new(key))
+    }
+}
 
 /// A filtered login-shell environment. Values are never included in debug output.
 #[derive(Clone)]
@@ -259,6 +317,7 @@ impl crate::Runtime {
 ///
 /// # Errors
 /// Returns an error if the shell is invalid, fails, exceeds the documented limits or is cancelled.
+#[cfg(unix)]
 pub async fn capture_login_shell_environment(
     shell: &Path,
     inherited: Vec<(OsString, OsString)>,
@@ -272,6 +331,45 @@ pub async fn capture_login_shell_environment(
     .await
 }
 
+/// Uses Windows' inherited logon environment without starting a shell.
+///
+/// # Errors
+/// Returns an error if capture is cancelled or the configured user profile path is relative.
+#[cfg(windows)]
+pub async fn capture_login_shell_environment(
+    _shell: &Path,
+    inherited: Vec<(OsString, OsString)>,
+    cancellation: CancellationToken,
+) -> Result<ShellEnvironment, RuntimeError> {
+    if cancellation.is_cancelled() {
+        return Err(RuntimeError::LoginShellEnvironment("cancelled"));
+    }
+    shell_environment(windows_shell_environment(inherited))
+}
+
+#[cfg(windows)]
+pub(crate) fn windows_shell_environment(
+    inherited: impl IntoIterator<Item = (OsString, OsString)>,
+) -> Vec<(OsString, OsString)> {
+    let inherited = inherited.into_iter().collect::<Vec<_>>();
+    SHELL_VARIABLES
+        .iter()
+        .filter_map(|key| {
+            let (_, value) = inherited
+                .iter()
+                .rfind(|(name, _)| matches_variable(name, key))?;
+            let value = if *key == "Path" {
+                std::env::join_paths(std::env::split_paths(value).filter(|path| path.is_absolute()))
+                    .ok()?
+            } else {
+                value.clone()
+            };
+            Some((OsString::from(*key), value))
+        })
+        .collect()
+}
+
+#[cfg(unix)]
 async fn capture_login_shell_environment_inner(
     shell: &Path,
     inherited: Vec<(OsString, OsString)>,
@@ -301,16 +399,26 @@ async fn capture_login_shell_environment_inner(
 }
 
 fn shell_environment(values: Vec<(OsString, OsString)>) -> Result<ShellEnvironment, RuntimeError> {
+    #[cfg(unix)]
+    let home_variable = "HOME";
+    #[cfg(windows)]
+    let home_variable = "USERPROFILE";
     let user_root = values
         .iter()
-        .find(|(key, _)| key == "HOME")
+        .find(|(key, _)| key == OsStr::new(home_variable))
         .map(|(_, value)| PathBuf::from(value));
     if user_root.as_ref().is_some_and(|home| !home.is_absolute()) {
+        #[cfg(unix)]
         return Err(RuntimeError::LoginShellEnvironment("HOME must be absolute"));
+        #[cfg(windows)]
+        return Err(RuntimeError::LoginShellEnvironment(
+            "USERPROFILE must be absolute",
+        ));
     }
     Ok(ShellEnvironment { values, user_root })
 }
 
+#[cfg(unix)]
 async fn capture_login_output(
     shell: PathBuf,
     script: String,
@@ -331,42 +439,36 @@ async fn capture_login_output(
         .stderr(Stdio::null());
     let mut child = spawn_sanitized_process(command, environment, ProcessScope::StartupEnvironment)
         .map_err(|_| RuntimeError::LoginShellEnvironment("could not start"))?;
-    let group = child.id().ok_or(RuntimeError::LoginShellEnvironment(
-        "process identity unavailable",
-    ))?;
     let stdout = child
         .stdout
         .take()
         .ok_or(RuntimeError::LoginShellEnvironment("output unavailable"))?;
     let mut reader = tokio::spawn(read_limited(stdout, OUTPUT_LIMIT, None, Default::default()));
-    let kill_on_early_return = DropGuard::new(reader.abort_handle(), move |reader| {
-        kill_group_best_effort(group, libc::SIGKILL);
-        reader.abort();
-    });
+    let abort_on_early_return = DropGuard::new(reader.abort_handle(), |reader| reader.abort());
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
     let status = tokio::select! {
         biased;
         () = cancellation.cancelled() => {
-            terminate_process_group(&mut child, group).await;
+            child.terminate().await;
             return Err(RuntimeError::LoginShellEnvironment("cancelled"));
         }
         status = child.wait() => status.map_err(|_| RuntimeError::LoginShellEnvironment("could not wait"))?,
         () = tokio::time::sleep_until(deadline) => {
-            terminate_process_group(&mut child, group).await;
+            child.terminate().await;
             if cancellation.is_cancelled() {
                 return Err(RuntimeError::LoginShellEnvironment("cancelled"));
             }
             return Err(RuntimeError::LoginShellEnvironment("timed out after 10 seconds"));
         }
     };
-    kill_group_best_effort(group, libc::SIGKILL);
+    child.kill_tree();
     let output = tokio::select! {
         output = &mut reader => output.map_err(|_| RuntimeError::LoginShellEnvironment("output unavailable"))?
             .map_err(|_| RuntimeError::LoginShellEnvironment("output unavailable"))?,
         () = cancellation.cancelled() => return Err(RuntimeError::LoginShellEnvironment("cancelled")),
         () = tokio::time::sleep_until(deadline) => return Err(RuntimeError::LoginShellEnvironment("timed out after 10 seconds")),
     };
-    DropGuard::dismiss(kill_on_early_return);
+    DropGuard::dismiss(abort_on_early_return);
     if !status.success() {
         return Err(RuntimeError::LoginShellEnvironment(
             "shell exited unsuccessfully",
@@ -378,6 +480,7 @@ async fn capture_login_output(
     Ok(output.0)
 }
 
+#[cfg(unix)]
 fn parse_login_output(
     output: &[u8],
     start: &[u8],
@@ -415,4 +518,34 @@ fn parse_login_output(
         ));
     }
     Err(invalid())
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn inherited_windows_environment_keeps_native_paths_and_omits_secrets() {
+        let inherited = [
+            ("PATH", r".;C:\Windows\System32;tools"),
+            ("sysTEMroot", r"C:\Windows"),
+            ("UserProfile", r"C:\Users\Fixture"),
+            ("OPENAI_API_KEY", "synthetic fixture"),
+        ]
+        .map(|(key, value)| (key.into(), value.into()))
+        .to_vec();
+        let captured =
+            capture_login_shell_environment(Path::new(""), inherited, CancellationToken::new())
+                .await
+                .unwrap();
+        assert_eq!(captured.user_root(), Some(Path::new(r"C:\Users\Fixture")));
+        assert_eq!(
+            captured.values,
+            [
+                ("Path".into(), r"C:\Windows\System32".into()),
+                ("SystemRoot".into(), r"C:\Windows".into()),
+                ("USERPROFILE".into(), r"C:\Users\Fixture".into()),
+            ]
+        );
+    }
 }

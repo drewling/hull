@@ -15,12 +15,20 @@ async fn open_regular_source(path: &Path) -> Result<tokio::fs::File, RuntimeErro
     // Reject a replaced final symlink and avoid blocking on a FIFO substituted after stat.
     #[cfg(unix)]
     options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    #[cfg(windows)]
+    options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
     let file = options.open(path).await.map_err(context_source_error)?;
     validate_source(path, &file.metadata().await.map_err(context_source_error)?)?;
     Ok(file)
 }
 
 fn validate_source(path: &Path, metadata: &std::fs::Metadata) -> Result<(), RuntimeError> {
+    #[cfg(windows)]
+    if crate::project_root::is_reparse_point(metadata) {
+        return Err(RuntimeError::PromptInstructionSourceNotFile(
+            path.to_path_buf(),
+        ));
+    }
     if !metadata.is_file() {
         return Err(RuntimeError::PromptInstructionSourceNotFile(
             path.to_path_buf(),

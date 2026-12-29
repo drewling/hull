@@ -15,6 +15,8 @@ The graph and the edge rules are in [RUST.md#layering](RUST.md#layering), enforc
 
 The macOS Runtime reads named project secrets through `vendor/hull-keychain`, a small crate adapted from GPUI's Apple Keychain module, which keeps GPUI and Metal out of headless tools. Each project has one Keychain item. New project shell commands inherit its values as environment variables. Only the names belong in model context. Literal output masking is a safeguard against accidental echoes. Commands and their children can read, transform or forward values, so only use secrets in trusted projects.
 
+On Windows, the same project-secret boundary uses Credential Manager. Provider and MCP OAuth files use current-user DPAPI through the leaf `hull-dpapi` crate. The app uses Store only in test fixtures; production access goes through Runtime.
+
 ## One store, one process
 
 - All operational state is one SQLite file per data dir, owned by `hull-store`. Store is

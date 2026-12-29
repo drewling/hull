@@ -3,7 +3,11 @@ use super::{
     inspect_install_target, install_package,
 };
 use crate::skills::discovery::{GitHubSkillCandidate, GitHubSkillRepositoryId};
-use std::{fs, os::unix::fs::symlink, path::Path};
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
+#[cfg(windows)]
+use std::os::windows::fs::symlink_dir as symlink;
+use std::{fs, path::Path};
 
 /// A scratch folder holding an empty, canonical skills root.
 fn skills_root() -> std::io::Result<(tempfile::TempDir, std::path::PathBuf)> {
@@ -81,13 +85,6 @@ fn destination_and_target_symlinks_are_not_followed() -> Result<(), Box<dyn std:
     fs::create_dir(&real_root)?;
     let real_root = fs::canonicalize(real_root)?;
     let root_identity = root_identity(&real_root)?;
-    let linked_root = scratch.path().join("linked-skills");
-    symlink(&real_root, &linked_root)?;
-    assert_eq!(
-        install(&linked_root, package(b"skill"), root_identity),
-        Err(PackageInstallError::DestinationChanged)
-    );
-    assert_eq!(fs::read_dir(&real_root)?.count(), 0);
     // Nor is a different folder put where the previewed root was.
     let moved_root = scratch.path().join("moved-skills");
     fs::rename(&real_root, &moved_root)?;
@@ -100,6 +97,19 @@ fn destination_and_target_symlinks_are_not_followed() -> Result<(), Box<dyn std:
     assert_eq!(fs::read_dir(&moved_root)?.count(), 0);
     let root_identity = self::root_identity(&real_root)?;
 
+    let linked_root = fs::canonicalize(scratch.path())?.join("linked-skills");
+    if let Err(error) = symlink(&real_root, &linked_root) {
+        #[cfg(windows)]
+        if error.raw_os_error() == Some(1314) {
+            return Ok(()); // The host disallows creating symbolic links.
+        }
+        return Err(error.into());
+    }
+    assert_eq!(
+        install(&linked_root, package(b"skill"), root_identity),
+        Err(PackageInstallError::DestinationChanged)
+    );
+    assert_eq!(fs::read_dir(&real_root)?.count(), 0);
     let outside = scratch.path().join("outside");
     fs::create_dir(&outside)?;
     let sentinel = outside.join("sentinel");
@@ -112,6 +122,41 @@ fn destination_and_target_symlinks_are_not_followed() -> Result<(), Box<dyn std:
     );
     assert!(fs::symlink_metadata(&target)?.file_type().is_symlink());
     assert_eq!(fs::read(sentinel)?, b"preserve");
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_rejects_reserved_names_and_preserves_an_existing_skill_on_replace()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (_scratch, root) = skills_root()?;
+    let identity = root_identity(&root)?;
+    for path in ["NUL.txt", "resources/AUX.md", "resources/guide.md."] {
+        let mut unsafe_package = package(b"skill");
+        unsafe_package.files.push(PackageFile {
+            relative_path: path.into(),
+            bytes: b"unsafe".to_vec(),
+            executable: false,
+        });
+        assert_eq!(
+            install(&root, unsafe_package, identity),
+            Err(PackageInstallError::UnsafePackage)
+        );
+        assert_eq!(fs::read_dir(&root)?.count(), 0);
+    }
+    let installed = install(&root, package(b"original"), identity).unwrap();
+    assert_eq!(
+        install_package(
+            &root,
+            &candidate(),
+            package(b"new"),
+            identity,
+            InstallTarget::Replace
+        ),
+        Err(PackageInstallError::AtomicNoReplaceUnsupported)
+    );
+    assert_eq!(fs::read(installed.join("SKILL.md"))?, b"original");
+    assert_eq!(fs::read_dir(&root)?.count(), 1);
     Ok(())
 }
 

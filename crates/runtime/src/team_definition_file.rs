@@ -1,7 +1,7 @@
 use crate::{
     ProjectFolderImport, ProjectFolderImportError, Runtime, RuntimeChange, RuntimeError,
     project_file_write::{self, ProjectMutationEntryIdentity},
-    project_root::BoundProjectRoot,
+    project_root::{BoundProjectRoot, directory_identity, open_file_in_directory},
 };
 use hull_core::{
     ContentHash, DecisionId, MissionId, PodId, ProjectId, ProjectRelativePath, SeatId,
@@ -12,12 +12,8 @@ use hull_store::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    fs::{self, File},
+    fs,
     io::{Cursor, Read},
-    os::{
-        fd::{AsRawFd, FromRawFd},
-        unix::fs::MetadataExt,
-    },
     path::PathBuf,
 };
 use thiserror::Error;
@@ -280,22 +276,11 @@ pub(crate) fn read_project_team_file(bound: &BoundProjectRoot) -> ProjectTeamFil
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return missing_read(),
         Err(_) => return unavailable_read("file path cannot be opened safely"),
     };
-    // SAFETY: parent is an open directory and leaf is NUL-terminated.
-    let descriptor = unsafe {
-        libc::openat(
-            parent.as_raw_fd(),
-            leaf.as_ptr(),
-            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
-        )
+    let mut file = match open_file_in_directory(&parent, &leaf) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return missing_read(),
+        Err(_) => return unavailable_read("file cannot be opened safely"),
     };
-    if descriptor < 0 {
-        return match std::io::Error::last_os_error().kind() {
-            std::io::ErrorKind::NotFound => missing_read(),
-            _ => unavailable_read("file cannot be opened safely"),
-        };
-    }
-    // SAFETY: openat returned a fresh descriptor now owned by this File.
-    let mut file = unsafe { File::from_raw_fd(descriptor) };
     let metadata = match file.metadata() {
         Ok(metadata) if metadata.is_file() => metadata,
         _ => return unavailable_read("path is not a regular file"),
@@ -369,17 +354,11 @@ pub(crate) fn write_project_team_file(
     let (parent, leaf) = bound
         .open_parent(&relative, true)
         .map_err(|error| map_parent_open_error(&error))?;
-    let metadata = parent
-        .metadata()
-        .map_err(|_| ProjectTeamFileWriteError::Io)?;
+    let (device, inode) = directory_identity(&parent).map_err(|_| ProjectTeamFileWriteError::Io)?;
     let target = project_file_write::ProjectMutationTarget {
-        absolute_path: PathBuf::from(bound.path()).join(relative.as_str()),
+        absolute_path: bound.path().join(relative.as_str()),
         display_path: TEAM_DEFINITION_FILE_PATH.to_owned(),
-        identity: ProjectMutationEntryIdentity::new(
-            metadata.dev(),
-            metadata.ino(),
-            leaf.as_bytes(),
-        ),
+        identity: ProjectMutationEntryIdentity::new(device, inode, leaf.as_bytes()),
     };
     project_file_write::atomic_replace_project_file(
         &target,

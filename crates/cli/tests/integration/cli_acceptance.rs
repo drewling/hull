@@ -25,4 +25,19 @@ fn route() -> Route {
     )
 }
 
+async fn wait_for_app(data_dir: &Path) {
+    let args = ["projects".to_owned(), "--json".to_owned()];
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while cli::execute_in_app(data_dir, &args)
+            .await
+            .expect("probe CLI endpoint")
+            .is_none()
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("CLI endpoint became ready");
+}
+
 mod auth;

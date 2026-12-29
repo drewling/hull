@@ -9,9 +9,10 @@ use super::{
 use hull_core::UsageTotals;
 use hull_runtime::RuntimeChange;
 use serde_json::{Value, json};
+#[cfg(unix)]
+use std::os::fd::AsRawFd;
 use std::{
     fs::{self, File},
-    os::fd::AsRawFd,
     time::Duration,
 };
 use tokio::sync::broadcast::error::RecvError;
@@ -114,8 +115,7 @@ impl PipeRunLock {
     /// # Errors
     /// Returns a friendly contention error when another `hull -p` process owns the lock.
     pub fn acquire(data_dir: &Path) -> Result<Self, CliError> {
-        fs::create_dir_all(data_dir)
-            .map_err(|_| super::runtime_setup::data_directory_creation_error())?;
+        super::runtime_setup::ensure_data_directory(data_dir)?;
         let path = data_dir.join("pipe-run.lock");
         let file = fs::OpenOptions::new()
             .write(true)
@@ -123,26 +123,49 @@ impl PipeRunLock {
             .truncate(false)
             .open(&path)
             .map_err(|error| CliError(format!("open pipe-mode lock: {error}")))?;
-        // flock is released by the kernel if the process exits or is killed.
-        // Keeping the lock file avoids stale lock files after SIGKILL.
-        let result = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-        if result == -1 {
-            let error = std::io::Error::last_os_error();
-            if error.kind() == std::io::ErrorKind::WouldBlock {
-                return Err(CliError(
-                    "another hull -p command is already running".into(),
-                ));
-            }
-            return Err(CliError(format!("lock pipe-mode run: {error}")));
-        }
+        lock_pipe_run(&file)?;
         Ok(Self(file))
+    }
+}
+
+// The lock is released by the kernel if the handle closes or the process exits.
+#[cfg(unix)]
+fn lock_pipe_run(file: &File) -> Result<(), CliError> {
+    let result = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    if result == -1 {
+        let error = std::io::Error::last_os_error();
+        if error.kind() == std::io::ErrorKind::WouldBlock {
+            return Err(CliError(
+                "another hull -p command is already running".into(),
+            ));
+        }
+        return Err(CliError(format!("lock pipe-mode run: {error}")));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn lock_pipe_run(file: &File) -> Result<(), CliError> {
+    match file.try_lock() {
+        Ok(()) => Ok(()),
+        Err(std::fs::TryLockError::WouldBlock) => Err(CliError(
+            "another hull -p command is already running".into(),
+        )),
+        Err(std::fs::TryLockError::Error(error)) => {
+            Err(CliError(format!("lock pipe-mode run: {error}")))
+        }
     }
 }
 
 impl Drop for PipeRunLock {
     fn drop(&mut self) {
+        #[cfg(unix)]
         if unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) } == -1 {
             tracing::warn!(error = %std::io::Error::last_os_error(), "could not unlock pipe-mode run");
+        }
+        #[cfg(windows)]
+        if let Err(error) = self.0.unlock() {
+            tracing::warn!(%error, "could not unlock pipe-mode run");
         }
     }
 }
@@ -276,5 +299,28 @@ pub fn render_output(value: &Value, json_output: bool) -> Result<String, CliErro
         Ok(value["answer"].as_str().unwrap_or_default().to_owned())
     } else {
         serde_json::to_string_pretty(value).map_err(|error| json_error(&error))
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows {
+    use super::*;
+    use hull_runtime::update::windows_transaction::prepare_private_data_root;
+
+    #[test]
+    fn pipe_lock_protects_a_fresh_profile_and_releases_on_drop() {
+        let parent = tempfile::tempdir().unwrap();
+        let profile = parent.path().join("new-profile");
+        let lock = PipeRunLock::acquire(&profile).unwrap();
+        prepare_private_data_root(&profile)
+            .unwrap()
+            .verify_private()
+            .unwrap();
+
+        let duplicate = PipeRunLock::acquire(&profile);
+        assert!(matches!(duplicate, Err(error) if error.to_string().contains("already running")));
+
+        drop(lock);
+        PipeRunLock::acquire(&profile).unwrap();
     }
 }

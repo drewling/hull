@@ -116,6 +116,8 @@ mod tool_schema;
 mod transcript_artifacts;
 pub use transcript_artifacts::{MAX_FILE_BYTES, MAX_IMAGE_BYTES};
 pub mod update;
+#[cfg(windows)]
+pub use host_config::open_gated_update_host_runtime;
 mod user_profile;
 mod web_fetch;
 mod web_search;
@@ -183,7 +185,7 @@ pub use seat_view::{
     SeatMessageExecution, SeatTranscriptRun,
 };
 pub use shell_environment::{
-    ShellEnvironment, ShellEnvironmentState, capture_login_shell_environment,
+    ShellEnvironment, ShellEnvironmentState, capture_login_shell_environment, startup_shell_inputs,
 };
 pub use team_composition::seat_route::SeatPreference;
 pub use team_definition_file::ProjectTeamDefinitionIssueKind;

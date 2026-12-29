@@ -26,13 +26,16 @@ async fn start_app(
         data_dir.to_path_buf(),
         stop.clone(),
     ));
-    tokio::time::timeout(Duration::from_secs(10), async {
-        while !socket_path(data_dir).exists() {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !socket_path(data_dir).exists() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .is_ok(),
+        "CLI server did not create its socket in 10 seconds"
+    );
     (stop, server)
 }
 
