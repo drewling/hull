@@ -6,7 +6,7 @@ use std::{
 
 use gpui::{Context, FollowMode, ListOffset, Pixels, Window, point};
 
-use super::TranscriptView;
+use super::{TranscriptMessageKey, TranscriptView};
 
 const FRAME_DURATION: Duration = Duration::from_micros(16_667);
 
@@ -32,22 +32,64 @@ impl ScrollMotion {
     ) {
         let list = view.list.clone();
         list.set_follow_mode(FollowMode::Normal);
-        // A newly loaded row has not been measured yet. `scroll_to_reveal_item` then
-        // cannot derive a pixel offset and leaves the viewport where it was. A logical anchor
-        // makes the next layout measure and display the selected row.
-        if list.bounds_for_item(index).is_none() {
+        // Older rows can arrive above while the glide is under way, so the row is followed by key.
+        let Some(key) = view.rows.get(index).map(|row| row.key()) else {
+            return;
+        };
+        if list.bounds_for_item(index).is_some() {
+            self.glide_to(view, index, cx);
+        } else if cx.reduce_motion() {
+            // A logical anchor makes the next layout measure and display the row.
             list.scroll_to(ListOffset {
                 item_ix: index,
                 offset_in_item: Pixels::ZERO,
             });
+            finish_scroll(view, Some(key), cx);
+        } else {
+            // A row above the viewport, or not yet shown, has no position to glide to until the
+            // rows up to it are measured in the next layout. The list keeps measuring every
+            // loaded row from then on.
+            let _measuring = list.measure_all();
+            self.cancel();
+            let active = Rc::new(Cell::new(true));
+            *self.0.borrow_mut() = Some(active.clone());
+            let motion = self.clone();
+            let failed = self.clone();
+            let weak = cx.entity().downgrade();
+            let window = view.window;
+            cx.defer(move |cx| {
+                // One frame lays the rows out; the glide starts on the next.
+                if let Err(error) = window.update(cx, |_, window, _| {
+                    window.refresh();
+                    window.on_next_frame(move |window, _| {
+                        window.on_next_frame(move |_, cx| {
+                            if active.get() {
+                                // The view may already be closed.
+                                weak.update(cx, |view, cx| match row_of(view, key) {
+                                    Some(index) => motion.glide_to(view, index, cx),
+                                    None => motion.cancel(),
+                                })
+                                .ok();
+                            }
+                        });
+                    });
+                }) {
+                    tracing::warn!(?error, "Could not animate transcript scroll");
+                    failed.cancel();
+                }
+            });
             cx.notify();
-            return;
         }
+    }
+
+    fn glide_to(&self, view: &mut TranscriptView, index: usize, cx: &mut Context<TranscriptView>) {
+        let list = view.list.clone();
         let start = list.scroll_px_offset_for_scrollbar().y;
         list.scroll_to_reveal_item(index);
         let target = list.scroll_px_offset_for_scrollbar().y;
         list.set_offset_from_scrollbar(point(Pixels::ZERO, start));
-        self.animate(view, start, target, Some(index), cx);
+        let key = view.rows.get(index).map(|row| row.key());
+        self.animate(view, start, target, key, cx);
     }
 
     /// Puts a row on screen so the text in it can scroll to its own line. A row that already
@@ -94,7 +136,7 @@ impl ScrollMotion {
         view: &mut TranscriptView,
         start: Pixels,
         target: Pixels,
-        reveal_item: Option<usize>,
+        reveal_item: Option<TranscriptMessageKey>,
         cx: &mut Context<TranscriptView>,
     ) {
         self.cancel();
@@ -133,14 +175,20 @@ impl ScrollMotion {
     }
 }
 
+fn row_of(view: &TranscriptView, key: TranscriptMessageKey) -> Option<usize> {
+    view.rows.iter().position(|row| row.key() == key)
+}
+
 /// Lands the scroll, then lets the view drop or load runs for where it landed.
 fn finish_scroll(
     view: &mut TranscriptView,
-    reveal_item: Option<usize>,
+    reveal_item: Option<TranscriptMessageKey>,
     cx: &mut Context<TranscriptView>,
 ) {
-    if let Some(index) = reveal_item {
-        view.list.scroll_to_reveal_item(index);
+    if let Some(key) = reveal_item {
+        if let Some(index) = row_of(view, key) {
+            view.list.scroll_to_reveal_item(index);
+        }
     } else {
         view.list.scroll_to_end();
         view.list.set_follow_mode(FollowMode::Tail);
@@ -159,7 +207,7 @@ struct ScrollFrame {
     active: Rc<Cell<bool>>,
     start: Pixels,
     target: Pixels,
-    reveal_item: Option<usize>,
+    reveal_item: Option<TranscriptMessageKey>,
     elapsed: Duration,
     duration: Duration,
     easing: Rc<dyn Fn(f32) -> f32>,
