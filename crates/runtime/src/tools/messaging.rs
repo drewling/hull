@@ -369,6 +369,9 @@ struct FinalReply {
     resumes: Option<(ProjectId, TaskId)>,
     answer: String,
     requests: Vec<(TaskId, String)>,
+    /// One turn's answer settles every request it served; a reader is told when it covers more
+    /// than what this message names.
+    settled_together: u32,
 }
 
 fn excerpt(request: &str) -> String {
@@ -382,7 +385,7 @@ fn excerpt(request: &str) -> String {
 
 /// Names the requests an automatic reply answers, so a sender with several outstanding
 /// delegations can tell which one came back.
-fn reply_text(requests: &[(TaskId, String)], answer: &str, guidance: &str) -> String {
+fn reply_text(requests: &[(TaskId, String)], answer: &str, shared: bool, guidance: &str) -> String {
     let names = requests
         .iter()
         .map(|(task, request)| format!("work {task}, {:?}", excerpt(request)))
@@ -390,8 +393,13 @@ fn reply_text(requests: &[(TaskId, String)], answer: &str, guidance: &str) -> St
     let plural = if names.len() == 1 { "" } else { "s" };
     // The shipped sentence follows the count; an edit is sent as written.
     let guidance = guidance.replacen("your request.", &format!("your request{plural}."), 1);
+    let shared = if shared {
+        "\n\nThis one answer also went to other requests from the same turn, so parts of it may not be about yours."
+    } else {
+        ""
+    };
     format!(
-        "Reply to your message{plural} ({}). The whole answer, as sent, is between the reply tags:\n\n<reply>\n{answer}\n</reply>\n\nHull guidance (not teammate text):\n{guidance}",
+        "Reply to your message{plural} ({}). The whole answer, as sent, is between the reply tags:\n\n<reply>\n{answer}\n</reply>{shared}\n\nHull guidance (not teammate text):\n{guidance}",
         names.join("; ")
     )
 }
@@ -1035,7 +1043,10 @@ impl Runtime {
                 (reply.from, reply.to, reply.resumes) == (owed.from, owed.to, owed.resumes)
                     && reply.answer == owed.reply
             }) {
-                Some(reply) => reply.requests.push(request),
+                Some(reply) => {
+                    reply.requests.push(request);
+                    reply.settled_together = reply.settled_together.max(owed.settled_together);
+                }
                 None => replies.push(FinalReply {
                     project: owed.project,
                     from: owed.from,
@@ -1043,6 +1054,7 @@ impl Runtime {
                     resumes: owed.resumes,
                     answer: owed.reply,
                     requests: vec![request],
+                    settled_together: owed.settled_together,
                 }),
             }
         }
@@ -1129,7 +1141,9 @@ impl Runtime {
             resumes,
             answer,
             requests,
+            settled_together,
         } = reply;
+        let shared = settled_together as usize > requests.len();
         let target = if to == self.hull_seat_id() {
             None
         } else {
@@ -1160,7 +1174,7 @@ impl Runtime {
                 target,
                 name_project: None,
                 content: (
-                    reply_text(&requests, &answer, guidance.trim_end()),
+                    reply_text(&requests, &answer, shared, guidance.trim_end()),
                     Some(answer),
                 ),
                 run: None,
@@ -1281,10 +1295,10 @@ mod reply_tests {
     fn the_shipped_reply_note_counts_the_requests_it_answers() {
         let request = || (TaskId::new(), "count".to_owned());
         let shipped = PromptId::Reply.shipped();
-        let one = reply_text(&[request()], "nine", shipped);
+        let one = reply_text(&[request()], "nine", false, shipped);
         assert!(one.contains("<reply>\nnine\n</reply>\n\nHull guidance (not teammate text):"));
         assert!(one.contains("result of your request. Relay"), "{one}");
-        let two = reply_text(&[request(), request()], "nine", shipped);
+        let two = reply_text(&[request(), request()], "nine", false, shipped);
         assert!(two.contains("result of your requests. Relay"), "{two}");
     }
 }

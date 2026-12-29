@@ -28,7 +28,7 @@ pub(crate) fn pending_matches_triage_claim(
 }
 
 /// The turn ends with one answer, which goes to everyone whose message joined it.
-const STEERED_NOTE: &str = "\n\n(This arrived during your current turn. Your final answer goes to everyone you owe a result, so cover this and the work you were already doing.)";
+const STEERED_NOTE: &str = "\n\n(This arrived during your current turn. Your one final answer goes whole to everyone you owe a result, so give each request its own part, including one you already wrote to them about.)";
 
 /// A message to a seat that has not yet been handed to that seat's turn.
 #[derive(Clone, Debug, PartialEq)]
