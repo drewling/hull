@@ -120,7 +120,7 @@ pub(crate) fn tool_schema() -> ToolSchema {
             "type": "object",
             "description": "Send a task, decision, blocker or new evidence. Whoever you are answering only reads what you send, unless you set no_reply false, wait_for_reply or mission_id. Start work without announcing readiness, acknowledging instructions or relaying status. Your final answer goes back automatically. Do not send the result as a progress update first. A delivered result needs no acknowledgement unless it adds a decision, question, evidence or assignment. Your own chat is not visible to the requester: send a requested progress update to Hull with `to: \"Hull\"`. Hull only reads it; your final answer is what it answers. For a project's designated lead, give project_id alone; it is created if not yet initialized. For one of its seats, add to.",
             "properties": {
-                "to": {"type": "string", "description": "With project_id, the exact seat name. Without it, a teammate, Hull, or `<project name> lead`."},
+                "to": {"type": "string", "description": "With project_id, the exact seat name there. From a project, `to` alone names a local teammate or Hull; use `project_id` alone for a project's lead."},
                 "project_id": {"type": "string", "description": "Target project ID."},
                 "mission_id": {"type": "string", "description": "An existing mission of the recipient's project this assignment belongs to. Omit for ordinary work."},
                 "text": {"type": "string", "description": "Give the worker only their task. Keep any request to delegate to that same worker, including a quoted full user request, in your own turn. Preserve the worker's exact procedure and reply instructions. Exclude your own checks and other workers’ instructions. For updates or answers, give the message itself."},
@@ -327,7 +327,9 @@ pub(crate) async fn send_message(
         }
         Ok(None) => tool_error(
             "unknown_recipient",
-            format!("No unique recipient matches `{to}`."),
+            format!(
+                "No unique recipient matches `{to}`. `to` alone names a teammate in your own project, or Hull. For another project's lead, send its `project_id` from list_projects alone, without `to`."
+            ),
         ),
         Err(SendMessageFailure::Unattributed(refused)) => refused,
         Err(SendMessageFailure::UnknownProject) => unknown_project(),
