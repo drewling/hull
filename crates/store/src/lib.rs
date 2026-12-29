@@ -3,7 +3,8 @@ pub use chat_history_search::{
 };
 #[cfg(windows)]
 pub use data_root::{
-    DataRootGuard, create_private_staging_directory, create_private_staging_file, prepare_data_root,
+    DataRootGuard, ProfileAclMigration, create_private_staging_directory,
+    create_private_staging_file, migrate_legacy_profile_acl, prepare_data_root,
 };
 #[cfg(windows)]
 #[doc(hidden)]

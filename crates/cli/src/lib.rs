@@ -123,6 +123,10 @@ pub enum CliCommand {
     },
     Mcp,
     VoiceInstall,
+    #[cfg(windows)]
+    ProfileAclMigrate {
+        data_dir: Option<PathBuf>,
+    },
     Auth(AuthCommand),
 }
 
@@ -201,6 +205,10 @@ pub async fn execute_with_cancellation(
     // Only `projects` works without one, so every other arm takes the project or its error.
     let project = require_project(project);
     match command {
+        #[cfg(windows)]
+        CliCommand::ProfileAclMigrate { .. } => Err(CliError(
+            "profile ACL migration requires the standalone console CLI entrypoint".into(),
+        )),
         CliCommand::VoiceInstall | CliCommand::Auth(_) => Err(CliError(
             "voice install and auth must run through the standalone CLI entrypoint".into(),
         )),

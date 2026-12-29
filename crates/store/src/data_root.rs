@@ -2,6 +2,17 @@ use std::{io, path::Path};
 
 mod windows;
 
+pub use windows::ProfileAclMigration;
+
+/// Migrates an existing Windows profile after taking a verified private snapshot.
+/// The caller must use an explicit offline maintenance command.
+pub fn migrate_legacy_profile_acl(
+    profile: &Path,
+    backup_base: &Path,
+) -> io::Result<ProfileAclMigration> {
+    windows::migrate_legacy_profile_acl(profile, backup_base)
+}
+
 /// Creates a new owner-only directory in a pinned Windows parent and returns its publication handle.
 ///
 /// # Errors
