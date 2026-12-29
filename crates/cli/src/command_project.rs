@@ -45,6 +45,8 @@ impl ProjectUse {
             | CliCommand::Mcp
             | CliCommand::VoiceInstall
             | CliCommand::Auth(_) => Self::Change,
+            #[cfg(windows)]
+            CliCommand::ProfileAclMigrate { .. } => Self::Change,
         }
     }
 }

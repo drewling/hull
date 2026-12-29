@@ -99,6 +99,34 @@ async fn tokio_main(request: cli::CliRequest, args: Vec<String>) -> Result<(), (
 
 async fn run(request: cli::CliRequest, args: Vec<String>) -> Result<(), (String, bool)> {
     let json_output = request.json;
+    #[cfg(windows)]
+    if let CliCommand::ProfileAclMigrate { data_dir } = &request.command {
+        let profile = data_dir
+            .clone()
+            .map_or_else(cli::default_data_dir, Ok)
+            .map_err(|error| (error.to_string(), json_output))?;
+        let result =
+            hull_runtime::update::migrate_legacy_profile_acl(&profile).map_err(|error| {
+                (
+                    format!("profile ACL migration failed: {error}"),
+                    json_output,
+                )
+            })?;
+        if json_output {
+            println!(
+                "{}",
+                json!({"profile": profile, "backup": result.backup, "entries": result.entries, "private": true})
+            );
+        } else if let Some(backup) = result.backup {
+            println!(
+                "Hull profile permissions repaired and verified. Backup: {}",
+                backup.display()
+            );
+        } else {
+            println!("Hull profile permissions are already private. No changes made.");
+        }
+        return Ok(());
+    }
     let data_dir = env::var_os("HULL_DATA_DIR")
         .map(PathBuf::from)
         .map_or_else(cli::default_data_dir, Ok)

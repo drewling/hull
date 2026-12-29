@@ -3,6 +3,8 @@
 use super::{AuthCommand, CliCommand, CliError, CliRequest, PipeOutputFormat};
 use clap::{Parser, Subcommand, error::ErrorKind};
 use hull_runtime::auth::AuthProvider;
+#[cfg(windows)]
+use std::path::PathBuf;
 
 /// Why arguments did not become a request.
 #[derive(Debug, thiserror::Error)]
@@ -59,6 +61,12 @@ struct PipeArgs {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Repair an older Windows profile's permissions after a private backup.
+    #[cfg(windows)]
+    ProfileAcl {
+        #[command(subcommand)]
+        command: ProfileAclCommand,
+    },
     /// Run the headless runtime until Ctrl-C.
     Run {
         /// Stop after this many idle seconds.
@@ -111,6 +119,17 @@ enum Command {
     Voice {
         #[command(subcommand)]
         command: VoiceCommand,
+    },
+}
+
+#[cfg(windows)]
+#[derive(Subcommand)]
+enum ProfileAclCommand {
+    /// Run the offline migration. Close every Hull process using this profile first.
+    Migrate {
+        /// Profile to repair. Defaults to %LOCALAPPDATA%\Hull.
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
     },
 }
 
@@ -258,6 +277,10 @@ fn pipe_request(pipe: PipeArgs) -> CliRequest {
 
 fn command_request(command: Command) -> Result<CliCommand, ParseError> {
     Ok(match command {
+        #[cfg(windows)]
+        Command::ProfileAcl {
+            command: ProfileAclCommand::Migrate { data_dir },
+        } => CliCommand::ProfileAclMigrate { data_dir },
         Command::Run { idle_after_seconds } => CliCommand::Run { idle_after_seconds },
         Command::Status => CliCommand::Status,
         Command::Seats { cursor } => CliCommand::Seats { cursor },
@@ -283,6 +306,33 @@ fn command_request(command: Command) -> Result<CliCommand, ParseError> {
             command: VoiceCommand::Install { .. },
         } => CliCommand::VoiceInstall,
     })
+}
+
+#[cfg(all(test, windows))]
+mod profile_acl_tests {
+    use super::*;
+
+    #[test]
+    fn migration_parses_default_and_explicit_profile() {
+        let default = parse_args(&["profile-acl".into(), "migrate".into()]).unwrap();
+        assert_eq!(
+            default.command,
+            CliCommand::ProfileAclMigrate { data_dir: None }
+        );
+        let explicit = parse_args(&[
+            "profile-acl".into(),
+            "migrate".into(),
+            "--data-dir".into(),
+            "C:\\scratch\\Hull Profile".into(),
+        ])
+        .unwrap();
+        assert_eq!(
+            explicit.command,
+            CliCommand::ProfileAclMigrate {
+                data_dir: Some(PathBuf::from("C:\\scratch\\Hull Profile")),
+            }
+        );
+    }
 }
 
 fn seat_request(seat: String, command: SeatCommand) -> Result<CliCommand, ParseError> {

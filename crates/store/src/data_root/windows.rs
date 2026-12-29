@@ -38,6 +38,9 @@ use windows_sys::Win32::{
     System::Threading::{GetCurrentProcess, OpenProcessToken},
 };
 
+mod migration;
+pub use migration::{ProfileAclMigration, migrate_legacy_profile_acl};
+
 const OBJ_CASE_INSENSITIVE: u32 = 0x40;
 const FILE_OPEN: u32 = 1;
 const FILE_CREATE: u32 = 2;

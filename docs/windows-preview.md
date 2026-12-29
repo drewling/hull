@@ -25,8 +25,53 @@ desktop with --install-managed. If you used the separate profile above, run
 `.\hull-app.exe --install-managed --data-dir $profile` from the same PowerShell
 session so the installed app opens that same project and chat. The installed
 launcher then lives under %LOCALAPPDATA%\Hull Desktop. Profiles created by
-older previews with inherited Windows permissions cannot yet use managed
-updates. The in-app updater requires a release signed by
+older previews with inherited Windows permissions need an explicit offline ACL
+migration before managed installation. Close every Hull process using the
+profile, then run the console CLI from the extracted preview folder:
+
+  .\hull.exe profile-acl migrate
+
+This repairs the default %LOCALAPPDATA%\Hull profile. For a separate profile,
+run `.\hull.exe profile-acl migrate --data-dir $profile`. The command prints
+its result and exits without launching Hull. It refuses unexpected owners,
+reparse points, hard-linked files, extra data streams, active writers, and
+profiles within the managed installation. A failure leaves managed updating
+blocked. The migration copies the profile's data files to a private directory
+under %LOCALAPPDATA%\Hull Profile ACL Backups and verifies SHA-256 hashes before
+changing permissions. `hull.sqlite.lock` is a coordination file and is omitted
+from the copy. Keep the printed backup path until you have reopened the same
+project and chat and completed a signed managed update.
+
+The command holds Hull's store lock and blocks writes to each opened data
+file. Windows still allows another process to create a child in a directory
+while its handle is held. Hull compares entry names, file identities and sizes
+with the backed-up inventory before and after ACL changes. A mismatch fails
+the command and retains the backup. Close other processes that can write into
+the profile before running it.
+
+To restore, close Hull, set `$backup` to the path printed by the migration and
+set `$profile` to the original profile path. Check every backed-up file against
+the manifest, retain the failed profile under another name, copy `data` back,
+and check the restored files. Run this in PowerShell from the extracted preview:
+
+  $manifest = Get-Content -LiteralPath (Join-Path $backup 'manifest.json') -Raw | ConvertFrom-Json
+  function Test-ProfileCopy($root) {
+    foreach ($entry in $manifest.profile_files | Where-Object { -not $_.directory }) {
+      $file = Join-Path $root $entry.path
+      if ((Get-Item -LiteralPath $file).Length -ne $entry.bytes) { throw "Size mismatch: $file" }
+      if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $entry.sha256) { throw "Hash mismatch: $file" }
+    }
+  }
+  Test-ProfileCopy (Join-Path $backup 'data')
+  Move-Item -LiteralPath $profile -Destination "$profile.failed-$(Get-Date -Format yyyyMMddHHmmss)"
+  Copy-Item -LiteralPath (Join-Path $backup 'data') -Destination $profile -Recurse
+  Test-ProfileCopy $profile
+  .\hull.exe profile-acl migrate --data-dir $profile
+
+The retained backup is never removed by the migration command. The lock file
+is regenerated when Hull next opens the profile.
+
+The in-app updater requires a release signed by
 the publisher key compiled into the installed app. This unsigned preview
 does not establish a public update channel.
 
