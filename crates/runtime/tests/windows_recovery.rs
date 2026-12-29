@@ -28,17 +28,18 @@ fn managed_launch_recovers_an_interrupted_slot_switch_with_its_bound_profile() {
             );
         }
         drop(hull_store::Store::open(profile.join("hull.sqlite")).unwrap());
-        // SQLite opens its shared-memory sidecar while snapshotting the WAL database.
-        // Precreate it with the profile ACL because elevated CI runners can otherwise
-        // assign Administrators as the owner of a newly created SQLite sidecar.
-        if !profile.join("hull.sqlite-shm").exists() {
-            drop(
-                hull_store::create_private_staging_file(
-                    &profile_directory.try_clone_directory().unwrap(),
-                    "hull.sqlite-shm",
-                )
-                .unwrap(),
-            );
+        // SQLite can open both WAL sidecars while snapshotting. Elevated CI runners
+        // otherwise assign Administrators as the owner of new sidecar files.
+        for name in ["hull.sqlite-shm", "hull.sqlite-wal"] {
+            if !profile.join(name).exists() {
+                drop(
+                    hull_store::create_private_staging_file(
+                        &profile_directory.try_clone_directory().unwrap(),
+                        name,
+                    )
+                    .unwrap(),
+                );
+            }
         }
         fs::create_dir(root.join("installed")).unwrap();
         fs::write(root.join("installed/hull-app.exe"), b"original").unwrap();
