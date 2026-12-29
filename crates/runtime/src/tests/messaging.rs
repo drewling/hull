@@ -2437,6 +2437,14 @@ async fn unrelated_requests_reach_a_busy_seat_together_and_each_sender_is_answer
                     serde_json::json!({"command":"touch started; while [ ! -f go ]; do sleep 0.02; done"}),
                 );
             }
+            // A word to a requester who is still waiting is only read; the answer follows.
+            if call == 2 {
+                return tool_turn(
+                    "note",
+                    "send_message",
+                    serde_json::json!({"to":"Charlie", "text":"looking now"}),
+                );
+            }
             let last = messages
                 .iter()
                 .rev()
@@ -2454,11 +2462,18 @@ async fn unrelated_requests_reach_a_busy_seat_together_and_each_sender_is_answer
             {
                 "clean logs, nine beds"
             } else {
-                "the build passed"
+                // The same words as the other turn's answer do not make it a shared one.
+                "clean logs, nine beds"
             })
         }),
     );
-    let runtime = busy_seat_shell_runtime(root.path(), provider.clone(), ids).await;
+    let runtime = busy_seat_shell_runtime_with(
+        root.path(),
+        provider.clone(),
+        ids,
+        vec![ToolRegistration::project_send_message(ids.project)],
+    )
+    .await;
     let (hull, charlie) = (runtime.hull_seat_id(), SeatId::new());
     runtime
         .create_seat(ids.project, charlie, "Charlie".into(), "worker".into())
@@ -2531,7 +2546,7 @@ async fn unrelated_requests_reach_a_busy_seat_together_and_each_sender_is_answer
     }
     assert!(bravo[1].find("check the logs") < bravo[1].find("count the beds"));
     for (seat, answer) in [
-        (ids.alpha, "the build passed"),
+        (ids.alpha, "clean logs, nine beds"),
         (hull, "clean logs, nine beds"),
         (charlie, "clean logs, nine beds"),
     ] {
@@ -2539,7 +2554,22 @@ async fn unrelated_requests_reach_a_busy_seat_together_and_each_sender_is_answer
         assert_eq!(answers.len(), 1);
         assert_eq!(answers[0].matches(answer).count(), 1, "{}", answers[0]);
         assert!(!answers[0].contains("still building"), "{}", answers[0]);
+        // Only those who share an answer are told that it covers others.
+        assert_eq!(
+            answers[0].contains("also went to other requests"),
+            seat != ids.alpha,
+            "{}",
+            answers[0]
+        );
     }
+    // The mid-turn word was only read: it asked Charlie for nothing and was not his answer.
+    let charlie_heard = heard(charlie);
+    assert!(
+        charlie_heard[0].contains("looking now"),
+        "{}",
+        charlie_heard[0]
+    );
+    assert!(!charlie_heard[0].contains("do not delegate it to yourself"));
     let store = hull_store::Store::open(root.path().join("store.sqlite")).unwrap();
     assert!(store.owed_replies().unwrap().is_empty());
     assert!(store.pending_messages(None).unwrap().is_empty());

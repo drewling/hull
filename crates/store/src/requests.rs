@@ -76,6 +76,8 @@ pub struct OwedReply {
     /// What was asked.
     pub text: String,
     pub reply: String,
+    /// How many requests the run that answered this one settled with the same answer.
+    pub settled_together: u32,
 }
 
 /// A request a Stop ended without an answer.
@@ -176,6 +178,23 @@ pub(crate) fn end_run(
     Ok(())
 }
 
+/// The last ended run that served the `tasks` row aliased `$task`: its own, or one it joined.
+macro_rules! answering_run {
+    ($task:literal) => {
+        concat!(
+            "(SELECT run.rowid FROM runs run WHERE run.seat_id=",
+            $task,
+            ".owner AND run.state IN ('completed','failed')
+                 AND (run.task_id=",
+            $task,
+            ".id OR run.id IN (SELECT run_id FROM transcripts
+                     WHERE message_id=json_extract(",
+            $task,
+            ".input_json,'$[0].id'))) ORDER BY run.rowid DESC LIMIT 1)"
+        )
+    };
+}
+
 impl Store {
     /// Answers no message has delivered yet, to requesters that still exist. A restart between
     /// ending a run and sending its answer leaves them here.
@@ -184,9 +203,16 @@ impl Store {
     /// Returns an error if the read fails or a stored ID is malformed.
     pub fn owed_replies(&self) -> Result<Vec<OwedReply>, StoreError> {
         self.with_connection(|connection| {
-            let mut statement = connection.prepare(
+            let mut statement = connection.prepare(concat!(
                 "SELECT request.id,request.project_id,request.owner,request.requester_seat,
-                     parent.project_id,parent.id,request.outcome,request.reply
+                     parent.project_id,parent.id,request.outcome,request.reply,
+                     (SELECT COUNT(*) FROM tasks other WHERE other.owner=request.owner
+                         AND other.requester_seat IS NOT NULL AND other.reply=request.reply
+                         AND ",
+                answering_run!("other"),
+                "=",
+                answering_run!("request"),
+                ")
                  FROM tasks request
                  JOIN seats ON seats.id=request.requester_seat
                  -- The work it was sent for, or else what its sender's turn was doing.
@@ -198,8 +224,8 @@ impl Store {
                          WHEN sent.state NOT IN ('cancelled','interrupted') THEN sent.task_id END)
                      AND parent.owner=request.requester_seat AND parent.state<>'cancelled'
                  WHERE request.reply IS NOT NULL AND request.reply_message_id IS NULL
-                 ORDER BY request.rowid",
-            )?;
+                 ORDER BY request.rowid"
+            ))?;
             let mut rows = statement.query([])?;
             let mut owed = Vec::new();
             while let Some(row) = rows.next()? {
@@ -218,6 +244,7 @@ impl Store {
                     resumes,
                     text: row.get(6)?,
                     reply: row.get(7)?,
+                    settled_together: row.get(8)?,
                 });
             }
             Ok(owed)

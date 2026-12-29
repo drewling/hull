@@ -446,6 +446,7 @@ impl Runtime {
                         | "search_chat_history"
                         | "answer_decision"
                         | "correct_profile"
+                        | "set_seat_models"
                         | "github_skill_install"
                         | "mcp_servers"
                 )

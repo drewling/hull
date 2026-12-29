@@ -174,7 +174,7 @@ pub(super) fn create_seat_schema() -> hull_core::ToolSchema {
         "project.create_seat",
         serde_json::json!({
             "type": "object",
-            "description": "Add a seat to a project's team with a role, model and a brief. Remove it with project.remove_seat when it is no longer needed. Creating the seat runs nothing and no reply comes back: its brief goes to it once, with the first task you assign by send_message, whose reply arrives as your next message.",
+            "description": "Add a seat to a project's team with a role, model, effort and a brief. Choose model and effort for each role, and tell the user each choice with a one-line reason; no approval is needed. Remove it with project.remove_seat when it is no longer needed. Creating the seat runs nothing and no reply comes back: its brief goes to it once, with the first task you assign by send_message, whose reply arrives as your next message.",
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "name": {"type": "string"},
@@ -183,9 +183,9 @@ pub(super) fn create_seat_schema() -> hull_core::ToolSchema {
                 "instructions": {"type": "string", "description": "Brief for the first task only, delivered once with it and never again. Put anything that must last in role_prompt. Provide this or instructions_path, but not both."},
                 "instructions_path": {"type": "string", "description": "File, resolved from the working folder, whose contents are the first-task brief. Provide this or instructions, but not both."},
                 "pod": {"type": ["string", "null"], "description": "Optional exact pod name or ID, as listed in the project roster."},
-                "model": {"type": "string", "description": "Model suited to the new seat's role, from seat_models in project.list_seats with include_models: true. Weigh known image support, output and context limits with the role and seat_preference; do not default to your own. Refresh one source when current choices matter. Required when more than one model is available."},
+                "model": {"type": "string", "description": "Model suited to the new seat's role, from seat_models in project.list_seats with include_models: true. A model the user asked for wins; otherwise weigh known image support, output and context limits with the role and seat_preference; do not default to your own. Refresh one source when current choices matter. Required when more than one model is available."},
                 "source": {"type": "string", "description": "The matching source from seat_models when that model appears more than once. Omit when the model has one source."},
-                "effort": {"type": "string", "description": "Reasoning effort for the new seat, one of the efforts listed for that model in seat_models of project.list_seats (include_models: true). Set it only for an explicit user choice; otherwise omit it so Hull uses default_effort from Settings or seat_preference."},
+                "effort": {"type": "string", "description": "Reasoning effort for the role, one of the efforts listed for that model in seat_models. An effort the user asked for wins; otherwise choose by the depth, speed and cost the work needs, with seat_preference as the user's leaning (speed lower, deeper_reasoning higher). Omit when default_effort fits."},
                 "checkout": {"type": "string", "enum": ["shared", "worktree"], "description": "Where the seat works. shared (default): the project folder, with the user and other shared seats. worktree: its own Git worktree on a detached HEAD at the project's current commit, so it can edit the same files and run tests apart from everyone else. No branch is created: decide with the team when a seat needs one. Its messages name the folder and any branch. Use worktree when seats change the same code in parallel. A project outside Git always uses shared."}
             },
             "required": ["name"],
