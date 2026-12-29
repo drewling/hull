@@ -129,11 +129,15 @@ impl PinnedDataRoot {
                 // The type hint chooses the handle type. The opened handle is checked again.
                 if entry.file_type()?.is_dir() {
                     let child = open_relative_directory(&directory, &name, false)?;
-                    verify_private_descendant(&child, &user_sid, true)?;
+                    verify_private_descendant(&child, &user_sid, true).map_err(|error| {
+                        io::Error::new(error.kind(), format!("profile directory {name}: {error}"))
+                    })?;
                     directories.push(child);
                 } else {
                     let child = open_relative(&directory, &name, FILE_OPEN, None)?;
-                    verify_private_descendant(&child, &user_sid, false)?;
+                    verify_private_descendant(&child, &user_sid, false).map_err(|error| {
+                        io::Error::new(error.kind(), format!("profile file {name}: {error}"))
+                    })?;
                 }
             }
         }
