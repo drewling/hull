@@ -1,6 +1,10 @@
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
 
+// Built for a newer macOS than Hull ships to, @available is always true and guards nothing.
+_Static_assert(__MAC_OS_X_VERSION_MIN_REQUIRED == 260000,
+               "build for macOS 26.0: see MACOSX_DEPLOYMENT_TARGET in .cargo/config.toml");
+
 #if __has_include(<AppKit/NSGlassEffectView.h>)
 @interface HullControlGlass : NSView
 @end
@@ -47,9 +51,9 @@ void *hull_control_glass_create(void *native_view, float radius) {
         glass.style = NSGlassEffectViewStyleRegular;
         glass.cornerRadius = radius;
         [glass setAccessibilityElement:NO];
-#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
-        if (@available(macOS 27.0, *)) glass.effectIsInteractive = NO;
-#endif
+        // macOS 27 only. Ask the object, so no build setting can turn this into an unchecked call.
+        if ([glass respondsToSelector:NSSelectorFromString(@"setEffectIsInteractive:")])
+            [glass setValue:@NO forKey:@"effectIsInteractive"];
         [overlay addSubview:glass];
         [overlay setAccessibilityElement:NO];
         [view.superview addSubview:overlay positioned:NSWindowBelow relativeTo:view];
