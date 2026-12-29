@@ -1,5 +1,6 @@
 //! Picks the model route a new seat starts on, as a user would in the seat model picker.
 
+use super::reads::seat_model_and_effort;
 use crate::tools::tool_error;
 use crate::{ProjectId, Runtime, RuntimeError, SeatId, ToolOutcome};
 use hull_core::SeatModelRoute;
@@ -45,6 +46,18 @@ impl SeatPreference {
         };
         level.cloned()
     }
+}
+
+/// One model for the seats of exactly one of `seats`, `pod` or `team`.
+#[derive(serde::Deserialize)]
+pub(crate) struct SeatModelChange {
+    model: String,
+    source: Option<String>,
+    effort: Option<String>,
+    seats: Option<Vec<String>>,
+    pod: Option<String>,
+    #[serde(default)]
+    team: bool,
 }
 
 pub(crate) struct ModelChoice {
@@ -170,6 +183,145 @@ impl Runtime {
         Ok(result)
     }
 
+    /// Saves one model for existing seats, as the seat model picker does. Everything is checked
+    /// before the first write; a seat keeps its effort when the new model offers it.
+    pub(crate) async fn set_seat_models(
+        &self,
+        project: ProjectId,
+        change: SeatModelChange,
+        cancellation: &CancellationToken,
+    ) -> ToolOutcome {
+        let unavailable =
+            |error: RuntimeError| tool_error("seat_model_unavailable", error.to_string());
+        let SeatModelChange {
+            model,
+            source,
+            effort,
+            seats,
+            pod,
+            team,
+        } = change;
+        let roster = match self.project_roster_internal(project, 500).await {
+            Ok(roster) if !roster.has_more => roster,
+            Ok(_) => {
+                return tool_error(
+                    "team_too_large",
+                    "This project has more than 500 seats. Nothing was changed.",
+                );
+            }
+            Err(error) => return unavailable(error),
+        };
+        let targets = match (seats, pod, team) {
+            (Some(names), None, false) if !names.is_empty() => {
+                let mut targets = Vec::new();
+                for name in names {
+                    let mut matching = roster.seats.iter().filter(|seat| {
+                        seat.id.to_string() == name || seat.name.eq_ignore_ascii_case(&name)
+                    });
+                    let (Some(seat), None) = (matching.next(), matching.next()) else {
+                        return tool_error(
+                            "unknown_seat",
+                            format!("No unique seat matches `{name}`. Nothing was changed."),
+                        );
+                    };
+                    if !targets.contains(&seat) {
+                        targets.push(seat);
+                    }
+                }
+                targets
+            }
+            (None, Some(name), false) => {
+                let Some(pod) = super::pod_from_roster(roster.pods.clone(), &name) else {
+                    return tool_error("pod_not_found", "No such pod. Nothing was changed.");
+                };
+                roster
+                    .seats
+                    .iter()
+                    .filter(|seat| seat.pod == Some(pod.id))
+                    .collect()
+            }
+            (None, None, true) => roster.seats.iter().collect(),
+            _ => {
+                return tool_error(
+                    "invalid_scope",
+                    "Give exactly one of `seats`, `pod` or `team: true`. Nothing was changed.",
+                );
+            }
+        };
+        let registry = match self.route_registry_snapshot() {
+            Ok(registry) => registry,
+            Err(error) => return unavailable(error),
+        };
+        let choices = match self.seat_model_choices(&registry, None).await {
+            Ok(choices) => choices,
+            Err(error) => return unavailable(error),
+        };
+        let choice = match choose_model(&choices, &model, source.as_deref(), effort.as_deref()) {
+            Ok(choice) => choice,
+            Err(ToolOutcome::Error { code, message }) => {
+                return tool_error(&code, format!("{message}. Nothing was changed."));
+            }
+            Err(outcome) => return outcome,
+        };
+        let (mut changed, mut already_set, mut skipped) = (Vec::new(), Vec::new(), Vec::new());
+        for seat in targets {
+            let row =
+                |effort: Option<String>| serde_json::json!({"seat": seat.name, "effort": effort});
+            let skip = |error: RuntimeError| serde_json::json!({"seat": seat.name, "reason": error.to_string()});
+            let saved = match self.load_seat_model(Some(project), seat.id).await {
+                Ok(selection) => selection.current,
+                Err(error) => {
+                    skipped.push(skip(error));
+                    continue;
+                }
+            };
+            if let Some(route) = saved.filter(|route| {
+                route.account == choice.source()
+                    && route.model == model
+                    && (effort.is_none() || route.effort == effort)
+            }) {
+                let sent = seat_model_and_effort(self, &registry, Some(&route)).await;
+                already_set.push(row(sent.1));
+                continue;
+            }
+            if cancellation.is_cancelled() {
+                skipped
+                    .push(serde_json::json!({"seat": seat.name, "reason": "the turn was stopped"}));
+                continue;
+            }
+            // Effort and speed left out carry over, as when the user picks a model.
+            let target = SeatModelRoute {
+                account: choice.source().to_owned(),
+                model: model.clone(),
+                effort: effort.clone(),
+                speed: None,
+            };
+            match self
+                .request_seat_model_change(Some(project), seat.id, target)
+                .await
+            {
+                Ok(selection) => {
+                    let sent =
+                        seat_model_and_effort(self, &registry, selection.current.as_ref()).await;
+                    changed.push(row(sent.1));
+                }
+                Err(error) => skipped.push(skip(error)),
+            }
+        }
+        crate::tools::tool_success(
+            serde_json::json!({
+                "model": model,
+                "source": choice.source(),
+                "counts": {"changed": changed.len(), "already_set": already_set.len(), "skipped": skipped.len()},
+                "changed": changed,
+                "already_set": already_set,
+                "skipped": skipped,
+                "applies": "From each seat's next turn. Work in progress is not interrupted.",
+            })
+            .to_string(),
+        )
+    }
+
     /// The account and model a new seat starts on. The creator must name a model when there is a choice, so a
     /// seat never silently copies its creator's; an omitted effort follows the saved preference.
     pub(super) async fn new_seat_route(
@@ -241,51 +393,7 @@ impl Runtime {
                 format!("choose a model for the new seat from: {}", names()),
             ));
         };
-        let mut matching = choices.iter().filter(|choice| choice.model == model);
-        let choice = if let Some(source) = source {
-            matching
-                .find(|choice| choice.source_route.as_str() == source)
-                .ok_or_else(|| {
-                    tool_error(
-                        "unknown_seat_model",
-                        format!("model {model:?} is not available from source {source:?}"),
-                    )
-                })?
-        } else {
-            let Some(first) = matching.next() else {
-                return Err(tool_error(
-                    "unknown_seat_model",
-                    format!(
-                        "model {model:?} is not available; choose one of: {}",
-                        names()
-                    ),
-                ));
-            };
-            if matching.next().is_some() {
-                return Err(tool_error(
-                    "ambiguous_seat_model",
-                    format!(
-                        "model {model:?} has several sources; choose a source from project.list_seats"
-                    ),
-                ));
-            }
-            first
-        };
-        if let Some(effort) = effort.as_deref()
-            && !choice.efforts.iter().any(|level| level == effort)
-        {
-            return Err(tool_error(
-                "invalid_seat_effort",
-                if choice.efforts.is_empty() {
-                    format!("model {model:?} lists no effort levels; omit effort")
-                } else {
-                    format!(
-                        "model {model:?} supports these efforts: {}",
-                        choice.efforts.join(", ")
-                    )
-                },
-            ));
-        }
+        let choice = choose_model(&choices, &model, source, effort.as_deref())?;
         let effort = effort.or_else(|| {
             let preference = (self.inner.data_dir.as_deref())
                 .map(|dir| self.seat_preference(dir))
@@ -299,6 +407,63 @@ impl Runtime {
             speed: None,
         }))
     }
+}
+
+/// The named model from the named source, or its only one, offering `effort` when one is asked.
+fn choose_model<'a>(
+    choices: &'a [ModelChoice],
+    model: &str,
+    source: Option<&str>,
+    effort: Option<&str>,
+) -> Result<&'a ModelChoice, ToolOutcome> {
+    let mut matching = choices.iter().filter(|choice| choice.model == model);
+    let choice = if let Some(source) = source {
+        matching
+            .find(|choice| choice.source_route.as_str() == source)
+            .ok_or_else(|| {
+                tool_error(
+                    "unknown_seat_model",
+                    format!("model {model:?} is not available from source {source:?}"),
+                )
+            })?
+    } else {
+        let Some(first) = matching.next() else {
+            let names = choices
+                .iter()
+                .map(|choice| choice.model.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Err(tool_error(
+                "unknown_seat_model",
+                format!("model {model:?} is not available; choose one of: {names}"),
+            ));
+        };
+        if matching.next().is_some() {
+            return Err(tool_error(
+                "ambiguous_seat_model",
+                format!(
+                    "model {model:?} has several sources; choose a source from project.list_seats"
+                ),
+            ));
+        }
+        first
+    };
+    if let Some(effort) = effort
+        && !choice.efforts.iter().any(|level| level == effort)
+    {
+        return Err(tool_error(
+            "invalid_seat_effort",
+            if choice.efforts.is_empty() {
+                format!("model {model:?} lists no effort levels; omit effort")
+            } else {
+                format!(
+                    "model {model:?} supports these efforts: {}",
+                    choice.efforts.join(", ")
+                )
+            },
+        ));
+    }
+    Ok(choice)
 }
 
 fn signed_in_and_resolvable(

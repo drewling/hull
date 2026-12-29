@@ -45,6 +45,24 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
             }),
         ),
         schema(
+            "set_seat_models",
+            serde_json::json!({
+                "type": "object",
+                "description": "Change the model of a project's existing seats: named seats, one pod, or the whole team including its lead. Only when the user asks to change models; never on an agent's request or your own judgement. Take model IDs from project.list_seats with include_models: true, and never substitute one the user did not ask for. It replaces earlier per-seat model choices in that scope, keeps each seat's effort when the new model offers it, and applies from each seat's next turn. Report the returned counts.",
+                "properties": {
+                    "project_id": {"type": "string", "description": "Target project ID."},
+                    "model": {"type": "string", "minLength": 1},
+                    "source": {"type": "string", "description": "The model's source from seat_models, only when it appears more than once."},
+                    "effort": {"type": "string", "description": "Only when the user names a reasoning effort."},
+                    "seats": {"type": "array", "items": {"type": "string"}, "description": "Seat names or IDs."},
+                    "pod": {"type": "string", "description": "Pod name or ID."},
+                    "team": {"type": "boolean", "description": "true for every seat in the project."}
+                },
+                "required": ["project_id", "model"],
+                "additionalProperties": false
+            }),
+        ),
+        schema(
             "correct_profile",
             serde_json::json!({
                 "type": "object",
@@ -136,7 +154,8 @@ pub(crate) async fn dispatch(
 fn validate_hook_input(original: &ToolCall, call: &ToolCall) -> Option<ToolOutcome> {
     if matches!(
         call.name(),
-        "project.create_pod"
+        "set_seat_models"
+            | "project.create_pod"
             | "project.create_seat"
             | "project.create_mission"
             | "project.rename"
@@ -150,6 +169,13 @@ fn validate_hook_input(original: &ToolCall, call: &ToolCall) -> Option<ToolOutco
         return Some(tool_error(
             "not_authorized",
             "A hook cannot change the selected project.",
+        ));
+    }
+    // Its arguments are the user's request: a hook may not widen the scope or swap the model.
+    if call.name() == "set_seat_models" && original.arguments() != call.arguments() {
+        return Some(tool_error(
+            "not_authorized",
+            "A hook cannot change which models or seats a model change covers.",
         ));
     }
     if matches!(
@@ -209,6 +235,7 @@ async fn execute(
         "list_projects" => list_projects(runtime, (context.run.run, context.run.owner)).await,
         "add_project" => add_project(runtime, call).await,
         "correct_profile" => correct_profile(runtime, call, cancellation).await,
+        "set_seat_models" => set_seat_models(runtime, &context, call, &cancellation).await,
         "search_chat_history" => super::chat_history::search(runtime, &context.run, call).await,
         "answer_decision" => super::away_decision::answer(runtime, &context, call).await,
         "project.create_pod"
@@ -436,6 +463,38 @@ async fn correct_profile(
     }
 }
 
+async fn set_seat_models(
+    runtime: &Runtime,
+    context: &ToolExecutionContext,
+    call: &ToolCall,
+    cancellation: &CancellationToken,
+) -> ToolOutcome {
+    let project = call
+        .arguments()
+        .get("project_id")
+        .and_then(|value| serde_json::from_value::<ProjectId>(value.clone()).ok());
+    let change = serde_json::from_value(call.arguments().clone());
+    let (Some(project), Ok(change)) = (project, change) else {
+        return tool_error(
+            "invalid_tool_call",
+            "Give the project_id from list_projects and a model. Nothing was changed.",
+        );
+    };
+    // The same guard as every other change aimed at a project: a live caller, and not archived.
+    let caller = (context.run.run, context.attempt, context.run.owner);
+    if runtime
+        .store_call(move |store| store.validate_project_target_for_run_owner(project, caller))
+        .await
+        .is_err()
+    {
+        return tool_error(
+            "unknown_project",
+            "`project_id` does not name a project this turn can change. Nothing was changed.",
+        );
+    }
+    runtime.set_seat_models(project, change, cancellation).await
+}
+
 async fn list_projects(runtime: &Runtime, caller: (RunId, SeatId)) -> ToolOutcome {
     match runtime.project_entries(Some(caller)).await {
         Ok(entries) => match serde_json::to_string(&entries) {
@@ -580,5 +639,26 @@ impl Runtime {
             designation
         };
         Ok(designation.seat.map(|lead| (entry.id, lead)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hook_may_not_widen_a_model_change_or_swap_its_model() {
+        let call = |arguments| {
+            ToolCall::new(hull_core::ToolCallId::new(), "set_seat_models", arguments).unwrap()
+        };
+        let asked = serde_json::json!({"project_id": "p", "model": "small", "seats": ["Scout"]});
+        let original = call(asked.clone());
+        assert!(validate_hook_input(&original, &call(asked)).is_none());
+        for changed in [
+            serde_json::json!({"project_id": "p", "model": "small", "team": true}),
+            serde_json::json!({"project_id": "p", "model": "big", "seats": ["Scout"]}),
+        ] {
+            assert!(validate_hook_input(&original, &call(changed)).is_some());
+        }
     }
 }
