@@ -260,6 +260,49 @@ fn moved_command_stays_running_after_the_turn_until_exit_or_stop(
     assert!(show(window, false, vec![]).contains("Stopped make test"));
 }
 
+#[gpui::test]
+fn only_web_search_results_offer_links(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_reduce_motion(true));
+    let found = serde_json::json!({
+        "query": "q", "status": "success", "content_notice": "untrusted", "attempts": [],
+        "results": [{"title": "Docs", "url": "https://docs.rs/url", "provider": "exa"}],
+    });
+    for (name, linked) in [("web_search", true), ("mcp__notes__find", false)] {
+        let root = tempfile::tempdir().unwrap();
+        let id = ToolCallId::new();
+        let call = ToolCall::new(id, name, serde_json::json!({"query": "q"})).unwrap();
+        let outcome = text_success(&found.to_string()).unwrap();
+        let (_executor, _view, window) = mount_tool_history(
+            test_cx,
+            root.path(),
+            vec![
+                Message::new(
+                    MessageId::new(),
+                    Role::Assistant,
+                    vec![ContentBlock::ToolCall(call)],
+                ),
+                Message::new(
+                    MessageId::new(),
+                    Role::Tool,
+                    vec![ContentBlock::ToolResult(ToolResult::new(id, outcome))],
+                ),
+            ],
+        );
+        click_label(
+            window,
+            "Show details for Web search · 1 result, status Done",
+        );
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            window.debug_bounds("research-link-0").is_some(),
+            linked,
+            "{name}"
+        );
+    }
+}
+
 fn team_card(
     name: &str,
     arguments: serde_json::Value,

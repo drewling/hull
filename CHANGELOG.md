@@ -2,6 +2,18 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.88 (2026-12-29) — Name Tags
+
+### Improved
+
+- Web search cards now show each result’s title and website instead of rows of “[URL redacted]”. Click a title to open the page in your browser; links that carry logins, access tokens or other unrecognised parameters stay unclickable.
+
+### Fixed
+
+- A seat now reaches another project’s lead reliably, without guessing its name.
+- Removed a stray line at the right edge of the sidebar.
+- The list of turns beside a chat now starts near the top, as far down as it is from the left.
+
 ## v0.1.1-beta.87 (2026-12-29) — Glass Jaw
 
 ### Fixed

@@ -1186,7 +1186,8 @@ fn render_plain_message_row(
     } else {
         research_result.as_ref().map_or_else(
             || render_message_content(key, message, &body, markdown, display_role, render_context),
-            |result| render_research_result_details(result, expanded, cx),
+            // Without its call there is no telling a search from a look-alike.
+            |result| render_research_result_details(result, None, expanded, cx),
         )
     };
     // A typed message or an agent reply; relayed seat messages and tool rows are not rewind points.

@@ -39,6 +39,128 @@ fn fetch_results_keep_previews_bounded_and_hide_raw_content_and_urls() {
 }
 
 #[test]
+fn search_results_name_each_source_and_link_only_safe_public_pages() {
+    // url, title, whether the line opens a page, and the lines shown for the result.
+    let cases: [(&str, &str, Option<&str>, &[&str]); 16] = [
+        (
+            "https://docs.rs/url/latest#install",
+            "url crate",
+            Some("https://docs.rs/url/latest"),
+            &["url crate", "docs.rs"],
+        ),
+        (
+            "https://www.rust-lang.org/learn?lang=en",
+            "",
+            Some("https://www.rust-lang.org/learn?lang=en"),
+            &["www.rust-lang.org"],
+        ),
+        (
+            "https://example.com/a",
+            "https://example.com/a?token=title-secret",
+            Some("https://example.com/a"),
+            &["example.com"],
+        ),
+        (
+            "https://files.example.com/a?X-Amz-Signature=signed-secret",
+            "Signed file",
+            None,
+            &["Signed file", "files.example.com"],
+        ),
+        (
+            "https://example.com/cb?access_token=query-secret",
+            "Callback",
+            None,
+            &["Callback", "example.com"],
+        ),
+        (
+            "https://user:password-secret@example.com/",
+            "Login",
+            None,
+            &["Login", "example.com"],
+        ),
+        (
+            "https://example.com/%E2%80%AEtxt.exe",
+            "Bidi",
+            None,
+            &["Bidi", "example.com"],
+        ),
+        (
+            "http://example.com/plain",
+            "Plain",
+            None,
+            &["Plain", "example.com"],
+        ),
+        ("https://127.0.0.1/admin", "Loopback", None, &["Loopback"]),
+        (
+            "https://news.example.com/item?id=7&utm_source=openai",
+            "Tracked",
+            Some("https://news.example.com/item?id=7&utm_source=openai"),
+            &["Tracked", "news.example.com"],
+        ),
+        (
+            "https://example.com/a?session_id=secret",
+            "Session",
+            None,
+            &["Session", "example.com"],
+        ),
+        (
+            "https://example.com/a?oauth_signature=secret",
+            "OAuth",
+            None,
+            &["OAuth", "example.com"],
+        ),
+        (
+            "https://example.com/a?auth_code=secret&password_reset=secret",
+            "Reset",
+            None,
+            &["Reset", "example.com"],
+        ),
+        ("https://printer.corp/status", "Printer", None, &["Printer"]),
+        (
+            "https://example.com/b",
+            "example.com/download?sig=title-secret#private",
+            Some("https://example.com/b"),
+            &["example.com"],
+        ),
+        ("file:///etc/passwd", "File", None, &["File"]),
+    ];
+    for (url, title, link, lines) in cases {
+        let payload = serde_json::json!({
+            "query": "q", "status": "success", "content_notice": "untrusted", "attempts": [],
+            "results": [{"title": title, "url": url, "snippet": null, "provider": "openai"}],
+        });
+        let result = research_result_from_json(&payload.to_string()).expect("search result");
+        let shown = result
+            .details
+            .iter()
+            .map(|line| line.text.as_str())
+            .collect::<Vec<_>>();
+        let mut expected = lines.to_vec();
+        expected.push("Searched with OpenAI");
+        assert_eq!(shown, expected, "{url}");
+        assert_eq!(result.details[0].link.as_deref(), link, "{url}");
+        assert!(result.details[1..].iter().all(|line| line.link.is_none()));
+        assert!(!result.copy_text().contains("secret"), "{url}");
+        assert!(!result.copy_text().contains("://"), "{url}");
+    }
+}
+
+#[test]
+fn search_text_redacts_addresses_written_without_a_scheme() {
+    let snippet = "Get (files.example.com/a?sig=one-secret), example.com#two-secret or \
+                   user:three-secret@example.com. Node.js? Yes: docs.rs/url.";
+    let payload = serde_json::json!({
+        "query": "q", "status": "success", "content_notice": "untrusted", "attempts": [],
+        "results": [{"title": "Read example.com/x?key=four-secret now", "snippet": snippet}],
+    });
+    let copied = research_result_from_json(&payload.to_string())
+        .expect("search result")
+        .copy_text();
+    assert!(!copied.contains("secret"), "{copied}");
+    assert!(copied.contains("Node.js? Yes: docs.rs/url."), "{copied}");
+}
+
+#[test]
 fn tool_errors_redact_urls_and_hide_available_tool_inventory() {
     let message = Message::new(
         MessageId::new(),

@@ -149,6 +149,65 @@ async fn send_message_rejects_before_delivery_and_receipts_the_resolved_project(
         ToolOutcome::Error { ref code, .. } if code == "invalid_message"));
 }
 
+/// A seat reaches another project's lead by `project_id`, never by a guessed name, and a
+/// teammate who happens to be named like one stays the teammate.
+#[tokio::test]
+async fn a_seat_reaches_another_projects_lead_by_project_not_by_name() {
+    let root = tempfile::tempdir().unwrap();
+    let ids = BusySeat::new();
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(ScriptedProvider::new(Vec::new())),
+        vec![ToolRegistration::project_send_message(ids.project)],
+    );
+    set_up_busy_seat(&runtime, root.path(), ids).await;
+    let folder = tempfile::tempdir().unwrap();
+    let shed = ProjectId::new();
+    runtime
+        .create_project(shed, "Shed".into(), folder.path().into())
+        .await
+        .unwrap();
+    let lead = runtime
+        .provision_project_lead(shed, None)
+        .await
+        .unwrap()
+        .designation
+        .seat
+        .unwrap();
+    let (task, run) = begin_requester(&runtime, ids.project, ids.alpha).await;
+    let context = tool_context(
+        &runtime,
+        hull_core::RunContext {
+            run,
+            owner: ids.alpha,
+            target: hull_core::RunTarget::Project {
+                project: ids.project,
+                task,
+            },
+        },
+    );
+    let by_name = serde_json::json!({"to": "Shed lead", "text": "marker", "no_reply": true});
+    assert!(matches!(
+        send_message(&context, by_name.clone()).await,
+        ToolOutcome::Error { ref code, ref message }
+            if code == "unknown_recipient" && message.contains("`project_id` from list_projects alone")
+    ));
+    let by_project = serde_json::json!({"project_id": shed, "text": "marker", "no_reply": true});
+    let accepted = receipt(send_message(&context, by_project).await);
+    assert_eq!(accepted["seat"], lead.to_string());
+    assert_eq!(accepted["project"], shed.to_string());
+
+    let namesake = SeatId::new();
+    runtime
+        .create_seat(ids.project, namesake, "Shed lead".into(), "worker".into())
+        .await
+        .unwrap();
+    let accepted = receipt(send_message(&context, by_name).await);
+    assert_eq!(accepted["seat"], namesake.to_string());
+    assert_eq!(accepted["project"], ids.project.to_string());
+    runtime.shutdown(ShutdownMode::CancelActive).await.unwrap();
+}
+
 #[tokio::test]
 async fn successful_wait_for_reply_ends_the_delegator_turn_without_another_model_call() {
     let root = tempfile::tempdir().unwrap();
