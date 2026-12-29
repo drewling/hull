@@ -18,13 +18,15 @@ fn managed_launch_recovers_an_interrupted_slot_switch_with_its_bound_profile() {
                 .unwrap();
         }
         let profile_directory = hull_store::prepare_data_root(&profile).unwrap();
-        drop(
-            hull_store::create_private_staging_file(
-                &profile_directory.try_clone_directory().unwrap(),
-                "hull.sqlite",
-            )
-            .unwrap(),
-        );
+        for name in ["hull.sqlite", "hull.sqlite.lock"] {
+            drop(
+                hull_store::create_private_staging_file(
+                    &profile_directory.try_clone_directory().unwrap(),
+                    name,
+                )
+                .unwrap(),
+            );
+        }
         drop(hull_store::Store::open(profile.join("hull.sqlite")).unwrap());
         fs::create_dir(root.join("installed")).unwrap();
         fs::write(root.join("installed/hull-app.exe"), b"original").unwrap();
