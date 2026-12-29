@@ -9,6 +9,7 @@ mod navigator;
 mod presentation;
 use crate::format::{is_control_or_bidi, without_control_and_bidi};
 use crate::toast_stack::Failure;
+mod long_markdown;
 mod questions;
 mod rewind;
 mod scroll_motion;
@@ -86,6 +87,10 @@ pub(crate) struct TranscriptView {
     /// When the first load of this chat began, until it shows, for the timing log.
     history_started: Option<std::time::Instant>,
     older_run_load_state: OlderRunLoadState,
+    /// Waits before an older-history load says anything; a quick one stays invisible.
+    older_run_status: Option<gpui::Task<()>>,
+    older_run_slow: bool,
+    long_markdown: long_markdown::LongMarkdown,
     /// Runs with saved messages this view has not read yet, oldest change first.
     pending_run_refreshes: Vec<RunId>,
     /// A durable update arrived while the reader followed the tail, which may need more pages.
@@ -816,6 +821,9 @@ impl TranscriptView {
             initial_history: InitialHistory::Pending,
             history_started: None,
             older_run_load_state: OlderRunLoadState::Idle,
+            older_run_status: None,
+            older_run_slow: false,
+            long_markdown: long_markdown::LongMarkdown::default(),
             pending_run_refreshes: Vec::new(),
             follow_tail_run: None,
             provisional_drop_requested: None,

@@ -157,6 +157,10 @@ pub(super) struct TranscriptRenderContext<'a> {
     pub(super) assistant_name: &'a str,
     pub(super) window: &'a Window,
     pub(super) find: Option<&'a super::super::find::FindResults>,
+    pub(super) long_markdown: &'a HashMap<
+        (TranscriptMessageKey, usize),
+        gpui::Entity<gpui_kit::base::text::TextViewState>,
+    >,
 }
 
 pub(super) fn render_message_content(
@@ -184,6 +188,8 @@ pub(super) fn render_message_content(
                     .and_then(|find| find.parsed_rich(key, segment_index, context.cx))
                 {
                     gpui_kit::base::text::TextView::new(rich)
+                } else if let Some(long) = context.long_markdown.get(&(key, text_index)) {
+                    gpui_kit::base::text::TextView::new(long)
                 } else {
                     gpui_kit::base::text::TextView::markdown(
                         format!("transcript-markdown-{key_suffix}-{text_index}"),
