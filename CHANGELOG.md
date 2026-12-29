@@ -2,6 +2,23 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.89 (2026-12-29) — Right Tool
+
+### New
+
+- Ask Hull chat to change the model for one seat, a pod or a whole team. It applies from each seat’s next turn and tells you what changed.
+
+### Improved
+
+- When Hull adds seats, it chooses a model and reasoning effort to suit each role and tells you why. A choice you make yourself still wins.
+- Jumping to an earlier turn from the list beside a chat now glides there, like jumping to a later one.
+
+### Fixed
+
+- Scrolling through a chat with long replies no longer jumps.
+- Loading older history no longer flashes a message at the top of the chat.
+- When one answer covers more than one request, each recipient is now told, so it isn’t mistaken for an answer about their request alone.
+
 ## v0.1.1-beta.88 (2026-12-29) — Name Tags
 
 ### Improved
