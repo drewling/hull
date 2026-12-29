@@ -34,7 +34,6 @@ rusqlite.workspace = true
 tempfile.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-hull-store = { path = "../store" }
 tempfile.workspace = true
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",

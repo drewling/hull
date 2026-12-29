@@ -105,18 +105,8 @@ async fn run(request: cli::CliRequest, args: Vec<String>) -> Result<(), (String,
             .clone()
             .map_or_else(cli::default_data_dir, Ok)
             .map_err(|error| (error.to_string(), json_output))?;
-        let local = env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .ok_or_else(|| {
-                (
-                    "Windows local application data is unavailable".to_owned(),
-                    json_output,
-                )
-            })?;
-        let backup_base = local.join("Hull Profile ACL Backups");
         let result =
-            hull_store::migrate_legacy_profile_acl(&profile, &backup_base).map_err(|error| {
+            hull_runtime::update::migrate_legacy_profile_acl(&profile).map_err(|error| {
                 (
                     format!("profile ACL migration failed: {error}"),
                     json_output,

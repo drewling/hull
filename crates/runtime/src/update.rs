@@ -818,5 +818,23 @@ pub use windows_stage::{StagedWindowsUpdate, stage_windows_update};
 #[doc(hidden)]
 pub mod windows_transaction;
 
+/// Selects the user-local backup location and runs the explicit offline Windows profile repair.
+/// This keeps profile maintenance behind Runtime's update boundary.
+#[cfg(windows)]
+pub fn migrate_legacy_profile_acl(
+    profile: &Path,
+) -> std::io::Result<hull_store::ProfileAclMigration> {
+    let local = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "Windows local application data is unavailable",
+            )
+        })?;
+    hull_store::migrate_legacy_profile_acl(profile, &local.join("Hull Profile ACL Backups"))
+}
+
 #[cfg(test)]
 mod tests;
