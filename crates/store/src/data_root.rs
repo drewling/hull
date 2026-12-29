@@ -38,6 +38,11 @@ impl DataRootGuard {
         self._pinned.verify_private()
     }
 
+    /// Verifies the root and every existing descendant before a managed update uses this profile.
+    pub fn verify_private_tree(&self) -> io::Result<()> {
+        self._pinned.verify_private_tree()
+    }
+
     /// Clones the pinned Windows directory handle for child-relative I/O.
     ///
     /// Keep this guard alive while using the cloned handle so its ancestor handles continue to

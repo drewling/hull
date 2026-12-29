@@ -236,6 +236,7 @@ impl Transaction {
         {
             return Err(invalid("update paths overlap the installation slots"));
         }
+        profile_guard.verify_private_tree()?;
         self.profile = profile;
         self.working_dir = working_dir;
         self._profile_guard = Some(profile_guard);
