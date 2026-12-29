@@ -2,8 +2,8 @@
 
 Vendored trim of upstream `sherpa-onnx-sys` 2.0.4 (https://github.com/k2-fsa/sherpa-onnx),
 patched in through the root `Cargo.toml`. It supports static linking on macOS (aarch64, x86_64)
-and x86_64 Windows (MSVC). The Windows archive uses the dynamic MSVC C runtime, like the default
-Rust target.
+and x86_64 Windows (MSVC). The default Windows archive uses the dynamic MSVC C runtime. Builds
+with Rust's `crt-static` target feature select the matching pinned MT archive instead.
 
 `build.rs` downloads the target's prebuilt libraries from the upstream GitHub release and checks
 the archive against the SHA-256 pinned in `pinned_archive()`. For offline builds, set

@@ -30,13 +30,11 @@ updates. The in-app updater requires a release signed by
 the publisher key compiled into the installed app. This unsigned preview
 does not establish a public update channel.
 
-Windows 11 Home 25H2 on an x64 Rook host has been tested with Visual C++
-runtime files present. A clean Windows installation without development
-tools, other Windows versions, and a public update through a published
-release remain to be qualified. If Windows reports missing MSVCP140 or
-VCRUNTIME140 files, install Microsoft's current Visual C++ v14 x64
-Redistributable from:
-https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/
+Windows 11 Home 25H2 on an x64 Rook host has been tested. This build statically
+links the Visual C++ runtime, so there is no separate runtime installer in the
+preview. A clean Windows installation without development tools, other Windows
+versions, and a public update through a published release remain to be
+qualified.
 
 Compared with the Mac release, macOS Services integration, Finder actions,
 menu bar behavior, Apple Keychain, and native Mac dictation are Mac-specific.

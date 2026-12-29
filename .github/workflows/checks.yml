@@ -129,10 +129,14 @@ jobs:
       - *checkout
       - name: Check Windows app and CLI
         run: cargo check --locked -p hull-app -p hull-cli
-      - name: Build Windows app and CLI
-        run: cargo build --locked -p hull-app -p hull-cli
-      - name: Build managed updater
-        run: cargo build --locked -p hull-runtime --bin hull-updater --features windows-updater
+      - name: Build self-contained Windows app and CLI
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --locked --release -p hull-app -p hull-cli
+      - name: Build self-contained managed updater
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --locked --release -p hull-runtime --bin hull-updater --features windows-updater
       - name: Test interrupted update recovery
         run: cargo test --locked -p hull-runtime --test windows_recovery
       - name: Download pinned Windows Cua Driver
@@ -151,7 +155,7 @@ jobs:
         if: github.event_name == 'pull_request'
         shell: pwsh
         run: |
-          python scripts/windows/package-preview.py --bin-dir target/debug `
+          python scripts/windows/package-preview.py --bin-dir target/release `
             --driver-zip (Join-Path $env:RUNNER_TEMP 'cua-driver-rs-0.73.3-windows-x86_64.zip') `
             --output preview --source-sha $env:GITHUB_SHA
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

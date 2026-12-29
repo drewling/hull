@@ -84,11 +84,22 @@ fn pinned_archive() -> Result<(String, &'static str), DynError> {
             format!("sherpa-onnx-v{VERSION}-osx-x64-static-lib.tar.bz2"),
             "70a47de34c8a1708d80720940b3f197fefef690fd6837e1cbb1772527041a9a2",
         )),
-        ("windows", "x86_64") if env::var("CARGO_CFG_TARGET_ENV")?.as_str() == "msvc" => Ok((
-            // Sherpa and ONNX are static. MD uses the Rust target's dynamic MSVC CRT.
-            format!("sherpa-onnx-v{VERSION}-win-x64-static-MD-Release-lib.tar.bz2"),
-            "c9afb449c896c823fe29fb46d1a7e05fb064258547b3496ad227fad9f8ddaf07",
-        )),
+        ("windows", "x86_64") if env::var("CARGO_CFG_TARGET_ENV")?.as_str() == "msvc" => {
+            let static_crt = env::var("CARGO_CFG_TARGET_FEATURE")?
+                .split(',')
+                .any(|feature| feature == "crt-static");
+            if static_crt {
+                Ok((
+                    format!("sherpa-onnx-v{VERSION}-win-x64-static-MT-Release-lib.tar.bz2"),
+                    "e20324f24f74efd6977b7b17bd21f0304e019c49f57f03fc81b40302c29a2be3",
+                ))
+            } else {
+                Ok((
+                    format!("sherpa-onnx-v{VERSION}-win-x64-static-MD-Release-lib.tar.bz2"),
+                    "c9afb449c896c823fe29fb46d1a7e05fb064258547b3496ad227fad9f8ddaf07",
+                ))
+            }
+        }
         _ => Err(format!(
             "no pinned sherpa-onnx archive for os={os}, arch={arch}; set SHERPA_ONNX_LIB_DIR to a trusted build"
         )

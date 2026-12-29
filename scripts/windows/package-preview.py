@@ -48,6 +48,42 @@ def x64_pe(data: bytes, name: str) -> None:
         raise ValueError(f"not a Windows x64 executable: {name}")
 
 
+def imported_dlls(data: bytes, name: str) -> set[str]:
+    x64_pe(data, name)
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    section_count = struct.unpack_from("<H", data, pe + 6)[0]
+    optional_size = struct.unpack_from("<H", data, pe + 20)[0]
+    optional = pe + 24
+    if struct.unpack_from("<H", data, optional)[0] != 0x20B or optional_size < 128:
+        raise ValueError(f"invalid PE32+ header: {name}")
+    import_rva = struct.unpack_from("<I", data, optional + 120)[0]
+    sections = optional + optional_size
+
+    def file_offset(rva: int) -> int:
+        for index in range(section_count):
+            section = sections + index * 40
+            virtual_size, start, raw_size, raw_start = struct.unpack_from("<IIII", data, section + 8)
+            if start <= rva < start + max(virtual_size, raw_size):
+                position = raw_start + rva - start
+                if position < len(data):
+                    return position
+        raise ValueError(f"invalid PE import address in {name}")
+
+    if not import_rva:
+        return set()
+    descriptor = file_offset(import_rva)
+    dlls = set()
+    for _ in range(512):
+        fields = struct.unpack_from("<IIIII", data, descriptor)
+        if not any(fields):
+            return dlls
+        start = file_offset(fields[3])
+        end = data.index(b"\0", start, min(start + 256, len(data)))
+        dlls.add(data[start:end].decode("ascii").upper())
+        descriptor += 20
+    raise ValueError(f"too many PE imports in {name}")
+
+
 def entry(name: str, content: bytes) -> tuple[ZipInfo, bytes]:
     info = ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
     info.compress_type = ZIP_DEFLATED
@@ -78,7 +114,10 @@ def package(bin_dir: Path, driver_zip: Path, output: Path, source_sha: str) -> N
 
     hashes = {}
     for name in EXECUTABLES:
-        x64_pe(contents[name], name)
+        imports = imported_dlls(contents[name], name)
+        if any(dll.startswith(("MSVCP", "VCRUNTIME", "API-MS-WIN-CRT"))
+               or dll in {"UCRTBASE.DLL", "MSVCRT.DLL"} for dll in imports):
+            raise ValueError(f"Windows runtime DLL dependency in {name}")
         hashes[name] = sha256(contents[name]).hexdigest()
     contents["SHA256SUMS.txt"] = "".join(
         f"{hashes[name]}  {name}\n" for name in EXECUTABLES
