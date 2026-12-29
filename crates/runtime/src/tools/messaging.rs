@@ -14,7 +14,7 @@ use hull_core::{
 use hull_store::{PendingMessage, StoreError};
 use serde::Deserialize;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub(crate) enum SendMessageFailure {
     Failed,
     UnknownProject,
@@ -24,6 +24,8 @@ pub(crate) enum SendMessageFailure {
     Scope,
     /// The recipient's answer is waiting for the sender, which may be asking for it again.
     ReplyWaiting,
+    /// Several requests share the turn and the message names none it is for.
+    Unattributed(ToolOutcome),
     /// `adds_to` names no open assignment from this sender to this recipient.
     AssignmentClosed,
 }
@@ -52,8 +54,8 @@ struct SendMessageArguments {
     wait_for_reply: bool,
     #[serde(default)]
     interrupt: bool,
-    #[serde(default)]
-    no_reply: bool,
+    /// False asks even whoever the sender is answering for work or an answer.
+    no_reply: Option<bool>,
     on_behalf_of: Option<String>,
     adds_to: Option<TaskId>,
 }
@@ -79,7 +81,9 @@ pub(crate) struct SendSeatMessageInput<'a> {
     pub name_project: Option<ProjectId>,
     pub content: (String, Option<String>),
     /// The sender's run and, when the work is not for the turn's own request, which it is for.
-    pub run: Option<(RunId, Option<Serves>)>,
+    pub run: Option<(RunId, Result<Option<Serves>, ToolOutcome>)>,
+    /// The sender said it wants work or an answer, even from whoever it is answering.
+    pub asks: bool,
     /// An existing mission the recipient's task belongs to.
     pub mission: Option<MissionId>,
     pub settles: Settle,
@@ -114,14 +118,14 @@ pub(crate) fn tool_schema() -> ToolSchema {
         "send_message",
         serde_json::json!({
             "type": "object",
-            "description": "Send a task, decision, blocker or new evidence. Start work without announcing readiness, acknowledging instructions or relaying status. Your final answer goes back automatically. Do not send the result as a progress update first. A delivered result needs no acknowledgement unless it adds a decision, question, evidence or assignment. Your own chat is not visible to the requester: send a requested progress update to Hull with `to: \"Hull\"`. Hull only reads it; your final answer is what it answers. For a project's designated lead, give project_id alone; it is created if not yet initialized. For one of its seats, add to.",
+            "description": "Send a task, decision, blocker or new evidence. Whoever you are answering only reads what you send, unless you set no_reply false, wait_for_reply or mission_id. Start work without announcing readiness, acknowledging instructions or relaying status. Your final answer goes back automatically. Do not send the result as a progress update first. A delivered result needs no acknowledgement unless it adds a decision, question, evidence or assignment. Your own chat is not visible to the requester: send a requested progress update to Hull with `to: \"Hull\"`. Hull only reads it; your final answer is what it answers. For a project's designated lead, give project_id alone; it is created if not yet initialized. For one of its seats, add to.",
             "properties": {
                 "to": {"type": "string", "description": "With project_id, the exact seat name. Without it, a teammate, Hull, or `<project name> lead`."},
                 "project_id": {"type": "string", "description": "Target project ID."},
                 "mission_id": {"type": "string", "description": "An existing mission of the recipient's project this assignment belongs to. Omit for ordinary work."},
                 "text": {"type": "string", "description": "Give the worker only their task. Keep any request to delegate to that same worker, including a quoted full user request, in your own turn. Preserve the worker's exact procedure and reply instructions. Exclude your own checks and other workers’ instructions. For updates or answers, give the message itself."},
                 "interrupt": {"type": "boolean", "description": "A working recipient reads every message at its next model call, so leave this out. Set true only to stop obsolete work at once. This cancels the recipient’s active turn and runs this message next. Do not use for routine updates or final answers."},
-                "no_reply": {"type": "boolean", "description": "Set true to send an FYI the recipient reads but does no work for. Omit for an assignment or question; it expects an answer."},
+                "no_reply": {"type": "boolean", "description": "Set true to send an FYI the recipient reads but does no work for. Omitted, a message is an assignment or question that expects an answer, except to whoever you are answering, who gets an FYI: set false to ask them for work or an answer."},
                 "on_behalf_of": {"type": "string", "description": "Whose request this work is for: the sender's name, `user`, or the work ID when one sender has several. Needed only when several requests share your turn; that one then waits for the result."},
                 "wait_for_reply": {"type": "boolean", "description": "Set true when only the assignment's reply remains before your report. Messages to Hull never wait."},
                 "adds_to": {"type": "string", "description": "The `task` an earlier send_message to this recipient returned, when this message changes or adds to that assignment and its answer has not reached you. It stays one assignment with one answer. Omit for separate work."},
@@ -184,14 +188,15 @@ pub(crate) async fn send_message(
             "Interrupt is for urgent instructions to project seats only.",
         );
     }
-    if arguments.no_reply && arguments.wait_for_reply {
+    let no_reply = arguments.no_reply == Some(true);
+    if no_reply && arguments.wait_for_reply {
         return tool_error(
             "invalid_message",
             "no_reply cannot be combined with wait_for_reply.",
         );
     }
     if arguments.adds_to.is_some()
-        && (arguments.no_reply || arguments.interrupt || arguments.mission_id.is_some())
+        && (no_reply || arguments.interrupt || arguments.mission_id.is_some())
     {
         return tool_error(
             "invalid_message",
@@ -245,36 +250,17 @@ pub(crate) async fn send_message(
     }
     let to_hull =
         target.is_none() && name_project.is_none() && to.trim().eq_ignore_ascii_case("hull");
-    // Hull gets the automatic answer, so what a seat sends it before then is only read. Waking
-    // Hull for both had it confirm the same work twice.
-    let early = to_hull && {
-        let (seat, hull) = (context.run.owner, runtime.hull_seat_id());
-        match runtime
-            .store_call(move |store| store.serving(seat, hull))
-            .await
-        {
-            Ok(serving) => serving,
-            Err(error) => {
-                tracing::warn!(%error, "the seat's open request could not be read");
-                return tool_error("send_failed", "The message was not saved.");
-            }
-        }
-    };
-    let no_reply = arguments.no_reply || early;
-    let mut serves = None;
+    // A refusal waits until the message is known to start work: a note needs no attribution.
+    let mut serves = Ok(None);
     // Only a project seat's turn is joined by other senders' requests.
     if project.is_some()
-        && !arguments.no_reply
+        && !no_reply
         && !to_hull
         && (arguments.adds_to.is_none() || arguments.wait_for_reply)
     {
-        serves = match runtime
+        serves = runtime
             .served_request(&context.run, arguments.on_behalf_of.as_deref())
-            .await
-        {
-            Ok(serves) => serves,
-            Err(refused) => return refused,
-        };
+            .await;
     }
     match runtime
         .send_seat_message(SendSeatMessageInput {
@@ -284,8 +270,9 @@ pub(crate) async fn send_message(
             target,
             name_project,
             content: (arguments.text, None),
-            run: Some((context.run.run, serves)),
+            run: Some((context.run.run, serves.clone())),
             mission: arguments.mission_id,
+            asks: arguments.wait_for_reply || arguments.no_reply == Some(false),
             settles: match (arguments.interrupt, no_reply, arguments.adds_to) {
                 (true, true, _) => Settle::Interrupt(Answer::NotOwed),
                 (true, false, _) => Settle::Interrupt(Answer::Owed),
@@ -296,9 +283,10 @@ pub(crate) async fn send_message(
         })
         .await
     {
-        Ok(Some((recipient_project, seat, work))) => {
+        Ok(Some((recipient_project, seat, work, only_read))) => {
             // The turn still owes its own request an answer when the work is for one that joined.
-            let wait_for_reply = arguments.wait_for_reply && work.is_some() && serves.is_none();
+            let wait_for_reply =
+                arguments.wait_for_reply && work.is_some() && matches!(serves, Ok(None));
             if work.filter(|_| !no_reply).is_some() {
                 context.effect.get_or_init(|| super::TurnEffect::Assigned {
                     wait: wait_for_reply,
@@ -306,8 +294,15 @@ pub(crate) async fn send_message(
             }
             let recipient = to.to_owned();
             let reply = match work {
-                _ if early => "Hull reads it without answering. Your final answer still reaches Hull by itself, so put your complete result there.".to_owned(),
-                _ if arguments.no_reply => "No answer will come back.".to_owned(),
+                _ if only_read => format!(
+                    "{recipient} reads it without answering. Your final answer still reaches {recipient} by itself, so put your complete result there.{}",
+                    if recipient.eq_ignore_ascii_case("hull") {
+                        ""
+                    } else {
+                        " To ask them for work or an answer instead, send it with no_reply false."
+                    }
+                ),
+                _ if no_reply => "No answer will come back.".to_owned(),
                 // Said at the point of use: models otherwise sleep for the answer, or send a
                 // change as a second assignment.
                 Some((_, task)) => format!(
@@ -334,6 +329,7 @@ pub(crate) async fn send_message(
             "unknown_recipient",
             format!("No unique recipient matches `{to}`."),
         ),
+        Err(SendMessageFailure::Unattributed(refused)) => refused,
         Err(SendMessageFailure::UnknownProject) => unknown_project(),
         Err(SendMessageFailure::UnknownSeat | SendMessageFailure::Failed) => tool_error(
             "send_failed",
@@ -410,8 +406,10 @@ impl Runtime {
     pub(crate) async fn send_seat_message(
         &self,
         input: SendSeatMessageInput<'_>,
-    ) -> Result<Option<(Option<ProjectId>, SeatId, Option<(ProjectId, TaskId)>)>, SendMessageFailure>
-    {
+    ) -> Result<
+        Option<(Option<ProjectId>, SeatId, Option<(ProjectId, TaskId)>, bool)>,
+        SendMessageFailure,
+    > {
         let SendSeatMessageInput {
             project,
             from_seat,
@@ -420,8 +418,9 @@ impl Runtime {
             name_project,
             content: (text, display_text),
             run,
+            asks,
             mission,
-            settles,
+            mut settles,
         } = input;
         // People already see the sender's label, so they read the message without its frame.
         let display_text = Some(display_text.unwrap_or_else(|| text.clone()));
@@ -447,7 +446,7 @@ impl Runtime {
                     seat.map(|seat| (Some(project), seat))
                 }
                 None => self
-                    .project_lead_named(to, run.map(|(run, _)| (run, from_seat)))
+                    .project_lead_named(to, run.as_ref().map(|(run, _)| (*run, from_seat)))
                     .await?
                     .map(|(project, seat)| (Some(project), seat)),
             }
@@ -470,7 +469,32 @@ impl Runtime {
         } else {
             None
         };
-        let sender_run = run.map(|(run, serves)| (run, expected_name, serves));
+        // Whoever a seat is still answering gets that answer by itself, so anything else it sends
+        // them is only read: treating a progress note as work had them owe a reply to it.
+        let to_hull = seat == self.hull_seat_id();
+        let only_read = mission.is_none()
+            && (to_hull || !asks)
+            && matches!(settles, Settle::No | Settle::Interrupt(Answer::Owed))
+            && self
+                .store_call(move |store| store.serving(from_seat, seat))
+                .await?;
+        if only_read {
+            settles = match settles {
+                Settle::Interrupt(_) => Settle::Interrupt(Answer::NotOwed),
+                _ => Settle::Inform,
+            };
+        }
+        let sender_run = match run {
+            Some((run, serves)) => {
+                let serves = if only_read {
+                    None
+                } else {
+                    serves.map_err(SendMessageFailure::Unattributed)?
+                };
+                Some((run, expected_name, serves))
+            }
+            None => None,
+        };
         let work = self
             .queue_seat_message(
                 (project, seat),
@@ -481,7 +505,7 @@ impl Runtime {
                 settles,
             )
             .await?;
-        Ok(Some((project, seat, work)))
+        Ok(Some((project, seat, work, only_read)))
     }
 
     /// Saves a message for a seat, in a project or Hull chat, and starts its delivery. A
@@ -1138,6 +1162,7 @@ impl Runtime {
                     Some(answer),
                 ),
                 run: None,
+                asks: false,
                 mission: None,
                 settles: Settle::Request {
                     requests: requests.iter().map(|(task, _)| *task).collect(),
