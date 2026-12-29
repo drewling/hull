@@ -1,4 +1,4 @@
-"""Build an auditable Windows x64 preview from checked local binaries."""
+"""Build an auditable Windows x64 preview or release archive from checked binaries."""
 
 import argparse
 from hashlib import sha256
@@ -91,9 +91,12 @@ def entry(name: str, content: bytes) -> tuple[ZipInfo, bytes]:
     return info, content
 
 
-def package(bin_dir: Path, driver_zip: Path, output: Path, source_sha: str) -> None:
+def package(bin_dir: Path, driver_zip: Path, output: Path, source_sha: str,
+            release_tag: str | None = None) -> None:
     if not re.fullmatch(r"[0-9a-f]{40}", source_sha):
         raise ValueError("source SHA must be 40 lowercase hexadecimal characters")
+    if release_tag is not None and not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+", release_tag):
+        raise ValueError("release tag must be a Hull beta version")
     actual_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     if actual_sha != source_sha:
         raise ValueError(f"source checkout is {actual_sha}, expected {source_sha}")
@@ -110,7 +113,14 @@ def package(bin_dir: Path, driver_zip: Path, output: Path, source_sha: str) -> N
         ROOT / "assets" / "licenses" / "hound-3.5.1.txt"
     )
     contents["LICENSE"] = regular_file(ROOT / "LICENSE")
-    contents["README.txt"] = regular_file(ROOT / "docs" / "windows-preview.md")
+    readme = "windows-release.md" if release_tag else "windows-preview.md"
+    contents["README.txt"] = regular_file(ROOT / "docs" / readme)
+    if release_tag:
+        if contents["README.txt"].count(b"VERSION") != 1:
+            raise ValueError("release README must contain one version placeholder")
+        contents["README.txt"] = contents["README.txt"].replace(
+            b"VERSION", release_tag.encode("ascii")
+        )
 
     hashes = {}
     for name in EXECUTABLES:
@@ -126,7 +136,9 @@ def package(bin_dir: Path, driver_zip: Path, output: Path, source_sha: str) -> N
         raise ValueError("preview contents do not match the managed updater layout")
 
     output.mkdir(parents=True, exist_ok=True)
-    archive = output / f"Hull-{source_sha}-windows-x64-preview.zip"
+    archive_name = (f"Hull-{release_tag}-windows-x64.zip" if release_tag
+                    else f"Hull-{source_sha}-windows-x64-preview.zip")
+    archive = output / archive_name
     with ZipFile(archive, "x", compression=ZIP_DEFLATED, compresslevel=5) as zip_file:
         for name in FILES:
             info, content = entry(name, contents[name])
@@ -146,6 +158,8 @@ def package(bin_dir: Path, driver_zip: Path, output: Path, source_sha: str) -> N
         "cua_driver_archive_sha256": DRIVER_HASH,
         "signed": False,
     }
+    if release_tag:
+        metadata["release_tag"] = release_tag
     (output / "BUILD.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(metadata, indent=2))
 
@@ -156,5 +170,6 @@ if __name__ == "__main__":
     parser.add_argument("--driver-zip", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--source-sha", required=True)
+    parser.add_argument("--release-tag", help="build a release-named ZIP with release instructions")
     args = parser.parse_args()
-    package(args.bin_dir, args.driver_zip, args.output, args.source_sha)
+    package(args.bin_dir, args.driver_zip, args.output, args.source_sha, args.release_tag)

@@ -140,6 +140,10 @@ impl OffscreenCapture {
         // The hidden window starts from the owner's real cursor position, which would leave a
         // hover state wherever it happens to sit. Park the pointer outside the window instead.
         cx.update_window(window, |_, window, cx| {
+            // The hidden Windows window can retain the desktop's initial client size despite
+            // WindowOptions bounds. Resize after opening so PNG dimensions match the scenario.
+            #[cfg(windows)]
+            window.resize(self.size);
             next_frame(window, cx);
             window.dispatch_event(
                 PlatformInput::MouseMove(MouseMoveEvent {
