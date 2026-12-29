@@ -2725,7 +2725,7 @@ async fn work_passed_on_holds_only_the_request_it_is_for() {
                 (true, 2) => {
                     let refused = format!("{:?}", messages.last());
                     if joiner == Joiner::Alpha {
-                        let noted = format!("{:?}", &messages[messages.len() - 2]);
+                        let noted = format!("{:?}", messages[messages.len() - 2]);
                         assert!(noted.contains("reads it without answering"), "{noted}");
                     }
                     assert!(refused.contains("unclear_request"), "{refused}");
