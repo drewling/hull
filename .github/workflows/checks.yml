@@ -138,8 +138,9 @@ jobs:
           RUSTFLAGS: -C target-feature=+crt-static
         run: cargo build --locked --release -p hull-runtime --bin hull-updater --features windows-updater
       - name: Windows tests
-        run: cargo test --locked -p hull-store -p hull-dpapi -p hull-keychain -p hull-mcp -p hull-providers -p hull-runtime -p hull-cli
+        run: cargo test --locked --no-fail-fast -p hull-store -p hull-dpapi -p hull-keychain -p hull-mcp -p hull-providers -p hull-runtime -p hull-cli
       - name: Lint Windows code and tests
+        if: ${{ !cancelled() }}
         run: cargo clippy --locked -p hull-store -p hull-dpapi -p hull-keychain -p hull-mcp -p hull-providers -p hull-runtime -p hull-cli --all-targets -- -D warnings
       - name: Download pinned Windows Cua Driver
         if: github.event_name == 'pull_request'

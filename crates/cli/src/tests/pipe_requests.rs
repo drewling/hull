@@ -226,7 +226,14 @@ async fn hull_run_outlasts_its_idle_timeout_for_a_background_command_and_then_ex
         crate::run_foreground(runtime, fixture.project, data, Some(1)),
     )
     .await
-    .expect("an idle hull run exits")
+    .unwrap_or_else(|_| {
+        panic!(
+            "idle timeout: provider requests={}, working seats={}, outstanding={}",
+            fixture.provider.request_count(),
+            runtime.working_seats().len(),
+            runtime.has_outstanding_work(),
+        )
+    })
     .unwrap();
     assert_eq!(fixture.provider.request_count(), 3);
 }
