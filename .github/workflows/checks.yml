@@ -120,14 +120,35 @@ jobs:
   windows-build:
     name: Windows x64 build
     needs: changes
-    # Main CI gates Mac publication. Validate the Windows preview only on PRs.
-    if: github.event_name == 'pull_request' && needs.changes.outputs.skip_rust != 'true'
+    # PRs exercise the preview only. An opted-in release push builds from the Mac CI SHA.
+    if: >-
+      (github.event_name == 'pull_request' && needs.changes.outputs.skip_rust != 'true') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+       startsWith(github.event.head_commit.message, 'chore(release):') && vars.HULL_WINDOWS_RELEASE_ENABLED == 'true')
     runs-on: windows-2022
     timeout-minutes: 90
     env:
       RUSTC_WRAPPER: ""
     steps:
       - *checkout
+      - name: Set Windows release identity
+        if: github.event_name == 'push'
+        shell: pwsh
+        env:
+          MESSAGE: ${{ github.event.head_commit.message }}
+          PUBLISHER_KEY: ${{ vars.HULL_WINDOWS_UPDATE_PUBLIC_KEY }}
+        run: |
+          $subject = ($env:MESSAGE -split "`n")[0]
+          if ($subject -notmatch '^chore\(release\): (v[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+)( \(#[0-9]+\))?$') {
+            throw "Invalid Windows release commit: $subject"
+          }
+          $tag = $Matches[1]
+          if ($env:PUBLISHER_KEY -cnotmatch '\A[0-9a-f]{64}\z') {
+            throw 'HULL_WINDOWS_UPDATE_PUBLIC_KEY must be 64 lowercase hex characters.'
+          }
+          "HULL_VERSION=$tag" >> $env:GITHUB_ENV
+          "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
+          "HULL_WINDOWS_UPDATE_PUBLIC_KEY=$env:PUBLISHER_KEY" >> $env:GITHUB_ENV
       - name: Check Windows app and CLI
         run: cargo check --locked -p hull-app -p hull-cli
       - name: Build self-contained Windows app and CLI
@@ -150,7 +171,6 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo clippy --locked -p hull-store -p hull-dpapi -p hull-keychain -p hull-mcp -p hull-providers -p hull-runtime -p hull-cli --all-targets -- -D warnings
       - name: Download pinned Windows Cua Driver
-        if: github.event_name == 'pull_request'
         shell: pwsh
         run: |
           $name = 'cua-driver-rs-0.73.3-windows-x86_64.zip'
@@ -169,13 +189,21 @@ jobs:
             --driver-zip (Join-Path $env:RUNNER_TEMP 'cua-driver-rs-0.73.3-windows-x86_64.zip') `
             --output preview --source-sha $env:GITHUB_SHA
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Smoke packaged Windows x64 preview
-        if: github.event_name == 'pull_request'
+      - name: Package Windows x64 release candidate
+        if: github.event_name == 'push'
         shell: pwsh
         run: |
-          $metadata = Get-Content preview/BUILD.json -Raw | ConvertFrom-Json
+          python scripts/windows/package-preview.py --bin-dir target/release `
+            --driver-zip (Join-Path $env:RUNNER_TEMP 'cua-driver-rs-0.73.3-windows-x86_64.zip') `
+            --output release-windows --source-sha $env:GITHUB_SHA --release-tag $env:RELEASE_TAG
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Smoke packaged Windows x64 archive
+        shell: pwsh
+        run: |
+          $folder = if ($env:RELEASE_TAG) { 'release-windows' } else { 'preview' }
+          $metadata = Get-Content (Join-Path $folder 'BUILD.json') -Raw | ConvertFrom-Json
           $extracted = Join-Path $env:RUNNER_TEMP 'hull-preview-smoke'
-          Expand-Archive -LiteralPath (Join-Path 'preview' $metadata.archive) -DestinationPath $extracted
+          Expand-Archive -LiteralPath (Join-Path $folder $metadata.archive) -DestinationPath $extracted
           & (Join-Path $extracted 'hull-app.exe') --help
           if ($LASTEXITCODE -ne 0) { throw 'Packaged Hull desktop did not start.' }
           $env:HULL_DATA_DIR = Join-Path $env:RUNNER_TEMP 'hull-preview-smoke-data'
@@ -183,3 +211,10 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $projects.projects.Count -ne 0) {
             throw 'Packaged Hull CLI did not open an empty isolated profile.'
           }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push'
+        with:
+          name: release-windows
+          path: release-windows/
+          if-no-files-found: error
+          retention-days: 30
