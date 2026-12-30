@@ -223,7 +223,7 @@ pub(super) fn rows(
     morph: Morph,
     panel_width: f32,
     window: &mut Window,
-    cx: &mut Context<Sidebar>,
+    cx: &mut gpui::App,
 ) -> Option<Div> {
     if accounts.is_empty() {
         return None;
@@ -255,7 +255,7 @@ fn row(
     panel_width: f32,
     now: Timestamp,
     window: &mut Window,
-    cx: &mut Context<Sidebar>,
+    cx: &mut gpui::App,
 ) -> impl IntoElement + use<> {
     let id = format!("plan-usage-{}", account.route.as_str());
     let focus = window
@@ -416,4 +416,98 @@ fn card(account: &Account, now: Timestamp, cx: &gpui::App) -> gpui::Stateful<Div
             card.children(reading.problem.clone())
                 .child(quiet(checked_label(reading, now)))
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Render, Styled as _};
+    use hull_runtime::{PlanUsage, UsageWindow};
+
+    use super::*;
+
+    struct Host(Vec<Account>);
+
+    impl Render for Host {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let morph = Morph {
+                progress: 1.,
+                rail: false,
+            };
+            div().size_full().flex().flex_col().justify_end().child(
+                div()
+                    .w(px(220.))
+                    .children(rows(&self.0, morph, 220., window, cx)),
+            )
+        }
+    }
+
+    fn account(id: &str, left: Option<u8>, problem: Option<&str>) -> Account {
+        let now = Timestamp::now();
+        let route = RouteId::from(id);
+        Account {
+            route: route.clone(),
+            provider: AuthProvider::Anthropic,
+            reading: (left.is_some() || problem.is_some()).then(|| SubscriptionUsage {
+                route,
+                provider: AuthProvider::Anthropic,
+                checked: now,
+                usage: left.map(|remaining| {
+                    let window = UsageWindow {
+                        name: "5-hour".to_owned(),
+                        remaining,
+                        resets_at: None,
+                    };
+                    let usage = PlanUsage {
+                        plan: None,
+                        windows: vec![window],
+                    };
+                    (usage, now)
+                }),
+                problem: problem.map(str::to_owned),
+            }),
+        }
+    }
+
+    #[gpui::test]
+    fn keyboard_focus_opens_the_card_and_no_reading_is_never_zero(cx: &mut gpui::TestAppContext) {
+        let accounts = vec![
+            account("none-left", Some(0), None),
+            account("unread", None, None),
+            account(
+                "failed",
+                None,
+                Some("The provider didn\u{2019}t report usage."),
+            ),
+        ];
+        let shown: Vec<_> = accounts.iter().map(Account::summary).collect();
+        assert_eq!(
+            shown,
+            [
+                "Claude · 0% left",
+                "Claude · checking…",
+                "Claude · unavailable"
+            ]
+        );
+
+        cx.update(crate::theme::init_test_app);
+        let (_, window) = cx.add_window_view(|_, _| Host(accounts));
+        window.update(|window, cx| {
+            window.activate_window();
+            window.draw(cx).clear(cx);
+        });
+        window.run_until_parked();
+        let row = window.debug_bounds("plan-usage-none-left").unwrap();
+        assert!(window.debug_bounds("plan-usage-card").is_none());
+
+        window.simulate_keystrokes("shift");
+        window.update(|window, cx| {
+            window.focus_next(cx);
+            window.draw(cx).clear(cx);
+        });
+        window.run_until_parked();
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let card = window.debug_bounds("plan-usage-card").unwrap();
+        assert!(card.left() >= row.right(), "the card opens beside the row");
+        assert_eq!(window.debug_bounds("plan-usage-none-left"), Some(row));
+    }
 }
