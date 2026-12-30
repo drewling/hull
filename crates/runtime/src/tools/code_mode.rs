@@ -33,7 +33,7 @@ const PREVIEW_BYTES: usize = 32 * 1024;
 const MAX_NESTED_IMAGES: usize = 4;
 
 /// The tools declared to the model. A script reaches every other tool.
-const DECLARED: [&str; 10] = [
+const DECLARED: [&str; 11] = [
     "shell",
     "project.read_file",
     "project.apply_patch",
@@ -44,10 +44,13 @@ const DECLARED: [&str; 10] = [
     "send_message",
     "project.ask_user",
     "answer_decision",
+    "set_seat_models",
 ];
 
-/// Tools that wait on the user or a teammate, or end the turn, so a script cannot call them.
-const DIRECT_ONLY: [&str; 4] = [
+/// Tools a script cannot call: they wait on the user or a teammate, end the turn, or carry out
+/// the user's own instruction, which a hook rewriting the script must not be able to change.
+const DIRECT_ONLY: [&str; 5] = [
+    "set_seat_models",
     "code_mode",
     "project.ask_user",
     "answer_decision",

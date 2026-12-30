@@ -9,6 +9,7 @@ mod sse;
 #[cfg(any(test, feature = "test-support"))]
 #[expect(dead_code, reason = "unit tests use only selected shared fixtures")]
 mod test_support;
+mod usage;
 
 pub mod adapters;
 
@@ -30,6 +31,7 @@ pub use route_config::{
 };
 pub use route_resolver::{resolve_model_discovery_probe, resolve_route};
 pub(crate) use sse::SseDecoder;
+pub use usage::{PlanUsage, UsageWindow};
 #[cfg(feature = "test-support")]
 pub mod testing {
     pub use crate::test_support::*;

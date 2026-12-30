@@ -261,6 +261,44 @@ impl Provider for AnthropicAdapter {
         Box::pin(model_list::list_models(self, route.clone(), cancellation))
     }
 
+    fn plan_usage(
+        &self,
+        route: &Route,
+        cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<crate::PlanUsage, ProviderError>> {
+        let route = route.clone();
+        Box::pin(async move {
+            let AnthropicCredentials::Subscription(sessions) = &self.credentials else {
+                return Err(ProviderError::UnsupportedCapability);
+            };
+            let reference = route
+                .credential
+                .as_ref()
+                .filter(|_| {
+                    route.provider == self.provider_id
+                        && self.base_url == API_BASE_URL.trim_end_matches('/')
+                })
+                .ok_or(ProviderError::UnsupportedCapability)?;
+            let token = sessions
+                .valid_access_token(reference)
+                .await
+                .map_err(|source| {
+                    ProviderError::with_source(FailureKind::Authentication, source)
+                })?;
+            let request = self
+                .client
+                .get()?
+                .get(format!(
+                    "{}/api/oauth/usage",
+                    self.base_url.trim_end_matches("/v1")
+                ))
+                .header("authorization", format!("Bearer {}", token.expose()))
+                .header("anthropic-beta", "oauth-2025-04-20");
+            let value = super::shared::usage_json(request, &token, &cancellation).await?;
+            crate::usage::parse_anthropic(&value)
+        })
+    }
+
     fn native_web_search_provider(&self, route: &Route) -> Option<&'static str> {
         (route.provider == self.provider_id
             && route.endpoint().trim_end_matches('/') == self.base_url

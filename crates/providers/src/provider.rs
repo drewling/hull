@@ -648,6 +648,16 @@ impl ProviderError {
 }
 
 pub trait Provider: Send + Sync {
+    /// What the route's subscription has left, as its provider reports it. Only subscription
+    /// sign-ins to the provider's own endpoint have this.
+    fn plan_usage(
+        &self,
+        _route: &Route,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<crate::PlanUsage, ProviderError>> {
+        Box::pin(async { Err(ProviderError::UnsupportedCapability) })
+    }
+
     /// Returns a stable attribution label when this route supports provider-native web search.
     fn native_web_search_provider(&self, _route: &Route) -> Option<&'static str> {
         None

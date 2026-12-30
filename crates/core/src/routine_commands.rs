@@ -15,6 +15,8 @@ pub struct CreateRoutineInput {
 pub struct EditRoutineInput {
     pub routine: RoutineId,
     pub expected_revision: RoutineRevision,
+    /// A skip or scheduled admission can advance the due time without an edit.
+    pub expected_due: Option<NextDue>,
     /// Frozen scheduler evaluation time so exact retries derive the same projection.
     pub scheduled_at: Timestamp,
     pub definition: RoutineDefinition,
@@ -46,8 +48,8 @@ pub struct RoutineListItem {
     pub definition: RoutineDefinition,
     pub deleted_at: Option<Timestamp>,
     pub last_run: Option<RoutineLastRun>,
-    /// A manual Run now occurrence that has not reached a terminal state.
-    pub has_active_manual_run: bool,
+    /// A queued or running attempt prevents Run now (any attempt for intervals, manual otherwise).
+    pub run_now_busy: bool,
     /// A scheduled occurrence for this exact routine revision.
     pub has_scheduled_occurrence: bool,
 }

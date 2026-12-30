@@ -327,3 +327,29 @@ kbd{display:inline-grid;place-items:center;min-width:38px;height:38px;padding:0 
  .download-page .steps li:nth-child(2)::before{display:none}
  .download-page .steps li:nth-child(2) .shot::before{content:'';position:absolute;z-index:-1;inset:-19px 6% 60%;background:url(img/linen.webp) center/420px 420px #eee0c9;border-radius:8px;clip-path:polygon(0 0,32% 0,36% 9px,100% 9px,100% 100%,0 100%)}
 }
+
+/* Someone waiting for you to press Download. */
+.get-hero .download{position:relative;margin-top:74px}
+.button-peek{position:absolute;left:50%;bottom:calc(100% - 1px);width:92px;height:auto;margin-left:-46px;pointer-events:none}
+@media(max-width:650px){.button-peek{width:80px;margin-left:-40px}}
+
+/* Characters with open eyes. eyes.js moves the pupils. */
+.gaze{position:relative;display:block}
+.gaze img{display:block;width:100%;height:auto}
+.gaze i{position:absolute;left:32.7%;top:61.8%;width:14.4%;aspect-ratio:1;margin:-7.2% 0 0 -7.2%;border-radius:50%;background:radial-gradient(circle at 38% 26%,#77777a 0 7%,#1d1d1f 24%,#0b0b0c 62%)}
+.gaze i+i{left:67.1%}
+.button-peek.gaze{position:absolute}
+.peek .gaze i,.button-peek i{transform:translateY(36%)}
+
+/* The pupils share the button's own timing. Its lift is only 2px, so they travel further to make it readable. */
+.button-spot{position:relative;margin-top:74px}
+.button-spot .download{margin-top:0;z-index:1}
+.button-peek.gaze{bottom:calc(100% - 3px)}
+.button-peek i{--in:13%;transform:translate(var(--in),36%);transition:transform .1s linear}
+.button-peek i+i{--in:-13%}
+.button-spot.locked .button-peek i{transition:transform .28s var(--ease)}
+.button-spot:has(.download:hover,.download:focus-visible) .button-peek i{transform:translate(var(--in),50%)!important}
+.button-spot:has(.download:active) .button-peek i{transform:translate(var(--in),62%)!important}
+@media(prefers-reduced-motion:reduce){.button-peek i{transition:none}}
+
+.button-spot.locked .button-peek i{transform:translate(var(--in),58%)}

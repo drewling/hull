@@ -3,9 +3,7 @@ use crate::components::CHAT_COLUMN_MAX_WIDTH;
 use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::components::{empty_state, loading_state};
 use crate::theme::ActiveHullTheme as _;
-use crate::theme::{
-    CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, LABEL_SIZE, SURFACE_RADIUS, spacing,
-};
+use crate::theme::{CONTROL_HEIGHT, CONTROL_RADIUS, LABEL_SIZE, SURFACE_RADIUS, spacing};
 use gpui::{InteractiveElement, StatefulInteractiveElement};
 use gpui_component::{ElementExt as _, IconName};
 
@@ -938,9 +936,9 @@ impl DecisionsView {
                         )
                         .debug_selector(|| "answer-decision-footer".to_owned())
                         .label("Answer")
+                        // The shared pill keeps its height and shape: the fill, hover, press
+                        // and disabled layers all follow that one radius.
                         .w(px(INBOX_RETRY_BUTTON_WIDTH))
-                        .h(px(CONTROL_HEIGHT_SM))
-                        .rounded(px(CONTROL_RADIUS))
                         .disabled(answer_disabled)
                         .on_click(cx.listener(|this, _, _, cx| this.answer_footer(cx))),
                     ),

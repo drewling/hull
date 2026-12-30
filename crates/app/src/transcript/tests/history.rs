@@ -1744,3 +1744,275 @@ async fn images_an_agent_looked_at_stay_in_the_activity_row(test_cx: &mut gpui::
         1
     );
 }
+
+/// Scrolling moves the content by exactly what the wheel asked, in both directions, past a long
+/// Markdown reply between activity summaries and teammate messages, idle or while it grows below.
+#[gpui::test]
+fn scrolling_past_a_long_reply_never_jumps(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_reduce_motion(true));
+    let root = tempfile::tempdir().unwrap();
+    let section = "## Findings\n\nThe beds face north and need more light than the plan allows for.\n\n\
+                   - raise the south fence\n- move the water butt\n- keep the path clear\n\n";
+    let mut messages = Vec::new();
+    for turn in 0..4 {
+        messages.push(Message::from_text(Role::User, format!("Question {turn}")));
+        let id = ToolCallId::new();
+        let call = ToolCall::new(id, "todo", serde_json::json!({"action":"read"})).unwrap();
+        messages.push(Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::ToolCall(call)],
+        ));
+        messages.push(Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(
+                id,
+                ToolOutcome::Success {
+                    content: vec![ContentBlock::Text {
+                        text: "done".into(),
+                    }],
+                },
+            ))],
+        ));
+        messages.push(Message::from_text(Role::Assistant, section.repeat(40)));
+        // A teammate's card, long enough to parse off the main thread too.
+        messages.push(
+            Message::from_text(Role::User, section.repeat(40)).with_sender_label("Planter".into()),
+        );
+    }
+    let (_executor, view, window) =
+        super::tool_cards::mount_tool_history(test_cx, root.path(), messages);
+    window.simulate_resize(gpui::size(gpui::px(900.), gpui::px(600.)));
+    let draw = |window: &mut gpui::VisualTestContext| {
+        window.update(|window, cx| window.draw(cx).clear(cx));
+    };
+    draw(window);
+    window.run_until_parked();
+    draw(window);
+    // Where each drawn row sits, keyed by row index.
+    let shown = |window: &mut gpui::VisualTestContext| {
+        window.update(|_, cx| {
+            let view = view.read(cx);
+            (0..view.rows.len())
+                .filter_map(|index| Some((index, view.list.bounds_for_item(index)?.top())))
+                .collect::<std::collections::BTreeMap<_, _>>()
+        })
+    };
+    let center = gpui::point(gpui::px(450.), gpui::px(300.));
+    let step = gpui::px(120.);
+    for (direction, turns) in [(1., 70), (-1., 70), (1., 20), (-1., 20)] {
+        for turn in 0..turns {
+            let before = shown(window);
+            let at_end = window.update(|_, cx| {
+                let list = &view.read(cx).list;
+                let offset = -list.scroll_px_offset_for_scrollbar().y;
+                if direction > 0. {
+                    offset < step
+                } else {
+                    list.max_offset_for_scrollbar().y - offset < step
+                }
+            });
+            window.simulate_event(gpui::ScrollEvent {
+                position: center,
+                delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), step * direction)),
+                ..Default::default()
+            });
+            // The reply below grows while the reader is elsewhere.
+            if turn % 9 == 0 {
+                window.update(|_, cx| {
+                    view.update(cx, |view, cx| {
+                        view.provisional_text.push_str("Still counting the beds. ");
+                        view.remeasure_provisional_row();
+                        cx.notify();
+                    })
+                });
+            }
+            draw(window);
+            window.run_until_parked();
+            draw(window);
+            if at_end {
+                continue;
+            }
+            let after = shown(window);
+            for (index, top) in &after {
+                if let Some(old) = before.get(index) {
+                    let moved = (*top - *old).as_f32();
+                    assert!(
+                        (moved - step.as_f32() * direction).abs() < 1.,
+                        "row {index} moved {moved} on step {turn} towards {direction}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Jumping to an earlier turn glides through the chat as a jump to a later one does, lands on the
+/// turn, yields to the wheel and, with Reduce Motion, lands at once. An older-history load says
+/// nothing unless it is slow.
+#[gpui::test]
+fn earlier_turns_glide_like_later_ones(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let mut messages = Vec::new();
+    for turn in 0..6 {
+        messages.push(Message::from_text(Role::User, format!("Question {turn}")));
+        messages.push(Message::from_text(
+            Role::Assistant,
+            "The beds face north.\n\n".repeat(30),
+        ));
+    }
+    let (_executor, view, window) =
+        super::tool_cards::mount_tool_history(test_cx, root.path(), messages);
+    window.simulate_resize(gpui::size(gpui::px(900.), gpui::px(600.)));
+    let draw = |window: &mut gpui::VisualTestContext| {
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        window.run_until_parked();
+    };
+    draw(window);
+    let top = |window: &mut gpui::VisualTestContext| {
+        window.update(|_, cx| view.read(cx).list.logical_scroll_top().item_ix)
+    };
+    // Every row the reader passes on the way, one entry per frame.
+    let jump = |window: &mut gpui::VisualTestContext, row: usize| {
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.list.pause_following_tail();
+                let motion = view.scroll_motion.clone();
+                motion.reveal_item(view, row, cx);
+            })
+        });
+        let mut seen = Vec::new();
+        for _ in 0..60 {
+            draw(window);
+            window.update(|window, cx| window.simulate_next_frame(cx));
+            window.run_until_parked();
+            seen.push(top(window));
+        }
+        seen.dedup();
+        seen
+    };
+    jump(window, 10);
+    for (row, forward) in [(2, false), (10, true), (0, false)] {
+        let start = top(window);
+        let seen = jump(window, row);
+        assert!(seen.len() > 3, "{start} to {row} snapped: {seen:?}");
+        let lands = window.update(|_, cx| {
+            let list = &view.read(cx).list;
+            list.bounds_for_item(row)
+                .is_some_and(|turn| list.viewport_bounds().contains(&turn.origin))
+        });
+        assert!(lands, "{start} to {row} did not land on the turn: {seen:?}");
+        assert!(
+            seen.windows(2).all(|pair| (pair[1] > pair[0]) == forward),
+            "{start} to {row} went back and forth: {seen:?}"
+        );
+    }
+
+    // Older rows arriving before the glide starts do not send it to another message.
+    jump(window, 10);
+    let (wanted, older) = window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let older = view.rows[0].clone();
+            let older = TranscriptRow {
+                run: RunId::new(),
+                ..older
+            };
+            let motion = view.scroll_motion.clone();
+            motion.reveal_item(view, 2, cx);
+            (view.rows[2].key(), older)
+        })
+    });
+    window.update(|_, cx| {
+        view.update(cx, |view, _| {
+            view.edit_rows(|rows| rows.insert(0, older));
+            view.list.splice(0..0, 1);
+        })
+    });
+    for _ in 0..60 {
+        draw(window);
+        window.update(|window, cx| window.simulate_next_frame(cx));
+        window.run_until_parked();
+    }
+    let landed = window.update(|_, cx| {
+        let view = view.read(cx);
+        view.rows[view.list.logical_scroll_top().item_ix].key()
+    });
+    assert_eq!(landed, wanted);
+    window.update(|_, cx| {
+        view.update(cx, |view, _| {
+            view.edit_rows(|rows| rows.remove(0));
+            view.list.splice(0..1, 0);
+        })
+    });
+
+    jump(window, 10);
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let motion = view.scroll_motion.clone();
+            motion.reveal_item(view, 0, cx);
+        })
+    });
+    for _ in 0..4 {
+        draw(window);
+        window.update(|window, cx| window.simulate_next_frame(cx));
+        window.run_until_parked();
+    }
+    window.simulate_event(gpui::ScrollEvent {
+        position: gpui::point(gpui::px(450.), gpui::px(300.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-40.))),
+        ..Default::default()
+    });
+    draw(window);
+    let held = top(window);
+    for _ in 0..30 {
+        window.update(|window, cx| window.simulate_next_frame(cx));
+        draw(window);
+    }
+    assert_eq!(top(window), held, "the wheel did not interrupt the glide");
+
+    window.update(|_, cx| cx.set_reduce_motion(true));
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let motion = view.scroll_motion.clone();
+            motion.reveal_item(view, 2, cx);
+        })
+    });
+    draw(window);
+    assert_eq!(top(window), 2);
+
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.history_lookup_allowed = true;
+            view.run_descriptors = vec![hull_runtime::SeatTranscriptRun {
+                run: RunId::new(),
+                state: None,
+                error: None,
+                task: None,
+                user_messages: vec![],
+                started_at: hull_core::Timestamp::now(),
+                fresh_start: None,
+                shell_completion_source: None,
+            }];
+            view.next_older_run_index = 0;
+            view.request_older_run(cx);
+            // Hold the load open, however quickly the store would have answered.
+            view.load_tasks.clear();
+            assert_eq!(view.page_label(), None);
+        })
+    });
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_millis(700));
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).page_label(),
+            Some("Loading older transcript".to_owned())
+        );
+    });
+}

@@ -209,6 +209,7 @@ fn routine_definition(
     let revision = RoutineRevision::FIRST;
     let at = Timestamp::from_utc("2099-01-01T00:00:00Z".parse().unwrap()).unwrap();
     RoutineDefinition {
+        runs_started: 0,
         id,
         revision,
         scope: Scope::of_project(project),

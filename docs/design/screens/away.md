@@ -16,7 +16,7 @@ Work completed / failure / blocked ... (kind label)     [Open]
 Why: recorded reason · result or detail
 Project activity · Task activity   3 evidence items
 ```
-It uses the [page frame](../ia.md#shared-patterns). Waiting is the shared [question row](../ia.md#shared-patterns): the whole row opens the question, with no Open button and no "Waiting for a response" label. Rows are newest first, one list, one scroll area. Older rows load a page at a time from a ghost Load more at the list end. Reopening is explicit and keeps the user's project, draft and navigation.
+It uses the [page frame](../ia.md#shared-patterns). Waiting is the shared [question row](../ia.md#shared-patterns): the whole row opens the question, with no Open button and no "Waiting for a response" label. Rows are newest first, one list, one scroll area. Older rows load a page at a time from a ghost Load more at the list end. Reopening is explicit and keeps the user's project, draft and navigation. Each open question appears once, under Waiting only: it is not repeated in Updates as a blocker, no raw decision ID shows, and it is not reported as new on each return. The whole row opens that question. Clearing or closing the briefing does not withdraw or answer it; an answered or withdrawn question and its blocker stop appearing.
 
 ## States
 | State | What shows |

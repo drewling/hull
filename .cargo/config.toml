@@ -1,5 +1,10 @@
 # Per-machine settings (target-dir, sccache) live in ~/.cargo/config.toml; see scripts/setup-dev.
 # Use Xcode's newer linker for Apple Silicon.
+# The oldest macOS Hull runs on. Without it C code targets the build machine's macOS, where every
+# @available check for an older release is compiled away.
+[env]
+MACOSX_DEPLOYMENT_TARGET = { value = "26.0", force = true }
+
 [target.aarch64-apple-darwin]
 rustflags = ["-C", "link-arg=-Wl,-ld_new"]
 # Sign hull-app after linking (stable identity => Keychain Always Allow survives rebuilds, for every seat).

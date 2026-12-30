@@ -124,12 +124,19 @@ impl Store {
                 ));
             }
             let definition = record.definition;
+            if matches!(
+                definition.recurrence,
+                hull_core::Recurrence::Interval { .. }
+            ) && definition.next_due.is_none()
+            {
+                return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
+            }
             validate_scope_parents(&transaction, &definition.scope)?;
             validate_seat_membership(&transaction, project, definition.target)?;
 
             // Identifier reuse is reported first, even while another run is active.
             ensure_occurrence_identifiers_available(&transaction, &occurrence)?;
-            if record.has_active_manual_run {
+            if record.run_now_busy {
                 return Err(StoreError::Command(crate::CommandErrorKind::Conflict(
                     "this routine is already queued or running",
                 )));
@@ -205,6 +212,19 @@ impl Store {
 
             let mut advanced = record.definition;
             advanced.next_due = input.following_due;
+            if let hull_core::Recurrence::Interval { limit, .. } = advanced.recurrence {
+                // Overlapping slots and manual runs do not consume a scheduled run.
+                if occurrence.is_some() {
+                    advanced.runs_started = advanced.runs_started.checked_add(1)
+                        .ok_or(StoreError::Routine(crate::RoutineErrorKind::Invalid))?;
+                    if limit == hull_core::IntervalLimit::Runs(advanced.runs_started) {
+                        advanced.next_due = None;
+                    }
+                }
+                if advanced.next_due.is_none() {
+                    advanced.enabled = false;
+                }
+            }
             validate_routine_definition(&advanced)?;
             transaction.execute(
                 "UPDATE routines SET definition_json=?2,updated_at=?3 WHERE routine_id=?1",

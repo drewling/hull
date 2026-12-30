@@ -149,6 +149,65 @@ async fn send_message_rejects_before_delivery_and_receipts_the_resolved_project(
         ToolOutcome::Error { ref code, .. } if code == "invalid_message"));
 }
 
+/// A seat reaches another project's lead by `project_id`, never by a guessed name, and a
+/// teammate who happens to be named like one stays the teammate.
+#[tokio::test]
+async fn a_seat_reaches_another_projects_lead_by_project_not_by_name() {
+    let root = tempfile::tempdir().unwrap();
+    let ids = BusySeat::new();
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(ScriptedProvider::new(Vec::new())),
+        vec![ToolRegistration::project_send_message(ids.project)],
+    );
+    set_up_busy_seat(&runtime, root.path(), ids).await;
+    let folder = tempfile::tempdir().unwrap();
+    let shed = ProjectId::new();
+    runtime
+        .create_project(shed, "Shed".into(), folder.path().into())
+        .await
+        .unwrap();
+    let lead = runtime
+        .provision_project_lead(shed, None)
+        .await
+        .unwrap()
+        .designation
+        .seat
+        .unwrap();
+    let (task, run) = begin_requester(&runtime, ids.project, ids.alpha).await;
+    let context = tool_context(
+        &runtime,
+        hull_core::RunContext {
+            run,
+            owner: ids.alpha,
+            target: hull_core::RunTarget::Project {
+                project: ids.project,
+                task,
+            },
+        },
+    );
+    let by_name = serde_json::json!({"to": "Shed lead", "text": "marker", "no_reply": true});
+    assert!(matches!(
+        send_message(&context, by_name.clone()).await,
+        ToolOutcome::Error { ref code, ref message }
+            if code == "unknown_recipient" && message.contains("`project_id` from list_projects alone")
+    ));
+    let by_project = serde_json::json!({"project_id": shed, "text": "marker", "no_reply": true});
+    let accepted = receipt(send_message(&context, by_project).await);
+    assert_eq!(accepted["seat"], lead.to_string());
+    assert_eq!(accepted["project"], shed.to_string());
+
+    let namesake = SeatId::new();
+    runtime
+        .create_seat(ids.project, namesake, "Shed lead".into(), "worker".into())
+        .await
+        .unwrap();
+    let accepted = receipt(send_message(&context, by_name).await);
+    assert_eq!(accepted["seat"], namesake.to_string());
+    assert_eq!(accepted["project"], ids.project.to_string());
+    runtime.shutdown(ShutdownMode::CancelActive).await.unwrap();
+}
+
 #[tokio::test]
 async fn successful_wait_for_reply_ends_the_delegator_turn_without_another_model_call() {
     let root = tempfile::tempdir().unwrap();
@@ -1927,6 +1986,7 @@ fn delegation(
         name_project: None,
         content: (text.into(), None),
         run: None,
+        asks: false,
         mission,
         settles: Settle::No,
     }
@@ -1954,7 +2014,7 @@ async fn deleting_a_mission_stops_the_commands_its_finished_runs_left() {
         })
         .await
         .unwrap();
-    let (_, _, work) = runtime
+    let (_, _, work, _) = runtime
         .send_seat_message(delegation(ids, "wait", Some(mission)))
         .await
         .unwrap()
@@ -2079,9 +2139,9 @@ async fn an_assignment_carries_its_mission_and_rejects_foreign_scope() {
         "a rejected scope saves no message"
     );
     let (_, asking) = begin_requester(&runtime, ids.project, ids.alpha).await;
-    let (_, _, work) = runtime
+    let (_, _, work, _) = runtime
         .send_seat_message(SendSeatMessageInput {
-            run: Some((asking, None)),
+            run: Some((asking, Ok(None))),
             ..delegation(ids, "scoped", Some(mission))
         })
         .await
@@ -2377,6 +2437,14 @@ async fn unrelated_requests_reach_a_busy_seat_together_and_each_sender_is_answer
                     serde_json::json!({"command":"touch started; while [ ! -f go ]; do sleep 0.02; done"}),
                 );
             }
+            // A word to a requester who is still waiting is only read; the answer follows.
+            if call == 2 {
+                return tool_turn(
+                    "note",
+                    "send_message",
+                    serde_json::json!({"to":"Charlie", "text":"looking now"}),
+                );
+            }
             let last = messages
                 .iter()
                 .rev()
@@ -2394,11 +2462,18 @@ async fn unrelated_requests_reach_a_busy_seat_together_and_each_sender_is_answer
             {
                 "clean logs, nine beds"
             } else {
-                "the build passed"
+                // The same words as the other turn's answer do not make it a shared one.
+                "clean logs, nine beds"
             })
         }),
     );
-    let runtime = busy_seat_shell_runtime(root.path(), provider.clone(), ids).await;
+    let runtime = busy_seat_shell_runtime_with(
+        root.path(),
+        provider.clone(),
+        ids,
+        vec![ToolRegistration::project_send_message(ids.project)],
+    )
+    .await;
     let (hull, charlie) = (runtime.hull_seat_id(), SeatId::new());
     runtime
         .create_seat(ids.project, charlie, "Charlie".into(), "worker".into())
@@ -2471,7 +2546,7 @@ async fn unrelated_requests_reach_a_busy_seat_together_and_each_sender_is_answer
     }
     assert!(bravo[1].find("check the logs") < bravo[1].find("count the beds"));
     for (seat, answer) in [
-        (ids.alpha, "the build passed"),
+        (ids.alpha, "clean logs, nine beds"),
         (hull, "clean logs, nine beds"),
         (charlie, "clean logs, nine beds"),
     ] {
@@ -2479,7 +2554,22 @@ async fn unrelated_requests_reach_a_busy_seat_together_and_each_sender_is_answer
         assert_eq!(answers.len(), 1);
         assert_eq!(answers[0].matches(answer).count(), 1, "{}", answers[0]);
         assert!(!answers[0].contains("still building"), "{}", answers[0]);
+        // Only those who share an answer are told that it covers others.
+        assert_eq!(
+            answers[0].contains("also went to other requests"),
+            seat != ids.alpha,
+            "{}",
+            answers[0]
+        );
     }
+    // The mid-turn word was only read: it asked Charlie for nothing and was not his answer.
+    let charlie_heard = heard(charlie);
+    assert!(
+        charlie_heard[0].contains("looking now"),
+        "{}",
+        charlie_heard[0]
+    );
+    assert!(!charlie_heard[0].contains("do not delegate it to yourself"));
     let store = hull_store::Store::open(root.path().join("store.sqlite")).unwrap();
     assert!(store.owed_replies().unwrap().is_empty());
     assert!(store.pending_messages(None).unwrap().is_empty());
@@ -2712,9 +2802,21 @@ async fn work_passed_on_holds_only_the_request_it_is_for() {
             let beds = serde_json::json!({"to":"Charlie", "text":"count the beds"});
             match (for_alpha, turn) {
                 (true, 0) | (false, 3) => read(),
+                (true, 1) if joiner == Joiner::Alpha => crate::testing::tool_calls_turn(&[
+                    (
+                        "note",
+                        "send_message",
+                        serde_json::json!({"to":"Alpha", "text":"halfway"}),
+                    ),
+                    ("send", "send_message", beds),
+                ]),
                 (true, 1) | (false, 0) => send(beds),
                 (true, 2) => {
                     let refused = format!("{:?}", messages.last());
+                    if joiner == Joiner::Alpha {
+                        let noted = format!("{:?}", messages[messages.len() - 2]);
+                        assert!(noted.contains("reads it without answering"), "{noted}");
+                    }
                     assert!(refused.contains("unclear_request"), "{refused}");
                     // A name when it says which request, else the work ID the refusal lists.
                     let named = if joiner == Joiner::Alpha {
@@ -3466,50 +3568,63 @@ async fn a_command_for_a_request_that_joined(stopped_later: bool) {
     assert!(store.owed_replies().unwrap().is_empty());
 }
 
-/// A seat that sends Hull its result and then finishes wakes Hull once, with the automatic answer.
+/// A seat's note to whoever it is working for is only read: it is framed as no assignment, starts no
+/// turn and owes no reply. The automatic answer wakes the requester once.
 #[tokio::test]
-async fn an_early_message_to_hull_starts_no_turn_before_the_answer() {
-    let root = tempfile::tempdir().unwrap();
-    let provider = Arc::new(ScriptedProvider::new(vec![
-        tool_turn(
-            "early",
-            "send_message",
-            serde_json::json!({"to":"Hull","text":"North has 40 beds"}),
-        ),
-        text_turn("Forty beds"),
-        text_turn("The lead counted forty."),
-        text_turn("unwanted"),
-    ]));
-    let ids = BusySeat::new();
-    let runtime = busy_seat_runtime_with_tools(
-        root.path(),
-        provider.clone(),
-        ids,
-        vec![ToolRegistration::project_send_message(ids.project)],
-    )
-    .await;
-    runtime
-        .queue_seat_message(
-            (Some(ids.project), ids.bravo),
-            runtime.hull_seat_id(),
-            ("Count the beds".into(), None),
-            None,
-            None,
-            Settle::No,
+async fn a_note_to_the_requester_starts_no_turn_before_the_answer() {
+    for requester in ["Hull", "Alpha"] {
+        let root = tempfile::tempdir().unwrap();
+        let provider = Arc::new(ScriptedProvider::new(vec![
+            tool_turn(
+                "early",
+                "send_message",
+                serde_json::json!({"to":requester,"text":"North has 40 beds"}),
+            ),
+            text_turn("Forty beds"),
+            text_turn("The lead counted forty."),
+            text_turn("unwanted"),
+        ]));
+        let ids = BusySeat::new();
+        let runtime = busy_seat_runtime_with_tools(
+            root.path(),
+            provider.clone(),
+            ids,
+            vec![ToolRegistration::project_send_message(ids.project)],
         )
-        .await
-        .unwrap();
-    eventually("Hull answers the reply", || async {
-        provider.request_count() >= 3 && !runtime.has_outstanding_work()
-    })
-    .await;
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    assert_eq!(provider.request_count(), 3);
-    provider.requests(|requests| {
-        let hull = format!("{:?}", requests[2].messages);
-        assert!(hull.contains("North has 40 beds"), "{hull}");
-        assert!(hull.contains("Forty beds"), "{hull}");
-    });
+        .await;
+        let (sender, run) = if requester == "Hull" {
+            (runtime.hull_seat_id(), None)
+        } else {
+            let run = begin_requester(&runtime, ids.project, ids.alpha).await.1;
+            (ids.alpha, Some(run))
+        };
+        runtime
+            .queue_seat_message(
+                (Some(ids.project), ids.bravo),
+                sender,
+                ("Count the beds".into(), None),
+                run.map(|run| (run, None, None)),
+                None,
+                Settle::No,
+            )
+            .await
+            .unwrap();
+        if let Some(run) = run {
+            finish(&runtime, run, ids.alpha).await;
+        }
+        eventually("the requester reads the answer", || async {
+            provider.request_count() >= 3 && !runtime.has_outstanding_work()
+        })
+        .await;
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        assert_eq!(provider.request_count(), 3, "{requester}");
+        provider.requests(|requests| {
+            let read = format!("{:?}", requests[2].messages);
+            assert!(read.contains("North has 40 beds"), "{read}");
+            assert!(read.contains("Forty beds"), "{read}");
+            assert!(!read.contains("do not delegate it to yourself"), "{read}");
+        });
+    }
 }
 
 /// A request is not answered by the interim text of a turn that left a command running. The turn

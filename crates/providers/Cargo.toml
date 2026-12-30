@@ -12,6 +12,7 @@ test-support = []
 bytes = { workspace = true }
 flate2 = "1"
 hull-core = { path = "../core" }
+jiff = { workspace = true }
 libc = { workspace = true }
 futures-util = { workspace = true }
 httpdate = { workspace = true }

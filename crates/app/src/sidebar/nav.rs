@@ -134,6 +134,12 @@ impl NavItem {
         self
     }
 
+    /// For an entry whose own card says what the rail icon is.
+    pub(super) fn without_tooltip(mut self) -> Self {
+        self.tooltip = SharedString::default();
+        self
+    }
+
     pub(super) fn focus(mut self, focus: &FocusHandle) -> Self {
         self.focus = Some(focus.clone());
         self
@@ -185,7 +191,7 @@ impl NavItem {
             .pr(px(lerp(0.0, self.expanded_pad_right, progress)))
             .rounded(px(CONTROL_RADIUS))
             .text_size(px(BODY_SIZE * scale));
-        if rail_like {
+        if rail_like && !self.tooltip.is_empty() {
             row = row.tooltip(self.tooltip);
         }
         if actionable {

@@ -57,6 +57,7 @@ pub use host_mcp_api::{
     HostMcpTestFailure, HostMcpTestResult, HostMcpTransport, McpFieldChange,
 };
 pub use host_mcp_icons::HostMcpIcon;
+mod plan_usage;
 mod project_mutation;
 mod project_root;
 mod project_search;
@@ -68,6 +69,7 @@ mod provider_error_class;
 mod provider_route_management;
 mod provider_stream;
 mod provider_usage;
+pub use plan_usage::SubscriptionUsage;
 mod route_access;
 mod routine_scheduler;
 mod routine_scheduler_task;
@@ -149,9 +151,9 @@ pub use hooks::{
     HookDiagnostic, HookEvent, HookFile, HookHandler, HookIssue, HookSource, ProjectHooks,
 };
 pub use hull_providers::{
-    CredentialRef, FailureKind, Provider, ProviderEffort, ProviderError, ProviderEvent,
+    CredentialRef, FailureKind, PlanUsage, Provider, ProviderEffort, ProviderError, ProviderEvent,
     ProviderFuture, ProviderId, ProviderModel, ProviderRequest, ProviderSpeed, ProviderStream,
-    Route, RouteId,
+    Route, RouteId, UsageWindow,
 };
 pub use project_active_work::{
     ActiveWorkSeatFreshness, ProjectActiveWorkItem, ProjectActiveWorkSnapshot,
@@ -404,6 +406,7 @@ pub struct ProviderRegistration {
 
 #[derive(Clone, Default)]
 pub(crate) struct RouteRegistry {
+    pub(crate) plan_usage: Arc<plan_usage::PlanUsageCache>,
     pub(crate) catalog_identities: HashMap<RouteId, host_config::CatalogIdentity>,
     pub(crate) routes: HashMap<RouteId, Route>,
     pub(crate) providers: HashMap<ProviderId, ProviderRegistration>,

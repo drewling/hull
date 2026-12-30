@@ -546,6 +546,7 @@ impl TranscriptView {
         let rewind_boundary = self.rewind_boundary();
         let visibility_owner = weak.clone();
         let find_results = self.find.as_ref().map(|find| find.results.clone());
+        let long_markdown = self.long_markdown.views.clone();
         div().flex_1().min_h_0().w_full().flex().flex_col().child(
             div()
                 .w_full()
@@ -609,6 +610,7 @@ impl TranscriptView {
                                 }),
                                 assistant_name: &assistant_name,
                                 find: find_results.as_deref(),
+                                long_markdown: &long_markdown,
                                 window,
                             };
                             let rendered = rows.get(index).map_or_else(
@@ -875,6 +877,7 @@ impl TranscriptView {
 impl Render for TranscriptView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_message_images(cx);
+        self.sync_long_markdown(cx);
         if self.history_load_state == TranscriptHistoryLoadState::Loaded
             && self.older_run_load_state == OlderRunLoadState::Idle
             && self.next_older_run_index < self.run_descriptors.len()
@@ -1186,7 +1189,8 @@ fn render_plain_message_row(
     } else {
         research_result.as_ref().map_or_else(
             || render_message_content(key, message, &body, markdown, display_role, render_context),
-            |result| render_research_result_details(result, expanded, cx),
+            // Without its call there is no telling a search from a look-alike.
+            |result| render_research_result_details(result, None, expanded, cx),
         )
     };
     // A typed message or an agent reply; relayed seat messages and tool rows are not rewind points.
@@ -1277,6 +1281,30 @@ fn render_plain_message_row(
 
 /// Removes only Hull's own leading relay envelope from rows written before display text existed.
 /// The message body remains untouched, including another identical-looking line inside the body.
+/// The text of each Markdown segment a message row draws, in the order it draws them.
+pub(super) fn markdown_sources(message: &Message) -> Vec<String> {
+    let relayed = sender_display_label(message).is_some();
+    if message.role() != Role::Assistant && !relayed {
+        return Vec::new();
+    }
+    let Some((_, mut body)) = transcript_display_message(message) else {
+        return Vec::new();
+    };
+    if relayed && message.display_text().is_none() {
+        body = relay_body(&body);
+    }
+    let file_names = crate::transcript::links::attached_file_names(message);
+    transcript_segments(&body)
+        .into_iter()
+        .filter_map(|segment| match segment {
+            TranscriptSegment::Text(text) if !text.is_empty() => {
+                Some(crate::transcript::links::linkify_paths(&text, &file_names).into_owned())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 pub(super) fn relay_body(body: &str) -> String {
     body.strip_prefix("Message from ")
         .and_then(|framed| framed.split_once(":\n\n"))

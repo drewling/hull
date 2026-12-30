@@ -138,6 +138,14 @@ pub struct HostProviderRouteSettings {
 }
 
 impl HostProviderRouteSettings {
+    /// Signed-in subscription accounts, which report what they have left.
+    pub fn subscriptions(&self) -> impl Iterator<Item = (&RouteId, AuthProvider)> {
+        self.route_summaries
+            .iter()
+            .filter(|account| account.has_credential_metadata)
+            .filter_map(|account| Some((&account.id, account.oauth_provider?)))
+    }
+
     /// The first signed-in account: what a seat that chose no model starts on.
     #[must_use]
     pub fn first_usable_route(&self) -> Option<&ConfiguredRouteSummary> {

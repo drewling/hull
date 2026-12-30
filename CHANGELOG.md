@@ -2,6 +2,61 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.91 (2026-12-30) — On Repeat
+
+### New
+
+- Ask Hull to repeat a check every few hours for a set number of runs or until a time you choose. One routine shows your progress and keeps earlier results together. You can also set it up in the routine editor.
+
+### Fixed
+
+- An unanswered question now appears once in the Away briefing. Open it from Waiting instead of seeing a second update with an internal ID.
+
+## v0.1.1-beta.90 (2026-12-30) — Fuel Gauge
+
+### New
+
+- The sidebar shows how much is left on your Claude and ChatGPT subscriptions. Hover or focus one for each limit, when it resets and when it was last checked. The figures are the ones the provider reports; when it reports none, Hull says so.
+
+### Fixed
+
+- The Inbox’s Answer button keeps its rounded corners when you point at it, press it or while it is disabled.
+
+## v0.1.1-beta.89 (2026-12-29) — Right Tool
+
+### New
+
+- Ask Hull chat to change the model for one seat, a pod or a whole team. It applies from each seat’s next turn and tells you what changed.
+
+### Improved
+
+- When Hull adds seats, it chooses a model and reasoning effort to suit each role and tells you why. A choice you make yourself still wins.
+- Jumping to an earlier turn from the list beside a chat now glides there, like jumping to a later one.
+
+### Fixed
+
+- Scrolling through a chat with long replies no longer jumps.
+- Loading older history no longer flashes a message at the top of the chat.
+- When one answer covers more than one request, each recipient is now told, so it isn’t mistaken for an answer about their request alone.
+
+## v0.1.1-beta.88 (2026-12-29) — Name Tags
+
+### Improved
+
+- Web search cards now show each result’s title and website instead of rows of “[URL redacted]”. Click a title to open the page in your browser; links that carry logins, access tokens or other unrecognised parameters stay unclickable.
+
+### Fixed
+
+- A seat now reaches another project’s lead reliably, without guessing its name.
+- Removed a stray line at the right edge of the sidebar.
+- The list of turns beside a chat now starts near the top, as far down as it is from the left.
+
+## v0.1.1-beta.87 (2026-12-29) — Glass Jaw
+
+### Fixed
+
+- Fixed Hull quitting on launch on macOS 26.
+
 ## v0.1.1-beta.86 (2026-12-28) — Short List
 
 ### Improved

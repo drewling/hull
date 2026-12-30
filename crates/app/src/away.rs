@@ -150,7 +150,8 @@ impl AwayView {
         cx.notify();
     }
 
-    /// The briefing was asked for: focus Done and read it again if nothing usable is loaded.
+    /// A question can be answered or withdrawn while the briefing is closed.
+    /// Keep the historical updates but never show cached questions while rechecking.
     pub(crate) fn show(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
         use crate::toast_stack::ToastWindowExt as _;
 
@@ -163,8 +164,10 @@ impl AwayView {
         let needs_load = self.work == Work::Idle
             && self.returned != Returned::Loading
             && self.briefing_failure.is_none()
-            && (self.interval.is_none() || !self.briefing_loaded);
+            && !self.briefing_loading
+            && (!self.briefing_loaded || self.items.iter().any(rendering::is_question));
         if needs_load {
+            self.items.retain(|item| !rendering::is_question(item));
             self.load_briefing(cx);
         }
         cx.notify();

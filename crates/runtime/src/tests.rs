@@ -272,7 +272,7 @@ async fn test_runtime_with_hooks_and_model(
     .unwrap()
 }
 
-fn test_route_and_provider(adapter: Arc<dyn Provider>) -> (Route, ProviderRegistration) {
+pub(crate) fn test_route_and_provider(adapter: Arc<dyn Provider>) -> (Route, ProviderRegistration) {
     let provider_id = ProviderId::from("scripted");
     let route = Route::new(
         RouteId::from("scripted-route"),

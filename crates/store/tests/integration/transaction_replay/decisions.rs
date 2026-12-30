@@ -252,16 +252,14 @@ fn briefing_keeps_pre_interval_waiting_in_the_interval_snapshot() {
             cursor: None,
         })
         .unwrap();
-    let waiting = briefing
-        .items
-        .iter()
-        .find(|item| item.kind == hull_core::BriefingKind::Waiting && item.decision.is_none())
-        .unwrap();
+    assert_eq!(briefing.items.len(), 1);
+    let waiting = &briefing.items[0];
     assert_eq!(waiting.task, Some(task));
-    assert_eq!(waiting.id, format!("blocked/{interval}/{task}"));
-    assert_eq!(waiting.summary.as_deref(), Some("Work"));
-    let reason = waiting.reason.as_deref().unwrap();
-    assert!(reason.contains(&decision.to_string()));
+    assert_eq!(waiting.decision, Some(decision));
+    assert_eq!(
+        waiting.summary.as_deref(),
+        Some(asking.request.question.as_str())
+    );
     let option = asking.request.response_options[0].id;
     store
         .answer_decision(manual_answer(decision, option))
@@ -354,4 +352,53 @@ fn forged_tool_call_or_unrelated_work_origin_is_rejected_without_writing() {
         ));
     }
     assert!(asking.missing(asking.request.id));
+}
+
+#[test]
+fn away_shows_one_linked_question_until_answered_or_withdrawn() {
+    for answer in [false, true] {
+        let asking = Asking::asked();
+        asking.save_result();
+        let store = &asking.store;
+        let id = asking.request.id;
+        for visit in 0..3 {
+            let interval = go_away(store);
+            store
+                .set_presence(hull_core::SetPresenceInput {
+                    actor: Actor::User,
+                    expected_revision: store.away_policy().unwrap().revision,
+                    mode: hull_core::PresenceMode::Present,
+                    interval: Some(interval),
+                })
+                .unwrap();
+            let page = store.local_user_away_briefing_page(interval, None).unwrap();
+            let links: Vec<_> = page
+                .items
+                .iter()
+                .filter(|item| item.task == Some(asking.task))
+                .map(|item| item.decision)
+                .collect();
+            if visit < 2 {
+                assert_eq!(links, [Some(id)]);
+            } else {
+                assert!(links.is_empty());
+            }
+            if visit == 1 {
+                if answer {
+                    store
+                        .answer_decision(manual_answer(id, asking.request.response_options[0].id))
+                        .unwrap();
+                } else {
+                    store
+                        .withdraw_decision(
+                            id,
+                            asking.owner,
+                            Some(asking.project),
+                            "Settled elsewhere",
+                        )
+                        .unwrap();
+                }
+            }
+        }
+    }
 }

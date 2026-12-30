@@ -100,8 +100,9 @@ pub use workflows::{
     DecisionAnswer, DecisionConstraint, DecisionError, DecisionOption, DecisionOrigin,
     DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionResponsePayload,
     DecisionRevision, DecisionScope, DecisionSource, DecisionState, DecisionUrgency, DecisionValue,
-    MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition,
-    OccurrenceError, OccurrenceFailureReason, OccurrenceKey, OccurrenceResolution,
-    OccurrenceResolutionError, OccurrenceTiming, PausedRange, PinnedProposal, PinnedRoutineWork,
-    Recurrence, ReviewLink, RoutineDefinition, RoutineError, RoutineRevision, ValidatedZone,
+    IntervalLimit, MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey, Occurrence,
+    OccurrenceDisposition, OccurrenceError, OccurrenceFailureReason, OccurrenceKey,
+    OccurrenceResolution, OccurrenceResolutionError, OccurrenceTiming, PausedRange, PinnedProposal,
+    PinnedRoutineWork, Recurrence, ReviewLink, RoutineDefinition, RoutineError, RoutineRevision,
+    ValidatedZone,
 };

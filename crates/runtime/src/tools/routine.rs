@@ -18,6 +18,9 @@ struct CreateRoutineArguments {
     #[serde(default)]
     target: Option<String>,
     schedule_kind: String,
+    hours: Option<u32>,
+    runs: Option<u32>,
+    until: Option<Timestamp>,
     at: Option<Timestamp>,
     delay_seconds: Option<i64>,
     time: Option<String>,
@@ -189,7 +192,11 @@ fn format_routine_item(item: RoutineListItem) -> String {
     } else {
         title
     };
-    let state = if definition.enabled {
+    let state = if matches!(definition.recurrence, Recurrence::Interval { .. })
+        && definition.next_due.is_none()
+    {
+        "finished"
+    } else if definition.enabled {
         "enabled"
     } else {
         "paused"
@@ -347,7 +354,7 @@ pub(crate) async fn create_routine(
     let Some(recurrence) = recurrence(&arguments) else {
         return tool_error(
             "invalid_routine",
-            "Check schedule_kind and its required time and timezone. For a one-off provide either a positive delay_seconds or an RFC 3339 at timestamp.",
+            "For interval, give positive hours and either runs or an RFC 3339 until. Check schedule_kind and its required time and timezone. For a one-off provide either a positive delay_seconds or an RFC 3339 at timestamp.",
         );
     };
     save_routine(
@@ -401,6 +408,7 @@ async fn save_routine(
     };
     let routine = RoutineId::from_uuid(call.id().as_uuid());
     let definition = RoutineDefinition {
+        runs_started: 0,
         id: routine,
         revision: RoutineRevision::FIRST,
         scope: Scope::of_project(project),
@@ -453,6 +461,17 @@ fn created_routine(definition: RoutineDefinition) -> ToolOutcome {
 
 fn recurrence_label(recurrence: &Recurrence) -> String {
     match recurrence {
+        Recurrence::Interval {
+            first,
+            hours,
+            limit,
+        } => {
+            let end = match limit {
+                hull_core::IntervalLimit::Runs(total) => format!("for {total} runs"),
+                hull_core::IntervalLimit::Until(end) => format!("until {end}"),
+            };
+            format!("every {hours} h from {first} {end}")
+        }
         Recurrence::OneOff { at } => format!(
             "one-time at {} UTC (an absolute instant, with no recurring time zone)",
             at.as_utc()
@@ -515,11 +534,11 @@ fn next_run_label(due: &NextDue) -> String {
     }
 }
 
-fn one_off(
+fn first_run(
     at: Option<Timestamp>,
     delay_seconds: Option<i64>,
     now: Timestamp,
-) -> Option<Recurrence> {
+) -> Option<Timestamp> {
     let at = match (at, delay_seconds) {
         (Some(at), None) => at,
         (None, Some(seconds)) if seconds > 0 => Timestamp::from_utc(
@@ -529,12 +548,40 @@ fn one_off(
         )?,
         _ => return None,
     };
-    Some(Recurrence::OneOff { at })
+    Some(at)
 }
 
 fn recurrence(arguments: &CreateRoutineArguments) -> Option<Recurrence> {
+    if arguments.schedule_kind == "interval" {
+        if arguments.time.is_some()
+            || arguments.timezone.is_some()
+            || arguments.weekdays.is_some()
+            || arguments.day_of_month.is_some()
+        {
+            return None;
+        }
+        let hours = arguments.hours.filter(|h| *h > 0)?;
+        let delay = arguments
+            .delay_seconds
+            .or_else(|| arguments.at.is_none().then(|| i64::from(hours) * 3600));
+        let first = first_run(arguments.at, delay, Timestamp::now())?;
+        let limit = match (arguments.runs, arguments.until) {
+            (Some(total), None) if total > 0 => hull_core::IntervalLimit::Runs(total),
+            (None, Some(end)) if end >= first => hull_core::IntervalLimit::Until(end),
+            _ => return None,
+        };
+        return Some(Recurrence::Interval {
+            first,
+            hours,
+            limit,
+        });
+    }
+    if arguments.hours.is_some() || arguments.runs.is_some() || arguments.until.is_some() {
+        return None;
+    }
     match arguments.schedule_kind.as_str() {
-        "one_off" => one_off(arguments.at, arguments.delay_seconds, Timestamp::now()),
+        "one_off" => first_run(arguments.at, arguments.delay_seconds, Timestamp::now())
+            .map(|at| Recurrence::OneOff { at }),
         "daily" | "weekly" | "monthly" if arguments.delay_seconds.is_none() => {
             let at_local = arguments.time.as_ref()?.parse::<jiff::civil::Time>().ok()?;
             let zone = ValidatedZone::parse(arguments.timezone.as_deref()?).ok()?;

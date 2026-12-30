@@ -17,6 +17,25 @@ impl RuntimeHostData {
         Ok(active.unwrap_or_else(|| self.route_settings.clone()))
     }
 
+    /// What each signed-in subscription has left. Quitting cancels a request still in the air.
+    pub(crate) async fn plan_usage(&self) -> Vec<hull_runtime::SubscriptionUsage> {
+        let cancellation = tokio_util::sync::CancellationToken::new();
+        let Some(guard) = self
+            .tracker
+            .begin_cancellable_operation(cancellation.clone())
+        else {
+            return Vec::new();
+        };
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                runtime.plan_usage(cancellation).await
+            })
+            .await
+            .unwrap_or_default()
+    }
+
     /// Refuses new work when nothing is signed in, before any seat or task is created.
     pub(super) fn check_start_route(&self) -> Result<(), String> {
         let settings = self.current_route_settings()?;

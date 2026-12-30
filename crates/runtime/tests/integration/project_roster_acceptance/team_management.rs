@@ -621,3 +621,134 @@ async fn seat_brief_is_read_from_creators_checkout() {
     assert!(!input.contains("root brief"), "{input}");
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+/// Hull chat changes existing seats' models: everything is checked before the first write, the
+/// scope is exactly a seat, a pod or the whole team, effort is kept where the model offers it,
+/// and other projects are left alone.
+#[tokio::test]
+async fn hull_chat_changes_the_models_of_a_seat_a_pod_or_a_team() {
+    let root = TempDir::new().unwrap();
+    let (project, lead, scout) = (ProjectId::new(), SeatId::new(), SeatId::new());
+    let change = |arguments: serde_json::Value| {
+        let mut all = serde_json::json!({"project_id": project});
+        all.as_object_mut()
+            .unwrap()
+            .extend(arguments.as_object().unwrap().clone());
+        tool_turn("change", "set_seat_models", all)
+    };
+    let requests = [
+        serde_json::json!({"model": "huge", "team": true}),
+        serde_json::json!({"model": "small", "team": true}),
+        serde_json::json!({"model": "small", "source": "cheap", "effort": "maximum", "team": true}),
+        serde_json::json!({"model": "small", "source": "cheap", "seats": ["Scout", "Nobody"]}),
+        serde_json::json!({"model": "small", "source": "cheap", "pod": "Field"}),
+        serde_json::json!({"model": "small", "source": "cheap", "team": true}),
+        serde_json::json!({"model": "big", "team": true}),
+    ];
+    let turns = requests
+        .into_iter()
+        .flat_map(|arguments| [change(arguments), text_turn("done")])
+        .collect();
+    let provider = Arc::new(ScriptedProvider::new(turns));
+    let runtime = team_fixture(&root, provider.clone(), (project, lead, scout)).await;
+    // Pods have no public Runtime call, and the Runtime holds the Store.
+    let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    let pod = hull_core::PodId::new().to_string();
+    database
+        .execute(
+            "INSERT INTO pods(id,project_id,name,created_at) VALUES(?1,?2,'Field','2026-01-01T00:00:00Z')",
+            rusqlite::params![pod, project.to_string()],
+        )
+        .unwrap();
+    database
+        .execute(
+            "UPDATE seats SET pod_id=?1 WHERE id=?2",
+            rusqlite::params![pod, scout.to_string()],
+        )
+        .unwrap();
+    let mut on_big = SeatModelRoute::new("strong").unwrap();
+    on_big.effort = Some("high".into());
+    runtime
+        .request_seat_model_change(project, lead, on_big)
+        .await
+        .unwrap();
+    let other = ProjectId::new();
+    let elsewhere = root.path().join("other");
+    std::fs::create_dir(&elsewhere).unwrap();
+    runtime
+        .create_project(other, "Other".into(), elsewhere)
+        .await
+        .unwrap();
+    let bystander = SeatId::new();
+    runtime
+        .create_seat(other, bystander, "Scout".into(), "worker".into())
+        .await
+        .unwrap();
+
+    let saved = async |project, seat| {
+        let view = runtime.seat_model_selection(project, seat).await.unwrap();
+        view.selection
+            .current
+            .map(|route| (route.account, route.model, route.effort))
+    };
+    let small = |effort: &str| {
+        Some((
+            "cheap".to_owned(),
+            "small".to_owned(),
+            Some(effort.to_owned()),
+        ))
+    };
+    let untouched = [saved(project, lead).await, saved(project, scout).await];
+    let ask = async || {
+        crate::tell_seat(
+            &runtime,
+            runtime.hull_seat_id(),
+            RunId::new(),
+            "Change them",
+        )
+        .await;
+    };
+    for _ in 0..4 {
+        ask().await;
+        assert_eq!(
+            [saved(project, lead).await, saved(project, scout).await],
+            untouched
+        );
+    }
+    ask().await;
+    assert_eq!(saved(project, lead).await, untouched[0]);
+    assert_eq!(saved(project, scout).await, small("high"));
+    ask().await;
+    assert_eq!(saved(project, lead).await, small("high"));
+    assert_eq!(saved(other, bystander).await, None);
+    // An archived project takes no changes.
+    database
+        .execute(
+            "UPDATE projects SET archived_at='2026-01-02T00:00:00Z' WHERE id=?1",
+            [project.to_string()],
+        )
+        .unwrap();
+    ask().await;
+    assert_eq!(saved(project, lead).await, small("high"));
+    provider.requests(|requests| {
+        let results: Vec<String> = requests
+            .iter()
+            .skip(1)
+            .step_by(2)
+            .map(|request| {
+                format!("{:?}", request.messages.last().unwrap().content()).replace('\\', "")
+            })
+            .collect();
+        for (result, expected) in results.iter().zip([
+            "unknown_seat_model",
+            "ambiguous_seat_model",
+            "invalid_seat_effort",
+            "No unique seat matches `Nobody`",
+            r#""counts":{"changed":1,"already_set":0,"skipped":0}"#,
+            r#""counts":{"changed":2,"already_set":1,"skipped":0}"#,
+            "unknown_project",
+        ]) {
+            assert!(result.contains(expected), "{expected}: {result}");
+        }
+    });
+}

@@ -1119,6 +1119,15 @@ fn notice(id: &str, to: &str, text: &str) -> hull_runtime::testing::Turn {
     )
 }
 
+/// A send to whoever the seat is answering that asks them for something.
+fn assign_back(id: &str, to: &str, text: &str) -> hull_runtime::testing::Turn {
+    tool_turn(
+        id,
+        "send_message",
+        serde_json::json!({"to": to, "text": text, "no_reply": false}),
+    )
+}
+
 fn tell(id: &str, to: &str, text: &str) -> hull_runtime::testing::Turn {
     tool_turn(
         id,
@@ -1153,7 +1162,7 @@ async fn a_result_the_lead_passed_on_reaches_hull_once() {
     let (counter_started, release_counter) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
     let counter_provider = Arc::new(
         ScriptedProvider::new(vec![
-            tell("ask", "Lead", "Raised beds only?"),
+            assign_back("ask", "Lead", "Raised beds only?"),
             text_turn("Waiting for the lead"),
             text_turn("2 beds"),
         ])
@@ -2064,7 +2073,7 @@ async fn fresh_assignment_to_requester_is_not_mistaken_for_progress() {
         text_turn("All done"),
     ]));
     let counter = Arc::new(ScriptedProvider::new(vec![
-        tell("fresh", "Lead", "Please inspect the soil"),
+        assign_back("fresh", "Lead", "Please inspect the soil"),
         text_turn("Two beds counted"),
         text_turn("Soil result noted"),
         text_turn("Done"),

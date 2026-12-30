@@ -177,6 +177,7 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
             .expect("Answer button");
         assert_eq!(button.disabled(), Some(true));
     });
+    assert_answer_stays_a_pill(window, "disabled");
     window.simulate_keystrokes("down");
     window.update(|_, cx| {
         let view = view.read(cx);
@@ -194,6 +195,17 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
         Some((decision, 1))
     );
     window.simulate_keystrokes("up space");
+    assert_answer_stays_a_pill(window, "at rest");
+    let answer = window.debug_bounds("answer-decision-footer").unwrap();
+    let none = gpui::Modifiers::default();
+    window.simulate_mouse_move(answer.center(), None, none);
+    assert_answer_stays_a_pill(window, "hovered");
+    window.simulate_mouse_down(answer.center(), gpui::MouseButton::Left, none);
+    assert_answer_stays_a_pill(window, "pressed");
+    // Released elsewhere, so nothing is answered.
+    let away = gpui::point(gpui::px(1.), gpui::px(1.));
+    window.simulate_mouse_move(away, Some(gpui::MouseButton::Left), none);
+    window.simulate_mouse_up(away, gpui::MouseButton::Left, none);
     window.update(|_, cx| {
         let view = view.read(cx);
         assert_eq!(view.choice_selection, Some((decision, 0)));
@@ -360,4 +372,41 @@ async fn multi_paragraph_question_shows_both_paragraphs_in_inbox(
             "detail keeps both paragraphs: {labels:?}"
         );
     });
+}
+
+/// Every layer Answer paints over its own bounds, fill, hover, press or disabled edge, keeps the
+/// shared pill's radius (#7952).
+fn assert_answer_stays_a_pill(window: &mut gpui::VisualTestContext, state: &str) {
+    window.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+    });
+    let button = window.debug_bounds("answer-decision-footer").unwrap();
+    let radii: Vec<_> = window.update(|window, _| {
+        let scale = window.scale_factor();
+        window
+            .painted_quads()
+            .iter()
+            .filter(|quad| {
+                let near = |a: f32, b: gpui::Pixels| (a - f32::from(b) * scale).abs() < 1.;
+                near(quad.bounds.origin.x.0, button.origin.x)
+                    && near(quad.bounds.origin.y.0, button.origin.y)
+                    && near(quad.bounds.size.width.0, button.size.width)
+                    && near(quad.bounds.size.height.0, button.size.height)
+            })
+            // The renderer also fills a square middle that stops short of the corners.
+            .filter(|quad| {
+                let mask = quad.content_mask.bounds;
+                (mask.origin.x.0 - quad.bounds.origin.x.0).abs() < 1.
+                    && (mask.origin.y.0 - quad.bounds.origin.y.0).abs() < 1.
+            })
+            .map(|quad| quad.corner_radii.top_left.0 / scale)
+            .collect()
+    });
+    let pill = f32::from(button.size.height) / 2.;
+    assert!(!radii.is_empty(), "{state}: nothing painted");
+    assert!(
+        radii.iter().all(|radius| (radius - pill).abs() < 0.5),
+        "{state}: {radii:?}"
+    );
 }

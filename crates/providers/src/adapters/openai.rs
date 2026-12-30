@@ -70,6 +70,7 @@ const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_IDLE_TIMEOUT: Duration =
     Duration::from_secs(crate::route_config::MEASURED_STREAM_IDLE_TIMEOUT_SECONDS);
 const CODEX_RESPONSES_URL: &str = "https://chatgpt.com/backend-api/codex/responses";
+const CODEX_USAGE_URL: &str = "https://chatgpt.com/backend-api/wham/usage";
 
 impl OpenAiAdapter {
     /// Creates an adapter for the configured provider id with injected credentials and base URL.
@@ -236,6 +237,37 @@ impl Provider for OpenAiAdapter {
     fn system_instructions_too_long(&self, messages: &[Message]) -> bool {
         matches!(&self.credentials, OpenAiCredentials::Siwc(_))
             && system_instructions(messages).chars().count() > SIWC_INSTRUCTIONS_LIMIT
+    }
+
+    fn plan_usage(
+        &self,
+        route: &Route,
+        cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<crate::PlanUsage, ProviderError>> {
+        let route = route.clone();
+        Box::pin(async move {
+            let reference = route
+                .credential
+                .as_ref()
+                .filter(|_| {
+                    route.provider == self.provider_id
+                        && matches!(self.credentials, OpenAiCredentials::Siwc(_))
+                })
+                .ok_or(ProviderError::UnsupportedCapability)?;
+            let (token, account) = self.credentials.resolve_access_token(reference).await?;
+            let request = self
+                .client
+                .get()?
+                .get(CODEX_USAGE_URL)
+                .bearer_auth(token.expose())
+                .header(
+                    "chatgpt-account-id",
+                    account.ok_or(ProviderError::CodexAccountUnavailable)?,
+                )
+                .header("originator", "hull");
+            let value = super::shared::usage_json(request, &token, &cancellation).await?;
+            crate::usage::parse_chatgpt(&value)
+        })
     }
 
     fn list_models(

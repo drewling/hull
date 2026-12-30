@@ -12,6 +12,9 @@ const NEARBY_ROWS: usize = 50;
 /// How long a chat rests before it keeps only the rows near the reading position.
 pub(super) const IDLE_RELEASE: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
+/// How long an older-history load runs before the status row says so.
+const OLDER_RUN_STATUS_DELAY: std::time::Duration = std::time::Duration::from_millis(600);
+
 impl TranscriptView {
     /// Shows the seat's last reading from before a restart without holding up the transcript.
     fn restore_context_usage(&mut self, cx: &mut Context<Self>) {
@@ -842,6 +845,16 @@ impl TranscriptView {
         let run = metadata.run;
         // Set first: inserting rebuilds Find, which may request the next older run.
         self.older_run_load_state = OlderRunLoadState::Loading(run);
+        self.older_run_slow = false;
+        self.older_run_status = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(OLDER_RUN_STATUS_DELAY).await;
+            // The view may already be closed.
+            this.update(cx, |this, cx| {
+                this.older_run_slow = true;
+                cx.notify();
+            })
+            .ok();
+        }));
         self.insert_loaded_run(metadata, 0, cx);
         self.load_run_page(run, None, cx);
     }
@@ -1386,7 +1399,8 @@ impl TranscriptView {
         if self.run_waiting() || self.tool_activity_active() {
             return None;
         }
-        if matches!(self.older_run_load_state, OlderRunLoadState::Loading(_)) {
+        if self.older_run_slow && matches!(self.older_run_load_state, OlderRunLoadState::Loading(_))
+        {
             return Some("Loading older transcript".to_owned());
         }
         if self.current_page_state().is_loading() && self.rows.is_empty() {

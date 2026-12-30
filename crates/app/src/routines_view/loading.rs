@@ -40,6 +40,7 @@ impl RoutinesView {
     pub(super) fn review_conflict_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(draft) = self.conflict_draft.clone() {
             self.editing = Some(draft.editing);
+            self.interval.restore(draft.interval, window, cx);
             self.selected_target = draft.selected_target;
             self.frequency = draft.frequency;
             self.frequency_change = draft.frequency_change;
@@ -84,6 +85,7 @@ impl RoutinesView {
             frequency_change: self.frequency_change,
             title: self.outcome_input.read(cx).value().to_string(),
             time: self.time_input.read(cx).value().to_string(),
+            interval: self.interval.snapshot(cx),
             date: self.date_picker.read(cx).date(),
             instruction: self.instruction_input.read(cx).value().to_string(),
         })
@@ -142,6 +144,7 @@ impl RoutinesView {
             this.update(cx, |view, cx| {
                 if view.state.apply(outcome) {
                     view.load_task = None;
+                    view.refresh_history(cx);
                     let draft_rebased = view.conflict_draft.as_mut().is_some_and(|draft| {
                         if let Some(current) = view
                             .state
@@ -212,6 +215,7 @@ impl RoutinesView {
             cx.notify();
             return;
         }
+        self.history = None;
         self.load_declared_result(routine, last_run, cx);
     }
 
@@ -273,6 +277,7 @@ impl RoutinesView {
         {
             return false;
         }
+        self.history = None;
         self.load_declared_result(routine, last_run, cx);
         true
     }
