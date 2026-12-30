@@ -84,6 +84,7 @@ async fn fixed_skill_roots_and_builtins_are_not_mutable() {
     fs::create_dir_all(scratch.path().join("project/linked/.git")).unwrap();
     fs::create_dir_all(&linked).unwrap();
     fs::create_dir_all(scratch.path().join("outside")).unwrap();
+    #[cfg(unix)]
     std::os::unix::fs::symlink(scratch.path().join("outside"), linked.join("skills")).unwrap();
     let snapshot = runtime
         .skill_management_snapshot(Some(project))
@@ -158,7 +159,11 @@ async fn unregister_preserves_files_and_delete_removes_only_the_confirmed_defini
 /// A skill swapped for a symlink or edited after the snapshot cannot be read, revealed or deleted.
 #[tokio::test]
 async fn a_definition_that_changed_since_the_snapshot_is_refused_and_kept() {
-    for symlinked in [true, false] {
+    for symlinked in [
+        #[cfg(unix)]
+        true,
+        false,
+    ] {
         let scratch = TempDir::new().unwrap();
         let runtime = Runtime::open_local(scratch.path()).await.unwrap();
         let project = project(&runtime, &scratch).await;
@@ -179,6 +184,7 @@ async fn a_definition_that_changed_since_the_snapshot_is_refused_and_kept() {
         let target = file.with_file_name("saved.md");
         if symlinked {
             fs::rename(&file, &target).unwrap();
+            #[cfg(unix)]
             std::os::unix::fs::symlink("saved.md", &file).unwrap();
             assert!(matches!(
                 runtime
