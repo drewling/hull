@@ -271,6 +271,16 @@ async fn claude_code_imports_local_file_and_rules_load_within_the_project() {
     // A rules folder linked out of the project is named and not walked.
     #[cfg(unix)]
     std::os::unix::fs::symlink(outside.path(), root.join(".claude/rules/zz")).unwrap();
+    #[cfg(windows)]
+    assert!(
+        std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "mklink", "/J", "zz"])
+            .arg(outside.path())
+            .current_dir(root.join(".claude/rules"))
+            .status()
+            .unwrap()
+            .success()
+    );
 
     let loaded = load_prompt_instructions(Some(&root), Some((&root, &root)), Some(data.path()))
         .await
@@ -292,5 +302,9 @@ async fn claude_code_imports_local_file_and_rules_load_within_the_project() {
     );
     assert_eq!(loaded.warnings.len(), 2, "{:?}", loaded.warnings);
     assert!(loaded.warnings[0].contains("secret.md"));
-    assert!(loaded.warnings[1].contains("rules/zz links outside"));
+    assert!(
+        loaded.warnings[1]
+            .replace('\\', "/")
+            .contains("rules/zz links outside")
+    );
 }

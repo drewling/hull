@@ -153,7 +153,10 @@ async fn hull_run_outlasts_its_idle_timeout_for_a_background_command_and_then_ex
     #[cfg(unix)]
     let command = "sleep 3";
     #[cfg(windows)]
-    let command = "Start-Sleep -Seconds 3";
+    // Use the native timer without importing a PowerShell module. The marker tells
+    // a slow child apart from a lost wake, even when the foreground loop times out.
+    let command =
+        "[System.Threading.Thread]::Sleep(3000); [System.IO.File]::WriteAllText('slept', 'done')";
     let provider = ScriptedProvider::new(vec![
         tool_turn(
             "start",
@@ -172,7 +175,8 @@ async fn hull_run_outlasts_its_idle_timeout_for_a_background_command_and_then_ex
     );
     #[cfg(windows)]
     let (shell, inherited) = {
-        let (shell, inherited) = hull_runtime::startup_shell_inputs();
+        let (shell, mut inherited) = hull_runtime::startup_shell_inputs();
+        inherited.push(("USERPROFILE".into(), data.as_os_str().to_owned()));
         (shell.expect("native Windows shell"), inherited)
     };
     runtime.replace_shell_environment(
@@ -228,12 +232,16 @@ async fn hull_run_outlasts_its_idle_timeout_for_a_background_command_and_then_ex
     .await
     .unwrap_or_else(|_| {
         panic!(
-            "idle timeout: provider requests={}, working seats={}, outstanding={}",
+            "idle timeout: provider requests={}, working seats={}, outstanding={}, command live={}, marker={}",
             fixture.provider.request_count(),
             runtime.working_seats().len(),
             runtime.has_outstanding_work(),
+            runtime.has_running_commands(),
+            data.join("slept").exists(),
         )
     })
     .unwrap();
+    #[cfg(windows)]
+    assert_eq!(std::fs::read(data.join("slept")).unwrap(), b"done");
     assert_eq!(fixture.provider.request_count(), 3);
 }

@@ -64,7 +64,10 @@ fn commands_count_arguments_from_zero_and_namespace_subfolders() {
     // Only the user may run this skill, so typing it carries the body.
     let ship = layer("/ship now");
     assert!(ship.contains("Ship now from "), "{ship}");
-    assert!(ship.contains(".claude/skills/ship."), "{ship}");
+    assert!(
+        ship.replace('\\', "/").contains(".claude/skills/ship."),
+        "{ship}"
+    );
 }
 
 #[test]
