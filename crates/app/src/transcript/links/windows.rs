@@ -37,6 +37,26 @@ pub(super) fn is_shell_path(path: &Path) -> bool {
         })
 }
 
+/// Do not even stat a network target unless the user is already working in that folder.
+pub(super) fn allowed_destination(path: &Path, base: Option<&Path>) -> bool {
+    match path.components().next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::UNC(..) | Prefix::VerbatimUNC(..) => {
+                is_shell_path(path)
+                    && base.is_some_and(|base| {
+                        path.strip_prefix(base).is_ok_and(|rest| {
+                            rest.components().all(|part| {
+                                matches!(part, Component::Normal(_) | Component::CurDir)
+                            })
+                        })
+                    })
+            }
+            _ => is_shell_path(path),
+        },
+        _ => true,
+    }
+}
+
 pub(super) fn executable(path: &Path) -> bool {
     let wide: Vec<_> = path.as_os_str().encode_wide().chain(Some(0)).collect();
     let mut binary_type = 0;
@@ -47,7 +67,9 @@ pub(super) fn executable(path: &Path) -> bool {
 pub(super) fn executable_extension(extension: &str) -> bool {
     matches!(
         extension,
-        "appinstaller"
+        "application"
+            | "appinstaller"
+            | "pyw"
             | "appref-ms"
             | "appx"
             | "appxbundle"

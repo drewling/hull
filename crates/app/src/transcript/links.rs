@@ -490,6 +490,10 @@ pub(crate) fn resolve_link(value: &str, base: Option<&std::path::Path>) -> Optio
             } else {
                 path
             };
+            #[cfg(windows)]
+            if !windows::allowed_destination(&path, base) {
+                return None;
+            }
             let label = path.to_str()?;
             if without_control_and_bidi(label) != label {
                 return None;
@@ -547,6 +551,13 @@ fn resolve_message_link(
     value: &str,
     context: Option<&hull_core::MessagePathContext>,
 ) -> Option<OpenLink> {
+    #[cfg(windows)]
+    if let Some(context) = context
+        && let LinkTarget::File(path) = link_target(value)?
+        && path.is_absolute()
+    {
+        return resolve_link(value, Some(&context.working_directory));
+    }
     match resolve_link(value, None)? {
         OpenLink::File(path, lines) => Some(OpenLink::File(message_path(path, context)?, lines)),
         OpenLink::Html(path, fragment) => {
@@ -562,11 +573,17 @@ pub(crate) fn message_path(
     path: PathBuf,
     context: Option<&hull_core::MessagePathContext>,
 ) -> Option<PathBuf> {
-    if path.is_absolute() || path.starts_with("~") {
-        return Some(path);
+    let resolved = if path.is_absolute() || path.starts_with("~") {
+        path
+    } else {
+        let context = context?;
+        context.folders.resolve(&context.working_directory, &path)
+    };
+    #[cfg(windows)]
+    if !windows::allowed_destination(&resolved, context.map(|c| c.working_directory.as_path())) {
+        return None;
     }
-    let context = context?;
-    Some(context.folders.resolve(&context.working_directory, &path))
+    Some(resolved)
 }
 
 pub(crate) fn review_web_destination(value: &str) -> Option<String> {
@@ -1118,6 +1135,20 @@ mod tests {
             r"Read [C:\Reports\readme.md:12](<C:\Reports\readme.md:12>)."
         );
         assert!(resolve_link(r"\\.\PhysicalDrive0", None).is_none());
+        let base = Path::new(r"\\host\share\project");
+        for remote in [
+            r"\\host\share\notes.txt",
+            r"\\?\UNC\host\share\notes.txt",
+            "file://host/share/notes.txt",
+            r"\\host\share\project\..\notes.txt",
+        ] {
+            assert!(resolve_link(remote, None).is_none());
+            assert!(resolve_link(remote, Some(base)).is_none());
+        }
+        assert!(
+            matches!(resolve_link("notes.txt",Some(base)),Some(OpenLink::File(path,_)) if path==base.join("notes.txt"))
+        );
+        assert!(resolve_link("../outside.txt", Some(base)).is_none());
         assert!(resolve_link(r"C:\Reports\readme.md:stream", None).is_none());
     }
 
