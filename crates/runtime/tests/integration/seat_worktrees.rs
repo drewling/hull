@@ -38,9 +38,15 @@ fn texts(message: &Message) -> String {
 /// the lead. Beta commits its change; Alpha leaves it uncommitted.
 fn worker_turn(name: &str, step: usize) -> Turn {
     let check = if name == "beta" {
-        "git commit -qam beta && cat notes.txt && git branch --show-current"
+        crate::shell_fixture::command(
+            "git commit -qam beta && cat notes.txt && git branch --show-current",
+            "git commit -qam beta; if ($LASTEXITCODE) { exit $LASTEXITCODE }; [Console]::Write([IO.File]::ReadAllText('notes.txt')); git branch --show-current",
+        )
     } else {
-        "cat notes.txt && git branch --show-current"
+        crate::shell_fixture::command(
+            "cat notes.txt && git branch --show-current",
+            "[Console]::Write([IO.File]::ReadAllText('notes.txt')); git branch --show-current",
+        )
     };
     match step {
         0 => tool_turn(
@@ -110,16 +116,6 @@ fn team_script(seats: Arc<Mutex<Vec<SeatId>>>) -> ScriptedProvider {
     })
 }
 
-async fn environment(home: &Path) -> hull_runtime::ShellEnvironment {
-    hull_runtime::capture_login_shell_environment(
-        Path::new("/bin/sh"),
-        vec![("HOME".into(), home.as_os_str().to_owned())],
-        tokio_util::sync::CancellationToken::new(),
-    )
-    .await
-    .unwrap()
-}
-
 async fn lead_request(runtime: &Runtime, project: ProjectId, lead: SeatId, text: &str) {
     let task = TaskId::new();
     runtime
@@ -184,6 +180,7 @@ async fn check_worktree_cleanup(before: Before) {
     git(&root, &["init", "-q", "-b", "main"]);
     git(&root, &["config", "user.email", "test@example.invalid"]);
     git(&root, &["config", "user.name", "Test"]);
+    git(&root, &["config", "core.autocrlf", "false"]);
     std::fs::write(root.join("notes.txt"), "base\n").unwrap();
     std::fs::write(root.join(".gitignore"), "local.env\n").unwrap();
     git(&root, &["add", "notes.txt", ".gitignore"]);
@@ -210,7 +207,7 @@ async fn check_worktree_cleanup(before: Before) {
             ToolRegistration::project_shell(project),
             ToolRegistration::project_send_message(project),
         ],
-        Some(environment(data.path()).await),
+        Some(crate::shell_fixture::environment(data.path()).await),
     )
     .await
     .unwrap();
@@ -285,7 +282,8 @@ async fn check_worktree_cleanup(before: Before) {
     let handed_off = |requests: &[hull_runtime::testing::RecordedRequest]| {
         let seen: String = requests
             .iter()
-            .map(|request| format!("{:?}", request.messages))
+            .flat_map(|request| request.messages.iter())
+            .map(texts)
             .collect();
         seen.contains(&handoff(&alpha_folder)) && seen.contains(&handoff(&beta_folder))
     };

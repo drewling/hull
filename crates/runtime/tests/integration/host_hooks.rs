@@ -15,13 +15,7 @@ use std::{
 async fn environment(root: &std::path::Path) -> hull_runtime::ShellEnvironment {
     let home = root.join("home");
     std::fs::create_dir_all(&home).unwrap();
-    hull_runtime::capture_login_shell_environment(
-        std::path::Path::new("/bin/sh"),
-        vec![("HOME".into(), home.as_os_str().to_owned())],
-        tokio_util::sync::CancellationToken::new(),
-    )
-    .await
-    .unwrap()
+    crate::shell_fixture::environment(&home).await
 }
 
 /// Reads one whole HTTP request, so the reply is not sent over an unread body.
@@ -164,7 +158,13 @@ async fn user_pre_tool_veto_prevents_host_tool_dispatch() {
         let server = fixture(
             root.path(),
             "PreToolUse",
-            &format!("echo x >> \"$HOME/hook-calls\"; echo '{reason}' >&2; exit 2"),
+            &if cfg!(windows) {
+                format!(
+                    r#"[IO.File]::AppendAllText((Join-Path $env:USERPROFILE 'hook-calls'), "x`n"); [Console]::Error.WriteLine('{reason}'); exit 2"#
+                )
+            } else {
+                format!("echo x >> \"$HOME/hook-calls\"; echo '{reason}' >&2; exit 2")
+            },
             2,
             None,
         );

@@ -52,7 +52,7 @@ async fn ordinary_final_answer_keeps_a_file_deliverable_path_and_its_path_contex
             &context.working_directory,
             std::path::Path::new(relative_path)
         ),
-        deliverable
+        deliverable.canonicalize().unwrap()
     );
 }
 

@@ -1,6 +1,8 @@
 #![cfg(test)]
 #![deny(clippy::disallowed_methods)]
 
+use hull_runtime::testing::shell_fixture;
+
 mod add_project;
 mod automatic_answer_continuation;
 mod cancel_partial;

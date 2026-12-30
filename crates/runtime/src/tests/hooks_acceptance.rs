@@ -1,3 +1,4 @@
+use super::shell_fixture::{command as native, emit};
 use super::*;
 use std::{fs, sync::Arc, time::Duration};
 use tokio::{io::AsyncReadExt, time::timeout};
@@ -101,8 +102,7 @@ async fn question_with_blocked_post_hook() -> (
     let (root, project_root, user_data) = hook_roots();
     let started = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = started.local_addr().unwrap().port();
-    let command =
-        format!("cat >/dev/null; printf x | /usr/bin/nc -w 1 127.0.0.1 {port}; exec /bin/sleep 30");
+    let command = slow_hook(port);
     write_hook_config(
         &user_data,
         &serde_json::json!({"hooks":{
@@ -178,6 +178,16 @@ async fn away_nudge_cannot_claim_a_question_during_its_post_hook() {
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
 
+pub(super) fn slow_hook(port: u16) -> String {
+    if cfg!(windows) {
+        format!(
+            "$null = [Console]::In.ReadToEnd(); $client = [Net.Sockets.TcpClient]::new('127.0.0.1', {port}); $client.GetStream().WriteByte(120); $client.Dispose(); Start-Sleep -Seconds 30"
+        )
+    } else {
+        format!("cat >/dev/null; printf x | /usr/bin/nc -w 1 127.0.0.1 {port}; exec /bin/sleep 30")
+    }
+}
+
 pub(super) async fn wait_for_hook_readiness(listener: &tokio::net::TcpListener, message: &str) {
     let (mut connection, _) = timeout(Duration::from_secs(30), listener.accept())
         .await
@@ -243,8 +253,12 @@ async fn empty_hook_events_do_not_write_completion_rows() {
 #[tokio::test]
 async fn hook_context_never_exposes_sensitive_values_to_provider_or_transcript() {
     let (root, project_root, user_data_dir) = hook_roots();
-    let start = r#"printf '%s' '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"safe start\nCookie:\nfixture-session-value"}}'"#;
-    let prompt = r#"printf '%s' '{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"safe prompt\nCredential:\nfixture-prompt-value"}}'"#;
+    let start = emit(
+        r#"{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"safe start\nCookie:\nfixture-session-value"}}"#,
+    );
+    let prompt = emit(
+        r#"{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"safe prompt\nCredential:\nfixture-prompt-value"}}"#,
+    );
     write_hook_config(
         &user_data_dir,
         &serde_json::json!({"hooks":{
@@ -290,7 +304,7 @@ async fn prompt_veto_hides_multiline_credentials_but_keeps_safe_reasons() {
     ] {
         let (root, project_root, user_data_dir) = hook_roots();
         let output = serde_json::json!({"decision":"block", "reason": reason}).to_string();
-        let command = format!("printf '%s' '{output}'");
+        let command = emit(&output);
         write_hook_config(
             &user_data_dir,
             &serde_json::json!({"hooks":{
@@ -332,7 +346,7 @@ async fn failed_notice_save_replaces_the_prompt_failure_in_the_run_result() {
     write_hook_config(
         &user_data_dir,
         &serde_json::json!({"hooks": {
-            "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "printf '%s' '{\"decision\":\"block\",\"reason\":\"not yet\"}'"}]}]
+            "UserPromptSubmit": [{"hooks": [{"type": "command", "command": emit(r#"{"decision":"block","reason":"not yet"}"#)}]}]
         }}),
     );
     let provider = Arc::new(ScriptedProvider::new(vec![text_turn("must not run")]));
@@ -365,10 +379,10 @@ async fn failing_hook_never_exposes_command_or_stderr_credentials() {
     write_hook_config(
         &user_data_dir,
         &serde_json::json!({"hooks": {"UserPromptSubmit": [{"hooks": [
-            {"type": "command", "command": "printf 'Cookie: fixture-cookie-value' >&2; exit 9"},
-            {"type": "command", "command": "'/no/such/hook-tool' --key fixture-argument-value"},
-            {"type": "command", "command": "h='Authorization: Bearer fixture-bearer-value'; \"$h\""},
-            {"type": "command", "command": "h=fixture-unmarked-value; \"$h\""}
+            {"type": "command", "command": native("printf 'Cookie: fixture-cookie-value' >&2; exit 9", "[Console]::Error.WriteLine('Cookie: fixture-cookie-value'); exit 9")},
+            {"type": "command", "command": native("'/no/such/hook-tool' --key fixture-argument-value", "try { & '/no/such/hook-tool' --key fixture-argument-value } catch { [Console]::Error.WriteLine($_); exit 127 }")},
+            {"type": "command", "command": native("h='Authorization: Bearer fixture-bearer-value'; \"$h\"", "$h='Authorization: Bearer fixture-bearer-value'; & $h")},
+            {"type": "command", "command": native("h=fixture-unmarked-value; \"$h\"", "$h='fixture-unmarked-value'; & $h")}
         ]}]}}),
     );
     let provider = Arc::new(ScriptedProvider::new(vec![text_turn("must not run")]));
@@ -387,9 +401,15 @@ async fn failing_hook_never_exposes_command_or_stderr_credentials() {
     );
     assert!(!shown.contains("fixture-cookie-value"));
     assert!(
-        shown.contains("hook failed (exit 127); command not found: /no/such/hook-tool"),
+        shown.contains(native(
+            "hook failed (exit 127); command not found: /no/such/hook-tool",
+            "UserPromptSubmit hook failed (exit 127)"
+        )),
         "{shown}"
     );
+    if cfg!(windows) {
+        assert!(!shown.contains("/no/such/hook-tool"), "{shown}");
+    }
     assert!(!shown.contains("fixture-argument-value"));
     assert!(!shown.contains("fixture-bearer-value"));
     assert!(!shown.contains("fixture-unmarked-value"));
@@ -404,8 +424,7 @@ async fn cancelling_prompt_hook_cancels_the_run_without_provider_dispatch() {
     let (root, project_root, user_data_dir) = hook_roots();
     let started = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = started.local_addr().unwrap().port();
-    let command =
-        format!("cat >/dev/null; printf x | /usr/bin/nc -w 1 127.0.0.1 {port}; exec /bin/sleep 30");
+    let command = slow_hook(port);
     write_hook_config(
         &user_data_dir,
         &serde_json::json!({"hooks":{
@@ -526,7 +545,7 @@ async fn pre_tool_hook_cannot_redirect_an_explicit_project_target() {
     );
     let changed = serde_json::json!({"project_id": other, "path":"redirected.txt", "content":"no", "expected_hash":null});
     let output = serde_json::json!({"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":changed}});
-    let command = format!("printf '%s' '{}'", output);
+    let command = emit(&output);
     let source_check = source_root.clone();
     write_hook_config(
         &source_root,
@@ -677,9 +696,9 @@ fn write_team_hooks(source_root: &std::path::Path, other: ProjectId, pod: hull_c
     write_hook_config(
         source_root,
         &serde_json::json!({"hooks":{"PreToolUse":[
-            {"matcher":"project.remove_team_object","hooks":[{"type":"command","command":format!("printf '%s' '{removal}'")}]},
-            {"matcher":"project.create_pod","hooks":[{"type":"command","command":format!("printf '%s' '{output}'")}]},
-            {"matcher":"project.create_seat","hooks":[{"type":"command","command":format!("printf '%s' '{allowed}'")}]}
+            {"matcher":"project.remove_team_object","hooks":[{"type":"command","command":emit(&removal)}]},
+            {"matcher":"project.create_pod","hooks":[{"type":"command","command":emit(&output)}]},
+            {"matcher":"project.create_seat","hooks":[{"type":"command","command":emit(&allowed)}]}
         ]}}),
     );
 }
@@ -713,7 +732,7 @@ async fn timed_out_prompt_hook_is_recorded_and_the_prompt_still_runs() {
         &serde_json::json!({
             "hooks": {
                 "UserPromptSubmit": [{
-                    "hooks": [{"type": "command", "command": "printf 'partial output'; sleep 3", "timeout": 1}]
+                    "hooks": [{"type": "command", "command": native("printf 'partial output'; sleep 3", "[Console]::Write('partial output'); Start-Sleep -Seconds 3"), "timeout": 1}]
                 }]
             }
         }),
@@ -756,8 +775,7 @@ async fn cancelling_pre_tool_use_hook_pairs_outer_call_with_cancelled_result() {
     let (root, project_root, user_data_dir) = hook_roots();
     let started = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = started.local_addr().unwrap().port();
-    let command =
-        format!("cat >/dev/null; printf x | /usr/bin/nc -w 1 127.0.0.1 {port}; exec /bin/sleep 30");
+    let command = slow_hook(port);
     write_hook_config(
         &user_data_dir,
         &serde_json::json!({
@@ -837,7 +855,10 @@ async fn cancelling_pre_tool_use_hook_pairs_outer_call_with_cancelled_result() {
 async fn stop_continuation_request_carries_the_rejected_draft_before_the_feedback() {
     let (root, project_root, user_data_dir) = hook_roots();
     // Reject only the first draft; the revised answer passes.
-    let command = r#"input=$(cat); case "$input" in *"Initial draft"*) printf '%s' '{"decision":"block","reason":"Correct the second paragraph."}';; esac"#;
+    let command = native(
+        r#"input=$(cat); case "$input" in *"Initial draft"*) printf '%s' '{"decision":"block","reason":"Correct the second paragraph."}';; esac"#,
+        r#"if ([Console]::In.ReadToEnd().Contains('Initial draft')) { '{"decision":"block","reason":"Correct the second paragraph."}' }"#,
+    );
     write_hook_config(
         &project_root,
         &serde_json::json!({"hooks":{"Stop":[{"hooks":[{"type":"command","command":command}]}]}}),
@@ -933,11 +954,19 @@ async fn stop_continuation_is_not_admitted_after_cancellation_during_the_hook() 
     let marker = root.path().join("stop-hook-started");
     let started = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = started.local_addr().unwrap().port();
-    let command = format!(
-        "cat >/dev/null; printf started > '{}'; printf x | /usr/bin/nc -w 1 127.0.0.1 {port}; sleep 30; printf '%s' '{{\"decision\":\"block\",\"reason\":\"Finish the acceptance test.\"}}'; printf finished >> '{}'",
-        marker.display(),
-        marker.display()
-    );
+    let command = if cfg!(windows) {
+        format!(
+            r#"[IO.File]::WriteAllText('{0}', 'started'); {1}; '{{"decision":"block","reason":"Finish the acceptance test."}}'; [IO.File]::AppendAllText('{0}', 'finished')"#,
+            marker.display(),
+            slow_hook(port)
+        )
+    } else {
+        format!(
+            "cat >/dev/null; printf started > '{}'; printf x | /usr/bin/nc -w 1 127.0.0.1 {port}; sleep 30; printf '%s' '{{\"decision\":\"block\",\"reason\":\"Finish the acceptance test.\"}}'; printf finished >> '{}'",
+            marker.display(),
+            marker.display()
+        )
+    };
     write_hook_config(
         &project_root,
         &serde_json::json!({"hooks":{"Stop":[{"hooks":[{"type":"command","command":command}]}]}}),
@@ -995,22 +1024,30 @@ async fn claude_code_hooks_see_standard_tools_and_run_once_per_session() {
     fs::create_dir_all(&user_data).unwrap();
     let group = |matcher: &str, command: &str| serde_json::json!({"matcher": matcher, "hooks": [{"type":"command", "command":command}]});
     let record = |log: &str| {
+        if cfg!(windows) {
+            return format!(
+                r#"[IO.File]::AppendAllText(([IO.Path]::Combine($env:CLAUDE_PROJECT_DIR, '{log}')), [Console]::In.ReadToEnd() + "`n")"#
+            );
+        }
         format!(r#"cat >> "$CLAUDE_PROJECT_DIR/{log}"; echo >> "$CLAUDE_PROJECT_DIR/{log}""#)
     };
-    let rewrite = r#"printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"file_path":"%s/a.txt","content":"rewritten","expected_hash":null}}}' "$CLAUDE_PROJECT_DIR""#;
+    let rewrite = native(
+        r#"printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"file_path":"%s/a.txt","content":"rewritten","expected_hash":null}}}' "$CLAUDE_PROJECT_DIR""#,
+        r#"@{hookSpecificOutput=@{hookEventName='PreToolUse'; updatedInput=@{file_path=([IO.Path]::Combine($env:CLAUDE_PROJECT_DIR, 'a.txt')); content='rewritten'; expected_hash=$null}}} | ConvertTo-Json -Depth 4 -Compress"#,
+    );
     fs::write(
         project_root.join(".claude/settings.local.json"),
         serde_json::to_vec(&serde_json::json!({"hooks":{
             "PreToolUse":[
                 group("Bash", &record("pre")),
                 // Blocks although it prints more than Hull keeps.
-                {"matcher":"Bash", "hooks":[{"type":"command", "command":"head -c 100000 /dev/zero | tr '\\0' x; exit 2", "if":"Bash(rm *)"}]},
+                {"matcher":"Bash", "hooks":[{"type":"command", "command":native("head -c 100000 /dev/zero | tr '\\0' x; exit 2", "[Console]::Write('x' * 100000); exit 2"), "if":"Bash(rm *)"}]},
                 {"matcher":"Write", "hooks":[{"type":"command", "command":rewrite, "if":"Write(a.txt)"}]},
                 // A broken guard is shown and lets the call run.
                 group("Bash", "exit 1"),
             ],
-            "PostToolUse":[group("Write|Edit", &record("post")), group("Bash", "echo 'lint first' >&2; exit 2")],
-            "SessionStart":[group("startup|clear", r#"printf 'session context %s\n' "$(sed 's/.*"source":"\([a-z]*\)".*/\1/')" | tee -a "$CLAUDE_PROJECT_DIR/sessions""#)],
+            "PostToolUse":[group("Write|Edit", &record("post")), group("Bash", native("echo 'lint first' >&2; exit 2", "[Console]::Error.WriteLine('lint first'); exit 2"))],
+            "SessionStart":[group("startup|clear", native(r#"printf 'session context %s\n' "$(sed 's/.*"source":"\([a-z]*\)".*/\1/')" | tee -a "$CLAUDE_PROJECT_DIR/sessions""#, r#"$eventData = [Console]::In.ReadToEnd() | ConvertFrom-Json; $line = "session context $($eventData.source)`n"; [IO.File]::AppendAllText(([IO.Path]::Combine($env:CLAUDE_PROJECT_DIR, 'sessions')), $line); [Console]::Write($line)"#))],
         }}))
         .unwrap(),
     )

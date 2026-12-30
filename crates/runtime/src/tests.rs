@@ -1,6 +1,7 @@
 use super::*;
 use crate::testing::{
-    RecordedRequest, ScriptedProvider, Turn, text_turn, tool_calls_turn, tool_turn, with_usage,
+    RecordedRequest, ScriptedProvider, Turn, shell_fixture, text_turn, tool_calls_turn, tool_turn,
+    with_usage,
 };
 use futures_util::stream;
 use hull_core::{ContentHash, MessageId, ProviderCallId, Role, ToolOutcome, ToolSchema};
@@ -244,13 +245,7 @@ async fn test_runtime_with_hooks_and_model(
     let store = Store::open(root.join("store.sqlite")).unwrap();
     let (mut route, provider) = test_route_and_provider(adapter);
     route.model = model.into();
-    let environment = crate::capture_login_shell_environment(
-        Path::new("/bin/sh"),
-        vec![("HOME".into(), root.as_os_str().to_owned())],
-        CancellationToken::new(),
-    )
-    .await
-    .unwrap();
+    let environment = shell_fixture::environment(root).await;
     Runtime::new_with_mcp_servers_and_hooks(
         store,
         root.join("artifacts"),

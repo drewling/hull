@@ -24,7 +24,7 @@ async fn file_tools_and_shell_share_the_seat_working_folder() {
             "shell",
             "shell",
             // An empty project_id means the current project; bash accepts `<(…)`.
-            serde_json::json!({"command":"cat <(cat note.txt) > seen.txt","project_id":""}),
+            serde_json::json!({"command":shell_fixture::command("cat <(cat note.txt) > seen.txt","[IO.File]::WriteAllText('seen.txt', (Get-Content -Raw note.txt))"),"project_id":""}),
         )]),
         tool_calls_turn(&[(
             "read",
@@ -116,7 +116,7 @@ async fn absolute_paths_work_after_the_working_folder_is_deleted() {
         tool_calls_turn(&[(
             "shell",
             "shell",
-            serde_json::json!({"command":"cd .. && rm -rf sub"}),
+            serde_json::json!({"command":shell_fixture::command("cd .. && rm -rf sub","Set-Location ..; [Environment]::CurrentDirectory = $PWD.Path; Remove-Item -Recurse -Force sub")}),
         )]),
         tool_calls_turn(&[(
             "write",

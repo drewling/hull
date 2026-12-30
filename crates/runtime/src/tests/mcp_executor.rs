@@ -9,8 +9,11 @@ const HOOKED: &str = "fixture-hooked";
 const ECHO: &str = "mcp__fixture__echo";
 
 fn hook_output(body: &str) -> String {
+    let json = format!(r#"{{"hookSpecificOutput":{{"hookEventName":"PreToolUse",{body}}}}}"#);
     format!(
-        "cat >/dev/null; printf '%s' '{{\"hookSpecificOutput\":{{\"hookEventName\":\"PreToolUse\",{body}}}}}'"
+        "{}; {}",
+        shell_fixture::command("cat >/dev/null", "$null = [Console]::In.ReadToEnd()"),
+        shell_fixture::emit(json)
     )
 }
 
@@ -18,25 +21,12 @@ fn update(text: &str) -> String {
     hook_output(&format!("\"updatedInput\":{{\"text\":\"{text}\"}}"))
 }
 
-async fn login_environment(home: &std::path::Path) -> crate::ShellEnvironment {
-    crate::capture_login_shell_environment(
-        Path::new("/bin/sh"),
-        vec![
-            ("HOME".into(), home.as_os_str().to_owned()),
-            ("PATH".into(), std::env::var_os("PATH").unwrap()),
-        ],
-        CancellationToken::new(),
-    )
-    .await
-    .unwrap()
-}
-
 /// A real stdio MCP server that logs every call it receives.
 fn server(root: &std::path::Path) -> (StdioServer, PathBuf) {
     let log = root.join("calls.jsonl");
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../mcp/tests/fixtures/server.py");
     let server = StdioServer {
-        program: "python3".into(),
+        program: shell_fixture::PYTHON.into(),
         arguments: vec![fixture.into_os_string(), "stdio".into()],
         working_directory: root.to_path_buf(),
         environment: vec![("MCP_CALL_LOG".into(), log.clone().into_os_string())],
@@ -101,7 +91,7 @@ async fn start(
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
     let (route, provider) =
         test_route_and_provider(tool_then_done(ECHO, serde_json::json!({"text": ORIGINAL})));
-    let environment = login_environment(root.path()).await;
+    let environment = shell_fixture::environment(root.path()).await;
     let hook_scope = match scope {
         Scope_::Host => crate::hooks::HookScope::Host {
             cwd: user_data_dir.clone(),
@@ -208,9 +198,7 @@ async fn host_and_project_mcp_calls_share_hook_validation_and_cancellation() {
         // Stopping the run while the hook is still running ends the call as Cancelled.
         let started = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = started.local_addr().unwrap().port();
-        let slow = format!(
-            "cat >/dev/null; printf x | /usr/bin/nc -w 1 127.0.0.1 {port}; exec /bin/sleep 30"
-        );
+        let slow = hooks_acceptance::slow_hook(port);
         let (case, _root) = start(scope, &slow, None).await;
         let call = case.call();
         let stop = async {
@@ -258,7 +246,7 @@ async fn a_silent_server_delays_no_turn_and_reads_as_connecting() {
     fs::create_dir_all(&data).unwrap();
     let (fixture, _log) = server(root.path());
     let config = serde_json::json!({"mcpServers": {
-        "fixture": {"command": "python3", "cwd": root.path(), "args": fixture.arguments.iter()
+        "fixture": {"command": shell_fixture::PYTHON, "cwd": root.path(), "args": fixture.arguments.iter()
             .map(|argument| argument.to_str().unwrap()).collect::<Vec<_>>()},
         "silent": {"command": "sleep", "cwd": root.path(), "args": ["600"]},
     }});
@@ -277,7 +265,7 @@ async fn a_silent_server_delays_no_turn_and_reads_as_connecting() {
         text_turn("done"),
     ]));
     let (route, registration) = test_route_and_provider(provider.clone());
-    let environment = login_environment(root.path()).await;
+    let environment = shell_fixture::environment(root.path()).await;
     let runtime = Runtime::new_with_mcp_servers_and_hooks(
         Store::open(root.path().join("store.sqlite")).unwrap(),
         root.path().join("artifacts"),
@@ -372,7 +360,7 @@ async fn promises_in_a_script_run_at_the_same_time() {
             config,
         )],
         None,
-        Some(login_environment(root.path()).await),
+        Some(shell_fixture::environment(root.path()).await),
     )
     .await
     .unwrap();

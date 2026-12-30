@@ -18,7 +18,7 @@ fn stdio_edit(cwd: &Path, program: &str) -> HostMcpEdit {
 }
 
 fn fixture_edit(cwd: &Path) -> HostMcpEdit {
-    let mut edit = stdio_edit(cwd, "python3");
+    let mut edit = stdio_edit(cwd, crate::shell_fixture::PYTHON);
     edit.args = McpFieldChange::Replace(vec![
         fixture().to_string_lossy().into_owned(),
         "stdio".into(),
