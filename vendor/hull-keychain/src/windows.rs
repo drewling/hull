@@ -58,8 +58,14 @@ impl Parts {
         (0..self.len.div_ceil(MAX_BLOB_BYTES)).map(move |i| format!("{server}:{}:{i}", self.id))
     }
 
-    fn remove(&self, server: &str) -> Result<(), KeychainError> {
-        self.names(server).try_for_each(|part| delete_blob(&part))
+    // The root is the commit point. Failure to reclaim unreachable parts must not
+    // make a caller roll back an edit that the next reader will already see.
+    fn retire(&self, server: &str) {
+        for name in self.names(server) {
+            if let Err(error) = delete_blob(&name) {
+                eprintln!("Hull: could not remove a retired credential part: {error}");
+            }
+        }
     }
 }
 
@@ -94,12 +100,12 @@ pub fn write_credentials(
             .try_for_each(|(part, data)| write_blob(&part, account, data))
             .and_then(|()| write_blob(server, account, &header));
         if let Err(error) = result {
-            parts.remove(server)?;
+            parts.retire(server);
             return Err(error);
         }
     }
     if let Some(old) = old {
-        old.remove(server)?;
+        old.retire(server);
     }
     Ok(())
 }
@@ -125,12 +131,15 @@ pub fn read_credentials(server: &str) -> Result<Option<(String, Vec<u8>)>, Keych
 }
 
 pub fn delete_credentials(server: &str) -> Result<(), KeychainError> {
-    if let Some((_, blob)) = read_blob(server)?
-        && let Some(parts) = Parts::decode(&blob)?
-    {
-        parts.remove(server)?;
+    let Some((_, blob)) = read_blob(server)? else {
+        return Ok(());
+    };
+    let parts = Parts::decode(&blob)?;
+    delete_blob(server)?;
+    if let Some(parts) = parts {
+        parts.retire(server);
     }
-    delete_blob(server)
+    Ok(())
 }
 
 fn write_blob(server: &str, account: &str, password: &[u8]) -> Result<(), KeychainError> {
