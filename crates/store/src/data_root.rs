@@ -21,7 +21,7 @@ pub fn create_private_staging_file(
     parent: &std::fs::File,
     name: &str,
 ) -> io::Result<std::fs::File> {
-    windows::create_private_staging_file(parent, name)
+    windows::create_private_staging_file(parent, name, 0)
 }
 
 /// Keeps a data-root directory and its ancestor chain pinned while a Runtime is active.
@@ -30,6 +30,15 @@ pub struct DataRootGuard {
 }
 
 impl DataRootGuard {
+    pub(crate) fn temporary_snapshot(&self, name: &str) -> io::Result<std::fs::File> {
+        use windows_sys::Wdk::Storage::FileSystem::FILE_DELETE_ON_CLOSE;
+        windows::create_private_staging_file(
+            &self.try_clone_directory()?,
+            name,
+            FILE_DELETE_ON_CLOSE,
+        )
+    }
+
     /// Verifies that the pinned Windows directory has an owner-only inheritable ACL.
     ///
     /// # Errors

@@ -51,20 +51,16 @@ impl Transaction {
 
     fn publish_snapshot(&self, snapshot_id: Uuid) -> io::Result<()> {
         let store = UpdateStore::lock(&self.profile)?;
-        let record = DatabaseRecord {
-            snapshot_id,
-            root_identity: store.root_identity()?,
-            digest: store.snapshot(&snapshot_name(snapshot_id))?,
-            profile: self.profile.clone(),
-            working_dir: self.working_dir.clone(),
-        };
-        if let Err(error) = self.publish_record(&record) {
-            if let Err(cleanup) = store.discard_snapshot(&record.snapshot_name(), &record.digest) {
-                tracing::warn!(%cleanup, "could not remove unpublished Windows update snapshot");
-            }
-            return Err(error);
-        }
-        Ok(())
+        let root_identity = store.root_identity()?;
+        store.snapshot(&snapshot_name(snapshot_id), |digest| {
+            self.publish_record(&DatabaseRecord {
+                snapshot_id,
+                root_identity,
+                digest,
+                profile: self.profile.clone(),
+                working_dir: self.working_dir.clone(),
+            })
+        })
     }
 
     fn publish_record(&self, record: &DatabaseRecord) -> io::Result<()> {
