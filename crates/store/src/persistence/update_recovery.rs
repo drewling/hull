@@ -106,6 +106,28 @@ impl UpdateStore {
         hash_file(&mut file)
     }
 
+    /// Removes a private snapshot from this locked profile only if its bytes still match.
+    /// A retry after successful deletion has nothing to do.
+    ///
+    /// # Errors
+    /// Returns an error if the name, permissions or digest cannot be verified or deletion fails.
+    pub fn discard_snapshot(&self, name: &str, expected: &ContentHash) -> io::Result<()> {
+        let id = name
+            .strip_prefix("update-")
+            .and_then(|name| name.strip_suffix(".sqlite"));
+        if !id.is_some_and(|id| id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit())) {
+            return Err(invalid("invalid update snapshot name"));
+        }
+        match self._root_guard.verify_database(name) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            result => result?,
+        }
+        let leaf = std::ffi::CString::new(name)?;
+        crate::replace_in_directory(&self.directory, &leaf, Some(expected), None::<io::Empty>)
+            .map(drop)
+            .map_err(|_| invalid("could not delete verified update snapshot"))
+    }
+
     /// Restores a verified snapshot into the existing SQLite database using a SQLite transaction.
     ///
     /// # Errors
