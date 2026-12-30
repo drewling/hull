@@ -404,7 +404,7 @@ pub struct ProviderRegistration {
 
 #[derive(Clone, Default)]
 pub(crate) struct RouteRegistry {
-    pub(crate) plan_usage: Arc<tokio::sync::Mutex<plan_usage::PlanUsageCache>>,
+    pub(crate) plan_usage: Arc<plan_usage::PlanUsageCache>,
     pub(crate) catalog_identities: HashMap<RouteId, host_config::CatalogIdentity>,
     pub(crate) routes: HashMap<RouteId, Route>,
     pub(crate) providers: HashMap<ProviderId, ProviderRegistration>,

@@ -95,7 +95,9 @@ pub(crate) fn parse_chatgpt(value: &Value) -> Result<PlanUsage, ProviderError> {
         .get("plan_type")
         .and_then(Value::as_str)
         .filter(|plan| {
-            plan.len() <= 32 && plan.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            !plan.is_empty()
+                && plan.len() <= 32
+                && plan.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         })
         .map(|plan| {
             let mut name = plan.replace('_', " ");
@@ -136,6 +138,9 @@ mod tests {
             "secondary_window": null,
         }});
         assert_eq!(parse_chatgpt(&weekly_only).unwrap().windows.len(), 1);
+        let mut unnamed = weekly_only;
+        unnamed["plan_type"] = "".into();
+        assert_eq!(parse_chatgpt(&unnamed).unwrap().plan, None);
         let usage = parse_chatgpt(&chatgpt).unwrap();
         assert_eq!(usage.plan.as_deref(), Some("Pro"));
         let shown: Vec<_> = usage

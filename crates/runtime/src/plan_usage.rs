@@ -1,11 +1,13 @@
 //! One cached reading of each connected subscription's limits, shared by every view.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use futures_util::future::join_all;
 use hull_core::Timestamp;
 use hull_providers::{PlanUsage, ProviderError, RouteId};
+use tokio::sync::OnceCell;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
@@ -32,77 +34,98 @@ pub struct SubscriptionUsage {
 /// Lives in the route registry, so changing a connection starts it afresh.
 #[derive(Default)]
 pub(crate) struct PlanUsageCache {
-    entries: HashMap<RouteId, (Instant, SubscriptionUsage)>,
+    /// Locked only to hand out a reading, never across a request.
+    entries: Mutex<HashMap<RouteId, Arc<Reading>>>,
+}
+
+/// One account's read, shared by every caller that arrives while it is current.
+#[derive(Default)]
+struct Reading {
+    previous: Option<(PlanUsage, Timestamp)>,
+    read: OnceCell<(Instant, SubscriptionUsage)>,
+}
+
+impl PlanUsageCache {
+    fn reading(&self, id: &RouteId) -> Arc<Reading> {
+        let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+        let reading = entries.entry(id.clone()).or_default();
+        if let Some((read, entry)) = reading.read.get() {
+            // A window that has since reset is read again at once, unless the read failed.
+            let reset = entry.problem.is_none()
+                && entry.usage.iter().any(|(usage, _)| {
+                    usage
+                        .windows
+                        .iter()
+                        .any(|window| window.resets_at.is_some_and(|at| at <= Timestamp::now()))
+                });
+            if read.elapsed() >= if reset { RESET_RETRY } else { PLAN_USAGE_AGE } {
+                *reading = Arc::new(Reading {
+                    previous: entry.usage.clone(),
+                    read: OnceCell::new(),
+                });
+            }
+        }
+        Arc::clone(reading)
+    }
 }
 
 impl Runtime {
     /// Each signed-in Claude and `ChatGPT` subscription's limits, asking the provider only when the
-    /// last reading is old. Concurrent callers share one fetch.
+    /// last reading is old. Accounts are read side by side; concurrent callers share each read.
     pub async fn plan_usage(&self, cancellation: CancellationToken) -> Vec<SubscriptionUsage> {
         let Ok(registry) = self.route_registry_snapshot() else {
             return Vec::new();
         };
-        let mut cache = Arc::clone(&registry.plan_usage).lock_owned().await;
-        let accounts: Vec<_> = registry
+        let reads = registry
             .host_settings
             .iter()
             .flat_map(crate::HostProviderRouteSettings::subscriptions)
-            .map(|(route, provider)| (route.clone(), provider))
-            .collect();
-        let mut shown = Vec::new();
-        for (id, provider) in accounts {
-            let previous = cache.entries.get(&id);
-            if let Some((_, entry)) = previous.filter(|(read, entry)| {
-                // A window that has since reset is read again at once, unless the read failed.
-                let reset = entry.problem.is_none()
-                    && entry.usage.iter().any(|(usage, _)| {
-                        usage
-                            .windows
-                            .iter()
-                            .any(|window| window.resets_at.is_some_and(|at| at <= Timestamp::now()))
-                    });
-                read.elapsed() < if reset { RESET_RETRY } else { PLAN_USAGE_AGE }
-            }) {
-                shown.push(entry.clone());
-                continue;
-            }
-            let last = previous.and_then(|(_, entry)| entry.usage.clone());
-            let result = match registry
-                .routes
-                .get(&id)
-                .and_then(|route| Some((route, registry.providers.get(&route.provider)?)))
-            {
-                Some((route, registered)) => {
-                    registered
-                        .adapter
-                        .plan_usage(route, cancellation.clone())
+            .map(|(id, provider)| {
+                let reading = registry.plan_usage.reading(id);
+                let (registry, cancellation) = (&registry, cancellation.clone());
+                async move {
+                    reading
+                        .read
+                        .get_or_try_init(|| async {
+                            // Quitting must not start another read, or a token refresh with it.
+                            if cancellation.is_cancelled() {
+                                return Err(());
+                            }
+                            let route = registry.routes.get(id).and_then(|route| {
+                                Some((route, registry.providers.get(&route.provider)?))
+                            });
+                            let result = match route {
+                                Some((route, registered)) => {
+                                    registered
+                                        .adapter
+                                        .plan_usage(route, cancellation.clone())
+                                        .await
+                                }
+                                None => Err(ProviderError::UnsupportedCapability),
+                            };
+                            let (usage, problem) = match result {
+                                Ok(usage) => (Some((usage, Timestamp::now())), None),
+                                Err(ProviderError::Cancelled) => return Err(()),
+                                Err(error) => {
+                                    tracing::warn!(route = %id.as_str(), kind = ?error.failure_kind(), "could not read plan usage");
+                                    (reading.previous.clone(), Some(problem(&error).to_owned()))
+                                }
+                            };
+                            let entry = SubscriptionUsage {
+                                route: id.clone(),
+                                provider,
+                                checked: Timestamp::now(),
+                                usage,
+                                problem,
+                            };
+                            Ok((Instant::now(), entry))
+                        })
                         .await
+                        .ok()
+                        .map(|(_, entry)| entry.clone())
                 }
-                None => Err(ProviderError::UnsupportedCapability),
-            };
-            let entry = match result {
-                Ok(usage) => SubscriptionUsage {
-                    route: id.clone(),
-                    provider,
-                    checked: Timestamp::now(),
-                    usage: Some((usage, Timestamp::now())),
-                    problem: None,
-                },
-                Err(error) => {
-                    tracing::warn!(route = %id.as_str(), kind = ?error.failure_kind(), "could not read plan usage");
-                    SubscriptionUsage {
-                        route: id.clone(),
-                        provider,
-                        checked: Timestamp::now(),
-                        usage: last,
-                        problem: Some(problem(&error).to_owned()),
-                    }
-                }
-            };
-            cache.entries.insert(id, (Instant::now(), entry.clone()));
-            shown.push(entry);
-        }
-        shown
+            });
+        join_all(reads).await.into_iter().flatten().collect()
     }
 }
 
@@ -117,7 +140,6 @@ fn problem(error: &ProviderError) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use hull_providers::{

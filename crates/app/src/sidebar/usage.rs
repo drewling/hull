@@ -10,7 +10,7 @@ use gpui::{
 };
 use gpui_component::{Icon, progress::Progress};
 use hull_core::Timestamp;
-use hull_runtime::{RouteId, SubscriptionUsage, auth::AuthProvider};
+use hull_runtime::{HostProviderRouteSettings, RouteId, SubscriptionUsage, auth::AuthProvider};
 
 use super::Sidebar;
 use super::nav::{Morph, NavItem};
@@ -40,14 +40,20 @@ fn warning(left: u8, theme: Theme) -> Option<Rgba> {
 pub(super) struct Account {
     route: RouteId,
     provider: AuthProvider,
+    /// Which of several accounts with the same provider this is.
+    ordinal: Option<usize>,
     reading: Option<SubscriptionUsage>,
 }
 
 impl Account {
-    fn name(&self) -> &'static str {
-        match self.provider {
+    fn name(&self) -> String {
+        let provider = match self.provider {
             AuthProvider::Anthropic => "Claude",
             AuthProvider::OpenAi => "ChatGPT",
+        };
+        match self.ordinal {
+            Some(ordinal) => format!("{provider} {ordinal}"),
+            None => provider.to_owned(),
         }
     }
 
@@ -138,23 +144,43 @@ fn checked_label(reading: &SubscriptionUsage, now: Timestamp) -> String {
     )
 }
 
+/// One row per signed-in subscription, numbered where a provider has several.
+fn accounts(settings: &HostProviderRouteSettings) -> Vec<Account> {
+    let mut accounts: Vec<Account> = settings
+        .subscriptions()
+        .map(|(route, provider)| Account {
+            route: route.clone(),
+            provider,
+            ordinal: None,
+            reading: None,
+        })
+        .collect();
+    for index in 0..accounts.len() {
+        let provider = accounts[index].provider;
+        let same = |account: &&Account| account.provider == provider;
+        if accounts.iter().filter(same).count() > 1 {
+            accounts[index].ordinal = Some(accounts[..index].iter().filter(same).count() + 1);
+        }
+    }
+    accounts
+}
+
 impl Sidebar {
+    /// A sign-in or connection changed: what is on show, or being read, may be another account's.
+    pub(crate) fn restart_usage(&mut self, cx: &mut Context<Self>) {
+        if let Some(data) = self.data.clone() {
+            self.follow_usage(data, cx);
+            cx.notify();
+        }
+    }
+
     pub(super) fn follow_usage(&mut self, data: RuntimeHostData, cx: &mut Context<Self>) {
         self.plan_usage.clear();
         self.usage_task = Some(cx.spawn(async move |this, cx| {
             loop {
-                let accounts: Vec<Account> = data
+                let accounts = data
                     .current_route_settings()
-                    .map(|settings| {
-                        settings
-                            .subscriptions()
-                            .map(|(route, provider)| Account {
-                                route: route.clone(),
-                                provider,
-                                reading: None,
-                            })
-                            .collect()
-                    })
+                    .map(|settings| accounts(&settings))
                     .unwrap_or_default();
                 // Rows take their place at once; their figures follow.
                 let shown = this.update(cx, |sidebar, cx| {
@@ -420,7 +446,7 @@ fn card(account: &Account, now: Timestamp, cx: &gpui::App) -> gpui::Stateful<Div
 
 #[cfg(test)]
 mod tests {
-    use gpui::Render;
+    use gpui::{AppContext as _, Render};
     use hull_runtime::{PlanUsage, UsageWindow};
 
     use super::*;
@@ -447,6 +473,7 @@ mod tests {
         Account {
             route: route.clone(),
             provider: AuthProvider::Anthropic,
+            ordinal: None,
             reading: (left.is_some() || problem.is_some()).then(|| SubscriptionUsage {
                 route,
                 provider: AuthProvider::Anthropic,
@@ -466,6 +493,19 @@ mod tests {
                 problem: problem.map(str::to_owned),
             }),
         }
+    }
+
+    #[gpui::test]
+    fn a_changed_sign_in_drops_the_previous_accounts_figures(cx: &mut gpui::TestAppContext) {
+        let (_root, _runtime, _executor, data) =
+            crate::runtime_data::test_support::local_project_fixture();
+        let sidebar = cx.new(|_| Sidebar::new(Vec::new()));
+        sidebar.update(cx, |sidebar, cx| {
+            sidebar.data = Some(data.host_data());
+            sidebar.plan_usage = vec![account("route", Some(40), None)];
+            sidebar.restart_usage(cx);
+            assert!(sidebar.plan_usage.is_empty());
+        });
     }
 
     #[gpui::test]
