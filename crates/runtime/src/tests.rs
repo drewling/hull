@@ -245,7 +245,7 @@ async fn test_runtime_with_hooks_and_model(
     let store = Store::open(root.join("store.sqlite")).unwrap();
     let (mut route, provider) = test_route_and_provider(adapter);
     route.model = model.into();
-    let environment = shell_fixture::environment(root).await;
+    let environment = shell_fixture::environment(root).await.unwrap();
     Runtime::new_with_mcp_servers_and_hooks(
         store,
         root.join("artifacts"),

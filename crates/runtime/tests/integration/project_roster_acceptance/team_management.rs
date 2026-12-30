@@ -65,7 +65,11 @@ async fn team_fixture(
             adapter: provider,
         }],
         vec![ToolRegistration::project_set_working_directory(project)],
-        Some(crate::shell_fixture::environment(root.path()).await),
+        Some(
+            crate::shell_fixture::environment(root.path())
+                .await
+                .unwrap(),
+        ),
     )
     .await
     .unwrap();

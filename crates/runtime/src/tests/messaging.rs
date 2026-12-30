@@ -3419,7 +3419,7 @@ async fn busy_seat_shell_runtime_with(
     mut tools: Vec<ToolRegistration>,
 ) -> Runtime {
     tools.push(ToolRegistration::project_shell(ids.project));
-    let environment = shell_fixture::environment(root).await;
+    let environment = shell_fixture::environment(root).await.unwrap();
     let (route, adapter) = test_route_and_provider(provider);
     let runtime = Runtime::new_with_tools(
         Store::open(root.join("store.sqlite")).unwrap(),

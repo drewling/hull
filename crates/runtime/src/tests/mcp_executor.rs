@@ -91,7 +91,7 @@ async fn start(
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
     let (route, provider) =
         test_route_and_provider(tool_then_done(ECHO, serde_json::json!({"text": ORIGINAL})));
-    let environment = shell_fixture::environment(root.path()).await;
+    let environment = shell_fixture::environment(root.path()).await.unwrap();
     let hook_scope = match scope {
         Scope_::Host => crate::hooks::HookScope::Host {
             cwd: user_data_dir.clone(),
@@ -265,7 +265,7 @@ async fn a_silent_server_delays_no_turn_and_reads_as_connecting() {
         text_turn("done"),
     ]));
     let (route, registration) = test_route_and_provider(provider.clone());
-    let environment = shell_fixture::environment(root.path()).await;
+    let environment = shell_fixture::environment(root.path()).await.unwrap();
     let runtime = Runtime::new_with_mcp_servers_and_hooks(
         Store::open(root.path().join("store.sqlite")).unwrap(),
         root.path().join("artifacts"),
@@ -360,7 +360,7 @@ async fn promises_in_a_script_run_at_the_same_time() {
             config,
         )],
         None,
-        Some(shell_fixture::environment(root.path()).await),
+        Some(shell_fixture::environment(root.path()).await.unwrap()),
     )
     .await
     .unwrap();

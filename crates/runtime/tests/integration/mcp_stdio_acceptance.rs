@@ -26,7 +26,9 @@ use tokio::{
     process::Command,
 };
 
-use crate::shell_fixture::environment as shell_environment;
+async fn shell_environment(root: &Path) -> hull_runtime::ShellEnvironment {
+    crate::shell_fixture::environment(root).await.unwrap()
+}
 
 #[cfg(unix)]
 #[tokio::test]

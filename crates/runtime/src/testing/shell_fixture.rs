@@ -1,7 +1,11 @@
 //! Native shell commands with an isolated fixture home.
 use std::path::Path;
 
-pub async fn environment(home: &Path) -> crate::ShellEnvironment {
+/// Captures the native shell with a scratch profile.
+///
+/// # Errors
+/// Returns the shell capture failure when the fixture cannot run.
+pub async fn environment(home: &Path) -> Result<crate::ShellEnvironment, crate::RuntimeError> {
     let mut vars = vec![(
         command("HOME", "USERPROFILE").into(),
         home.as_os_str().to_owned(),
@@ -17,7 +21,6 @@ pub async fn environment(home: &Path) -> crate::ShellEnvironment {
         tokio_util::sync::CancellationToken::new(),
     )
     .await
-    .unwrap()
 }
 
 pub const PYTHON: &str = if cfg!(windows) {

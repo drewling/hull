@@ -51,7 +51,7 @@ async fn fixture(hook: &str) -> Fixture {
         text_turn("two"),
     ]));
     let route = RouteId::from("scripted");
-    let environment = crate::shell_fixture::environment(&home).await;
+    let environment = crate::shell_fixture::environment(&home).await.unwrap();
     let (project, seat) = (ProjectId::new(), SeatId::new());
     let (routes, providers) = crate::scripted_registry(route, "scripted", "test", provider.clone());
     let runtime = Runtime::open_with_tools(&data, routes, providers, Vec::new(), Some(environment))

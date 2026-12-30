@@ -207,7 +207,11 @@ async fn check_worktree_cleanup(before: Before) {
             ToolRegistration::project_shell(project),
             ToolRegistration::project_send_message(project),
         ],
-        Some(crate::shell_fixture::environment(data.path()).await),
+        Some(
+            crate::shell_fixture::environment(data.path())
+                .await
+                .unwrap(),
+        ),
     )
     .await
     .unwrap();

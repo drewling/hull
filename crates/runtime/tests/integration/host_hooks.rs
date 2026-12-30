@@ -15,7 +15,7 @@ use std::{
 async fn environment(root: &std::path::Path) -> hull_runtime::ShellEnvironment {
     let home = root.join("home");
     std::fs::create_dir_all(&home).unwrap();
-    crate::shell_fixture::environment(&home).await
+    crate::shell_fixture::environment(&home).await.unwrap()
 }
 
 /// Reads one whole HTTP request, so the reply is not sent over an unread body.
