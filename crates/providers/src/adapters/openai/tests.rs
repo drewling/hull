@@ -627,7 +627,12 @@ async fn a_socket_request_is_resent_only_when_it_stops_moving() {
     use futures_util::SinkExt;
     use tokio_tungstenite::tungstenite::Message as Frame;
 
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    // Bound the loopback receive window before the handshake. The slow request fits,
+    // but the stuck request must back up even on hosts with TCP auto-tuning.
+    let listener = tokio::net::TcpSocket::new_v4().unwrap();
+    listener.set_recv_buffer_size(512 * 1024).unwrap();
+    listener.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let listener = listener.listen(3).unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     // On its own thread and clock, so the test can jump the client's.
     let listener = listener.into_std().unwrap();

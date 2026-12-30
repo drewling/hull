@@ -155,6 +155,8 @@ def run_stdio():
                 pass
         address = os.environ.get("MCP_EXIT_NOTIFY")
         if address:
+            # Windows holds the working directory open. Release it before signaling cleanup.
+            os.chdir(os.path.dirname(os.path.abspath(__file__)))
             host, port = address.rsplit(":", 1)
             with socket.create_connection((host, int(port)), timeout=5) as connection:
                 if os.environ.get("MCP_EXIT_GATE"):

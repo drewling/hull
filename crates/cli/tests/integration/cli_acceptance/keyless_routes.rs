@@ -125,12 +125,15 @@ fn hull(root: &TempDir) -> tokio::process::Command {
         .current_dir(root.path().join("project"))
         .env("HULL_DATA_DIR", root.path().join("data"))
         .env("HULL_REPO_ROOT", repository)
-        .env("HOME", home)
-        .env("SHELL", "/bin/sh")
+        .env("HOME", &home)
         .env("HULL_QA_LOCAL_PROVIDER_KEY", "local-test-only")
         .env("NO_PROXY", "127.0.0.1,localhost")
         .env("no_proxy", "127.0.0.1,localhost")
         .env_remove("HULL_TEST_MISSING_KEY_FOR_ROUTE");
+    #[cfg(unix)]
+    command.env("SHELL", "/bin/sh");
+    #[cfg(windows)]
+    command.env("USERPROFILE", home);
     command
 }
 
@@ -242,7 +245,18 @@ async fn finished_commands_keep_their_output_when_an_mcp_server_is_slow_to_close
     let (root, _, seat, endpoint, mut received) = fixture().await;
     configured(&root, &endpoint, None);
     let server = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mcp/tests/fixtures/server.py");
-    let python = if cfg!(windows) { "python" } else { "python3" };
+    // Keep interpreter discovery and cold imports outside the first-turn MCP grace period.
+    let python = tokio::process::Command::new(if cfg!(windows) { "python" } else { "python3" })
+        .args([
+            "-IS",
+            "-c",
+            "import http.server, json, sys; print(sys.executable)",
+        ])
+        .output()
+        .await
+        .unwrap();
+    assert!(python.status.success(), "{python:?}");
+    let python = String::from_utf8(python.stdout).unwrap();
     // The server connects here as it exits and waits to be released, which never happens.
     let gate = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let seat = seat.as_uuid().to_string();
@@ -257,8 +271,8 @@ async fn finished_commands_keep_their_output_when_an_mcp_server_is_slow_to_close
         fs::write(
             root.path().join("data/mcp.json"),
             serde_json::json!({"mcpServers": {"fixture": {
-                "command": python,
-                "args": [server, "stdio"],
+                "command": python.trim(),
+                "args": ["-IS", server, "stdio"],
                 "cwd": root.path(),
                 "env": environment,
             }}})

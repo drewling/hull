@@ -9,9 +9,21 @@ use std::{fs, time::Duration};
 use tokio::io::AsyncWriteExt;
 
 async fn environment(root: &std::path::Path) -> crate::ShellEnvironment {
-    crate::capture_login_shell_environment(
-        std::path::Path::new("/bin/sh"),
+    #[cfg(unix)]
+    let (shell, inherited) = (
+        std::path::PathBuf::from("/bin/sh"),
         vec![("HOME".into(), root.as_os_str().to_owned())],
+    );
+    #[cfg(windows)]
+    let (shell, inherited) = {
+        // The Python request and shutdown gates need SystemRoot for Winsock.
+        let (shell, mut inherited) = crate::startup_shell_inputs();
+        inherited.push(("USERPROFILE".into(), root.as_os_str().to_owned()));
+        (shell.expect("native Windows shell"), inherited)
+    };
+    crate::capture_login_shell_environment(
+        &shell,
+        inherited,
         tokio_util::sync::CancellationToken::new(),
     )
     .await
