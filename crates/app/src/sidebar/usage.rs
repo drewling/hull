@@ -509,5 +509,10 @@ mod tests {
         let card = window.debug_bounds("plan-usage-card").unwrap();
         assert!(card.left() >= row.right(), "the card opens beside the row");
         assert_eq!(window.debug_bounds("plan-usage-none-left"), Some(row));
+
+        window.simulate_keystrokes("escape");
+        window.run_until_parked();
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(window.debug_bounds("plan-usage-card").is_none());
     }
 }
