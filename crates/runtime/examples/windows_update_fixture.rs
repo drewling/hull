@@ -4,7 +4,7 @@
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use hull_runtime::{
         WebSearchProvider, save_web_search_key,
-        update::windows_transaction::{SupervisorScenario, Transaction, health::MAX_RECEIPT_BYTES},
+        update::windows_transaction::{Transaction, health::MAX_RECEIPT_BYTES},
         web_search_key_saved,
     };
     use ring::{
@@ -36,7 +36,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let parameters = args.collect::<Vec<_>>();
     let expected_count = match action.to_str() {
         Some("stage") => 1,
-        Some("stage-handoff") => 2,
         Some("handoff") => 4,
         Some("confirm-started" | "authorize-activation") => 3,
         Some("supervise") if locations.is_some() && parameters.len() == 2 => 2,
@@ -91,13 +90,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .ok_or("invalid expected release tag")?;
             transaction.stage_signed_release(tag, &key)?;
         }
-        Some("stage-handoff") => {
-            let tag = parameters[0]
-                .to_str()
-                .ok_or("invalid expected release tag")?;
-            let hash = hull_core::ContentHash::new(parameters[1].to_string_lossy().as_ref())?;
-            transaction.stage_fixture_handoff(tag, &hash)?;
-        }
         Some("handoff") => {
             make_fixture_stdio_private()?;
             let hash = hull_core::ContentHash::new(parameters[0].to_string_lossy().as_ref())?;
@@ -142,17 +134,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let outcome = if action == "restart-confirmed" {
                 transaction.restart_confirmed(&hash, &parameters[1..])?
             } else {
-                let scenario = match parameters[1].to_str() {
-                    Some("normal") => SupervisorScenario::Normal,
-                    Some("early-exit") => SupervisorScenario::EarlyExit,
-                    Some("timeout") => SupervisorScenario::Timeout,
-                    Some("hold-at-launch") => SupervisorScenario::HoldAtLaunch,
-                    Some("hold-before") => SupervisorScenario::HoldBeforeConfirmation,
-                    Some("hold-after") => SupervisorScenario::HoldAfterConfirmation,
-                    Some("fail-activation") => SupervisorScenario::FailActivation,
-                    _ => return Err("unknown supervisor fixture scenario".into()),
-                };
-                transaction.supervise_restart(&hash, scenario, &parameters[2..])?
+                if parameters[1] != "normal" {
+                    return Err("use the public transaction steps to interrupt startup".into());
+                }
+                transaction.supervise_restart(&hash, &parameters[2..])?
             };
             println!("{outcome:?}");
         }

@@ -31,11 +31,10 @@ mod staging;
 mod supervisor;
 mod windows_launch;
 pub use handoff::{
-    FixtureHandoff, ManagedHandoff, WINDOWS_UPDATE_FIXTURE_ENV, launch_managed,
-    managed_install_available, managed_launcher_for_running_install,
+    ManagedHandoff, launch_managed, managed_install_available, managed_launcher_for_running_install,
 };
 pub use hull_store::prepare_data_root as prepare_private_data_root;
-pub use supervisor::{SupervisedRestart, SupervisorScenario};
+pub use supervisor::SupervisedRestart;
 
 const INSTALLED: &str = "installed";
 const STAGED: &str = "staged";

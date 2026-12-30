@@ -1,8 +1,8 @@
-//! Installed-app handoff for the Windows update helper and isolated fixture.
+//! Installed-app handoff for the Windows update helper.
 
 use std::{
     ffi::OsString,
-    fs::{self, OpenOptions},
+    fs::OpenOptions,
     io::{self, Read, Write},
     os::windows::{
         ffi::OsStringExt,
@@ -17,7 +17,6 @@ use std::{
 };
 
 use hull_core::ContentHash;
-use serde::Deserialize;
 use windows_sys::Win32::{
     Foundation::WAIT_OBJECT_0,
     Storage::FileSystem::{FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT},
@@ -27,95 +26,9 @@ use windows_sys::Win32::{
     },
 };
 
-use super::{SupervisedRestart, SupervisorScenario, Transaction, health::executable_hash, invalid};
+use super::{SupervisedRestart, Transaction, health::executable_hash, invalid};
 
-pub const WINDOWS_UPDATE_FIXTURE_ENV: &str = "HULL_WINDOWS_UPDATE_FIXTURE";
-const FIXTURE_TAG: &str = "v0.1.0-alpha.11";
-const HELPER: &str = "windows_update_fixture.exe";
 const MANAGED_HELPER: &str = "hull-updater.exe";
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Descriptor {
-    helper_sha256: ContentHash,
-    candidate_sha256: ContentHash,
-}
-
-/// Connects the fixture About action to the pinned local helper and candidate.
-pub struct FixtureHandoff {
-    root: PathBuf,
-    descriptor: Descriptor,
-}
-
-impl FixtureHandoff {
-    /// Reads the configuration only from a marked fixture containing the running desktop.
-    pub fn from_running_install(data: &Path) -> io::Result<Self> {
-        let executable = std::env::current_exe()?.canonicalize()?;
-        let installed = executable
-            .parent()
-            .ok_or_else(|| invalid("expected a fixture executable"))?;
-        let root = installed
-            .parent()
-            .ok_or_else(|| invalid("expected a fixture root"))?;
-        if executable != root.join("installed/hull-app.exe")
-            || fs::read(root.join(".hull-update-fixture"))? != b"Hull isolated update fixture"
-            || data.canonicalize()? != root.join("data").canonicalize()?
-        {
-            return Err(invalid("expected an isolated Windows update installation"));
-        }
-        let config = fs::File::open(root.join("fixture-update.json"))?;
-        let mut bytes = Vec::new();
-        config.take(513).read_to_end(&mut bytes)?;
-        if bytes.len() > 512 {
-            return Err(invalid("invalid Windows update fixture configuration"));
-        }
-        let descriptor: Descriptor = serde_json::from_slice(&bytes)?;
-        if executable_hash(&root.join(HELPER))? != descriptor.helper_sha256 {
-            return Err(invalid("Windows update helper digest does not match"));
-        }
-        Ok(Self {
-            root: root.to_owned(),
-            descriptor,
-        })
-    }
-
-    /// Authenticates the local staged release and waits for the helper's original-process handle.
-    pub fn prepare(&self) -> io::Result<ArmedHandoff> {
-        // Use the app's original argument list for the restarted process.
-        let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
-        let mut stage = self.command();
-        let status = stage
-            .args([
-                "stage-handoff",
-                FIXTURE_TAG,
-                self.descriptor.candidate_sha256.as_str(),
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .status()?;
-        if !status.success() {
-            return Err(invalid("The staged Windows release could not be verified."));
-        }
-        let process = self
-            .command()
-            .arg("handoff")
-            .arg(self.descriptor.candidate_sha256.as_str())
-            .arg(std::process::id().to_string())
-            .args(arguments)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?;
-        ArmedHandoff::await_ready(process)
-    }
-
-    fn command(&self) -> Command {
-        let mut command = Command::new(self.root.join(HELPER));
-        command
-            .arg(&self.root)
-            .env_remove(WINDOWS_UPDATE_FIXTURE_ENV);
-        command
-    }
-}
 
 /// A verified production helper bound to this managed executable and data profile.
 pub struct ManagedHandoff {
@@ -238,7 +151,6 @@ impl ManagedHandoff {
             .arg(std::process::id().to_string())
             .args(&self.arguments)
             .current_dir(&self.working_dir)
-            .env_remove(WINDOWS_UPDATE_FIXTURE_ENV)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;
@@ -395,22 +307,7 @@ impl Transaction {
             ));
         }
         eprintln!("hull: verified old Hull exit after drain");
-        self.supervise_restart(expected, SupervisorScenario::Handoff, arguments)
-    }
-
-    /// Stages the signed fixture release before the running application begins draining.
-    pub fn stage_fixture_handoff(&self, tag: &str, expected: &ContentHash) -> io::Result<()> {
-        let key: [u8; 32] = fs::read(self.root.join("fixture-publisher.pub"))?
-            .try_into()
-            .map_err(|_| invalid("invalid fixture publisher pin"))?;
-        self.stage_signed_release(tag, &key)
-            .map_err(io::Error::other)?;
-        if &executable_hash(&self.root.join("staged/hull-app.exe"))? != expected {
-            return Err(invalid(
-                "staged Windows candidate does not match the expected digest",
-            ));
-        }
-        Ok(())
+        self.supervise_restart(expected, arguments)
     }
 }
 

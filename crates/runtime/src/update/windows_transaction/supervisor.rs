@@ -1,4 +1,4 @@
-//! Supervises the disposable Windows update fixture using the actual child process handle.
+//! Supervises Windows update startup using the actual child process handle.
 
 use std::{
     ffi::OsString,
@@ -42,20 +42,7 @@ use super::{
 
 const DEADLINE: Duration = Duration::from_secs(25);
 
-/// Faults available only in the disposable supervisor fixture.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum SupervisorScenario {
-    Normal,
-    Handoff,
-    EarlyExit,
-    Timeout,
-    HoldAtLaunch,
-    HoldBeforeConfirmation,
-    HoldAfterConfirmation,
-    FailActivation,
-}
-
-/// The process left running by the fixture supervisor.
+/// The process left running by the supervisor.
 #[derive(Debug)]
 pub enum SupervisedRestart {
     Activated(u32),
@@ -64,14 +51,13 @@ pub enum SupervisedRestart {
 }
 
 impl Transaction {
-    /// Switches to a previously staged and verified Windows fixture and supervises both startup phases.
+    /// Switches to a previously staged and verified Windows release and supervises both startup phases.
     ///
     /// # Errors
     /// Returns an error if verified staging, recovery, or restart cannot be completed.
     pub fn supervise_restart(
         &self,
         expected: &ContentHash,
-        scenario: SupervisorScenario,
         arguments: &[OsString],
     ) -> io::Result<SupervisedRestart> {
         self.validate_arguments(arguments)?;
@@ -84,7 +70,7 @@ impl Transaction {
         let result = self
             .retire_installed()
             .and_then(|()| self.activate_staged())
-            .and_then(|()| self.launch_candidate(expected, scenario, arguments));
+            .and_then(|()| self.launch_candidate(expected, arguments));
         match result {
             Ok(pid) => Ok(SupervisedRestart::Activated(pid)),
             Err(error) => {
@@ -141,37 +127,15 @@ impl Transaction {
         result.map(SupervisedRestart::RestartedConfirmed)
     }
 
-    fn launch_candidate(
-        &self,
-        expected: &ContentHash,
-        scenario: SupervisorScenario,
-        arguments: &[OsString],
-    ) -> io::Result<u32> {
+    fn launch_candidate(&self, expected: &ContentHash, arguments: &[OsString]) -> io::Result<u32> {
         let nonce = nonce()?;
         let mut command = self.command(arguments);
-        command.env(NONCE_ENV, &nonce).env(
-            ACTIVATION_NONCE_ENV,
-            if scenario == SupervisorScenario::Timeout {
-                "invalid-fixture-challenge"
-            } else {
-                &nonce
-            },
-        );
-        if scenario == SupervisorScenario::EarlyExit {
-            command.arg("--invalid-update-fixture-argument");
-        }
+        command
+            .env(NONCE_ENV, &nonce)
+            .env(ACTIVATION_NONCE_ENV, &nonce);
         let mut child = Candidate::start(&command, &self.log_file("supervisor-candidate.log")?)?;
-        let deadline = Instant::now()
-            + if scenario == SupervisorScenario::Timeout {
-                Duration::from_secs(3)
-            } else {
-                DEADLINE
-            };
-        let result = if scenario == SupervisorScenario::HoldAtLaunch {
-            announce("launched", child.pid).and_then(|()| hold_until(deadline))
-        } else {
-            self.activate_candidate(&mut child, &nonce, expected, scenario, deadline)
-        };
+        let result =
+            self.activate_candidate(&mut child, &nonce, expected, Instant::now() + DEADLINE);
         if result.is_err() {
             child.stop()?;
         }
@@ -183,22 +147,9 @@ impl Transaction {
         child: &mut Candidate,
         nonce: &str,
         expected: &ContentHash,
-        scenario: SupervisorScenario,
         deadline: Instant,
     ) -> io::Result<u32> {
         child.verify_receipt(nonce, expected, StartupPhase::StoreReady, deadline)?;
-        if scenario != SupervisorScenario::Handoff {
-            announce("store-ready", child.pid)?;
-        }
-        if scenario == SupervisorScenario::HoldBeforeConfirmation {
-            return hold_until(deadline);
-        }
-        if scenario == SupervisorScenario::FailActivation {
-            child.stop()?;
-            return Err(io::Error::other(
-                "fixture interrupted activation before runtime attachment",
-            ));
-        }
         let mut input = child
             .stdin
             .take()
@@ -209,12 +160,6 @@ impl Transaction {
         // Keep the rollback pending until the replacement has actually attached its runtime.
         // A StoreReady receipt alone only proves that the database opened successfully.
         self.confirm()?;
-        if scenario != SupervisorScenario::Handoff {
-            announce("confirmed", child.pid)?;
-        }
-        if scenario == SupervisorScenario::HoldAfterConfirmation {
-            return hold_until(deadline);
-        }
         child.release()
     }
 
@@ -267,20 +212,6 @@ impl Transaction {
             .env_remove(ACTIVATION_NONCE_ENV);
         command
     }
-}
-
-fn announce(phase: &str, pid: u32) -> io::Result<()> {
-    let mut output = io::stdout().lock();
-    writeln!(output, "{phase} {pid}")?;
-    output.flush()
-}
-
-fn hold_until(deadline: Instant) -> io::Result<u32> {
-    thread::sleep(deadline.saturating_duration_since(Instant::now()));
-    Err(io::Error::new(
-        io::ErrorKind::TimedOut,
-        "fixture held the startup handoff",
-    ))
 }
 
 fn nonce() -> io::Result<String> {
