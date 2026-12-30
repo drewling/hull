@@ -1,14 +1,17 @@
 //! Path-based target resolution with directory-anchored mutations for project files.
-use crate::{Runtime, project_mutation};
+#[cfg(unix)]
+use crate::project_root::open_directory_path as open_mutation_parent;
+#[cfg(windows)]
+use crate::project_root::open_project_directory as open_mutation_parent;
+use crate::{
+    Runtime, project_mutation,
+    project_root::{directory_identity, leaf_name},
+};
 use hull_core::{ContentHash, ProjectId, ToolCall, ToolOutcome};
 use std::{
     ffi::CString,
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::{self, Read},
-    os::unix::{
-        ffi::OsStrExt,
-        fs::{MetadataExt, OpenOptionsExt},
-    },
     path::{Path, PathBuf},
 };
 use tokio_util::sync::CancellationToken;
@@ -18,12 +21,12 @@ pub(crate) use hull_store::ProjectFileWriteError;
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct ProjectMutationEntryIdentity {
     pub(crate) parent_device: u64,
-    pub(crate) parent_inode: u64,
+    pub(crate) parent_inode: u128,
     pub(crate) leaf_name_hex: String,
 }
 
 impl ProjectMutationEntryIdentity {
-    pub(crate) fn new(parent_device: u64, parent_inode: u64, leaf: &[u8]) -> Self {
+    pub(crate) fn new(parent_device: u64, parent_inode: u128, leaf: &[u8]) -> Self {
         Self {
             parent_device,
             parent_inode,
@@ -31,7 +34,7 @@ impl ProjectMutationEntryIdentity {
         }
     }
 
-    pub(crate) fn matches(&self, parent_device: u64, parent_inode: u64, leaf: &[u8]) -> bool {
+    pub(crate) fn matches(&self, parent_device: u64, parent_inode: u128, leaf: &[u8]) -> bool {
         *self == Self::new(parent_device, parent_inode, leaf)
     }
 }
@@ -57,6 +60,16 @@ pub(crate) fn resolve_project_mutation_target(
         .zip(std::env::home_dir())
         .map(|(rest, home)| home.join(rest));
     let requested = home.as_deref().unwrap_or(Path::new(raw_path));
+    #[cfg(windows)]
+    if !requested.is_absolute()
+        && (requested.has_root()
+            || matches!(
+                requested.components().next(),
+                Some(std::path::Component::Prefix(_))
+            ))
+    {
+        return Err(ProjectFileWriteError::InvalidPath);
+    }
     let candidate = if requested.is_absolute() {
         requested.to_path_buf()
     } else {
@@ -73,12 +86,11 @@ pub(crate) fn resolve_project_mutation_target(
     let leaf = absolute_path
         .file_name()
         .ok_or(ProjectFileWriteError::InvalidPath)?;
-    let metadata = fs::metadata(parent).map_err(|_| ProjectFileWriteError::InvalidPath)?;
-    if !metadata.is_dir() {
-        return Err(ProjectFileWriteError::InvalidPath);
-    }
-    let identity =
-        ProjectMutationEntryIdentity::new(metadata.dev(), metadata.ino(), leaf.as_bytes());
+    let leaf = leaf_name(leaf).map_err(|_| ProjectFileWriteError::InvalidPath)?;
+    let directory = open_mutation_parent(parent).map_err(|_| ProjectFileWriteError::InvalidPath)?;
+    let (device, inode) =
+        directory_identity(&directory).map_err(|_| ProjectFileWriteError::InvalidPath)?;
+    let identity = ProjectMutationEntryIdentity::new(device, inode, leaf.as_bytes());
     Ok(ProjectMutationTarget {
         absolute_path,
         display_path: raw_path.to_owned(),
@@ -93,6 +105,13 @@ fn resolve_target_path(
 ) -> Result<PathBuf, ProjectFileWriteError> {
     if depth >= 40 {
         return Err(ProjectFileWriteError::InvalidPath);
+    }
+    #[cfg(windows)]
+    {
+        let leaf = candidate
+            .file_name()
+            .ok_or(ProjectFileWriteError::InvalidPath)?;
+        leaf_name(leaf).map_err(|_| ProjectFileWriteError::InvalidPath)?;
     }
     match fs::symlink_metadata(candidate) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
@@ -149,45 +168,19 @@ fn open_target_parent(
     let path = &target.absolute_path;
     let parent = path.parent().ok_or(ProjectFileWriteError::InvalidPath)?;
     let leaf = path.file_name().ok_or(ProjectFileWriteError::InvalidPath)?;
-    let mut options = OpenOptions::new();
-    options
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC);
-    let directory = options
-        .open(parent)
-        .map_err(|_| ProjectFileWriteError::Conflict)?;
-    let metadata = directory
-        .metadata()
-        .map_err(|_| ProjectFileWriteError::Io)?;
-    if !target
-        .identity
-        .matches(metadata.dev(), metadata.ino(), leaf.as_bytes())
-    {
+    let leaf = leaf_name(leaf).map_err(|_| ProjectFileWriteError::InvalidPath)?;
+    let directory = open_mutation_parent(parent).map_err(|_| ProjectFileWriteError::Conflict)?;
+    let (device, inode) = directory_identity(&directory).map_err(|_| ProjectFileWriteError::Io)?;
+    if !target.identity.matches(device, inode, leaf.as_bytes()) {
         return Err(ProjectFileWriteError::Conflict);
     }
-    let leaf = CString::new(leaf.as_bytes()).map_err(|_| ProjectFileWriteError::InvalidPath)?;
     Ok((directory, leaf))
 }
 
 pub(crate) fn verify_target_identity(
     target: &ProjectMutationTarget,
 ) -> Result<(), ProjectFileWriteError> {
-    let parent = target
-        .absolute_path
-        .parent()
-        .ok_or(ProjectFileWriteError::InvalidPath)?;
-    let leaf = target
-        .absolute_path
-        .file_name()
-        .ok_or(ProjectFileWriteError::InvalidPath)?;
-    let metadata = fs::metadata(parent).map_err(|_| ProjectFileWriteError::Conflict)?;
-    if !target
-        .identity
-        .matches(metadata.dev(), metadata.ino(), leaf.as_bytes())
-    {
-        return Err(ProjectFileWriteError::Conflict);
-    }
-    Ok(())
+    open_target_parent(target).map(|_| ())
 }
 
 impl Runtime {

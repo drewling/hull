@@ -78,12 +78,27 @@ pub(super) async fn command_project(
             Err(CliError("project was not found".into()))
         };
     }
+    // Windows stores canonical project roots, while a terminal usually reports a drive-letter
+    // cwd without the verbatim prefix. Keep the original spelling for older saved paths.
+    #[cfg(windows)]
+    let canonical_folder = hull_runtime::canonical_project_root(folder.clone())
+        .await
+        .ok();
+    #[cfg(windows)]
+    let folder_paths = [Some(folder.as_path()), canonical_folder.as_deref()];
+    #[cfg(unix)]
+    let folder_paths = [Some(folder.as_path())];
     let containing = projects
         .iter()
         .filter(|project| project.archived_at.is_none())
         .filter_map(|project| {
             let folders = ProjectFolders::new(project.root.clone(), project.added_folders.clone());
-            let depth = folders.containing(&folder)?.root.components().count();
+            let depth = folder_paths
+                .iter()
+                .flatten()
+                .filter_map(|path| folders.containing(path))
+                .map(|folder| folder.root.components().count())
+                .max()?;
             Some((depth, project.id))
         })
         .max_by_key(|(depth, _)| *depth)

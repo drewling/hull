@@ -125,12 +125,15 @@ fn hull(root: &TempDir) -> tokio::process::Command {
         .current_dir(root.path().join("project"))
         .env("HULL_DATA_DIR", root.path().join("data"))
         .env("HULL_REPO_ROOT", repository)
-        .env("HOME", home)
-        .env("SHELL", "/bin/sh")
+        .env("HOME", &home)
         .env("HULL_QA_LOCAL_PROVIDER_KEY", "local-test-only")
         .env("NO_PROXY", "127.0.0.1,localhost")
         .env("no_proxy", "127.0.0.1,localhost")
         .env_remove("HULL_TEST_MISSING_KEY_FOR_ROUTE");
+    #[cfg(unix)]
+    command.env("SHELL", "/bin/sh");
+    #[cfg(windows)]
+    command.env("USERPROFILE", home);
     command
 }
 
@@ -178,9 +181,18 @@ async fn killed_tool_run_reopens_interrupted_without_replay_and_accepts_a_new_pr
         .unwrap()
         .unwrap();
     read_body(&mut first).await;
+    #[cfg(unix)]
     let shell = format!(
         "printf x >> '{}'; exec /usr/bin/nc 127.0.0.1 {}",
         marker.display(),
+        barrier.local_addr().unwrap().port()
+    );
+    #[cfg(windows)]
+    let shell = format!(
+        "[IO.File]::AppendAllText('{}', 'x'); \
+         $client = [Net.Sockets.TcpClient]::new('127.0.0.1', {}); \
+         [void]$client.GetStream().ReadByte()",
+        marker.display().to_string().replace('\'', "''"),
         barrier.local_addr().unwrap().port()
     );
     let arguments = serde_json::json!({"action":"run", "command":shell}).to_string();
@@ -233,6 +245,18 @@ async fn finished_commands_keep_their_output_when_an_mcp_server_is_slow_to_close
     let (root, _, seat, endpoint, mut received) = fixture().await;
     configured(&root, &endpoint, None);
     let server = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mcp/tests/fixtures/server.py");
+    // Keep interpreter discovery and cold imports outside the first-turn MCP grace period.
+    let python = tokio::process::Command::new(if cfg!(windows) { "python" } else { "python3" })
+        .args([
+            "-IS",
+            "-c",
+            "import http.server, json, sys; print(sys.executable)",
+        ])
+        .output()
+        .await
+        .unwrap();
+    assert!(python.status.success(), "{python:?}");
+    let python = String::from_utf8(python.stdout).unwrap();
     // The server connects here as it exits and waits to be released, which never happens.
     let gate = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let seat = seat.as_uuid().to_string();
@@ -247,8 +271,8 @@ async fn finished_commands_keep_their_output_when_an_mcp_server_is_slow_to_close
         fs::write(
             root.path().join("data/mcp.json"),
             serde_json::json!({"mcpServers": {"fixture": {
-                "command": "python3",
-                "args": [server, "stdio"],
+                "command": python.trim(),
+                "args": ["-IS", server, "stdio"],
                 "cwd": root.path(),
                 "env": environment,
             }}})
@@ -521,13 +545,7 @@ async fn mcp_client_submits_work_to_the_open_app_and_reads_the_answer() {
         data.clone(),
         stop.clone(),
     ));
-    tokio::time::timeout(Duration::from_secs(10), async {
-        while !data.join("hull.sock").exists() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .unwrap();
+    super::wait_for_app(&data).await;
 
     let initialized = io.call(
         "initialize",

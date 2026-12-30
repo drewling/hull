@@ -425,7 +425,7 @@ async fn scheduled_draft_keeps_intent_across_remount_and_clears_with_text(
         .unwrap()
         .unwrap();
     assert!(!saved.schedule, "explicit conversion persists");
-    window.simulate_keystrokes("cmd-a backspace");
+    window.simulate_keystrokes("secondary-a backspace");
     window
         .condition(&reopened, |_, _| {
             matches!(

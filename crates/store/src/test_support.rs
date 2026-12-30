@@ -19,10 +19,8 @@ pub(crate) fn open_store() -> (TempDir, Store) {
 pub(crate) fn add_project(store: &Store) -> ProjectId {
     let project = ProjectId::new();
     // Each project needs its own root.
-    let root = format!("/projects/{project}");
-    store
-        .create_project(project, "Project", std::path::Path::new(&root))
-        .unwrap();
+    let root = std::env::temp_dir().join(project.to_string());
+    store.create_project(project, "Project", &root).unwrap();
     project
 }
 

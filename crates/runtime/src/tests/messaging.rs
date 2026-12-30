@@ -634,7 +634,7 @@ async fn a_project_has_its_lead_from_the_first_listing_and_a_retry_provisions_a_
         .unwrap();
     let existing = ProjectId::new();
     let shed_root = shed.path().to_path_buf();
-    let path = shed_root.clone();
+    let path = shed_root.canonicalize().unwrap();
     runtime
         .store_call(move |store| store.create_project(existing, "Shed", &path))
         .await
@@ -2434,7 +2434,7 @@ async fn unrelated_requests_reach_a_busy_seat_together_and_each_sender_is_answer
                 return tool_turn(
                     "build",
                     "shell",
-                    serde_json::json!({"command":"touch started; while [ ! -f go ]; do sleep 0.02; done"}),
+                    serde_json::json!({"command":shell_fixture::command("touch started; while [ ! -f go ]; do sleep 0.02; done","[IO.File]::WriteAllText('started', ''); while (![IO.File]::Exists('go')) { [Threading.Thread]::Sleep(20) }")}),
                 );
             }
             // A word to a requester who is still waiting is only read; the answer follows.
@@ -3419,13 +3419,7 @@ async fn busy_seat_shell_runtime_with(
     mut tools: Vec<ToolRegistration>,
 ) -> Runtime {
     tools.push(ToolRegistration::project_shell(ids.project));
-    let environment = crate::capture_login_shell_environment(
-        Path::new("/bin/sh"),
-        vec![("HOME".into(), root.as_os_str().to_owned())],
-        CancellationToken::new(),
-    )
-    .await
-    .unwrap();
+    let environment = shell_fixture::environment(root).await.unwrap();
     let (route, adapter) = test_route_and_provider(provider);
     let runtime = Runtime::new_with_tools(
         Store::open(root.join("store.sqlite")).unwrap(),
@@ -3462,7 +3456,7 @@ async fn a_command_for_a_request_that_joined(stopped_later: bool) {
                 }
                 let start = |named: Option<&str>| {
                     let mut arguments = serde_json::json!({"action":"start","wake_on_exit":true,
-                        "command":"echo run >> runs; while [ ! -f go ]; do sleep 0.02; done; echo $((6*7)) beds"});
+                        "command":shell_fixture::command("echo run >> runs; while [ ! -f go ]; do sleep 0.02; done; echo $((6*7)) beds","[IO.File]::AppendAllText('runs', 'run' + [Environment]::NewLine); while (![IO.File]::Exists('go')) { [Threading.Thread]::Sleep(20) }; [Console]::WriteLine((6*7).ToString() + ' beds')")});
                     if let Some(named) = named {
                         arguments["on_behalf_of"] = named.into();
                     }
@@ -3531,6 +3525,15 @@ async fn a_command_for_a_request_that_joined(stopped_later: bool) {
     };
     assert_eq!(state().await, hull_core::TaskState::Pending);
     if stopped_later {
+        // Starting the task does not mean its shell has run the first line yet.
+        eventually(
+            "the command recorded its start before cancellation",
+            || async {
+                std::fs::read_to_string(root.path().join("runs"))
+                    .is_ok_and(|text| text.lines().next() == Some("run"))
+            },
+        )
+        .await;
         ask(dora, "stop that").await;
     } else {
         std::fs::write(root.path().join("go"), "").unwrap();
@@ -3647,7 +3650,7 @@ async fn a_request_waits_for_the_command_its_turn_left_running() {
             tool_turn(
                 "build",
                 "shell",
-                serde_json::json!({"action":"start","wake_on_exit":true,"command":"while [ ! -f go ]; do sleep 0.02; done"}),
+                serde_json::json!({"action":"start","wake_on_exit":true,"command":shell_fixture::command("while [ ! -f go ]; do sleep 0.02; done","while (![IO.File]::Exists('go')) { [Threading.Thread]::Sleep(20) }")}),
             ),
             text_turn("started, waiting"),
             text_turn("the build passed"),
@@ -3821,7 +3824,7 @@ async fn a_read_reply_starts_no_turn_while_another_request_waits_for_a_command()
                             "shell",
                             serde_json::json!({"action":"start","wake_on_exit":true,
                                 "on_behalf_of":"Alpha",
-                                "command":"while [ ! -f go ]; do sleep 0.02; done; echo $((6*7)) beds"}),
+                                "command":shell_fixture::command("while [ ! -f go ]; do sleep 0.02; done; echo $((6*7)) beds","while (![IO.File]::Exists('go')) { [Threading.Thread]::Sleep(20) }; [Console]::WriteLine((6*7).ToString() + ' beds')")}),
                         )
                     }
                     4 => text_turn("the garden has roses"),

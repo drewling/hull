@@ -105,7 +105,7 @@ Build with `crates/app/src/components/` and `theme.rs` tokens. Use the gpui-comp
 | Palette | Find a command from the keyboard | [palette](screens/palette.md) | Cmd-K, arrows, Esc | Perplexity home |
 | No project | Open a folder | [no-project](screens/no-project.md) | Cmd-O | Gemini home |
 
-Project menu › Secrets uses the existing light and dark Secrets frames. `Remove old search key` is an explicit button. On success, replace that same row with `Old search key removed.` for the rest of the open dialog; it disappears when the dialog closes. On failure, leave the action available and show the Keychain error.
+Project menu › Secrets uses the existing light and dark Secrets frames. `Remove old search key` is an explicit button. On success, replace that same row with `Old search key removed.` for the rest of the open dialog; it disappears when the dialog closes. On failure, leave the action available and show the storage error. In the same Secrets frames, name Windows Credential Manager on Windows and Keychain on macOS, both in the storage note and on failure.
 
 Reference files are `references/mobbin/NN-name.webp`; the README there indexes them.
 

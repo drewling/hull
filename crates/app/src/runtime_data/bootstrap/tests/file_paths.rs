@@ -36,7 +36,7 @@ fn seat_file_paths_use_the_saved_working_directory() {
             .resolve_seat_path(Some((fixture.project, seat)), PathBuf::from("note.md")),
     );
 
-    assert_eq!(path.unwrap(), file);
+    assert_eq!(path.unwrap(), std::fs::canonicalize(file).unwrap());
     assert!(folders.is_some());
     fixture
         .executor

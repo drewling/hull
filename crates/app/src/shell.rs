@@ -11,6 +11,7 @@ use gpui_component::{Disableable, Icon, IconName, h_flex, tooltip::Tooltip};
 use hull_core::SeatView;
 use std::{rc::Rc, sync::Arc};
 
+#[cfg(target_os = "macos")]
 use objc2_app_kit::NSWorkspace;
 
 use hull_core::{CommandId, ProjectId};
@@ -340,6 +341,19 @@ impl AppShell {
             .map(|global| global.0.clone())
         {
             updater.update(cx, |updater, cx| updater.check_at_launch(cx));
+        }
+        #[cfg(windows)]
+        {
+            use hull_runtime::update::windows_transaction::health;
+
+            if let Ok(nonce) = std::env::var(health::NONCE_ENV) {
+                cx.background_spawn(async move {
+                    if let Err(error) = health::write_startup_receipt(nonce) {
+                        tracing::warn!(%error, "could not report update startup readiness");
+                    }
+                })
+                .detach();
+            }
         }
         cx.notify();
     }

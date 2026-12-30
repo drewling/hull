@@ -206,14 +206,26 @@ fn retained_shell(
             task: hull_core::TaskId::new(),
         },
     };
+    #[cfg(unix)]
+    let (executable, fixed_args, environment) = (
+        "/bin/sh".into(),
+        vec!["-c".into(), script.into()],
+        Vec::new(),
+    );
+    #[cfg(windows)]
+    let (executable, fixed_args, environment) = {
+        let (_, environment) = crate::startup_shell_inputs();
+        let (exe, args) = crate::project_shell::shell_command(script, &environment).unwrap();
+        (exe, args, environment)
+    };
     let config = ProcessRunConfig {
         authority: ProcessAuthority::Project(project),
         root: root.to_path_buf(),
-        executable: "/bin/sh".into(),
-        fixed_args: vec!["-c".into(), script.into()].into(),
+        executable,
+        fixed_args: fixed_args.into(),
         stdin_data: None,
         timeout: None,
-        environment: Vec::new(),
+        environment,
         max_output_bytes: MAX_READ_BYTES,
     };
     (config, context)
@@ -226,12 +238,18 @@ async fn failed_spool_terminates_a_no_timeout_process_ignoring_broken_pipe() {
     let tasks = ShellTasks::default();
     let (project, run, handle_owner) = (ProjectId::new(), RunId::new(), owner());
     let handle = start_task(&tasks, Some(project), handle_owner, run);
-    handle.output.task.state.lock().unwrap().output = std::fs::File::open("/dev/null").unwrap();
+    let read_only = root.path().join("read-only");
+    std::fs::write(&read_only, []).unwrap();
+    handle.output.task.state.lock().unwrap().output = std::fs::File::open(read_only).unwrap();
     let (config, context) = retained_shell(
         root.path(),
         project,
         run,
-        "trap '' PIPE; printf x || :; exec /bin/sleep 100000",
+        if cfg!(windows) {
+            "[Console]::Out.WriteLine('x'); [System.Threading.Thread]::Sleep(100000000)"
+        } else {
+            "trap '' PIPE; printf x || :; exec /bin/sleep 100000"
+        },
     );
     let cancellation = handle.cancellation.clone();
     let output = handle.output.clone();

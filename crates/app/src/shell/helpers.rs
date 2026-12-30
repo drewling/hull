@@ -1,9 +1,11 @@
 use super::*;
 
+#[cfg(target_os = "macos")]
 pub(super) struct ContrastObserver(
     objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_foundation::NSObjectProtocol>>,
 );
 
+#[cfg(target_os = "macos")]
 impl Drop for ContrastObserver {
     fn drop(&mut self) {
         use objc2_app_kit::NSWorkspace;
@@ -17,6 +19,9 @@ impl Drop for ContrastObserver {
         }
     }
 }
+
+#[cfg(not(target_os = "macos"))]
+pub(super) struct ContrastObserver;
 
 pub(super) fn selected_seat_position(
     seats: &[SeatView],
@@ -148,6 +153,7 @@ pub(super) fn roster_handles_vertical_navigation(
     !wide_mode || focus_target != Some(WideFocusTarget::Detail)
 }
 
+#[cfg(target_os = "macos")]
 pub(super) fn watch_contrast_preference(
     cx: &mut Context<AppShell>,
 ) -> (ContrastObserver, Task<()>) {
@@ -182,6 +188,13 @@ pub(super) fn watch_contrast_preference(
         }
     });
     (ContrastObserver(observer), task)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn watch_contrast_preference(
+    cx: &mut Context<AppShell>,
+) -> (ContrastObserver, Task<()>) {
+    (ContrastObserver, cx.spawn(async |_, _| {}))
 }
 
 /// Takes the Return key-up that matches the Return key-down which ran a palette command, so it

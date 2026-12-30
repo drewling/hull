@@ -46,7 +46,7 @@ fn prepare_transform(
     transformed["basis"] = serde_json::json!("Transformed basis");
     let hook_output = serde_json::json!({"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":transformed}}).to_string();
     std::fs::write(root.join("hooks.json"), serde_json::to_vec(&serde_json::json!({
-        "hooks":{"PreToolUse":[{"matcher":"answer_decision","hooks":[{"type":"command","command":format!("printf '%s' '{hook_output}'")}]}]}
+        "hooks":{"PreToolUse":[{"matcher":"answer_decision","hooks":[{"type":"command","command":crate::shell_fixture::emit(&hook_output)}]}]}
     })).unwrap()).unwrap();
     (decision, serve_tool(root, arguments, "answer_decision", 2))
 }

@@ -9,9 +9,21 @@ use std::{fs, time::Duration};
 use tokio::io::AsyncWriteExt;
 
 async fn environment(root: &std::path::Path) -> crate::ShellEnvironment {
-    crate::capture_login_shell_environment(
-        std::path::Path::new("/bin/sh"),
+    #[cfg(unix)]
+    let (shell, inherited) = (
+        std::path::PathBuf::from("/bin/sh"),
         vec![("HOME".into(), root.as_os_str().to_owned())],
+    );
+    #[cfg(windows)]
+    let (shell, inherited) = {
+        // The Python request and shutdown gates need SystemRoot for Winsock.
+        let (shell, mut inherited) = crate::startup_shell_inputs();
+        inherited.push(("USERPROFILE".into(), root.as_os_str().to_owned()));
+        (shell.expect("native Windows shell"), inherited)
+    };
+    crate::capture_login_shell_environment(
+        &shell,
+        inherited,
         tokio_util::sync::CancellationToken::new(),
     )
     .await
@@ -568,18 +580,21 @@ fn loading_drops_copied_defaults_and_follows_sign_out() {
             .iter()
             .all(|route| route.has_credential_metadata)
     );
-    // A symlinked file is never rewritten, but its routes still load.
-    let linked = tempfile::tempdir().unwrap();
-    let original = directory.path().join("routes-original.json");
-    fs::write(
-        &original,
-        r#"{"routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","auth":"openai_siwc","max_output_tokens":8192}]}"#,
-    )
-    .unwrap();
-    std::os::unix::fs::symlink(&original, host_provider_routes_path(linked.path())).unwrap();
-    let linked_routes = load_host_provider_routes(linked.path()).unwrap();
-    assert_eq!(linked_routes.route_summaries.len(), 1);
-    assert!(fs::read_to_string(&original).unwrap().contains("8192"));
+    #[cfg(unix)]
+    {
+        // A symlinked file is never rewritten, but its routes still load.
+        let linked = tempfile::tempdir().unwrap();
+        let original = directory.path().join("routes-original.json");
+        fs::write(
+            &original,
+            r#"{"routes":[{"id":"main","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6","auth":"openai_siwc","max_output_tokens":8192}]}"#,
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(&original, host_provider_routes_path(linked.path())).unwrap();
+        let linked_routes = load_host_provider_routes(linked.path()).unwrap();
+        assert_eq!(linked_routes.route_summaries.len(), 1);
+        assert!(fs::read_to_string(&original).unwrap().contains("8192"));
+    }
     let profiles = super::configured_oauth_profiles(directory.path()).unwrap();
     assert_eq!(profiles.len(), 2);
     fs::remove_file(auth).unwrap();

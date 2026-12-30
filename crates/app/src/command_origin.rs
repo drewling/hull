@@ -157,7 +157,8 @@ mod tests {
             "---\nname: inspect\ndescription: Inspect a project.\n---\nInspect",
         )
         .unwrap();
-        let project = Some(project.path());
+        let project_root = fs::canonicalize(project.path()).unwrap();
+        let project = Some(project_root.as_path());
         let user = Some(user.path());
         let skills = SkillRegistry::discover(project, user);
         let commands = CommandRegistry::discover(project, user, &skills);

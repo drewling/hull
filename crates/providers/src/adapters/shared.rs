@@ -275,7 +275,7 @@ pub(super) fn tool_result_text(outcome: &ToolOutcome) -> String {
 /// upload moves far more; a stuck one stops, or crawls at a few kilobytes a second.
 const UPLOAD_WINDOW: Duration = Duration::from_secs(5);
 const UPLOAD_WINDOW_BYTES: usize = 256 * 1024;
-const UPLOAD_CHUNK_BYTES: usize = 16 * 1024;
+pub(super) const UPLOAD_CHUNK_BYTES: usize = 16 * 1024;
 
 /// Sends a request with a large body, and sends it once more on a new connection if the upload
 /// stops moving. The server cannot have replied to a body it has not fully received, so this

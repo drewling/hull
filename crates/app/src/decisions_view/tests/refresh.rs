@@ -88,7 +88,7 @@ fn switching_questions_keeps_their_drafts_and_cancels_recording(
             view.editor.read(cx).focus_handle(cx).focus(window, cx)
         });
     });
-    window.simulate_keystrokes("cmd-a");
+    window.simulate_keystrokes("secondary-a");
     window.simulate_input("Second answer edited");
     window.update(|window, cx| {
         view.update(cx, |view, cx| {

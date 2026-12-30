@@ -6,14 +6,25 @@ use std::{
     ffi::OsString,
     fs,
     io::ErrorKind,
-    os::unix::fs::symlink,
     path::{Path, PathBuf},
-    process::Stdio,
-    time::Duration,
 };
+#[cfg(unix)]
+use std::{os::unix::fs::symlink, process::Stdio, time::Duration};
+#[cfg(unix)]
 use tokio::process::Command;
 
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows::install_to_directory;
+
+#[cfg(unix)]
 const LOGIN_PATH_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[cfg(unix)]
+const CLI_NAME: &str = "hull";
+#[cfg(windows)]
+const CLI_NAME: &str = "hull.exe";
 
 /// Where the command was installed and whether new terminals will find it.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -22,50 +33,85 @@ pub struct CliInstall {
     pub on_path: bool,
 }
 
-/// Links `~/.local/bin/hull` to the bundled command, replacing only an existing symlink.
+/// Installs the bundled CLI to the user's command directory.
 ///
-/// `bundle_cli` is `<Hull.app>/Contents/MacOS/hull`. `on_path` is false only when the PATH an
-/// interactive login shell builds lacks `~/.local/bin`.
+/// Unix links the bundled CLI in `~/.local/bin`. Windows copies it to `%LOCALAPPDATA%\Hull\bin`.
+/// `on_path` reports whether the installation directory is on the platform's shell PATH.
 ///
 /// # Errors
-/// Returns an error when the bundled command is missing, the folder cannot be created, or a
-/// regular file already occupies `~/.local/bin/hull`.
+/// Returns an error if the bundled command is missing, its destination is unavailable, or an
+/// incompatible entry occupies it.
 pub async fn install_cli(bundle_cli: &Path) -> Result<CliInstall, CliError> {
-    let home = env::var_os("HOME").ok_or_else(|| CliError("HOME is not set".into()))?;
-    let bin_dir = PathBuf::from(home).join(".local/bin");
+    let bin_dir = bin_dir()?;
     let source = bundle_cli.to_path_buf();
     let target_dir = bin_dir.clone();
-    let path = tokio::task::spawn_blocking(move || link_cli(&source, &target_dir))
+    let path = tokio::task::spawn_blocking(move || install_to_directory(&source, &target_dir))
         .await
         .map_err(|_| CliError("install the hull command: blocking worker failed".into()))??;
     let on_path = on_login_path(&bin_dir).await;
     Ok(CliInstall { path, on_path })
 }
 
-/// The install [`install_cli`] left, when `~/.local/bin/hull` still points at `bundle_cli`.
+/// The install [`install_cli`] left, when it still matches `bundle_cli`.
 pub async fn installed_cli(bundle_cli: &Path) -> Option<CliInstall> {
-    let bin_dir = PathBuf::from(env::var_os("HOME")?).join(".local/bin");
+    let bin_dir = bin_dir().ok()?;
+    #[cfg(unix)]
     if !links_to(&bin_dir, bundle_cli) {
         return None;
     }
+    #[cfg(windows)]
+    {
+        let source = bundle_cli.to_path_buf();
+        let target = bin_dir.join(CLI_NAME);
+        if !tokio::task::spawn_blocking(move || windows::target_matches_source(&source, &target))
+            .await
+            .ok()?
+            .ok()?
+        {
+            return None;
+        }
+    }
     Some(CliInstall {
-        path: bin_dir.join("hull"),
+        path: bin_dir.join(CLI_NAME),
         on_path: on_login_path(&bin_dir).await,
     })
 }
 
+#[cfg(unix)]
+fn bin_dir() -> Result<PathBuf, CliError> {
+    let home = env::var_os("HOME").ok_or_else(|| CliError("HOME is not set".into()))?;
+    Ok(PathBuf::from(home).join(".local/bin"))
+}
+
+#[cfg(windows)]
+fn bin_dir() -> Result<PathBuf, CliError> {
+    Ok(super::default_data_dir()?.join("bin"))
+}
+
+#[cfg(unix)]
 fn links_to(bin_dir: &Path, source: &Path) -> bool {
-    std::fs::read_link(bin_dir.join("hull")).is_ok_and(|target| target == source)
+    std::fs::read_link(bin_dir.join(CLI_NAME)).is_ok_and(|target| target == source)
 }
 
 // A probe that fails or times out says nothing about PATH, so it does not ask the user to fix it.
 async fn on_login_path(bin_dir: &Path) -> bool {
-    login_path()
-        .await
-        .is_none_or(|login_path| env::split_paths(&login_path).any(|entry| entry == bin_dir))
+    login_path().await.is_none_or(|login_path| {
+        env::split_paths(&login_path).any(|entry| path_matches(&entry, bin_dir))
+    })
 }
 
-fn link_cli(source: &Path, bin_dir: &Path) -> Result<PathBuf, CliError> {
+#[cfg(unix)]
+fn path_matches(entry: &Path, bin_dir: &Path) -> bool {
+    entry == bin_dir
+}
+
+#[cfg(windows)]
+fn path_matches(entry: &Path, bin_dir: &Path) -> bool {
+    entry.as_os_str().eq_ignore_ascii_case(bin_dir.as_os_str())
+}
+
+#[cfg(unix)]
+fn install_to_directory(source: &Path, bin_dir: &Path) -> Result<PathBuf, CliError> {
     if !source.is_file() {
         return Err(CliError(
             "the hull command is missing from the app bundle".into(),
@@ -73,7 +119,7 @@ fn link_cli(source: &Path, bin_dir: &Path) -> Result<PathBuf, CliError> {
     }
     fs::create_dir_all(bin_dir)
         .map_err(|error| CliError(format!("create {}: {error}", bin_dir.display())))?;
-    let target = bin_dir.join("hull");
+    let target = bin_dir.join(CLI_NAME);
     match fs::symlink_metadata(&target) {
         Ok(metadata) if metadata.is_symlink() => fs::remove_file(&target)
             .map_err(|error| CliError(format!("replace {}: {error}", target.display())))?,
@@ -92,6 +138,7 @@ fn link_cli(source: &Path, bin_dir: &Path) -> Result<PathBuf, CliError> {
 }
 
 // Interactive login, as a new terminal window starts, so PATH from .zshrc counts.
+#[cfg(unix)]
 async fn login_path() -> Option<OsString> {
     const MARKER: &str = "HULL_LOGIN_PATH";
     let shell = env::var_os("SHELL")?;
@@ -118,7 +165,12 @@ async fn login_path() -> Option<OsString> {
     Some(OsString::from(path))
 }
 
-#[cfg(test)]
+#[cfg(windows)]
+async fn login_path() -> Option<OsString> {
+    env::var_os("PATH")
+}
+
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
@@ -131,9 +183,9 @@ mod tests {
         fs::write(&second, "").unwrap();
         let bin_dir = directory.path().join("home/.local/bin");
 
-        let target = link_cli(&first, &bin_dir).unwrap();
+        let target = install_to_directory(&first, &bin_dir).unwrap();
         assert_eq!(target, bin_dir.join("hull"));
-        link_cli(&second, &bin_dir).unwrap();
+        install_to_directory(&second, &bin_dir).unwrap();
         assert_eq!(fs::read_link(&target).unwrap(), second);
         assert!(links_to(&bin_dir, &second));
         // Another copy's link still needs installing from this one.
@@ -141,7 +193,7 @@ mod tests {
 
         fs::remove_file(&target).unwrap();
         fs::write(&target, "mine").unwrap();
-        assert!(link_cli(&first, &bin_dir).is_err());
+        assert!(install_to_directory(&first, &bin_dir).is_err());
         assert_eq!(fs::read_to_string(&target).unwrap(), "mine");
     }
 }

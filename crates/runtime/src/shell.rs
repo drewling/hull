@@ -1,7 +1,10 @@
 use hull_core::{ProjectId, RunId, SeatId, ToolCallId};
+#[cfg(unix)]
+use std::os::unix::fs::FileExt;
+#[cfg(windows)]
+use std::os::windows::fs::FileExt;
 use std::{
     collections::HashMap,
-    os::unix::fs::FileExt,
     sync::{Arc, Mutex, PoisonError, atomic::AtomicBool},
 };
 use tokio::{sync::Mutex as AsyncMutex, task::JoinHandle};
@@ -14,6 +17,46 @@ const RESULT_TAIL_BYTES: usize = 24 * 1024;
 // Each registered command holds an open output file, even when delivery fails.
 const MAX_REGISTERED_TASKS: usize = 1024;
 const WAKE_TASK_RETENTION: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+#[cfg(unix)]
+fn read_exact_at(file: &std::fs::File, bytes: &mut [u8], offset: u64) -> std::io::Result<()> {
+    file.read_exact_at(bytes, offset)
+}
+
+#[cfg(windows)]
+fn read_exact_at(
+    file: &std::fs::File,
+    mut bytes: &mut [u8],
+    mut offset: u64,
+) -> std::io::Result<()> {
+    while !bytes.is_empty() {
+        let count = file.seek_read(bytes, offset)?;
+        if count == 0 {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        offset += count as u64;
+        bytes = &mut bytes[count..];
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn write_all_at(file: &std::fs::File, bytes: &[u8], offset: u64) -> std::io::Result<()> {
+    file.write_all_at(bytes, offset)
+}
+
+#[cfg(windows)]
+fn write_all_at(file: &std::fs::File, mut bytes: &[u8], mut offset: u64) -> std::io::Result<()> {
+    while !bytes.is_empty() {
+        let count = file.seek_write(bytes, offset)?;
+        if count == 0 {
+            return Err(std::io::ErrorKind::WriteZero.into());
+        }
+        offset += count as u64;
+        bytes = &bytes[count..];
+    }
+    Ok(())
+}
 
 #[derive(Clone)]
 pub(super) struct ShellTaskOutput {
@@ -388,9 +431,7 @@ impl ShellTasks {
         let size = usize::try_from(available.min((MAX_READ_BYTES + 7) as u64))
             .map_err(|_| ShellTaskAccessError::Unavailable)?;
         let mut retained = vec![0; size];
-        state
-            .output
-            .read_exact_at(&mut retained, buffer_start)
+        read_exact_at(&state.output, &mut retained, buffer_start)
             .map_err(|_| ShellTaskAccessError::OutputUnavailable)?;
         let start_index = utf8_boundary_before(&retained, requested_start_index);
         let limit = max_bytes.min(MAX_READ_BYTES);
@@ -820,7 +861,7 @@ fn output_tail(state: &ShellTaskState) -> Option<(String, bool)> {
     }
     let start = state.next_offset.saturating_sub(MAX_READ_BYTES as u64);
     let mut tail = vec![0; usize::try_from(state.next_offset - start).ok()?];
-    state.output.read_exact_at(&mut tail, start).ok()?;
+    read_exact_at(&state.output, &mut tail, start).ok()?;
     // The page may begin inside a character; drop its continuation bytes.
     let first = tail
         .iter()
@@ -932,11 +973,7 @@ fn append_output_bytes(state: &mut ShellTaskState, stream: &str, bytes: &[u8]) {
         state.last_stream = stream.to_owned();
     }
     chunk.extend_from_slice(bytes);
-    if state
-        .output
-        .write_all_at(&chunk, state.next_offset)
-        .is_err()
-    {
+    if write_all_at(&state.output, &chunk, state.next_offset).is_err() {
         state.output_failed = true;
         return;
     }

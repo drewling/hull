@@ -6,16 +6,29 @@ use hull_runtime::{HostMcpSummary, HostMcpTestFailure, HostMcpTestResult};
 use tokio_util::sync::CancellationToken;
 
 pub(super) fn prepare_mcp_json(path: &std::path::Path) -> std::io::Result<()> {
-    use std::{io::Write as _, os::unix::fs::OpenOptionsExt as _};
-    match std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
+    use std::io::Write as _;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
     {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    match options.open(path) {
         Ok(mut file) => file.write_all(b"{\"mcpServers\": {}}\n"),
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            if std::fs::symlink_metadata(path)?.is_file() {
+            let metadata = std::fs::symlink_metadata(path)?;
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt as _;
+                use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+                if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                    return Err(std::io::Error::other(
+                        "MCP configuration is a reparse point",
+                    ));
+                }
+            }
+            if metadata.is_file() {
                 Ok(())
             } else {
                 Err(std::io::Error::other(

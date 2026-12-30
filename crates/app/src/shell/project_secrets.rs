@@ -89,7 +89,11 @@ impl Secrets {
                                 }
                             }
                             Err(_) => {
-                                view.error = Some("Unlock your login Keychain and try again.");
+                                view.error = Some(if cfg!(windows) {
+                                    "Check Windows Credential Manager and try again."
+                                } else {
+                                    "Unlock your login Keychain and try again."
+                                });
                             }
                         }
                         cx.notify();
@@ -164,7 +168,11 @@ impl Render for Secrets {
                     .content_type(InputContentType::Password)
                     .disabled(busy),
             )
-            .child("Saved in Keychain. All commands in this project can use these values.")
+            .child(if cfg!(windows) {
+                "Saved in Windows Credential Manager. All commands in this project can use these values."
+            } else {
+                "Saved in Keychain. All commands in this project can use these values."
+            })
             .when_some(self.error, |body, message| {
                 body.child(div().text_color(theme.status_error).child(message))
             })

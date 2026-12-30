@@ -29,7 +29,7 @@ fn show_screen_persistence_error(window: &Window, cx: &mut gpui::App, message: S
 
 mod restore;
 use restore::{RestoredDestination, validate_destination};
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

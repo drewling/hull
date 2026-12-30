@@ -546,7 +546,10 @@ mod tests {
         assert_eq!(
             content,
             &[ContentBlock::Text {
-                text: "[Earlier image (cua.screenshot) left out. Do not guess what it showed: to see it, open \"/data/attachments/0\" with project.read_file.]".into()
+                text: format!(
+                    "[Earlier image (cua.screenshot) left out. Do not guess what it showed: to see it, open {:?} with project.read_file.]",
+                    path(&attachment("attachments/0"))
+                )
             }]
         );
     }

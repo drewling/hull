@@ -3,7 +3,6 @@
 use super::{CliError, ProjectId, Runtime, SeatId};
 use hull_runtime::commands::{CommandKind, CommandRegistry, CommandScope};
 use serde_json::{Value, json};
-use std::env;
 
 /// Recognizes the reserved help operation, not similarly named custom commands.
 #[must_use]
@@ -22,7 +21,7 @@ pub(super) async fn dispatch(
     if let Some(seat) = seat {
         runtime.project_seat(project, seat).await?;
     }
-    let home = env::var_os("HOME").map(std::path::PathBuf::from);
+    let home = super::runtime_setup::user_home();
     let registry = runtime.command_registry(project, home.as_deref()).await?;
     let invocation = registry
         .parse(text)

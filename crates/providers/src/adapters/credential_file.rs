@@ -7,15 +7,19 @@
 use super::oauth_common::OAuthError;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
+#[cfg(unix)]
+use std::os::unix::{
+    fs::{DirBuilderExt as _, OpenOptionsExt as _},
+    io::AsRawFd as _,
+};
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Write as _},
-    os::unix::{
-        fs::{DirBuilderExt as _, OpenOptionsExt as _},
-        io::AsRawFd as _,
-    },
     path::{Path, PathBuf},
 };
+
+#[cfg(windows)]
+use hull_dpapi::Purpose;
 
 const FILE_NAME: &str = "credentials.json";
 const LOCK_NAME: &str = "credentials.lock";
@@ -44,7 +48,23 @@ impl CredentialFile {
 
     fn read(&self) -> io::Result<Map<String, Value>> {
         match fs::read(self.directory.join(FILE_NAME)) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other),
+            Ok(bytes) => {
+                #[cfg(windows)]
+                {
+                    let mut plaintext = hull_dpapi::unprotect_current_user(
+                        Purpose::ProviderCredentialSnapshot,
+                        &bytes,
+                        1_048_576,
+                    )?;
+                    let parsed = serde_json::from_slice(&plaintext).map_err(io::Error::other);
+                    plaintext.fill(0);
+                    parsed
+                }
+                #[cfg(unix)]
+                {
+                    serde_json::from_slice(&bytes).map_err(io::Error::other)
+                }
+            }
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Map::new()),
             Err(error) => Err(error),
         }
@@ -75,16 +95,26 @@ impl CredentialFile {
     }
 
     fn open_lock(&self) -> io::Result<File> {
+        #[cfg(unix)]
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(&self.directory)?;
+        #[cfg(windows)]
+        fs::create_dir_all(&self.directory)?;
+        #[cfg(unix)]
         let lock = OpenOptions::new()
             .create(true)
             .truncate(false)
             .write(true)
             .mode(0o600)
             .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW)
+            .open(self.directory.join(LOCK_NAME))?;
+        #[cfg(windows)]
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
             .open(self.directory.join(LOCK_NAME))?;
         flock_exclusive(&lock)?;
         Ok(lock)
@@ -114,7 +144,18 @@ impl CredentialFile {
             None => entries.remove(key),
         };
         let mut file = tempfile::NamedTempFile::new_in(&self.directory)?;
-        file.write_all(&serde_json::to_vec_pretty(&entries).map_err(io::Error::other)?)?;
+        let plaintext = serde_json::to_vec_pretty(&entries).map_err(io::Error::other)?;
+        #[cfg(windows)]
+        let bytes = {
+            let mut plaintext = plaintext;
+            let result =
+                hull_dpapi::protect_current_user(Purpose::ProviderCredentialSnapshot, &plaintext);
+            plaintext.fill(0);
+            result?
+        };
+        #[cfg(unix)]
+        let bytes = plaintext;
+        file.write_all(&bytes)?;
         file.as_file().sync_all()?;
         file.persist(self.directory.join(FILE_NAME))
             .map_err(|error| error.error)?;
@@ -143,6 +184,12 @@ impl CredentialLock {
     }
 }
 
+#[cfg(windows)]
+fn flock_exclusive(file: &File) -> io::Result<()> {
+    file.lock()
+}
+
+#[cfg(unix)]
 fn flock_exclusive(file: &File) -> io::Result<()> {
     loop {
         // SAFETY: the descriptor is valid while `file` lives; flock keeps no pointer. The lock
@@ -160,6 +207,7 @@ fn flock_exclusive(file: &File) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::CredentialFile;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt as _;
 
     #[test]
@@ -178,10 +226,20 @@ mod tests {
             reopened.load::<String>("route").unwrap().as_deref(),
             Some("synthetic-key")
         );
+        #[cfg(unix)]
         let mode =
             |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        #[cfg(unix)]
         assert_eq!(mode(&data), 0o700);
+        #[cfg(unix)]
         assert_eq!(mode(&data.join("credentials.json")), 0o600);
+        #[cfg(windows)]
+        assert!(
+            !std::fs::read(data.join("credentials.json"))
+                .unwrap()
+                .windows(b"synthetic-key".len())
+                .any(|part| part == b"synthetic-key")
+        );
 
         reopened.remove("route").unwrap();
         reopened.remove("route").unwrap();

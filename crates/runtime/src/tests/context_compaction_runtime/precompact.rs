@@ -1,3 +1,4 @@
+use super::shell_fixture::command;
 use super::*;
 
 #[tokio::test]
@@ -9,11 +10,11 @@ async fn automatic_compaction_records_non_veto_hooks_and_keeps_context_out_of_ge
     fs::create_dir_all(&user_data).unwrap();
     fs::write(project_root.join("hooks.json"), serde_json::to_vec(&serde_json::json!({
         "hooks": {"PreCompact": [
-            {"matcher": "manual", "hooks": [{"type": "command", "command": "touch manual-ran"}]},
+            {"matcher": "manual", "hooks": [{"type": "command", "command": command("touch manual-ran", "New-Item manual-ran -ItemType File")}]},
             {"matcher": "auto", "hooks": [
-                {"type": "command", "command": "cat > hook-input; printf x >> hook-count; printf '{}' > hooks.json; printf '%s' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreCompact\",\"additionalContext\":\"PRESERVE_HOOK_GUIDANCE\"}}'"},
+                {"type": "command", "command": command("cat > hook-input; printf x >> hook-count; printf '{}' > hooks.json; printf '%s' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreCompact\",\"additionalContext\":\"PRESERVE_HOOK_GUIDANCE\"}}'", r#"[IO.File]::WriteAllText('hook-input', [Console]::In.ReadToEnd()); [IO.File]::AppendAllText('hook-count', 'x'); [IO.File]::WriteAllText('hooks.json', '{}'); '{"hookSpecificOutput":{"hookEventName":"PreCompact","additionalContext":"PRESERVE_HOOK_GUIDANCE"}}'"#)},
                 {"type": "command", "command": "exit 2"},
-                {"type": "command", "command": "kill -TERM $$"}
+                {"type": "command", "command": command("kill -TERM $$", "[Environment]::Exit(15)")}
             ]}
         ]}
     })).unwrap()).unwrap();
@@ -67,7 +68,10 @@ async fn automatic_compaction_records_non_veto_hooks_and_keeps_context_out_of_ge
     }));
     assert!(audit.contains("PRESERVE_HOOK_GUIDANCE"));
     assert!(audit.contains("PreCompact hook failed (exit 2)"));
-    assert!(audit.contains("PreCompact hook failed (terminated by signal)"));
+    assert!(audit.contains(command(
+        "PreCompact hook failed (terminated by signal)",
+        "PreCompact hook failed (exit 15)"
+    )));
     {
         let requests = observed.lock().unwrap();
         let summary_request = serde_json::to_string(&requests[1]).unwrap();

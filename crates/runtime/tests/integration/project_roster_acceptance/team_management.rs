@@ -66,13 +66,9 @@ async fn team_fixture(
         }],
         vec![ToolRegistration::project_set_working_directory(project)],
         Some(
-            hull_runtime::capture_login_shell_environment(
-                std::path::Path::new("/bin/sh"),
-                vec![("HOME".into(), root.path().as_os_str().to_owned())],
-                tokio_util::sync::CancellationToken::new(),
-            )
-            .await
-            .unwrap(),
+            crate::shell_fixture::environment(root.path())
+                .await
+                .unwrap(),
         ),
     )
     .await

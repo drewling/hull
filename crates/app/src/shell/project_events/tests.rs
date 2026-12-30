@@ -347,7 +347,7 @@ async fn tiled_team_keeps_the_selected_recipient_offscreen_and_each_seat_draft(
     window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
     window.simulate_input("Draft for the first seat");
     assert!(label_center(window, "Show team chats").is_some());
-    window.simulate_keystrokes("cmd-shift-t");
+    window.simulate_keystrokes("secondary-shift-t");
     draw(window);
     draw(window);
     assert!(
@@ -669,7 +669,10 @@ async fn a_delivered_result_opens_clears_and_comes_back(test_cx: &mut gpui::Test
     let runtime = executor.block_on(async {
         // Only agents create missions, so the Store seeds one before Runtime owns it.
         let store = hull_store::Store::open(root.path().join("hull.sqlite")).unwrap();
-        store.create_project(project, "Hull", root.path()).unwrap();
+        let project_root = std::fs::canonicalize(root.path()).unwrap();
+        store
+            .create_project(project, "Hull", &project_root)
+            .unwrap();
         store
             .create_mission(hull_core::CreateMissionInput {
                 project,

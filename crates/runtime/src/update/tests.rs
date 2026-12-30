@@ -17,8 +17,130 @@ fn release(tag: &str, prerelease: bool) -> Release {
     }
 }
 
+#[cfg(windows)]
+fn windows_release(tag: &str, prerelease: bool) -> Release {
+    let mut release = release(tag, prerelease);
+    let name = UpdatePlatform::WindowsX64.archive_name(tag);
+    release.assets[0].browser_download_url = format!("{DOWNLOAD_PREFIX}{tag}/{name}");
+    release.assets[0].name = name;
+    for name in [WINDOWS_MANIFEST, WINDOWS_SIGNATURE] {
+        release.assets.push(ReleaseAsset {
+            name: name.to_owned(),
+            browser_download_url: format!("{DOWNLOAD_PREFIX}{tag}/{name}"),
+        });
+    }
+    release
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_chooses_only_matching_archive_checksum_and_signature_assets() {
+    let unrelated = release("v0.2.0", false);
+    let mut wrong_tag_asset = windows_release("v0.1.1", false);
+    wrong_tag_asset.assets[0].browser_download_url =
+        format!("{DOWNLOAD_PREFIX}v0.1.0/{}", wrong_tag_asset.assets[0].name);
+    let mut duplicate = windows_release("v0.1.2", false);
+    duplicate.assets.push(ReleaseAsset {
+        name: "SHA256SUMS.txt".into(),
+        browser_download_url: format!("{DOWNLOAD_PREFIX}v0.1.2/SHA256SUMS.txt"),
+    });
+    let mut no_signature = windows_release("v0.1.4", false);
+    no_signature
+        .assets
+        .retain(|asset| asset.name != WINDOWS_SIGNATURE);
+    let mut wrong_manifest = windows_release("v0.1.5", false);
+    wrong_manifest.assets[2].browser_download_url =
+        format!("{DOWNLOAD_PREFIX}v0.1.0/{WINDOWS_MANIFEST}");
+    let releases = vec![
+        unrelated,
+        wrong_tag_asset,
+        duplicate,
+        no_signature,
+        wrong_manifest,
+        windows_release("v0.1.3-alpha.1", true),
+        windows_release("v0.1.0", false),
+    ];
+    let update = select_update("v0.0.9", releases, UpdatePlatform::WindowsX64)
+        .unwrap()
+        .unwrap();
+    assert_eq!(update.version, "v0.1.0");
+    assert!(!update.can_install_in_place());
+    assert_eq!(update.release_page(), format!("{TAG_PREFIX}v0.1.0"));
+}
+
+#[test]
+fn release_tags_cannot_change_the_archive_path() {
+    for tag in [
+        "v0.1.0-alpha/next",
+        "v0.1.0-alpha%2Fnext",
+        "v0.1.0-alpha?next",
+    ] {
+        assert!(parse_version(tag).is_none(), "{tag}");
+    }
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn windows_release_list_accepts_a_matching_asset_and_reports_invalid_responses() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn check(body: String) -> Result<Option<AvailableUpdate>, UpdateError> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/releases", listener.local_addr().unwrap());
+        let fixture =
+            tokio::spawn(async move {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    request.push(stream.read_u8().await.unwrap());
+                    assert!(request.len() < 4096);
+                }
+                assert!(request.starts_with(b"GET /releases HTTP/1.1\r\n"));
+                stream
+                .write_all(format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                ).as_bytes())
+                .await
+                .unwrap();
+            });
+        let result = check_release_list(
+            &client().unwrap(),
+            &endpoint,
+            "v0.1.0-alpha.5",
+            UpdatePlatform::WindowsX64,
+        )
+        .await;
+        fixture.await.unwrap();
+        result
+    }
+
+    let tag = "v0.1.0-alpha.6";
+    let name = UpdatePlatform::WindowsX64.archive_name(tag);
+    let update = check(serde_json::json!([{
+        "tag_name": tag,
+        "draft": false,
+        "prerelease": true,
+        "body": "- Windows fixture",
+        "assets": [
+            {"name": name, "browser_download_url": format!("{DOWNLOAD_PREFIX}{tag}/{name}")},
+            {"name": "SHA256SUMS.txt", "browser_download_url": format!("{DOWNLOAD_PREFIX}{tag}/SHA256SUMS.txt")},
+            {"name": WINDOWS_MANIFEST, "browser_download_url": format!("{DOWNLOAD_PREFIX}{tag}/{WINDOWS_MANIFEST}")},
+            {"name": WINDOWS_SIGNATURE, "browser_download_url": format!("{DOWNLOAD_PREFIX}{tag}/{WINDOWS_SIGNATURE}")}
+        ]
+    }]).to_string()).await.unwrap().unwrap();
+    assert_eq!(update.version, tag);
+    assert_eq!(update.notes.len(), 1);
+    assert_eq!(update.notes[0].version, tag);
+    assert_eq!(update.notes[0].notes, "- Windows fixture");
+    assert!(matches!(
+        check("invalid JSON".to_owned()).await,
+        Err(UpdateError::Response("the release list is not valid"))
+    ));
+}
+
 fn selected(current: &str, releases: Vec<Release>) -> Option<String> {
-    select_update(current, releases)
+    select_update(current, releases, UpdatePlatform::MacArm64)
         .unwrap()
         .map(|update| update.version)
 }
@@ -27,7 +149,7 @@ fn selected(current: &str, releases: Vec<Release>) -> Option<String> {
 fn alpha_can_install_beta_without_a_reset_warning() {
     let mut beta = release("v0.1.0-beta.1", true);
     beta.body = Some("> [!NOTE]\n> Hull upgrades your existing data and keeps a copy.".into());
-    let update = select_update("v0.1.0-alpha.61", vec![beta])
+    let update = select_update("v0.1.0-alpha.61", vec![beta], UpdatePlatform::MacArm64)
         .unwrap()
         .unwrap();
     assert_eq!(update.version, "v0.1.0-beta.1");
@@ -35,7 +157,7 @@ fn alpha_can_install_beta_without_a_reset_warning() {
 }
 
 fn notes_versions(current: &str, releases: Vec<Release>) -> Vec<String> {
-    select_update(current, releases)
+    select_update(current, releases, UpdatePlatform::MacArm64)
         .unwrap()
         .unwrap()
         .notes
@@ -65,7 +187,9 @@ fn a_reset_in_a_skipped_release_warns_even_when_the_newest_has_none() {
         skipped,
         release("v0.1.0-alpha.6", true),
     ];
-    let update = select_update("v0.1.0-alpha.6", releases).unwrap().unwrap();
+    let update = select_update("v0.1.0-alpha.6", releases, UpdatePlatform::MacArm64)
+        .unwrap()
+        .unwrap();
     assert!(update.resets_data);
     assert_eq!(update.version, "v0.1.0-alpha.8");
 }
@@ -95,7 +219,7 @@ fn equal_older_draft_and_incomplete_releases_are_not_updates() {
     ];
     assert_eq!(selected("v0.1.0-alpha.5", releases), None);
     assert!(matches!(
-        select_update("dev", Vec::new()),
+        select_update("dev", Vec::new(), UpdatePlatform::MacArm64),
         Err(UpdateError::InvalidVersion { .. })
     ));
 }
@@ -157,6 +281,7 @@ async fn checksum_mismatch_stops_before_unpacking() {
     assert!(!dir.path().join("unpacked").exists());
 }
 
+#[cfg(target_os = "macos")]
 #[tokio::test]
 async fn unsigned_update_with_a_matching_checksum_is_rejected() {
     let dir = tempfile::tempdir().unwrap();
@@ -179,6 +304,7 @@ async fn unsigned_update_with_a_matching_checksum_is_rejected() {
     assert!(matches!(result, Err(UpdateError::SignatureInvalid(_))));
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn swap_exchanges_the_bundle_with_the_verified_update() {
     let dir = tempfile::tempdir().unwrap();
@@ -199,6 +325,7 @@ fn swap_exchanges_the_bundle_with_the_verified_update() {
     );
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn failed_swap_leaves_the_original_bundle_in_place() {
     let dir = tempfile::tempdir().unwrap();
@@ -228,3 +355,6 @@ fn an_app_translocated_by_macos_cannot_update_itself() {
         Path::new("/Applications/Hull.app")
     );
 }
+
+#[cfg(windows)]
+mod windows;

@@ -1,6 +1,6 @@
 //! Read-only Git projections for project file viewers.
 
-use crate::bounded_process::{read_limited, terminate_process_group};
+use crate::bounded_process::{read_limited, spawn_process_tree};
 use futures_util::stream::{self, StreamExt as _};
 use std::{
     collections::BTreeMap,
@@ -279,11 +279,28 @@ async fn git(
     args: &[&str],
     path: Option<&Path>,
 ) -> Result<(Vec<u8>, bool), RuntimeError> {
-    let mut command = Command::new("git");
+    #[cfg(unix)]
+    let mut command = {
+        let mut command = Command::new("git");
+        command.env_clear().env("PATH", "/usr/bin:/bin");
+        command
+    };
+    #[cfg(windows)]
+    let mut command = {
+        let environment = crate::project_shell_environment(std::env::vars_os());
+        let path = environment
+            .iter()
+            .find(|(key, _)| key == "Path")
+            .map(|(_, value)| value.as_os_str())
+            .unwrap_or_default();
+        let git = crate::bounded_process::windows_path_executable(path, "git.exe")
+            .map_err(RuntimeError::UserFileRead)?;
+        let mut command = Command::new(git);
+        command.env_clear().envs(environment);
+        command
+    };
     command
         .current_dir(root)
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
         .env("LC_ALL", "C")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -300,9 +317,7 @@ async fn git(
         .args(path)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .process_group(0);
+        .stderr(Stdio::piped());
     // Even rev-parse expands repository-local paths starting with ~/.
     for key in ["HOME", "XDG_CONFIG_HOME"] {
         if let Some(value) = std::env::var_os(key) {
@@ -310,24 +325,23 @@ async fn git(
         }
     }
     if args != EXCLUDES_QUERY {
-        command.env("GIT_CONFIG_GLOBAL", "/dev/null");
+        let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
+        command.env("GIT_CONFIG_GLOBAL", null);
     }
-    let mut child = command.spawn().map_err(RuntimeError::UserFileRead)?;
+    let mut child = spawn_process_tree(&mut command).map_err(RuntimeError::UserFileRead)?;
     let missing_pipe = || RuntimeError::UserFileRead(io::Error::other("Missing Git output pipe"));
     let stdout = child.stdout.take().ok_or_else(missing_pipe)?;
     let stderr = child.stderr.take().ok_or_else(missing_pipe)?;
     let result = tokio::time::timeout(Duration::from_secs(10), async {
         tokio::try_join!(
-            child.wait(),
+            child.wait_for_tool(),
             read_limited(stdout, OUTPUT_LIMIT, None, CancellationToken::new()),
             read_limited(stderr, 1024, None, CancellationToken::new())
         )
     })
     .await;
     let Ok(result) = result else {
-        if let Some(id) = child.id() {
-            terminate_process_group(&mut child, id).await;
-        }
+        child.terminate().await;
         return Err(RuntimeError::UserFileRead(io::Error::new(
             io::ErrorKind::TimedOut,
             "Git timed out",

@@ -1,6 +1,8 @@
 #![cfg(test)]
 #![deny(clippy::disallowed_methods)]
 
+use hull_runtime::testing::shell_fixture;
+
 mod add_project;
 mod automatic_answer_continuation;
 mod cancel_partial;
@@ -12,6 +14,7 @@ mod host_hooks;
 mod hull_lead_acceptance;
 mod idle_restart;
 mod image_inputs;
+#[cfg(unix)]
 mod login_environment;
 mod mcp_cleanup_unknown;
 mod mcp_stdio_acceptance;
@@ -29,7 +32,9 @@ mod routine_work_acceptance;
 mod seat_view_facade;
 mod seat_worktrees;
 mod send_message_self;
+#[cfg(unix)]
 mod shell_output;
+#[cfg(unix)]
 mod shell_process_acceptance;
 mod skill_management;
 mod stop_team;

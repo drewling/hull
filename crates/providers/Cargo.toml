@@ -13,7 +13,6 @@ bytes = { workspace = true }
 flate2 = "1"
 hull-core = { path = "../core" }
 jiff = { workspace = true }
-libc = { workspace = true }
 futures-util = { workspace = true }
 httpdate = { workspace = true }
 tempfile = { workspace = true }
@@ -31,6 +30,12 @@ tokio-tungstenite = { workspace = true }
 tokio-util = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+hull-dpapi = { path = "../dpapi" }
 
 [dev-dependencies]
 # A server whose flow control and pace the upload tests set, as the real ones do.

@@ -1,7 +1,21 @@
 pub use chat_history_search::{
     ChatHistoryCandidate, ChatHistoryPosition, ChatHistorySource, RecentRun, RunScope,
 };
+#[cfg(windows)]
+pub use data_root::{
+    DataRootGuard, create_private_staging_directory, create_private_staging_file, prepare_data_root,
+};
+#[cfg(windows)]
+#[doc(hidden)]
+pub use persistence::update_recovery;
+
 pub use file_replace::{ProjectFileWriteError, replace_in_directory};
+#[cfg(windows)]
+pub use file_replace::{
+    create_directory_in_directory, create_file_in_directory, delete_empty_directory,
+    open_directory_in_directory, open_file_in_directory, rename_new_directory_in_directory,
+    validate_windows_leaf,
+};
 pub use hull_core::ComposerDraft;
 pub use hull_core::DecisionSnapshot;
 pub use hull_core::RunRecord;
@@ -26,6 +40,8 @@ mod briefing;
 mod chat_history_search;
 mod chat_reset;
 mod composer_drafts;
+#[cfg(windows)]
+mod data_root;
 mod decision;
 mod file_replace;
 mod generation_admission;

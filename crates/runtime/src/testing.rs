@@ -1,5 +1,7 @@
 //! Scripted providers and helpers for observing durable run admission in tests.
 
+pub mod shell_fixture;
+
 pub use crate::read_admission::foreground_read_count;
 pub use hull_providers::testing::*;
 

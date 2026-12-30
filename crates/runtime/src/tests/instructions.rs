@@ -46,7 +46,7 @@ fn last_system_text(provider: &ScriptedProvider) -> String {
 
 #[tokio::test]
 async fn edited_instructions_reach_the_next_run_and_survive_reopen() {
-    let data = tempfile::tempdir().unwrap();
+    let data = canonical_tempfile::tempdir().unwrap();
     let provider = Arc::new(ScriptedProvider::new(vec![
         durable_answer(),
         durable_answer(),

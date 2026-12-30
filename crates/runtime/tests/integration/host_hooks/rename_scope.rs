@@ -13,7 +13,7 @@ fn setup_hook(
         serde_json::json!({"project_id":changed_project,"seat":changed_seat,"name":"Changed"});
     let output = serde_json::json!({"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":transformed}}).to_string();
     std::fs::write(root.join("hooks.json"), serde_json::to_vec(&serde_json::json!({
-        "hooks":{"PreToolUse":[{"matcher":"project.rename_seat","hooks":[{"type":"command","command":format!("printf '%s' '{output}'")}]}]}
+        "hooks":{"PreToolUse":[{"matcher":"project.rename_seat","hooks":[{"type":"command","command":crate::shell_fixture::emit(&output)}]}]}
     })).unwrap()).unwrap();
     let code = format!("return await tools['project.rename_seat']({original})");
     let arguments = serde_json::json!({ "code": code });
@@ -127,7 +127,7 @@ async fn a_hook_rewritten_script_cannot_change_seat_models() {
     );
     let output = serde_json::json!({"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"code":rewritten}}}).to_string();
     std::fs::write(root.path().join("hooks.json"), serde_json::to_vec(&serde_json::json!({
-        "hooks":{"PreToolUse":[{"matcher":"code_mode","hooks":[{"type":"command","command":format!("printf '%s' '{output}'")}]}]}
+        "hooks":{"PreToolUse":[{"matcher":"code_mode","hooks":[{"type":"command","command":crate::shell_fixture::emit(&output)}]}]}
     })).unwrap()).unwrap();
     let asked = serde_json::json!({"code": "return await tools.list_projects({})"});
     let server = super::away_transform::serve_tool(root.path(), asked, "code_mode", 2);

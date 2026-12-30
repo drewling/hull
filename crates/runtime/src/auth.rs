@@ -11,6 +11,8 @@ use hull_providers::{
     },
 };
 use serde::{Deserialize, Serialize};
+#[cfg(target_os = "macos")]
+use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -18,7 +20,6 @@ use std::{
     future::Future,
     mem::DropGuard,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     sync::{Arc, LazyLock, Mutex},
 };
 use thiserror::Error;
@@ -519,14 +520,39 @@ where
 }
 
 pub(crate) fn launch_browser(url: &str) -> Result<bool, std::io::Error> {
-    let mut command = Command::new("open");
-    let status = command
-        .arg(url)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()?;
-    Ok(status.success())
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+
+        let url = url
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect::<Vec<_>>();
+        // SAFETY: ShellExecuteW reads the terminated URL during this call. A null verb asks
+        // Windows to use the user's default handler for HTTPS links.
+        let result = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                url.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        Ok((result as isize) > 32)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut command = Command::new("open");
+        let status = command
+            .arg(url)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()?;
+        Ok(status.success())
+    }
 }
 
 #[cfg(test)]

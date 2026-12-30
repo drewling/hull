@@ -1,12 +1,20 @@
 //! Keychain items for Hull, adapted from `gpui_platform_apple` 0.3.0 `src/keychain.rs` (Apache-2.0).
 //! Changed by Hull: deleting a missing item succeeds, and only what Hull calls is kept.
 
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::{delete_credentials, read_credentials, write_credentials};
+
+#[cfg(target_os = "macos")]
 use objc2_core_foundation::{CFData, CFDictionary, CFRetained, CFString, CFType, kCFBooleanTrue};
+#[cfg(target_os = "macos")]
 use objc2_security::{
     SecItemAdd, SecItemCopyMatching, SecItemDelete, SecItemUpdate, errSecItemNotFound,
     errSecSuccess, errSecUserCanceled, kSecAttrAccount, kSecAttrServer, kSecClass,
     kSecClassInternetPassword, kSecReturnAttributes, kSecReturnData, kSecValueData,
 };
+#[cfg(target_os = "macos")]
 use std::ptr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +38,7 @@ pub enum KeychainError {
     InvalidResponse(&'static str),
 }
 
+#[cfg(target_os = "macos")]
 pub fn write_credentials(
     server: &str,
     account: &str,
@@ -66,6 +75,7 @@ pub fn write_credentials(
     check_status(operation, status)
 }
 
+#[cfg(target_os = "macos")]
 fn add_credentials(server: &CFString, account: &CFString, password: &CFData) -> i32 {
     // SAFETY: Reading immutable constants exported by the Security framework.
     let (class_key, server_key, account_key, data_key, internet_password) = unsafe {
@@ -87,6 +97,7 @@ fn add_credentials(server: &CFString, account: &CFString, password: &CFData) -> 
 }
 
 /// Reads credentials by server, returning `None` when no item exists.
+#[cfg(target_os = "macos")]
 pub fn read_credentials(server: &str) -> Result<Option<(String, Vec<u8>)>, KeychainError> {
     let server = CFString::from_str(server);
     // SAFETY: Reading immutable constants exported by Core Foundation and Security.
@@ -153,6 +164,7 @@ pub fn read_credentials(server: &str) -> Result<Option<(String, Vec<u8>)>, Keych
     Ok(Some((account.to_string(), password.to_vec())))
 }
 
+#[cfg(target_os = "macos")]
 pub fn delete_credentials(server: &str) -> Result<(), KeychainError> {
     let server = CFString::from_str(server);
     // SAFETY: Reading immutable constants exported by the Security framework.
@@ -171,6 +183,7 @@ pub fn delete_credentials(server: &str) -> Result<(), KeychainError> {
     check_status(KeychainOperation::Delete, status)
 }
 
+#[cfg(target_os = "macos")]
 fn read_status(status: i32) -> Result<bool, KeychainError> {
     if status == errSecItemNotFound {
         Ok(false)
@@ -180,6 +193,7 @@ fn read_status(status: i32) -> Result<bool, KeychainError> {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn check_status(operation: KeychainOperation, status: i32) -> Result<(), KeychainError> {
     if status == errSecSuccess {
         Ok(())

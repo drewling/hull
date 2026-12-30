@@ -438,6 +438,7 @@ impl Theme {
 // below, which sits between Zed's Small (12) and Default (14) like Finder and Mail.
 
 /// White at 85% behind the window controls where they sit on artwork, in both themes.
+#[cfg(target_os = "macos")]
 pub(crate) const WINDOW_CONTROLS_PILL: u32 = 0xffff_ffd9;
 pub const BODY_SIZE: f32 = 13.0;
 pub const META_SIZE: f32 = 12.0;

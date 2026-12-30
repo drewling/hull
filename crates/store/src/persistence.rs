@@ -1,12 +1,16 @@
+#[cfg(windows)]
+pub mod update_recovery;
+
 use super::{
     BASELINE_SCHEMA_VERSION, BUSY_TIMEOUT, COORDINATOR_LOCK_RETRY_INTERVAL, COORDINATOR_LOCK_WAIT,
     CURRENT_SCHEMA_VERSION, HULL_APPLICATION_ID, SQLITE_MIN_VERSION, SeatId, Store, StoreError,
     StoreInner, parse_id,
 };
 use rusqlite::{Connection, Transaction, TransactionBehavior};
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
 use std::{
     fs::{File, OpenOptions},
-    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -985,23 +989,143 @@ fn backup_before_migration(
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid database path")
     })?;
     let mut backup = format!("{path}.pre-v{version}.bak");
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true).mode(0o600);
-    if let Err(error) = options.open(&backup) {
-        if error.kind() != std::io::ErrorKind::AlreadyExists {
-            return Err(error.into());
+    let reserved = match reserve_migration_backup(&backup) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            let now = jiff::Timestamp::now().as_nanosecond();
+            backup = format!("{path}.pre-v{version}.{now}.bak");
+            reserve_migration_backup(&backup)?
         }
-        let now = jiff::Timestamp::now().as_nanosecond();
-        backup = format!("{path}.pre-v{version}.{now}.bak");
-        options.open(&backup)?;
-    }
-    if let Err(error) = connection.execute("VACUUM INTO ?1", [&backup]) {
+        Err(error) => return Err(error.into()),
+    };
+    let result = connection.execute("VACUUM INTO ?1", [&backup]);
+    drop(reserved);
+    if let Err(error) = result {
         if let Err(cleanup) = std::fs::remove_file(&backup) {
             tracing::warn!(%cleanup, "could not remove incomplete migration backup");
         }
         return Err(error.into());
     }
     Ok(())
+}
+
+#[cfg(unix)]
+fn reserve_migration_backup(path: &str) -> std::io::Result<File> {
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+}
+
+#[cfg(windows)]
+fn reserve_migration_backup(path: &str) -> std::io::Result<File> {
+    use std::{
+        io,
+        os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+        ptr,
+    };
+    use windows_sys::Win32::{
+        Foundation::{ERROR_INSUFFICIENT_BUFFER, GENERIC_WRITE, INVALID_HANDLE_VALUE},
+        Security::{
+            ACCESS_ALLOWED_ACE, ACL, ACL_REVISION, AddAccessAllowedAce, GetLengthSid,
+            GetTokenInformation, InitializeAcl, InitializeSecurityDescriptor, SE_DACL_PROTECTED,
+            SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR, SetSecurityDescriptorControl,
+            SetSecurityDescriptorDacl, SetSecurityDescriptorOwner, TOKEN_QUERY, TOKEN_USER,
+            TokenUser,
+        },
+        Storage::FileSystem::{
+            CREATE_NEW, CreateFileW, FILE_ALL_ACCESS, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ,
+            FILE_SHARE_WRITE,
+        },
+        System::{
+            SystemServices::SECURITY_DESCRIPTOR_REVISION,
+            Threading::{GetCurrentProcess, OpenProcessToken},
+        },
+    };
+
+    let mut token = ptr::null_mut();
+    // SAFETY: GetCurrentProcess returns a pseudo-handle and OpenProcessToken owns its output.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: OpenProcessToken succeeded and ownership is transferred once.
+    let token = unsafe { OwnedHandle::from_raw_handle(token) };
+    let mut size = 0;
+    // SAFETY: a null buffer with length zero queries the required buffer size.
+    unsafe {
+        GetTokenInformation(
+            token.as_raw_handle(),
+            TokenUser,
+            ptr::null_mut(),
+            0,
+            &mut size,
+        )
+    };
+    let error = io::Error::last_os_error();
+    if error.raw_os_error() != Some(ERROR_INSUFFICIENT_BUFFER as i32) {
+        return Err(error);
+    }
+    let mut user = vec![0usize; (size as usize).div_ceil(size_of::<usize>())];
+    // SAFETY: user has at least size writable bytes and TOKEN_USER's alignment.
+    if unsafe {
+        GetTokenInformation(
+            token.as_raw_handle(),
+            TokenUser,
+            user.as_mut_ptr().cast(),
+            size,
+            &mut size,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: GetTokenInformation filled the buffer with TOKEN_USER and the SID it points to.
+    let sid = unsafe { (*user.as_ptr().cast::<TOKEN_USER>()).User.Sid };
+    // SAFETY: the SID remains live in the token information buffer.
+    let sid_size = unsafe { GetLengthSid(sid) } as usize;
+    let acl_size = size_of::<ACL>() + std::mem::offset_of!(ACCESS_ALLOWED_ACE, SidStart) + sid_size;
+    let mut acl = vec![0u32; acl_size.div_ceil(size_of::<u32>())];
+    let acl_ptr = acl.as_mut_ptr().cast();
+    let mut descriptor = SECURITY_DESCRIPTOR::default();
+    let descriptor_ptr = ptr::from_mut(&mut descriptor).cast();
+    // SAFETY: the ACL buffer is aligned and sized for one full-access ACE with this SID.
+    // The descriptor and the data referenced by the descriptor stay live through CreateFileW.
+    if unsafe {
+        InitializeAcl(acl_ptr, acl_size as u32, ACL_REVISION) == 0
+            || AddAccessAllowedAce(acl_ptr, ACL_REVISION, FILE_ALL_ACCESS, sid) == 0
+            || InitializeSecurityDescriptor(descriptor_ptr, SECURITY_DESCRIPTOR_REVISION) == 0
+            || SetSecurityDescriptorOwner(descriptor_ptr, sid, 0) == 0
+            || SetSecurityDescriptorDacl(descriptor_ptr, 1, acl_ptr, 0) == 0
+            || SetSecurityDescriptorControl(descriptor_ptr, SE_DACL_PROTECTED, SE_DACL_PROTECTED)
+                == 0
+    } {
+        return Err(io::Error::last_os_error());
+    }
+    let attributes = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: descriptor_ptr,
+        bInheritHandle: 0,
+    };
+    let wide: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: wide is NUL-terminated, and attributes points to the initialized descriptor.
+    // Sharing reads and writes allows SQLite to populate the file while this handle pins it.
+    let handle = unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            &attributes,
+            CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL,
+            ptr::null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: CreateFileW returned a new owned file handle.
+    Ok(unsafe { File::from_raw_handle(handle) })
 }
 
 /// Removes all but the newest pre-upgrade copies. Databases moved aside are named

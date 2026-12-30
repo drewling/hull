@@ -4,7 +4,7 @@ use hull_runtime::{
     Runtime, SeatMessageExecution, ShutdownMode,
     testing::{ScriptedProvider, text_turn},
 };
-use std::{path::Path, sync::Arc};
+use std::sync::Arc;
 
 const SECRET_BYTES: &[u8] = b"raw-file-bytes-marker";
 
@@ -26,11 +26,18 @@ async fn fixture(hook: &str) -> Fixture {
         std::fs::create_dir_all(directory).unwrap();
     }
     let log = scratch.path().join("prompts.log");
-    let command = format!(
-        "cat >> '{}'; echo >> '{}'; {hook}",
-        log.display(),
-        log.display()
-    );
+    let command = if cfg!(windows) {
+        format!(
+            r#"[IO.File]::AppendAllText('{}', [Console]::In.ReadToEnd() + "`n"); {hook}"#,
+            log.display()
+        )
+    } else {
+        format!(
+            "cat >> '{}'; echo >> '{}'; {hook}",
+            log.display(),
+            log.display()
+        )
+    };
     std::fs::write(
         data.join("hooks.json"),
         serde_json::to_vec(&serde_json::json!({
@@ -44,13 +51,7 @@ async fn fixture(hook: &str) -> Fixture {
         text_turn("two"),
     ]));
     let route = RouteId::from("scripted");
-    let environment = hull_runtime::capture_login_shell_environment(
-        Path::new("/bin/sh"),
-        vec![("HOME".into(), home.as_os_str().to_owned())],
-        tokio_util::sync::CancellationToken::new(),
-    )
-    .await
-    .unwrap();
+    let environment = crate::shell_fixture::environment(&home).await.unwrap();
     let (project, seat) = (ProjectId::new(), SeatId::new());
     let (routes, providers) = crate::scripted_registry(route, "scripted", "test", provider.clone());
     let runtime = Runtime::open_with_tools(&data, routes, providers, Vec::new(), Some(environment))

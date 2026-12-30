@@ -8,6 +8,12 @@ publish = false
 # Its own crate, so Runtime and CLI tools read the Keychain without linking GPUI.
 
 [dependencies]
+thiserror = "2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFData", "CFDictionary", "CFString", "CFNumber", "CFBase"] }
 objc2-security = { version = "0.3.2", default-features = false, features = ["std", "SecBase", "SecItem"] }
-thiserror = "2"
+
+[target.'cfg(windows)'.dependencies]
+uuid = { version = "1", features = ["v7"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security_Credentials"] }

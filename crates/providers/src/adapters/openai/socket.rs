@@ -77,6 +77,10 @@ impl AsyncWrite for Counted {
         context: &mut Context<'_>,
         buffer: &[u8],
     ) -> Poll<io::Result<usize>> {
+        // Winsock can accept an entire large frame in one send even when the peer
+        // stops reading. Count transport progress in the same chunks as HTTP uploads.
+        #[cfg(windows)]
+        let buffer = &buffer[..buffer.len().min(shared::UPLOAD_CHUNK_BYTES)];
         let written = Pin::new(&mut self.io).poll_write(context, buffer);
         if let Poll::Ready(Ok(count)) = written {
             self.written.fetch_add(count, Ordering::Relaxed);

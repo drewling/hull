@@ -3,12 +3,18 @@ use std::os::unix::fs::PermissionsExt;
 
 fn scratch_launch(root: &Path) -> crate::launch::AppLaunch {
     let shell = root.join("login-shell");
-    std::fs::write(
-        &shell,
-        "#!/bin/sh\n[ \"$1\" = -l ] && [ \"$2\" = -i ] && [ \"$3\" = -c ] || exit 9\nshift\nexec /bin/sh -c \"$3\"\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(
+        std::fs::write(
+            &shell,
+            "#!/bin/sh\n[ \"$1\" = -l ] && [ \"$2\" = -i ] && [ \"$3\" = -c ] || exit 9\nshift\nexec /bin/sh -c \"$3\"\n",
+        )
+        .is_ok(),
+        "could not write the scratch login shell"
+    );
+    assert!(
+        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o700)).is_ok(),
+        "could not set permissions on the scratch login shell"
+    );
     crate::launch::AppLaunch {
         data_dir: Some(root.to_owned()),
         shell_path: Some(shell),

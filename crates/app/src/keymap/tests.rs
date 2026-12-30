@@ -147,6 +147,7 @@ fn parsed_aliases_are_conflicts_when_recording_and_listing_bindings() {
     );
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn four_modifiers_show_as_the_hyper_symbol_and_other_chords_are_unchanged() {
     assert_eq!(
@@ -162,10 +163,35 @@ fn four_modifiers_show_as_the_hyper_symbol_and_other_chords_are_unchanged() {
     assert_eq!(format_chord("ctrl-alt-shift-h").as_deref(), Some("⌃⌥⇧H"));
 }
 
+#[cfg(windows)]
+#[test]
+fn windows_secondary_shortcuts_show_control_and_hyper_shows_win() {
+    assert_eq!(
+        format_chord("secondary-shift-k").as_deref(),
+        Some("Ctrl+Shift+K")
+    );
+    assert_eq!(
+        format_chord("cmd-ctrl-alt-shift-h").as_deref(),
+        Some("Ctrl+Alt+Shift+Win+H")
+    );
+}
+
 #[test]
 fn screen_readers_get_every_modifier_name_for_hyper() {
-    let stroke = parse_chord("secondary-ctrl-alt-shift-h").unwrap();
-    assert_eq!(spoken_chord(&stroke), "Control Option Shift Command H");
+    let stroke = parse_chord(if cfg!(windows) {
+        "cmd-ctrl-alt-shift-h"
+    } else {
+        "secondary-ctrl-alt-shift-h"
+    })
+    .unwrap();
+    assert_eq!(
+        spoken_chord(&stroke),
+        if cfg!(windows) {
+            "Control Alt Shift Windows H"
+        } else {
+            "Control Option Shift Command H"
+        }
+    );
 }
 
 #[test]
@@ -174,7 +200,11 @@ fn the_global_quick_entry_shortcut_conflicts_with_a_saved_in_app_chord_on_actual
     let mut state = KeymapState::with_path(directory.path().join("keymap.json"));
     assert_eq!(
         state.chord(ActionId::QuickEntry),
-        Some("secondary-ctrl-alt-shift-h")
+        Some(if cfg!(windows) {
+            "cmd-ctrl-alt-shift-h"
+        } else {
+            "secondary-ctrl-alt-shift-h"
+        })
     );
     assert_eq!(
         state.set(

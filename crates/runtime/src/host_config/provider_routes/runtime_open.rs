@@ -20,7 +20,35 @@ pub async fn open_project_free_host_runtime(
     data_dir: &Path,
     shell_environment: impl Into<ShellEnvironmentState>,
 ) -> Result<OpenHostRuntime, OpenHostRuntimeError> {
-    let shell_environment = shell_environment.into();
+    open_project_free_host_runtime_inner(data_dir, shell_environment.into(), |_| Ok(())).await
+}
+
+/// Opens a Windows update candidate with the Store coordinator held through activation.
+///
+/// # Errors
+/// Returns an error if the Store cannot be opened or the update helper rejects startup.
+#[cfg(windows)]
+pub async fn open_gated_update_host_runtime(
+    data_dir: &Path,
+    shell_environment: ShellEnvironmentState,
+    nonce: String,
+) -> Result<OpenHostRuntime, OpenHostRuntimeError> {
+    open_project_free_host_runtime_inner(data_dir, shell_environment, move |store| {
+        if store.moved_aside_as().is_some() {
+            return Err(std::io::Error::other(
+                "update would replace an unreadable Store",
+            ));
+        }
+        crate::update::windows_transaction::health::wait_for_activation(&nonce)
+    })
+    .await
+}
+
+async fn open_project_free_host_runtime_inner(
+    data_dir: &Path,
+    shell_environment: ShellEnvironmentState,
+    after_store_open: impl FnOnce(&Store) -> std::io::Result<()> + Send + 'static,
+) -> Result<OpenHostRuntime, OpenHostRuntimeError> {
     let initial_environment = shell_environment.current();
     let host_cwd = tokio::fs::canonicalize(data_dir).await.map_err(|_| {
         OpenHostRuntimeError::Runtime(RuntimeError::LoginShellEnvironment(
@@ -45,6 +73,9 @@ pub async fn open_project_free_host_runtime(
             // Opening the Store first lets its migration read the routes file as it was saved.
             eprintln!("hull: opening host store");
             let store = Store::open(store_path).map_err(OpenHostRuntimeError::from_store_open)?;
+            after_store_open(&store).map_err(|source| OpenHostRuntimeError::DataUnavailable {
+                source: Box::new(source),
+            })?;
             eprintln!("hull: reading host routes");
             let (routes, config_unavailable) = load_routes_for_startup(&config_data_dir);
             eprintln!("hull: reading host MCP registry");

@@ -180,12 +180,12 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
             view.focus_composer(window, cx);
         });
     });
-    window.simulate_keystrokes("cmd-a");
+    window.simulate_keystrokes("secondary-a");
     window.simulate_input("changed draft");
     window.update(|_, cx| {
         assert_eq!(view.read(cx).editor.read(cx).value(), "changed draft");
     });
-    window.simulate_keystrokes("cmd-a");
+    window.simulate_keystrokes("secondary-a");
     window.simulate_input("original draft");
     window.update(|_, cx| {
         assert_eq!(view.read(cx).editor.read(cx).value(), "original draft");
@@ -986,7 +986,7 @@ async fn image_attachment_is_persisted_and_sent_only_after_explicit_send(
     let pictures = TempDir::new().unwrap();
     let shown = pictures.path().join("after.png");
     image::RgbaImage::new(600, 150).save(&shown).unwrap();
-    let shown = shown.display().to_string();
+    let shown = url::Url::from_file_path(&shown).unwrap().to_string();
     let fixture = HullChatResponseFixture::with_turns(vec![text_turn(&format!(
         "Compare these grids:\n\n![grid]({shown})![copy]({shown})"
     ))]);

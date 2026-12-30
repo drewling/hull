@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/core",
+    "crates/dpapi",
     "crates/store",
     "crates/providers",
     "crates/mcp",

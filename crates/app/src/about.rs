@@ -5,13 +5,15 @@ use crate::format::without_control_and_bidi;
 use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, Theme, spacing};
 use crate::updater::{Phase, Updater, UpdaterGlobal, display_version};
 use hull_runtime::update::{AvailableUpdate, DownloadProgress};
+#[cfg(target_os = "macos")]
 use objc2_app_kit::{NSView, NSWindowButton};
+#[cfg(target_os = "macos")]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{path::PathBuf, sync::Arc};
 
 use gpui::{
     Context, Div, Entity, FocusHandle, FontWeight, Image, ImageFormat, IntoElement, Render,
-    ScrollHandle, SharedString, Window, canvas, div, img, prelude::*, px, relative, rgba, size,
+    ScrollHandle, SharedString, Window, canvas, div, img, prelude::*, px, relative, size,
 };
 use gpui_component::Disableable as _;
 
@@ -19,12 +21,23 @@ pub(crate) const ABOUT_WIDTH: f32 = 380.0;
 const HERO_HEIGHT: f32 = 176.0;
 const LOGO_SIZE: (f32, f32) = (146.0, 57.6);
 const LOGO_TOP: f32 = 61.0;
+#[cfg(target_os = "macos")]
 const PILL_HEIGHT: f32 = 24.0;
 /// Space between the pill's ends and the outer window buttons.
+#[cfg(target_os = "macos")]
 const PILL_PADDING: f64 = 6.0;
 const NOTES_MAX_HEIGHT: f32 = 112.0;
 
-/// What the command line row knows about `~/.local/bin/hull`.
+#[cfg(windows)]
+const CLI_LOCATION: &str = r"%LOCALAPPDATA%\Hull\bin\hull.exe";
+#[cfg(not(windows))]
+const CLI_LOCATION: &str = "~/.local/bin/hull";
+#[cfg(windows)]
+const CLI_DIRECTORY: &str = r"%LOCALAPPDATA%\Hull\bin";
+#[cfg(not(windows))]
+const CLI_DIRECTORY: &str = "~/.local/bin";
+
+/// What the command line row knows about the user-level installation.
 enum CommandLine {
     Checking,
     Missing,
@@ -45,6 +58,7 @@ pub(crate) struct AboutWindow {
 }
 
 /// The pill behind the window buttons, sized from where this macOS version puts them.
+#[cfg(target_os = "macos")]
 fn controls_pill(window: &Window) -> Option<Div> {
     let RawWindowHandle::AppKit(handle) = HasWindowHandle::window_handle(window).ok()?.as_raw()
     else {
@@ -69,15 +83,26 @@ fn controls_pill(window: &Window) -> Option<Div> {
             .w(points(width))
             .h(points(f64::from(PILL_HEIGHT)))
             .rounded_full()
-            .bg(rgba(crate::theme::WINDOW_CONTROLS_PILL)),
+            .bg(gpui::rgba(crate::theme::WINDOW_CONTROLS_PILL)),
     )
+}
+
+#[cfg(not(target_os = "macos"))]
+fn controls_pill(_: &Window) -> Option<Div> {
+    None
 }
 
 /// The `hull` command bundled next to this app.
 fn bundled_cli() -> PathBuf {
     std::env::current_exe()
         .ok()
-        .and_then(|app| Some(app.parent()?.join("hull")))
+        .and_then(|app| {
+            Some(
+                app.parent()?
+                    .join("hull")
+                    .with_extension(std::env::consts::EXE_EXTENSION),
+            )
+        })
         .unwrap_or_default()
 }
 
@@ -138,7 +163,7 @@ impl AboutWindow {
         }));
     }
 
-    /// Links the `hull` command bundled next to this app into `~/.local/bin`.
+    /// Installs the `hull` command bundled next to this app.
     pub(crate) fn install_cli(&mut self, cx: &mut Context<Self>) {
         let Some(host) = cx.try_global::<crate::shell::RuntimeHostGlobal>() else {
             self.command_line = CommandLine::Failed("Hull is still starting.".into());
@@ -172,11 +197,12 @@ impl AboutWindow {
 
     fn render_cli(&self, theme: Theme, cx: &mut Context<Self>) -> Div {
         let (detail, color) = match &self.command_line {
-            CommandLine::Installed { on_path: true } => {
-                ("Installed at ~/.local/bin/hull".into(), theme.text_muted)
-            }
+            CommandLine::Installed { on_path: true } => (
+                format!("Installed at {CLI_LOCATION}").into(),
+                theme.text_muted,
+            ),
             CommandLine::Installed { on_path: false } => (
-                "Installed at ~/.local/bin/hull. Add ~/.local/bin to your PATH.".into(),
+                format!("Installed at {CLI_LOCATION}. Add {CLI_DIRECTORY} to your PATH.").into(),
                 theme.text_muted,
             ),
             CommandLine::Failed(error) => (error.clone(), theme.status_error),
@@ -221,17 +247,29 @@ impl AboutWindow {
         let progress = updater.progress();
         let (title, detail, button) = update_row_words(current, phase, found, progress, theme);
         let entity = self.updater.clone();
+        let release_page = found
+            .filter(|found| phase == Phase::Available && !updater.installs(found))
+            .map(|found| found.release_page().to_owned());
         let button = button.map(|(label, enabled)| {
             let variant = if phase == Phase::Available {
                 ActionVariant::Primary
             } else {
                 ActionVariant::Default
             };
+            let label = if release_page.is_some() {
+                "Open release"
+            } else {
+                label
+            };
             div().debug_selector(|| "about-update-action".into()).child(
                 action_button("update-action", variant, ActionSize::Small)
                     .label(label)
                     .disabled(!enabled)
                     .on_click(move |_, _, cx| {
+                        if let Some(url) = &release_page {
+                            cx.open_url(url);
+                            return;
+                        }
                         entity.update(cx, |updater, cx| {
                             if updater.phase() == Phase::Available {
                                 updater.install(cx);

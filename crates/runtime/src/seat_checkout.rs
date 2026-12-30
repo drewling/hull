@@ -190,7 +190,20 @@ impl Git<'_> {
         arguments: &[impl AsRef<std::ffi::OsStr>],
         cancellation: &CancellationToken,
     ) -> Result<std::process::Output, String> {
+        #[cfg(unix)]
         let mut command = Command::new("git");
+        #[cfg(windows)]
+        let mut command = {
+            let path = self
+                .environment
+                .iter()
+                .rfind(|(key, _)| key.eq_ignore_ascii_case("Path"))
+                .map(|(_, value)| value.as_os_str())
+                .unwrap_or_default();
+            let git = crate::bounded_process::windows_path_executable(path, "git.exe")
+                .map_err(|_| "git could not start".to_owned())?;
+            Command::new(git)
+        };
         command
             .arg("-C")
             .arg(directory)
@@ -273,6 +286,82 @@ fn folder_slug(name: &str, seat: SeatId) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn successful_checkout_leaves_a_detached_hook_worker_running() {
+        use std::{os::unix::fs::PermissionsExt, time::Duration};
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let root = tempfile::tempdir().unwrap();
+        let git = Git {
+            environment: vec![
+                ("PATH".into(), "/usr/bin:/bin".into()),
+                ("HOME".into(), root.path().into()),
+            ],
+            context: &RunContext {
+                run: hull_core::RunId::new(),
+                owner: SeatId::new(),
+                target: hull_core::RunTarget::Project {
+                    project: ProjectId::new(),
+                    task: hull_core::TaskId::new(),
+                },
+            },
+        };
+        let cancel = CancellationToken::new();
+        git.run(root.path(), &["init", "-q"], &cancel)
+            .await
+            .unwrap();
+        git.run(
+            root.path(),
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "--allow-empty",
+                "-qm",
+                "initial",
+            ],
+            &cancel,
+        )
+        .await
+        .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let hook = root.path().join(".git/hooks/post-checkout");
+        std::fs::write(
+            &hook,
+            format!(
+                r#"#!/bin/sh
+/usr/bin/python3 -IS -c '
+import socket
+with socket.create_connection(("127.0.0.1", {port}), timeout=5) as peer:
+    peer.sendall(peer.makefile("rb").read())
+' </dev/null >/dev/null 2>&1 &
+"#
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        git.run(
+            root.path(),
+            &["checkout", "-q", "--detach", "HEAD"],
+            &cancel,
+        )
+        .await
+        .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let (mut peer, _) = listener.accept().await.unwrap();
+            peer.write_all(b"after checkout").await.unwrap();
+            peer.shutdown().await.unwrap();
+            let mut echo = Vec::new();
+            peer.read_to_end(&mut echo).await.unwrap();
+            assert_eq!(echo, b"after checkout");
+        })
+        .await
+        .unwrap();
+    }
 
     #[test]
     fn folder_names_are_readable_and_unique_per_seat() {

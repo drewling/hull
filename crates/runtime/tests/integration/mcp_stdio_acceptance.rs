@@ -27,13 +27,7 @@ use tokio::{
 };
 
 async fn shell_environment(root: &Path) -> hull_runtime::ShellEnvironment {
-    hull_runtime::capture_login_shell_environment(
-        Path::new("/bin/sh"),
-        vec![("HOME".into(), root.as_os_str().to_owned())],
-        tokio_util::sync::CancellationToken::new(),
-    )
-    .await
-    .unwrap()
+    crate::shell_fixture::environment(root).await.unwrap()
 }
 
 #[cfg(unix)]
@@ -321,7 +315,7 @@ fn stdio_registration(
         environment.push((OsString::from("MCP_EXIT_NOTIFY"), address.into()));
     }
     let server = StdioServer {
-        program: "python3".into(),
+        program: crate::shell_fixture::PYTHON.into(),
         arguments: vec![fixture().into_os_string(), OsString::from("stdio")],
         working_directory: root.to_path_buf(),
         environment,
@@ -339,7 +333,7 @@ async fn start_http_fixture(
     call_gate: Option<std::net::SocketAddr>,
     environment: &[(&str, &Path)],
 ) -> (tokio::process::Child, String) {
-    let mut command = Command::new("python3");
+    let mut command = Command::new(crate::shell_fixture::PYTHON);
     command
         .arg(fixture())
         .arg("http")

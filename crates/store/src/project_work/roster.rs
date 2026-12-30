@@ -3,6 +3,7 @@ use super::{
     ProjectRoster, ProjectSeatCursor, ProjectSeatPage, SeatId, SeatRecord, Store, StoreError,
     Timestamp, TransactionBehavior, params, parse_id, parse_timestamp, validate_project_exists,
 };
+use crate::seat_working_directory::encode_checkout_path;
 use hull_core::{Actor, CreateSeatInput, PodId, RunId};
 use std::path::PathBuf;
 
@@ -115,9 +116,10 @@ fn insert_seat(
             )));
         }
     }
+    let checkout = checkout.as_deref().map(encode_checkout_path);
     transaction.execute(
         "INSERT INTO seats(id,project_id,name,role,created_at,model_route_current_json,icon,role_prompt,pod_id,checkout_path,first_brief) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
-        params![seat.to_string(), project.to_string(), name, role, Timestamp::now().to_string(), initial_model, icon, role_prompt, pod.map(|id| id.to_string()), checkout.as_deref().map(|path| std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str())), first_brief],
+        params![seat.to_string(), project.to_string(), name, role, Timestamp::now().to_string(), initial_model, icon, role_prompt, pod.map(|id| id.to_string()), checkout, first_brief],
     )?;
     Ok(())
 }

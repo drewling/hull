@@ -1,9 +1,12 @@
 //! OAuth for Streamable HTTP servers: a file credential store and the loopback browser sign-in.
 
 use hull_core::oauth_callback::{CONNECTION_TIMEOUT, Header, MAX_ATTEMPTS};
+#[cfg(windows)]
+use hull_dpapi::Purpose;
+#[cfg(unix)]
+use std::os::unix::fs::DirBuilderExt as _;
 use std::{
     io::{self, Write as _},
-    os::unix::fs::DirBuilderExt as _,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -47,12 +50,25 @@ impl FileCredentialStore {
             .0
             .parent()
             .ok_or_else(|| io::Error::other("no directory"))?;
+        #[cfg(unix)]
         std::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(directory)?;
+        #[cfg(windows)]
+        std::fs::create_dir_all(directory)?;
         let mut file = tempfile::NamedTempFile::new_in(directory)?;
-        file.write_all(&serde_json::to_vec(credentials).map_err(io::Error::other)?)?;
+        let plaintext = serde_json::to_vec(credentials).map_err(io::Error::other)?;
+        #[cfg(windows)]
+        let bytes = {
+            let mut plaintext = plaintext;
+            let result = hull_dpapi::protect_current_user(Purpose::McpOAuthCredential, &plaintext);
+            plaintext.fill(0);
+            result?
+        };
+        #[cfg(unix)]
+        let bytes = plaintext;
+        file.write_all(&bytes)?;
         file.as_file().sync_all()?;
         file.persist(&self.0).map_err(|error| error.error)?;
         Ok(())
@@ -60,9 +76,25 @@ impl FileCredentialStore {
 
     fn read(&self) -> io::Result<Option<StoredCredentials>> {
         match std::fs::read(&self.0) {
-            Ok(bytes) => Ok(Some(
-                serde_json::from_slice(&bytes).map_err(io::Error::other)?,
-            )),
+            Ok(bytes) => {
+                #[cfg(windows)]
+                {
+                    let mut plaintext = hull_dpapi::unprotect_current_user(
+                        Purpose::McpOAuthCredential,
+                        &bytes,
+                        1_048_576,
+                    )?;
+                    let parsed = serde_json::from_slice(&plaintext).map_err(io::Error::other);
+                    plaintext.fill(0);
+                    parsed.map(Some)
+                }
+                #[cfg(unix)]
+                {
+                    serde_json::from_slice(&bytes)
+                        .map(Some)
+                        .map_err(io::Error::other)
+                }
+            }
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }
@@ -266,10 +298,21 @@ mod tests {
 
         let loaded = store.load().await.unwrap().unwrap();
         assert_eq!(loaded.client_id, "client");
+        #[cfg(unix)]
         let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt as _;
+        #[cfg(unix)]
         assert_eq!(mode(&directory), 0o700);
+        #[cfg(unix)]
         assert_eq!(mode(&store.0), 0o600);
+        #[cfg(windows)]
+        assert!(
+            !std::fs::read(&store.0)
+                .unwrap()
+                .windows(6)
+                .any(|part| part == b"client")
+        );
         let old_secret = store.0.with_extension("secret");
         std::fs::write(&old_secret, "old").unwrap();
         store.clear().await.unwrap();

@@ -127,25 +127,28 @@ fn grep_searches_large_files_in_every_output_mode() {
 fn grep_discloses_unreadable_files_and_oversized_lines() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("unreadable.txt");
-    fs::write(&path, "needle\n").unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o0)).unwrap();
+    #[cfg(unix)]
+    {
+        fs::write(&path, "needle\n").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o0)).unwrap();
 
-    let output = grep_sync(
-        temp.path(),
-        None,
-        "needle",
-        None,
-        false,
-        0,
-        "files_with_matches",
-        250,
-    )
-    .unwrap();
+        let output = grep_sync(
+            temp.path(),
+            None,
+            "needle",
+            None,
+            false,
+            0,
+            "files_with_matches",
+            250,
+        )
+        .unwrap();
 
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-    assert!(output.contains("Search incomplete"), "got: {output}");
-    assert!(output.contains("matches may be missing"), "got: {output}");
-    assert_ne!(output, "No matches.");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(output.contains("Search incomplete"), "got: {output}");
+        assert!(output.contains("matches may be missing"), "got: {output}");
+        assert_ne!(output, "No matches.");
+    }
 
     // A line over the memory limit is disclosed the same way.
     let long = "x".repeat(crate::MAX_PROJECT_FILE_BYTES + 1);

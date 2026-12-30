@@ -1,5 +1,7 @@
+#[cfg(unix)]
+use hull_core::ProjectRelativePath;
 use hull_core::{
-    CreateWorkInput, Message, ProjectId, ProjectRelativePath, Role, RunId, Scope, SeatId, TaskId,
+    CreateWorkInput, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId,
     WorkEvidenceArtifactSelection,
 };
 use hull_providers::{ProviderId, Route, RouteId};
@@ -50,7 +52,7 @@ async fn ordinary_final_answer_keeps_a_file_deliverable_path_and_its_path_contex
             &context.working_directory,
             std::path::Path::new(relative_path)
         ),
-        deliverable
+        deliverable.canonicalize().unwrap()
     );
 }
 

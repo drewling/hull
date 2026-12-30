@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Hull crates depend only along core <- store/providers/mcp/voice <- runtime <- app/cli;
+# Windows providers and MCP may use the leaf DPAPI adapter directly.
 # app and cli may also use voice directly (dictation, model install); app also uses the hull-cli
 # library to serve CLI commands in the running app.
 # Surface-only externals stay in hull-app and hull-cli.
@@ -7,8 +8,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 cargo metadata --locked --format-version 1 --no-deps | jq -r '
   def allowed: {
-    "hull-core": [], "hull-store": ["hull-core"], "hull-providers": ["hull-core"],
-    "hull-mcp": ["hull-core"], "hull-voice": ["hull-core"],
+    "hull-core": [], "hull-dpapi": [], "hull-store": ["hull-core"],
+    "hull-providers": ["hull-core", "hull-dpapi"],
+    "hull-mcp": ["hull-core", "hull-dpapi"], "hull-voice": ["hull-core"],
     "hull-runtime": ["hull-keychain", "hull-core", "hull-store", "hull-providers", "hull-mcp", "hull-voice"],
     "hull-cli": ["hull-core", "hull-runtime", "hull-voice"],
     "hull-app": ["hull-cli", "hull-core", "hull-runtime", "hull-voice"]

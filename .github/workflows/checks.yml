@@ -42,6 +42,7 @@ jobs:
         run: |
           # Compare the actual merge tree. Missing history, manual runs and releases get all checks.
           if [[ "$RELEASE" == false && -n "$BASE" ]] &&
+             git diff --quiet --no-renames "$BASE" HEAD -- docs/windows-preview.md &&
              git diff --quiet --no-renames "$BASE" HEAD -- . ':!website/' ':!guide/' ':!docs/' \
                ':(exclude,glob)*.md' ':!scripts/check-design' ':!scripts/check_design_layout.py' \
                ':!.github/workflows/design.yml' ':!.github/workflows/pages.yml' ':!.github/workflows/release.yml'; then
@@ -115,3 +116,70 @@ jobs:
       - *cache
       - name: Run tests
         run: scripts/test --profile ci ${{ matrix.scope }}
+
+  windows-build:
+    name: Windows x64 build
+    needs: changes
+    # Main CI gates Mac publication. Validate the Windows preview only on PRs.
+    if: github.event_name == 'pull_request' && needs.changes.outputs.skip_rust != 'true'
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      RUSTC_WRAPPER: ""
+    steps:
+      - *checkout
+      - name: Check Windows app and CLI
+        run: cargo check --locked -p hull-app -p hull-cli
+      - name: Build self-contained Windows app and CLI
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --locked --release -p hull-app -p hull-cli
+      - name: Build self-contained managed updater
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --locked --release -p hull-runtime --bin hull-updater --features windows-updater
+      - name: Windows tests
+        run: cargo test --locked --no-fail-fast -p hull-store -p hull-dpapi -p hull-keychain -p hull-mcp -p hull-providers -p hull-runtime -p hull-cli
+      - name: Test Windows transcript links and updater ordering
+        run: >-
+          cargo test --locked -p hull-app --bin hull-app -- --exact
+          transcript::links::tests::windows_file_links_resolve_drive_paths_and_refuse_device_paths
+          transcript::links::tests::system_open_refuses_executables_and_symlinks_to_them
+          updater::tests::update_helper_waits_for_active_work
+      - name: Lint Windows code and tests
+        if: ${{ !cancelled() }}
+        run: cargo clippy --locked -p hull-store -p hull-dpapi -p hull-keychain -p hull-mcp -p hull-providers -p hull-runtime -p hull-cli --all-targets -- -D warnings
+      - name: Download pinned Windows Cua Driver
+        if: github.event_name == 'pull_request'
+        shell: pwsh
+        run: |
+          $name = 'cua-driver-rs-0.73.3-windows-x86_64.zip'
+          $archive = Join-Path $env:RUNNER_TEMP $name
+          $url = "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.73.3/$name"
+          Invoke-WebRequest $url -OutFile $archive
+          $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant()
+          if ($actual -ne 'c0ee69bde9d6c28b269b75863539708b2fed0dcefd8e3ce88e35bf06aae9c183') {
+            throw 'Cua Driver archive failed its pinned SHA-256.'
+          }
+      - name: Package Windows x64 preview
+        if: github.event_name == 'pull_request'
+        shell: pwsh
+        run: |
+          python scripts/windows/package-preview.py --bin-dir target/release `
+            --driver-zip (Join-Path $env:RUNNER_TEMP 'cua-driver-rs-0.73.3-windows-x86_64.zip') `
+            --output preview --source-sha $env:GITHUB_SHA
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Smoke packaged Windows x64 preview
+        if: github.event_name == 'pull_request'
+        shell: pwsh
+        run: |
+          $metadata = Get-Content preview/BUILD.json -Raw | ConvertFrom-Json
+          $extracted = Join-Path $env:RUNNER_TEMP 'hull-preview-smoke'
+          Expand-Archive -LiteralPath (Join-Path 'preview' $metadata.archive) -DestinationPath $extracted
+          & (Join-Path $extracted 'hull-app.exe') --help
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged Hull desktop did not start.' }
+          $env:HULL_DATA_DIR = Join-Path $env:RUNNER_TEMP 'hull-preview-smoke-data'
+          $projects = & (Join-Path $extracted 'hull.exe') projects --json | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $projects.projects.Count -ne 0) {
+            throw 'Packaged Hull CLI did not open an empty isolated profile.'
+          }
