@@ -191,7 +191,7 @@ fn bound_locations_cannot_overlap_an_installation_slot() {
     assert!(err.to_string().contains("overlap the installation slots"));
 }
 
-fn private_database(profile: &Path) {
+pub(super) fn private_database(profile: &Path) {
     let dir = hull_store::prepare_data_root(profile)
         .unwrap()
         .try_clone_directory()

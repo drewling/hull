@@ -44,16 +44,16 @@ pub fn protect_current_user(purpose: Purpose, plaintext: &[u8]) -> io::Result<Ve
             "plaintext size is outside the supported bound",
         ));
     }
-    let mut input = blob_from(plaintext)?;
-    let mut entropy = blob_from(purpose.entropy())?;
+    let input = blob_from(plaintext)?;
+    let entropy = blob_from(purpose.entropy())?;
     let mut protected = LocalBlob::new(false);
     // SAFETY: all input blobs live across the call, reserved and prompt are null, and the
     // output blob is released with LocalFree below. No machine-scope flag is supplied.
     let ok = unsafe {
         CryptProtectData(
-            &mut input,
+            &input,
             ptr::null(),
-            &mut entropy,
+            &entropy,
             ptr::null_mut(),
             ptr::null(),
             CRYPTPROTECT_UI_FORBIDDEN,
@@ -109,15 +109,15 @@ pub fn unprotect_current_user(
     {
         return Err(invalid_data("DPAPI envelope length is invalid"));
     }
-    let mut ciphertext = blob_from(&envelope[HEADER_BYTES..])?;
-    let mut entropy = blob_from(purpose.entropy())?;
+    let ciphertext = blob_from(&envelope[HEADER_BYTES..])?;
+    let entropy = blob_from(purpose.entropy())?;
     let mut plaintext = LocalBlob::new(true);
     // SAFETY: input and entropy blobs remain valid across the call. Output is released below.
     let ok = unsafe {
         CryptUnprotectData(
-            &mut ciphertext,
+            &ciphertext,
             ptr::null_mut(),
-            &mut entropy,
+            &entropy,
             ptr::null_mut(),
             ptr::null(),
             CRYPTPROTECT_UI_FORBIDDEN,

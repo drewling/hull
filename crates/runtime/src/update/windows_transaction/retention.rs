@@ -118,12 +118,7 @@ mod tests {
     fn three_updates_keep_only_the_latest_rollback_pair() {
         let (scratch, root) = installation();
         let profile = scratch.path().join("profile");
-        let guard = hull_store::prepare_data_root(&profile).unwrap();
-        let directory = guard.try_clone_directory().unwrap();
-        for file in ["hull.sqlite", "hull.sqlite.lock"] {
-            drop(hull_store::create_private_staging_file(&directory, file).unwrap());
-        }
-        drop(hull_store::Store::open(profile.join("hull.sqlite")).unwrap());
+        super::super::profile_tests::private_database(&profile);
         let unrelated = root.join("update-retained-user");
         fs::create_dir(&unrelated).unwrap();
         let transaction = Transaction::open_for_profile(&root, &profile, &profile).unwrap();
