@@ -333,7 +333,13 @@ mod tests {
         std::fs::write(
             &hook,
             format!(
-                "#!/bin/sh\n/usr/bin/nc -w 5 127.0.0.1 {port} </dev/null >received 2>/dev/null &\n"
+                r#"#!/bin/sh
+/usr/bin/python3 -IS -c '
+import socket
+with socket.create_connection(("127.0.0.1", {port}), timeout=5) as peer:
+    peer.sendall(peer.makefile("rb").read())
+' </dev/null >/dev/null 2>&1 &
+"#
             ),
         )
         .unwrap();
@@ -349,14 +355,12 @@ mod tests {
             let (mut peer, _) = listener.accept().await.unwrap();
             peer.write_all(b"after checkout").await.unwrap();
             peer.shutdown().await.unwrap();
-            peer.read_to_end(&mut Vec::new()).await.unwrap();
+            let mut echo = Vec::new();
+            peer.read_to_end(&mut echo).await.unwrap();
+            assert_eq!(echo, b"after checkout");
         })
         .await
         .unwrap();
-        assert_eq!(
-            std::fs::read(root.path().join("received")).unwrap(),
-            b"after checkout"
-        );
     }
 
     #[test]
