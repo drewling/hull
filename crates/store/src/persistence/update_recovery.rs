@@ -2,7 +2,7 @@
 
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, Read},
+    io::{self, Read, Seek},
     mem::size_of,
     os::windows::{
         fs::{MetadataExt, OpenOptionsExt},
@@ -18,12 +18,13 @@ use rusqlite::{
 };
 use sha2::{Digest, Sha256};
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, FileIdInfo, GetFileInformationByHandleEx,
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_FLAG_ON_CLOSE, FILE_DISPOSITION_INFO_EX,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    FileDispositionInfoEx, FileIdInfo, GetFileInformationByHandleEx, SetFileInformationByHandle,
 };
 
 use super::{BUSY_TIMEOUT, COORDINATOR_LOCK_WAIT, HULL_APPLICATION_ID, acquire_coordinator_lock};
-use crate::{DataRootGuard, create_private_staging_file, prepare_data_root};
+use crate::{DataRootGuard, prepare_data_root};
 
 const DATABASE: &str = "hull.sqlite";
 
@@ -84,26 +85,75 @@ impl UpdateStore {
         Ok((id.VolumeSerialNumber, id.FileId.Identifier))
     }
 
-    /// Creates an owner-only standalone SQLite snapshot, including committed WAL pages.
+    /// Keep the snapshot delete-on-close until the caller durably publishes its record.
+    /// The kernel closes the handle even if the updater dies without running destructors.
     ///
     /// # Errors
-    /// Returns an error if the source is unavailable, a snapshot already exists, or SQLite fails.
-    pub fn snapshot(&self, name: &str) -> io::Result<ContentHash> {
+    /// Fails if the WAL is busy, the snapshot cannot be verified, or publication fails.
+    pub fn snapshot(
+        &self,
+        name: &str,
+        publish: impl FnOnce(ContentHash) -> io::Result<()>,
+    ) -> io::Result<()> {
         self._root_guard.verify_database(DATABASE)?;
-        let file = create_private_staging_file(&self.directory, name)?;
-        drop(file);
-        let source = read_database(&self.root.join(DATABASE))?;
-        let path = self.root.join(name);
-        let mut snapshot = write_database(&path)?;
-        copy_database(&source, &mut snapshot)?;
-        snapshot
-            .pragma_update(None, "journal_mode", "DELETE")
+        let path = self.root.join(DATABASE);
+        // SQLite cannot reopen a delete-on-close destination. With the coordinator
+        // locked, flush committed WAL pages before copying the pinned database.
+        let source = write_database(&path)?;
+        let busy: i64 = source
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
             .map_err(io::Error::other)?;
-        validate_contents(&snapshot)?;
-        drop(snapshot);
-        let mut file = plain_file(&path, true)?;
-        file.sync_all()?;
-        hash_file(&mut file)
+        if busy != 0 {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        validate_contents(&source)?;
+        drop(source);
+        let mut source = plain_file(&path)?;
+        for suffix in ["-wal", "-journal"] {
+            match fs::symlink_metadata(self.root.join(format!("{DATABASE}{suffix}"))) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Ok(metadata) if metadata.len() == 0 => ensure_plain(&metadata)?,
+                _ => return Err(invalid("update source is not fully checkpointed")),
+            }
+        }
+        let expected = hash_file(&mut source)?;
+        source.rewind()?;
+        self.write_snapshot(name, &mut source, expected, publish)
+    }
+
+    fn write_snapshot(
+        &self,
+        name: &str,
+        source: &mut impl Read,
+        expected: ContentHash,
+        publish: impl FnOnce(ContentHash) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let mut snapshot = self._root_guard.temporary_snapshot(name)?;
+        io::copy(source, &mut snapshot)?;
+        snapshot.sync_all()?;
+        snapshot.rewind()?;
+        if hash_file(&mut snapshot)? != expected {
+            return Err(invalid("incomplete update snapshot"));
+        }
+        publish(expected)?;
+        // Clear FILE_DELETE_ON_CLOSE on this handle only. If this fails, the
+        // pre-switch pending record is recoverable even without its snapshot.
+        let disposition = FILE_DISPOSITION_INFO_EX {
+            Flags: FILE_DISPOSITION_FLAG_ON_CLOSE,
+        };
+        // SAFETY: The live handle has DELETE access and the buffer matches FileDispositionInfoEx.
+        if unsafe {
+            SetFileInformationByHandle(
+                snapshot.as_raw_handle(),
+                FileDispositionInfoEx,
+                (&raw const disposition).cast(),
+                size_of::<FILE_DISPOSITION_INFO_EX>() as u32,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
     }
 
     /// Removes a private snapshot from this locked profile only if its bytes still match.
@@ -138,7 +188,7 @@ impl UpdateStore {
         }
         let path = self.root.join(name);
         self._root_guard.verify_database(name)?;
-        let mut pinned = plain_file(&path, false)?;
+        let mut pinned = plain_file(&path)?;
         if &hash_file(&mut pinned)? != expected {
             return Err(invalid("update database snapshot digest changed"));
         }
@@ -149,7 +199,7 @@ impl UpdateStore {
                 Ok(_) => return Err(invalid("update snapshot is not a standalone database")),
             }
         }
-        let source = read_database(&path)?;
+        let source = read_snapshot(&path)?;
         validate_contents(&source)?;
         // The candidate may have changed the destination since the snapshot.
         self._root_guard.verify_database(DATABASE)?;
@@ -178,15 +228,10 @@ fn ensure_plain(metadata: &fs::Metadata) -> io::Result<()> {
     Err(invalid("expected a plain update database file"))
 }
 
-fn plain_file(path: &Path, write: bool) -> io::Result<File> {
+fn plain_file(path: &Path) -> io::Result<File> {
     let file = OpenOptions::new()
         .read(true)
-        .write(write)
-        .share_mode(if write {
-            FILE_SHARE_READ | FILE_SHARE_WRITE
-        } else {
-            FILE_SHARE_READ
-        })
+        .share_mode(FILE_SHARE_READ)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)?;
     ensure_plain(&file.metadata()?)?;
@@ -205,9 +250,16 @@ fn hash_file(file: &mut File) -> io::Result<ContentHash> {
     }
 }
 
-fn read_database(path: &Path) -> io::Result<Connection> {
-    let source = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(io::Error::other)?;
+fn read_snapshot(path: &Path) -> io::Result<Connection> {
+    // This hash-verified, pinned copy may retain the WAL header. Do not create
+    // fresh WAL or shared-memory files beside a standalone rollback snapshot.
+    let mut uri = url::Url::from_file_path(path).map_err(|()| invalid("invalid snapshot path"))?;
+    uri.set_query(Some("immutable=1"));
+    let source = Connection::open_with_flags(
+        uri.as_str(),
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+    )
+    .map_err(io::Error::other)?;
     source
         .busy_timeout(BUSY_TIMEOUT)
         .map_err(io::Error::other)?;
@@ -252,4 +304,63 @@ fn validate_contents(database: &Connection) -> io::Result<()> {
 
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    #[test]
+    fn unpublished_snapshot_is_removed_after_partial_write_and_process_exit() {
+        const CHILD: &str = "HULL_SNAPSHOT_EXIT_FIXTURE";
+        const NAME: &str = "update-01900000000070008000000000000000.sqlite";
+        if let Some(directory) = std::env::var_os(CHILD) {
+            let store = UpdateStore::lock(Path::new(&directory)).unwrap();
+            store.snapshot(NAME, |_| std::process::exit(42)).unwrap();
+            panic!("snapshot publication did not run");
+        }
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = scratch.path().join("profile");
+        let guard = prepare_data_root(&profile).unwrap();
+        let directory = guard.try_clone_directory().unwrap();
+        for name in [DATABASE, "hull.sqlite.lock"] {
+            drop(crate::create_private_staging_file(&directory, name).unwrap());
+        }
+        drop(crate::Store::open(profile.join(DATABASE)).unwrap());
+        for name in ["hull.sqlite-shm", "hull.sqlite-wal"] {
+            if !profile.join(name).exists() {
+                drop(crate::create_private_staging_file(&directory, name).unwrap());
+            }
+        }
+        let unrelated = profile.join("update-01900000000070008000000000000001.sqlite");
+        fs::write(&unrelated, b"unrelated").unwrap();
+        let store = UpdateStore::lock(&profile).unwrap();
+        let short = store.write_snapshot(
+            NAME,
+            &mut &b"partial"[..],
+            ContentHash::sha256(b"complete"),
+            |_| panic!("published a partial snapshot"),
+        );
+        assert_eq!(short.unwrap_err().kind(), io::ErrorKind::InvalidData);
+        drop(store);
+        assert!(!profile.join(NAME).exists());
+        let status = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg(std::thread::current().name().unwrap())
+            .env(CHILD, &profile)
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(42));
+        let restarted = UpdateStore::lock(&profile).unwrap();
+        assert!(!profile.join(NAME).exists());
+        assert_eq!(fs::read(unrelated).unwrap(), b"unrelated");
+        fs::write(profile.join(NAME), b"changed").unwrap();
+        let collision =
+            restarted.write_snapshot(NAME, &mut &b"new"[..], ContentHash::sha256(b"new"), |_| {
+                panic!("overwrote an existing file")
+            });
+        assert_eq!(collision.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(profile.join(NAME)).unwrap(), b"changed");
+    }
 }

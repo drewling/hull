@@ -113,13 +113,18 @@ impl PinnedDataRoot {
     pub(crate) fn verify_database(&self, name: &str) -> io::Result<()> {
         let sid = current_user_sid()?;
         for suffix in ["", "-wal", "-shm", "-journal"] {
-            let file =
-                match open_relative(&self.directory, &format!("{name}{suffix}"), FILE_OPEN, None) {
-                    Err(error) if !suffix.is_empty() && error.kind() == io::ErrorKind::NotFound => {
-                        continue;
-                    }
-                    result => result?,
-                };
+            let file = match open_relative(
+                &self.directory,
+                &format!("{name}{suffix}"),
+                FILE_OPEN,
+                None,
+                0,
+            ) {
+                Err(error) if !suffix.is_empty() && error.kind() == io::ErrorKind::NotFound => {
+                    continue;
+                }
+                result => result?,
+            };
             verify_private_file(&file, &sid, true)?;
         }
         Ok(())
@@ -429,10 +434,14 @@ fn ntstatus_error(status: i32) -> io::Error {
     io::Error::from_raw_os_error(unsafe { RtlNtStatusToDosError(status) } as i32)
 }
 
-pub(crate) fn create_private_staging_file(parent: &File, name: &str) -> io::Result<File> {
+pub(crate) fn create_private_staging_file(
+    parent: &File,
+    name: &str,
+    options: u32,
+) -> io::Result<File> {
     let sid = current_user_sid()?;
     let descriptor = private_security_descriptor(&sid, false)?;
-    let file = open_relative(parent, name, FILE_CREATE, Some(&descriptor))?;
+    let file = open_relative(parent, name, FILE_CREATE, Some(&descriptor), options)?;
     verify_private_file(&file, &sid, false)?;
     Ok(file)
 }
@@ -442,6 +451,7 @@ fn open_relative(
     name: &str,
     disposition: u32,
     security_descriptor: Option<&LocalSecurityDescriptor>,
+    options: u32,
 ) -> io::Result<File> {
     validate_leaf_name(name)?;
     let mut wide: Vec<u16> = name.encode_utf16().collect();
@@ -492,7 +502,10 @@ fn open_relative(
             FILE_ATTRIBUTE_NORMAL,
             share_access,
             disposition,
-            FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+            FILE_NON_DIRECTORY_FILE
+                | FILE_OPEN_REPARSE_POINT
+                | FILE_SYNCHRONOUS_IO_NONALERT
+                | options,
             ptr::null(),
             0,
         )
@@ -852,9 +865,9 @@ mod private_acl_tests {
         fs::write(&file, b"shared").unwrap();
         set_test_dacl(&file, &shared, true);
         let dir = root.try_clone_directory().unwrap();
-        drop(create_private_staging_file(&dir, "hull.sqlite").unwrap());
+        drop(crate::create_private_staging_file(&dir, "hull.sqlite").unwrap());
         root.verify_database("hull.sqlite").unwrap();
-        drop(create_private_staging_file(&dir, "hull.sqlite-wal").unwrap());
+        drop(crate::create_private_staging_file(&dir, "hull.sqlite-wal").unwrap());
         set_test_dacl(&path.join("hull.sqlite-wal"), &shared, true);
         assert!(root.verify_database("hull.sqlite").is_err());
     }

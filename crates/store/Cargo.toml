@@ -21,6 +21,7 @@ tracing = { workspace = true }
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+url.workspace = true
 rusqlite = { workspace = true, features = ["backup"] }
 windows-sys = { version = "0.61.2", features = [
     "Wdk_Foundation",

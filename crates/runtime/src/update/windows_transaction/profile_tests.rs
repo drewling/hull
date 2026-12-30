@@ -214,7 +214,14 @@ fn rollback_rechecks_the_destination_before_copying_data() {
     let guard = hull_store::prepare_data_root(&profile).unwrap();
     private_database(&profile);
     let store = hull_store::update_recovery::UpdateStore::lock(&profile).unwrap();
-    let digest = store.snapshot("backup.sqlite").unwrap();
+    let mut digest = None;
+    store
+        .snapshot("backup.sqlite", |hash| {
+            digest = Some(hash);
+            Ok(())
+        })
+        .unwrap();
+    let digest = digest.unwrap();
     grant_everyone_read(&profile.join("hull.sqlite"), &guard);
     assert!(
         store
@@ -223,4 +230,39 @@ fn rollback_rechecks_the_destination_before_copying_data() {
             .to_string()
             .contains("unexpected ACEs")
     );
+}
+
+#[test]
+fn published_snapshot_includes_committed_wal_pages_without_sidecars() {
+    let scratch = tempfile::tempdir().unwrap();
+    let profile = scratch.path().join("profile #1");
+    private_database(&profile);
+    let db = rusqlite::Connection::open(profile.join("hull.sqlite")).unwrap();
+    db.execute_batch("PRAGMA wal_autocheckpoint=0; CREATE TABLE proof(value TEXT); INSERT INTO proof VALUES ('committed');").unwrap();
+    db.set_db_config(
+        rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+        true,
+    )
+    .unwrap();
+    drop(db);
+    assert!(fs::metadata(profile.join("hull.sqlite-wal")).unwrap().len() > 0);
+    let store = hull_store::update_recovery::UpdateStore::lock(&profile).unwrap();
+    let mut digest = None;
+    store
+        .snapshot("backup.sqlite", |hash| {
+            digest = Some(hash);
+            Ok(())
+        })
+        .unwrap();
+    let db = rusqlite::Connection::open(profile.join("hull.sqlite")).unwrap();
+    db.execute_batch("DELETE FROM proof").unwrap();
+    drop(db);
+    store.restore("backup.sqlite", &digest.unwrap()).unwrap();
+    let db = rusqlite::Connection::open(profile.join("hull.sqlite")).unwrap();
+    let value: String = db
+        .query_row("SELECT value FROM proof", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(value, "committed");
+    assert!(!profile.join("backup.sqlite-wal").exists());
+    assert!(!profile.join("backup.sqlite-shm").exists());
 }
