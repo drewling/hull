@@ -277,7 +277,7 @@ fn briefing_empty(cx: &gpui::App) -> gpui::Div {
 }
 
 /// A question still waiting on the user; blocked work without one is an update.
-fn is_question(item: &BriefingItem) -> bool {
+pub(super) fn is_question(item: &BriefingItem) -> bool {
     item.kind == BriefingKind::Waiting && item.decision.is_some()
 }
 
