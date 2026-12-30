@@ -256,12 +256,12 @@ impl Transaction {
         if !transaction.marker(PENDING)? {
             return transaction.recover().map(|recovery| (recovery, None));
         }
-        let (profile, working_dir) = transaction
-            .pending_binding()?
+        let profile = transaction
+            .pending_profile()?
             .ok_or_else(|| invalid("pending managed update has no profile binding"))?;
-        let recovery = transaction
-            .bind_profile(&profile, &working_dir)?
-            .recover()?;
+        // Recovery launches no child. The original working directory may be gone;
+        // the absolute profile is the only directory the rollback needs to bind.
+        let recovery = transaction.bind_profile(&profile, &profile)?.recover()?;
         Ok((recovery, Some(profile)))
     }
 
@@ -326,17 +326,25 @@ impl Transaction {
             return Ok(Recovery::NoUpdate);
         }
 
+        let pending = self.pending_store()?;
         match self.layout()? {
             [true, true, false] => {}
             [false, true, true] => self.rename(PREVIOUS, INSTALLED)?,
             [true, false, true] => {
                 // Restore while the candidate still occupies the live slot. If moving it succeeds,
                 // a later recovery can finish the directory switch without restoring data again.
-                let _store = self.restore_pending_store()?;
+                if let Some((store, record)) = &pending {
+                    store.restore(&record.snapshot_name(), &record.digest)?;
+                }
                 self.rename(INSTALLED, STAGED)?;
                 self.rename(PREVIOUS, INSTALLED)?;
             }
             _ => return Err(invalid("unexpected update layout")),
+        }
+        // Only the original installation is live now. A crash before marker removal
+        // resumes in the pre-switch layout and never needs to restore the snapshot again.
+        if let Some((store, record)) = &pending {
+            store.discard_snapshot(&record.snapshot_name(), &record.digest)?;
         }
         fs::remove_file(self.root.join(PENDING))?;
         Ok(Recovery::Restored)

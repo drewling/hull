@@ -6,7 +6,7 @@ use hull_runtime::update::windows_transaction::{Recovery, Transaction};
 
 #[test]
 fn managed_launch_recovers_an_interrupted_slot_switch_with_its_bound_profile() {
-    for activated in [false, true] {
+    for (retired, activated) in [(false, false), (true, false), (true, true)] {
         let scratch = tempfile::tempdir().unwrap();
         let root = scratch.path().join("managed");
         let profile = scratch.path().join("bound profile");
@@ -59,11 +59,25 @@ fn managed_launch_recovers_an_interrupted_slot_switch_with_its_bound_profile() {
 
         let transaction = Transaction::open_for_profile(&root, &profile, &working).unwrap();
         transaction.begin_with_store().unwrap();
-        transaction.retire_installed().unwrap();
+        let snapshot = fs::read_dir(&profile)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| {
+                path.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("update-")
+                    && path.extension().is_some_and(|ext| ext == "sqlite")
+            })
+            .unwrap();
+        if retired {
+            transaction.retire_installed().unwrap();
+        }
         if activated {
             transaction.activate_staged().unwrap();
         }
         drop(transaction);
+        fs::remove_dir(&working).unwrap();
 
         assert_eq!(
             Transaction::recover_for_managed_launch(&root).unwrap(),
@@ -73,6 +87,8 @@ fn managed_launch_recovers_an_interrupted_slot_switch_with_its_bound_profile() {
             fs::read(root.join("installed/hull-app.exe")).unwrap(),
             b"original"
         );
+        assert!(!working.exists());
+        assert!(!snapshot.exists());
         assert!(!root.join("update.pending").exists());
         assert_eq!(
             Transaction::recover_for_managed_launch(&root).unwrap(),
