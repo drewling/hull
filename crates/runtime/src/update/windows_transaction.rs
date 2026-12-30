@@ -206,7 +206,13 @@ impl Transaction {
     /// Returns an error if either path cannot be pinned, the profile cannot be used safely,
     /// or a path lies inside a directory that may be moved by the update.
     pub fn open_for_profile(root: &Path, profile: &Path, working_dir: &Path) -> io::Result<Self> {
-        Self::open(root)?.bind_profile(profile, working_dir)
+        let transaction = Self::open(root)?.bind_profile(profile, working_dir)?;
+        // Preflight the live database for a new update. Recovery instead verifies the
+        // bound snapshot at the point it is needed; never walk unrelated worktrees.
+        if let Some(guard) = &transaction._profile_guard {
+            guard.verify_database("hull.sqlite")?;
+        }
+        Ok(transaction)
     }
 
     fn bind_profile(mut self, profile: &Path, working_dir: &Path) -> io::Result<Self> {

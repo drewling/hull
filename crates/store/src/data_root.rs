@@ -38,6 +38,14 @@ impl DataRootGuard {
         self._pinned.verify_private()
     }
 
+    /// Checks only the SQLite database and any sidecars, relative to the pinned profile.
+    ///
+    /// # Errors
+    /// Rejects missing databases, reparse points and non-private files.
+    pub fn verify_database(&self, name: &str) -> io::Result<()> {
+        self._pinned.verify_database(name)
+    }
+
     /// Clones the pinned Windows directory handle for child-relative I/O.
     ///
     /// Keep this guard alive while using the cloned handle so its ancestor handles continue to

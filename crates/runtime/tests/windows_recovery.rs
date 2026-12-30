@@ -17,7 +17,41 @@ fn managed_launch_recovers_an_interrupted_slot_switch_with_its_bound_profile() {
                 .verify_private()
                 .unwrap();
         }
+        let profile_directory = hull_store::prepare_data_root(&profile).unwrap();
+        for name in ["hull.sqlite", "hull.sqlite.lock"] {
+            drop(
+                hull_store::create_private_staging_file(
+                    &profile_directory.try_clone_directory().unwrap(),
+                    name,
+                )
+                .unwrap(),
+            );
+        }
         drop(hull_store::Store::open(profile.join("hull.sqlite")).unwrap());
+        // SQLite can open both WAL sidecars while snapshotting. Elevated CI runners
+        // otherwise assign Administrators as the owner of new sidecar files.
+        for name in ["hull.sqlite-shm", "hull.sqlite-wal"] {
+            if !profile.join(name).exists() {
+                drop(
+                    hull_store::create_private_staging_file(
+                        &profile_directory.try_clone_directory().unwrap(),
+                        name,
+                    )
+                    .unwrap(),
+                );
+            }
+        }
+        // Junctions are common inside checkouts. They are not part of update state.
+        let worktrees = profile.join("worktrees");
+        fs::create_dir(&worktrees).unwrap();
+        assert!(
+            std::process::Command::new("cmd.exe")
+                .args(["/d", "/c", "mklink", "/J", "dependency", ".."])
+                .current_dir(&worktrees)
+                .status()
+                .unwrap()
+                .success()
+        );
         fs::create_dir(root.join("installed")).unwrap();
         fs::write(root.join("installed/hull-app.exe"), b"original").unwrap();
         fs::create_dir(root.join("staged")).unwrap();

@@ -28,10 +28,11 @@ use windows_sys::Win32::{
         SE_DACL_PROTECTED, TOKEN_QUERY, TOKEN_USER, TokenUser,
     },
     Storage::FileSystem::{
-        CreateFileW, FILE_ADD_FILE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL,
-        FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS,
-        FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY, FILE_SHARE_DELETE, FILE_SHARE_READ,
-        FILE_SHARE_WRITE, FileAttributeTagInfo, GetFileInformationByHandleEx,
+        CreateFileW, FILE_ADD_FILE, FILE_ALL_ACCESS, FILE_ATTRIBUTE_DIRECTORY,
+        FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY,
+        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FileAttributeTagInfo,
+        GetFileInformationByHandleEx,
     },
     System::Threading::{GetCurrentProcess, OpenProcessToken},
 };
@@ -107,6 +108,21 @@ pub(crate) struct PinnedDataRoot {
 impl PinnedDataRoot {
     pub(crate) fn verify_private(&self) -> io::Result<()> {
         verify_private_directory(&self.directory, &current_user_sid()?)
+    }
+
+    pub(crate) fn verify_database(&self, name: &str) -> io::Result<()> {
+        let sid = current_user_sid()?;
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            let file =
+                match open_relative(&self.directory, &format!("{name}{suffix}"), FILE_OPEN, None) {
+                    Err(error) if !suffix.is_empty() && error.kind() == io::ErrorKind::NotFound => {
+                        continue;
+                    }
+                    result => result?,
+                };
+            verify_private_file(&file, &sid, true)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn try_clone_directory(&self) -> io::Result<File> {
@@ -424,7 +440,7 @@ pub(crate) fn create_private_staging_file(parent: &File, name: &str) -> io::Resu
     let sid = current_user_sid()?;
     let descriptor = private_security_descriptor(&sid, false)?;
     let file = open_relative(parent, name, FILE_CREATE, Some(&descriptor))?;
-    verify_private_file(&file, &sid)?;
+    verify_private_file(&file, &sid, false)?;
     Ok(file)
 }
 
@@ -467,7 +483,7 @@ fn open_relative(
         )
     } else {
         (
-            GENERIC_READ | READ_CONTROL_ACCESS | SYNCHRONIZE_ACCESS,
+            FILE_READ_ATTRIBUTES_ACCESS | READ_CONTROL_ACCESS | SYNCHRONIZE_ACCESS,
             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
         )
     };
@@ -595,10 +611,11 @@ fn verify_private_directory(directory: &File, user_sid: &str) -> io::Result<()> 
         directory,
         user_sid,
         (CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE) as u8,
+        false,
     )
 }
 
-fn verify_private_file(file: &File, user_sid: &str) -> io::Result<()> {
+fn verify_private_file(file: &File, user_sid: &str, allow_inherited: bool) -> io::Result<()> {
     let mut tag = FILE_ATTRIBUTE_TAG_INFO::default();
     // SAFETY: tag is writable and file is an open handle.
     if unsafe {
@@ -618,10 +635,15 @@ fn verify_private_file(file: &File, user_sid: &str) -> io::Result<()> {
             "staged file is not a regular non-reparse file",
         ));
     }
-    verify_private_security(file, user_sid, 0)
+    verify_private_security(file, user_sid, 0, allow_inherited)
 }
 
-fn verify_private_security(file: &File, user_sid: &str, allowed_ace_flags: u8) -> io::Result<()> {
+fn verify_private_security(
+    file: &File,
+    user_sid: &str,
+    expected_ace_flags: u8,
+    allow_inherited: bool,
+) -> io::Result<()> {
     let mut owner = ptr::null_mut();
     let mut dacl = ptr::null_mut();
     let mut descriptor = ptr::null_mut();
@@ -654,7 +676,7 @@ fn verify_private_security(file: &File, user_sid: &str, allowed_ace_flags: u8) -
     let mut revision = 0u32;
     // SAFETY: descriptor came from successful GetSecurityInfo.
     if unsafe { GetSecurityDescriptorControl(descriptor.0, &mut control, &mut revision) } == 0
-        || control & SE_DACL_PROTECTED == 0
+        || (!allow_inherited && control & SE_DACL_PROTECTED == 0)
     {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -690,7 +712,13 @@ fn verify_private_security(file: &File, user_sid: &str, allowed_ace_flags: u8) -
     }
     // SAFETY: the generated protected DACL has one ACCESS_ALLOWED_ACE.
     let ace = unsafe { &*ace_ptr.cast::<ACCESS_ALLOWED_ACE>() };
-    if ace.Header.AceType != 0 || ace.Header.AceFlags & !allowed_ace_flags != 0 {
+    use windows_sys::Win32::Security::INHERITED_ACE;
+    if ace.Header.AceType != 0
+        || (ace.Header.AceFlags != expected_ace_flags
+            && (!allow_inherited
+                || ace.Header.AceFlags != (expected_ace_flags | INHERITED_ACE as u8)))
+        || ace.Mask != FILE_ALL_ACCESS
+    {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "entry DACL ACE is not a plain allow rule",
@@ -741,6 +769,102 @@ fn invalid_data(message: &'static str) -> io::Error {
 
 fn context(error: io::Error, operation: &'static str) -> io::Error {
     io::Error::new(error.kind(), format!("{operation}: {error}"))
+}
+
+#[cfg(test)]
+mod private_acl_tests {
+    use super::*;
+    use std::fs;
+    use windows_sys::Win32::{
+        Security::Authorization::SetNamedSecurityInfoW,
+        Security::{PROTECTED_DACL_SECURITY_INFORMATION, UNPROTECTED_DACL_SECURITY_INFORMATION},
+    };
+
+    fn set_test_dacl(path: &Path, sddl: &str, protected: bool) {
+        let descriptor = private_security_descriptor_from_sddl(sddl);
+        let mut present = 0;
+        let mut defaulted = 0;
+        let mut dacl = ptr::null_mut();
+        assert_ne!(
+            unsafe {
+                GetSecurityDescriptorDacl(descriptor.0, &mut present, &mut dacl, &mut defaulted)
+            },
+            0
+        );
+        assert_ne!(present, 0);
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let protection = if protected {
+            PROTECTED_DACL_SECURITY_INFORMATION
+        } else {
+            UNPROTECTED_DACL_SECURITY_INFORMATION
+        };
+        let status = unsafe {
+            SetNamedSecurityInfoW(
+                wide.as_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION | protection,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                dacl,
+                ptr::null(),
+            )
+        };
+        assert_eq!(status, 0, "{}", io::Error::from_raw_os_error(status as i32));
+    }
+
+    fn private_security_descriptor_from_sddl(sddl: &str) -> LocalSecurityDescriptor {
+        let wide: Vec<u16> = sddl.encode_utf16().chain(Some(0)).collect();
+        let mut descriptor = ptr::null_mut();
+        assert_ne!(
+            unsafe {
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    wide.as_ptr(),
+                    SDDL_REVISION_1,
+                    &mut descriptor,
+                    ptr::null_mut(),
+                )
+            },
+            0
+        );
+        LocalSecurityDescriptor(descriptor)
+    }
+
+    #[test]
+    fn private_root_requires_full_owner_rights_and_child_inheritance() {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("profile");
+        let root = prepare_data_root(&path).unwrap();
+        let sid = current_user_sid().unwrap();
+        assert!(root.verify_private().is_ok());
+
+        set_test_dacl(&path, &format!("D:P(A;OICI;FR;;;{sid})"), true);
+        assert!(root.verify_private().is_err());
+        set_test_dacl(&path, &format!("D:P(A;;FA;;;{sid})"), true);
+        assert!(root.verify_private().is_err());
+
+        set_test_dacl(&path, &format!("D:P(A;OICI;FA;;;{sid})"), true);
+        root.verify_private().unwrap();
+    }
+
+    #[test]
+    fn private_database_ignores_unrelated_worktree_files_but_not_shared_sidecars() {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("profile");
+        let root = prepare_data_root(&path).unwrap();
+        let sid = current_user_sid().unwrap();
+        let shared = format!("D:P(A;;FA;;;{sid})(A;;FR;;;WD)");
+        let nested = path.join("worktrees");
+        fs::create_dir(&nested).unwrap();
+        let file = nested.join("shared");
+        fs::write(&file, b"shared").unwrap();
+        set_test_dacl(&file, &shared, true);
+        let dir = root.try_clone_directory().unwrap();
+        drop(create_private_staging_file(&dir, "hull.sqlite").unwrap());
+        root.verify_database("hull.sqlite").unwrap();
+        drop(create_private_staging_file(&dir, "hull.sqlite-wal").unwrap());
+        set_test_dacl(&path.join("hull.sqlite-wal"), &shared, true);
+        assert!(root.verify_database("hull.sqlite").is_err());
+    }
 }
 
 struct OwnedHandle(HANDLE);

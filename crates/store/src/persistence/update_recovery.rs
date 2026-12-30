@@ -89,6 +89,7 @@ impl UpdateStore {
     /// # Errors
     /// Returns an error if the source is unavailable, a snapshot already exists, or SQLite fails.
     pub fn snapshot(&self, name: &str) -> io::Result<ContentHash> {
+        self._root_guard.verify_database(DATABASE)?;
         let file = create_private_staging_file(&self.directory, name)?;
         drop(file);
         let source = read_database(&self.root.join(DATABASE))?;
@@ -114,6 +115,7 @@ impl UpdateStore {
             return Err(invalid("invalid update snapshot name"));
         }
         let path = self.root.join(name);
+        self._root_guard.verify_database(name)?;
         let mut pinned = plain_file(&path, false)?;
         if &hash_file(&mut pinned)? != expected {
             return Err(invalid("update database snapshot digest changed"));
