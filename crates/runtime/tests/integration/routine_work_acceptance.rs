@@ -590,6 +590,10 @@ async fn skipped_routine_time_stays_skipped_after_reopen_and_the_next_one_runs()
                     instruction: "Write the daily report".into(),
                 },
                 recurrence: Recurrence::Daily {
+                    repeat: hull_core::CalendarRepeat {
+                        limit: hull_core::IntervalLimit::Runs(6),
+                        ..Default::default()
+                    },
                     at_local: jiff::civil::time(9, 0, 0, 0),
                     zone: hull_core::ValidatedZone::parse("UTC")?,
                 },
@@ -667,6 +671,24 @@ async fn skipped_routine_time_stays_skipped_after_reopen_and_the_next_one_runs()
             },
         )?;
         current = Runtime::open_local(directory.path()).await?;
+        if due == "2026-01-03T09:00:00Z" {
+            let mut definition = current.routine(project, routine).await?.unwrap().definition;
+            assert_eq!(definition.runs_started, 1);
+            let expected_revision = definition.revision;
+            definition.revision = expected_revision.next().unwrap();
+            definition
+                .recurrence
+                .set_limit(hull_core::IntervalLimit::Runs(3));
+            current
+                .edit_routine(hull_core::EditRoutineInput {
+                    routine,
+                    expected_revision,
+                    expected_due: definition.next_due.take(),
+                    scheduled_at: at("2026-01-02T12:00:00Z"),
+                    definition,
+                })
+                .await?;
+        }
         let record = current.routine(project, routine).await?.unwrap();
         let last = record.last_run.unwrap();
         let history = current.routine_history(project, routine, 0).await?;
@@ -687,6 +709,15 @@ async fn skipped_routine_time_stays_skipped_after_reopen_and_the_next_one_runs()
             .unwrap();
         assert_ne!(occurrence.id, last.occurrence);
     }
+    let finished = current.routine(project, routine).await?.unwrap().definition;
+    assert_eq!(finished.runs_started, 3);
+    assert!(finished.next_due.is_none() && !finished.enabled);
+    assert!(
+        current
+            .prepare_scheduled_occurrence(project, routine, at("2026-01-05T09:00:00Z"))
+            .await?
+            .is_none()
+    );
     current.shutdown(ShutdownMode::Drain).await?;
     Ok(())
 }

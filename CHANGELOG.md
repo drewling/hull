@@ -2,6 +2,16 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.92 (2026-12-30) — Like Clockwork
+
+### New
+
+- Tell Hull chat “Move the weekly review to Friday at nine” or “Delete that review.” You don’t need to know which seat owns it. Edits keep the routine’s progress and history. Deleting stops future runs without interrupting work already underway.
+
+### Improved
+
+- Repeat a routine every few minutes, hours, days, weeks or months. Keep it going, stop after a number of runs or pick an end date and time. The editor shows the schedule and next run before you save.
+
 ## v0.1.1-beta.91 (2026-12-30) — On Repeat
 
 ### New

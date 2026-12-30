@@ -1,3 +1,4 @@
+pub(super) mod chat;
 use super::{tool_error, tool_success};
 use crate::runtime_error::RuntimeStoreFailure;
 use crate::{Runtime, RuntimeError, ToolExecutionContext, ToolOutcome};
@@ -17,7 +18,18 @@ struct CreateRoutineArguments {
     instruction: String,
     #[serde(default)]
     target: Option<String>,
+    #[serde(flatten)]
+    schedule: Schedule,
+    #[serde(default)]
+    report_requested: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Schedule {
     schedule_kind: String,
+    minutes: Option<u64>,
+    every: Option<u32>,
     hours: Option<u32>,
     runs: Option<u32>,
     until: Option<Timestamp>,
@@ -27,8 +39,6 @@ struct CreateRoutineArguments {
     timezone: Option<String>,
     weekdays: Option<Vec<i8>>,
     day_of_month: Option<u8>,
-    #[serde(default)]
-    report_requested: bool,
 }
 
 const ROUTINE_LIST_PAGE_SIZE: usize = 25;
@@ -192,9 +202,7 @@ fn format_routine_item(item: RoutineListItem) -> String {
     } else {
         title
     };
-    let state = if matches!(definition.recurrence, Recurrence::Interval { .. })
-        && definition.next_due.is_none()
-    {
+    let state = if definition.recurrence.repeats() && definition.next_due.is_none() {
         "finished"
     } else if definition.enabled {
         "enabled"
@@ -332,7 +340,7 @@ pub(crate) async fn create_routine(
             "Only the project lead can target another seat. Omit target to schedule yourself.",
         );
     }
-    if arguments.schedule_kind != "one_off" && !is_lead {
+    if arguments.schedule.schedule_kind != "one_off" && !is_lead {
         return tool_error(
             "routine_schedule_not_authorized",
             "Only the project lead can create repeating routines.",
@@ -351,10 +359,10 @@ pub(crate) async fn create_routine(
             Err(error) => return tool_error("routine_target_lookup_failed", error.to_string()),
         },
     };
-    let Some(recurrence) = recurrence(&arguments) else {
+    let Some(recurrence) = recurrence(&arguments.schedule) else {
         return tool_error(
             "invalid_routine",
-            "For interval, give positive hours and either runs or an RFC 3339 until. Check schedule_kind and its required time and timezone. For a one-off provide either a positive delay_seconds or an RFC 3339 at timestamp.",
+            "For interval, give positive minutes or hours. For any repeat use runs, an inclusive RFC 3339 until, or neither. Check schedule_kind and its required time and timezone. For a one-off provide either a positive delay_seconds or an RFC 3339 at timestamp.",
         );
     };
     save_routine(
@@ -452,7 +460,7 @@ fn created_routine(definition: RoutineDefinition) -> ToolOutcome {
         "Its result stays in the target seat's chat and is not sent anywhere else."
     };
     tool_success(format!(
-        "Saved routine {} in project {} for target {}. Schedule: {schedule}. Next run: {next}. {result} Say that when confirming. Only the target can list or cancel it. Use project.read_routine_status to verify execution if requested. Do not recreate.",
+        "Saved routine {} in project {} for target {}. Schedule: {schedule}. Next run: {next}. {result} Say that when confirming. Its target can cancel it; the user can edit or delete it in Hull chat. Use project.read_routine_status to verify execution if requested. Do not recreate.",
         definition.id,
         definition.scope.project(),
         definition.target,
@@ -460,32 +468,30 @@ fn created_routine(definition: RoutineDefinition) -> ToolOutcome {
 }
 
 fn recurrence_label(recurrence: &Recurrence) -> String {
-    match recurrence {
-        Recurrence::Interval {
-            first,
-            hours,
-            limit,
-        } => {
-            let end = match limit {
-                hull_core::IntervalLimit::Runs(total) => format!("for {total} runs"),
-                hull_core::IntervalLimit::Until(end) => format!("until {end}"),
-            };
-            format!("every {hours} h from {first} {end}")
+    let every = recurrence.calendar().map_or(1, |repeat| repeat.every);
+    let cadence = match recurrence {
+        Recurrence::Interval { first, minutes, .. } => {
+            if minutes.is_multiple_of(60) {
+                format!("every {} h from {first}", minutes / 60)
+            } else {
+                format!("every {minutes} min from {first}")
+            }
         }
         Recurrence::OneOff { at } => format!(
             "one-time at {} UTC (an absolute instant, with no recurring time zone)",
             at.as_utc()
         ),
-        Recurrence::Daily { at_local, zone } => {
-            format!("daily at {at_local} in {}", zone.name())
+        Recurrence::Daily { at_local, zone, .. } => {
+            format!("every {every} day(s) at {at_local} in {}", zone.name())
         }
         Recurrence::Monthly {
             day_of_month,
             at_local,
             zone,
+            ..
         } => {
             format!(
-                "monthly on day {day_of_month} at {at_local} in {}",
+                "every {every} month(s) on day {day_of_month} at {at_local} in {}",
                 zone.name()
             )
         }
@@ -493,6 +499,7 @@ fn recurrence_label(recurrence: &Recurrence) -> String {
             weekdays,
             at_local,
             zone,
+            ..
         } => {
             let weekdays = weekdays
                 .iter()
@@ -508,8 +515,16 @@ fn recurrence_label(recurrence: &Recurrence) -> String {
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
-            format!("weekly on {weekdays} at {at_local} in {}", zone.name())
+            format!(
+                "every {every} week(s) on {weekdays} at {at_local} in {}",
+                zone.name()
+            )
         }
+    };
+    match recurrence.limit() {
+        hull_core::IntervalLimit::Never => cadence,
+        hull_core::IntervalLimit::Runs(n) => format!("{cadence} for {n} runs"),
+        hull_core::IntervalLimit::Until(at) => format!("{cadence} until {at}"),
     }
 }
 
@@ -551,47 +566,85 @@ fn first_run(
     Some(at)
 }
 
-fn recurrence(arguments: &CreateRoutineArguments) -> Option<Recurrence> {
+fn recurrence(arguments: &Schedule) -> Option<Recurrence> {
+    use hull_core::IntervalLimit;
+    let now = Timestamp::now();
+    let limit = match (arguments.runs, arguments.until) {
+        (Some(n), None) if n > 0 => IntervalLimit::Runs(n),
+        (None, Some(end)) => IntervalLimit::Until(end),
+        (None, None) => IntervalLimit::Never,
+        _ => return None,
+    };
     if arguments.schedule_kind == "interval" {
         if arguments.time.is_some()
             || arguments.timezone.is_some()
             || arguments.weekdays.is_some()
             || arguments.day_of_month.is_some()
+            || arguments.every.is_some()
         {
             return None;
         }
-        let hours = arguments.hours.filter(|h| *h > 0)?;
-        let delay = arguments
-            .delay_seconds
-            .or_else(|| arguments.at.is_none().then(|| i64::from(hours) * 3600));
-        let first = first_run(arguments.at, delay, Timestamp::now())?;
-        let limit = match (arguments.runs, arguments.until) {
-            (Some(total), None) if total > 0 => hull_core::IntervalLimit::Runs(total),
-            (None, Some(end)) if end >= first => hull_core::IntervalLimit::Until(end),
+        let minutes = match (arguments.minutes, arguments.hours) {
+            (Some(n), None) if n > 0 && n <= u64::from(u32::MAX) * 60 => n,
+            (None, Some(n)) if n > 0 => u64::from(n) * 60,
             _ => return None,
         };
+        let delay = arguments.delay_seconds.or_else(|| {
+            arguments
+                .at
+                .is_none()
+                .then_some(i64::try_from(minutes).ok()? * 60)
+        });
+        let first = first_run(arguments.at, delay, now)?;
+        if matches!(limit,IntervalLimit::Until(end) if end<first) {
+            return None;
+        }
         return Some(Recurrence::Interval {
             first,
-            hours,
+            minutes,
             limit,
         });
     }
-    if arguments.hours.is_some() || arguments.runs.is_some() || arguments.until.is_some() {
+    if arguments.hours.is_some() || arguments.minutes.is_some() {
         return None;
     }
     match arguments.schedule_kind.as_str() {
-        "one_off" => first_run(arguments.at, arguments.delay_seconds, Timestamp::now())
-            .map(|at| Recurrence::OneOff { at }),
+        "one_off" if limit == IntervalLimit::Never && arguments.every.is_none() => {
+            first_run(arguments.at, arguments.delay_seconds, now)
+                .map(|at| Recurrence::OneOff { at })
+        }
         "daily" | "weekly" | "monthly" if arguments.delay_seconds.is_none() => {
             let at_local = arguments.time.as_ref()?.parse::<jiff::civil::Time>().ok()?;
             let zone = ValidatedZone::parse(arguments.timezone.as_deref()?).ok()?;
+            let tz = jiff::tz::TimeZoneDatabase::bundled()
+                .get(zone.name())
+                .ok()?;
+            let every = arguments.every.unwrap_or(1);
+            if every == 0 {
+                return None;
+            }
+            let repeat = hull_core::CalendarRepeat {
+                every,
+                anchor: arguments
+                    .at
+                    .unwrap_or(now)
+                    .as_utc()
+                    .to_zoned_datetime(tz)
+                    .date(),
+                limit,
+            };
             if arguments.schedule_kind == "daily" {
-                Some(Recurrence::Daily { at_local, zone })
+                Some(Recurrence::Daily {
+                    at_local,
+                    zone,
+                    repeat,
+                })
             } else if arguments.schedule_kind == "monthly" {
                 let day_of_month = arguments
                     .day_of_month
                     .filter(|day| (1..=31).contains(day))?;
                 Some(Recurrence::Monthly {
+                    repeat,
                     day_of_month,
                     at_local,
                     zone,
@@ -606,11 +659,13 @@ fn recurrence(arguments: &CreateRoutineArguments) -> Option<Recurrence> {
                 {
                     return None;
                 }
-                let weekdays = requested_days
+                let mut weekdays = requested_days
                     .iter()
                     .map(|day| jiff::civil::Weekday::from_monday_one_offset(*day).ok())
                     .collect::<Option<Vec<_>>>()?;
+                weekdays.sort_by_key(|day| day.to_monday_one_offset());
                 Some(Recurrence::Weekly {
+                    repeat,
                     weekdays,
                     at_local,
                     zone,

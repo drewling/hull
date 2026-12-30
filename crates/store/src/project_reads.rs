@@ -75,7 +75,7 @@ impl Store {
     }
 }
 
-fn validate_project_target(
+pub(crate) fn validate_project_target(
     transaction: &rusqlite::Transaction<'_>,
     project: ProjectId,
     caller: (RunId, AttemptId, SeatId),

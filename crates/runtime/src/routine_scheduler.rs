@@ -1,6 +1,6 @@
 use hull_core::{
-    NextDue, NominalScheduledOccurrenceKey, OccurrenceResolution, OccurrenceResolutionError,
-    Recurrence, RoutineDefinition, Timestamp, ValidatedZone,
+    IntervalLimit, NextDue, NominalScheduledOccurrenceKey, OccurrenceResolution,
+    OccurrenceResolutionError, Recurrence, RoutineDefinition, Timestamp,
 };
 use jiff::tz::{AmbiguousOffset, TimeZoneDatabase};
 
@@ -49,33 +49,137 @@ pub(crate) fn resolve_nominal(key: &NominalScheduledOccurrenceKey) -> Occurrence
 /// One-off deadlines remain visible when overdue so the scheduler can apply its catch-up policy.
 #[must_use]
 pub(crate) fn next_due(definition: &RoutineDefinition, scheduled_at: Timestamp) -> Option<NextDue> {
-    let nominal = match &definition.recurrence {
-        Recurrence::Interval { .. } => NominalScheduledOccurrenceKey::OneOff {
-            routine: definition.id,
-            revision: definition.revision,
-            at: definition
-                .recurrence
-                .interval_slot(scheduled_at, definition.runs_started)?,
-        },
-        Recurrence::OneOff { at } => NominalScheduledOccurrenceKey::OneOff {
-            routine: definition.id,
-            revision: definition.revision,
-            at: *at,
-        },
-        Recurrence::Daily { at_local, zone }
-        | Recurrence::Weekly { at_local, zone, .. }
-        | Recurrence::Monthly { at_local, zone, .. } => {
-            find_recurring_nominal(definition, scheduled_at, *at_local, zone)?
-        }
+    project(
+        &definition.recurrence,
+        definition.runs_started,
+        scheduled_at,
+        definition.id,
+        definition.revision,
+    )
+}
+
+/// The editor and the scheduler share the same first slot and skipped-slot cursor.
+#[must_use]
+pub fn routine_preview(
+    recurrence: &Recurrence,
+    started: u32,
+    now: Timestamp,
+    original: Option<&RoutineDefinition>,
+) -> Option<Timestamp> {
+    let mut due = if let Some(old) = original.filter(|old| old.recurrence.same_cadence(recurrence))
+        && (old.next_due.is_some() || &old.recurrence == recurrence)
+    {
+        old.next_due.clone()?
+    } else {
+        project(
+            recurrence,
+            started,
+            now,
+            hull_core::RoutineId::from_uuid(uuid::Uuid::nil()),
+            hull_core::RoutineRevision::FIRST,
+        )?
     };
+    loop {
+        if let Some(at) = due.resolved_at {
+            return allowed(recurrence, started, at).then_some(at);
+        }
+        let NominalScheduledOccurrenceKey::Recurring {
+            routine,
+            revision,
+            local,
+            zone_name,
+        } = due.nominal
+        else {
+            return None;
+        };
+        let date = recurrence.calendar_date(local.date().tomorrow().ok()?)?;
+        due = projection(
+            recurrence,
+            started,
+            NominalScheduledOccurrenceKey::Recurring {
+                routine,
+                revision,
+                local: date.to_datetime(local.time()),
+                zone_name,
+            },
+        )?;
+    }
+}
+
+fn allowed(recurrence: &Recurrence, started: u32, at: Timestamp) -> bool {
+    match recurrence.limit() {
+        IntervalLimit::Never => true,
+        IntervalLimit::Runs(n) => started < n,
+        IntervalLimit::Until(end) => at <= end,
+    }
+}
+
+fn projection(
+    recurrence: &Recurrence,
+    started: u32,
+    nominal: NominalScheduledOccurrenceKey,
+) -> Option<NextDue> {
     let resolved_at = match resolve_nominal(&nominal) {
-        OccurrenceResolution::Resolved { scheduled_for, .. } => Some(scheduled_for),
-        OccurrenceResolution::SkippedGap { .. } | OccurrenceResolution::Error { .. } => None,
+        OccurrenceResolution::Resolved { scheduled_for, .. }
+            if allowed(recurrence, started, scheduled_for) =>
+        {
+            Some(scheduled_for)
+        }
+        OccurrenceResolution::SkippedGap { .. } => None,
+        _ => return None,
     };
     Some(NextDue {
         nominal,
         resolved_at,
     })
+}
+
+fn project(
+    recurrence: &Recurrence,
+    started: u32,
+    scheduled_at: Timestamp,
+    routine: hull_core::RoutineId,
+    revision: hull_core::RoutineRevision,
+) -> Option<NextDue> {
+    if matches!(recurrence.limit(),IntervalLimit::Runs(n) if started>=n) {
+        return None;
+    }
+    let nominal = match recurrence {
+        Recurrence::Interval { .. } => NominalScheduledOccurrenceKey::OneOff {
+            routine,
+            revision,
+            at: recurrence.interval_slot(scheduled_at, started)?,
+        },
+        Recurrence::OneOff { at } => NominalScheduledOccurrenceKey::OneOff {
+            routine,
+            revision,
+            at: *at,
+        },
+        Recurrence::Daily { at_local, zone, .. }
+        | Recurrence::Weekly { at_local, zone, .. }
+        | Recurrence::Monthly { at_local, zone, .. } => {
+            let timezone = TimeZoneDatabase::bundled().get(zone.name()).ok()?;
+            let local_now = scheduled_at.as_utc().to_zoned_datetime(timezone).datetime();
+            let mut from = local_now.date();
+            loop {
+                let date = recurrence.calendar_date(from)?;
+                let local = date.to_datetime(*at_local);
+                let key = NominalScheduledOccurrenceKey::Recurring {
+                    routine,
+                    revision,
+                    local,
+                    zone_name: zone.name().to_owned(),
+                };
+                if local >= local_now
+                    && !matches!(resolve_nominal(&key),OccurrenceResolution::Resolved{scheduled_for,..} if scheduled_for<scheduled_at)
+                {
+                    break key;
+                }
+                from = date.tomorrow().ok()?;
+            }
+        }
+    };
+    projection(recurrence, started, nominal)
 }
 
 /// Returns whether a persisted nominal key is due at the captured instant.
@@ -117,16 +221,7 @@ pub(crate) fn following_due(
         OccurrenceResolution::Error { .. } => None,
         OccurrenceResolution::Resolved { .. } | OccurrenceResolution::SkippedGap { .. } => {
             let nominal = next_nominal_key(definition, current)?;
-            let resolved_at = match resolve_nominal(&nominal) {
-                OccurrenceResolution::Resolved { scheduled_for, .. } => Some(scheduled_for),
-                OccurrenceResolution::SkippedGap { .. } | OccurrenceResolution::Error { .. } => {
-                    None
-                }
-            };
-            Some(NextDue {
-                nominal,
-                resolved_at,
-            })
+            projection(&definition.recurrence, definition.runs_started, nominal)
         }
     }
 }
@@ -162,73 +257,22 @@ pub(crate) fn next_nominal_key(
     }
     let (at_local, zone) = match &definition.recurrence {
         Recurrence::OneOff { .. } | Recurrence::Interval { .. } => return None,
-        Recurrence::Daily { at_local, zone }
+        Recurrence::Daily { at_local, zone, .. }
         | Recurrence::Weekly { at_local, zone, .. }
         | Recurrence::Monthly { at_local, zone, .. } => (*at_local, zone),
     };
     if zone.name() != zone_name {
         return None;
     }
-    let mut date = local.date();
-    for _ in 0..recurring_scan_days(&definition.recurrence) {
-        date = date.tomorrow().ok()?;
-        if definition.recurrence.matches_civil_date(date) {
-            return Some(NominalScheduledOccurrenceKey::Recurring {
-                routine: *routine,
-                revision: *revision,
-                local: date.to_datetime(at_local),
-                zone_name: zone_name.clone(),
-            });
-        }
-    }
-    None
-}
-
-fn recurring_scan_days(recurrence: &Recurrence) -> u8 {
-    // A missing day skips that month; the longest gap is 61 civil days.
-    if matches!(recurrence, Recurrence::Monthly { .. }) {
-        62
-    } else {
-        7
-    }
-}
-
-fn find_recurring_nominal(
-    definition: &RoutineDefinition,
-    scheduled_at: Timestamp,
-    at_local: jiff::civil::Time,
-    zone: &ValidatedZone,
-) -> Option<NominalScheduledOccurrenceKey> {
-    let database = TimeZoneDatabase::bundled();
-    let timezone = database.get(zone.name()).ok()?;
-    if timezone.is_unknown() {
-        return None;
-    }
-    let instant = scheduled_at.as_utc();
-    let local_now = instant.to_zoned_datetime(timezone.clone()).datetime();
-    let mut date = local_now.date();
-    for day in 0..=recurring_scan_days(&definition.recurrence) {
-        if day > 0 {
-            date = date.tomorrow().ok()?;
-        }
-        let local = date.to_datetime(at_local);
-        if local < local_now || !definition.recurrence.matches_civil_date(date) {
-            continue;
-        }
-        let candidate = NominalScheduledOccurrenceKey::Recurring {
-            routine: definition.id,
-            revision: definition.revision,
-            local,
-            zone_name: zone.name().to_owned(),
-        };
-        if let OccurrenceResolution::Resolved { scheduled_for, .. } = resolve_nominal(&candidate)
-            && scheduled_for < scheduled_at
-        {
-            continue;
-        }
-        return Some(candidate);
-    }
-    None
+    let date = definition
+        .recurrence
+        .calendar_date(local.date().tomorrow().ok()?)?;
+    Some(NominalScheduledOccurrenceKey::Recurring {
+        routine: *routine,
+        revision: *revision,
+        local: date.to_datetime(at_local),
+        zone_name: zone_name.clone(),
+    })
 }
 
 fn resolved(value: &jiff::ZonedDateTime) -> OccurrenceResolution {
@@ -248,7 +292,7 @@ fn resolution_error(reason: OccurrenceResolutionError) -> OccurrenceResolution {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_core::{ProjectId, RoutineId, RoutineRevision};
+    use hull_core::{ProjectId, RoutineId, RoutineRevision, ValidatedZone};
 
     fn recurring_key(local: jiff::civil::DateTime) -> NominalScheduledOccurrenceKey {
         NominalScheduledOccurrenceKey::Recurring {
@@ -306,6 +350,7 @@ mod tests {
     #[test]
     fn monthly_projection_skips_short_months_and_keeps_local_time() {
         let definition = routine_definition(Recurrence::Monthly {
+            repeat: Default::default(),
             day_of_month: 31,
             at_local: jiff::civil::time(9, 30, 0, 0),
             zone: ValidatedZone::parse("America/Los_Angeles").unwrap(),

@@ -1,5 +1,7 @@
 mod reads;
 
+type ChatCaller = (RunId, hull_core::AttemptId, SeatId);
+
 use super::{
     ProjectId, Store, StoreError, Timestamp, TransactionBehavior, parse_id, parse_timestamp,
     validate_project_exists, validate_scope_parents, validate_seat_membership,
@@ -175,6 +177,9 @@ impl Store {
                 resumed_at: None,
             });
         }
+        if input.definition.recurrence.repeats() && input.definition.next_due.is_none() {
+            return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
+        }
         validate_routine_definition(&input.definition)?;
         let project = input.definition.scope.project();
         self.with_connection(|connection| {
@@ -224,8 +229,27 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if validation, revision checks, or persistence fails.
-    pub fn edit_routine(&self, mut input: EditRoutineInput) -> Result<(), StoreError> {
-        validate_routine_definition(&input.definition)?;
+    pub fn edit_routine(&self, input: EditRoutineInput) -> Result<(), StoreError> {
+        self.edit_routine_inner(input, None)
+    }
+
+    /// Apply a Hull chat edit without transferring the routine to another seat.
+    ///
+    /// # Errors
+    /// Refuses stale callers, archived projects, concurrent edits and changed ownership.
+    pub fn edit_routine_from_chat(
+        &self,
+        input: EditRoutineInput,
+        caller: ChatCaller,
+    ) -> Result<(), StoreError> {
+        self.edit_routine_inner(input, Some(caller))
+    }
+
+    fn edit_routine_inner(
+        &self,
+        mut input: EditRoutineInput,
+        caller: Option<ChatCaller>,
+    ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -243,55 +267,66 @@ impl Store {
                 input.definition.scope.project(),
                 input.routine,
             )?;
+            if let Some(caller) = caller {
+                self.check_chat_caller(&transaction, input.definition.scope.project(), caller)?;
+                if current.definition.target != input.definition.target
+                    || current.definition.scope != input.definition.scope
+                {
+                    return Err(StoreError::Work(crate::WorkErrorKind::WrongOwner));
+                }
+            }
             // Scheduling does not change the edit revision. Reject an editor snapshot that
             // would wind progress back after a concurrent admission.
-            let started = if matches!(
-                input.definition.recurrence,
-                hull_core::Recurrence::Interval { .. }
-            ) {
-                current.definition.runs_started
-            } else {
-                0
-            };
             if current.definition.revision != input.expected_revision
                 || current.definition.next_due != input.expected_due
                 || current.definition.paused_ranges != input.definition.paused_ranges
-                || input.definition.runs_started != started
+                || input.definition.runs_started != current.definition.runs_started
             {
                 return Err(StoreError::Command(
                     crate::CommandErrorKind::RevisionConflict,
                 ));
             }
             // A title or instruction edit must not put a previously skipped slot back on the calendar.
-            if current.definition.recurrence == input.definition.recurrence
-                && matches!(
-                    input.definition.recurrence,
-                    hull_core::Recurrence::Interval { .. }
-                )
+            if (input.definition.recurrence.repeats() || input.expected_due.is_none())
+                && current
+                    .definition
+                    .recurrence
+                    .same_cadence(&input.definition.recurrence)
+                && (current.definition.recurrence == input.definition.recurrence
+                    || input.expected_due.is_some())
             {
                 input.definition.next_due = input.expected_due;
-                if let Some(hull_core::NextDue {
-                    nominal: hull_core::NominalScheduledOccurrenceKey::OneOff { revision, .. },
-                    ..
-                }) = &mut input.definition.next_due
-                {
-                    *revision = input.definition.revision;
+                if let Some(due) = &mut input.definition.next_due {
+                    match &mut due.nominal {
+                        hull_core::NominalScheduledOccurrenceKey::OneOff { revision, .. }
+                        | hull_core::NominalScheduledOccurrenceKey::Recurring {
+                            revision, ..
+                        } => *revision = input.definition.revision,
+                    }
+                    match input.definition.recurrence.limit() {
+                        hull_core::IntervalLimit::Runs(n) if n <= input.definition.runs_started => {
+                            input.definition.next_due = None
+                        }
+                        hull_core::IntervalLimit::Until(end)
+                            if due.resolved_at.is_some_and(|at| at > end) =>
+                        {
+                            input.definition.next_due = None
+                        }
+                        _ => (),
+                    }
                 }
             }
-            // A finished schedule has no open pause. Extending it makes it runnable again.
-            if matches!(
-                current.definition.recurrence,
-                hull_core::Recurrence::Interval { .. }
-            ) && current.definition.next_due.is_none()
-                && input.definition.next_due.is_some()
-                && !current
-                    .definition
-                    .paused_ranges
-                    .last()
-                    .is_some_and(|range| range.resumed_at.is_none())
+            if input.definition.recurrence.repeats()
+                || current.definition.recurrence != input.definition.recurrence
             {
-                input.definition.enabled = true;
+                input.definition.enabled = input.definition.next_due.is_some()
+                    && !current
+                        .definition
+                        .paused_ranges
+                        .last()
+                        .is_some_and(|range| range.resumed_at.is_none());
             }
+            validate_routine_definition(&input.definition)?;
             if current.deleted_at.is_some() {
                 return Err(StoreError::Routine(crate::RoutineErrorKind::NotFound));
             }
@@ -343,10 +378,7 @@ impl Store {
                 return Err(StoreError::Routine(crate::RoutineErrorKind::NotFound));
             }
             if !input.paused
-                && matches!(
-                    record.definition.recurrence,
-                    hull_core::Recurrence::Interval { .. }
-                )
+                && record.definition.recurrence.repeats()
                 && record.definition.next_due.is_none()
             {
                 return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
@@ -398,16 +430,58 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if the routine is missing, the revision is stale, or persistence fails.
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "Routine deletion is submitted as one owned Store command."
-    )]
     pub fn delete_routine(&self, input: DeleteRoutineInput) -> Result<(), StoreError> {
+        self.delete_routine_inner(&input, None)
+    }
+
+    /// Remove future occurrences only if chat still targets the selected revision.
+    ///
+    /// # Errors
+    /// Refuses stale callers or a changed project, target, revision or pause state.
+    pub fn delete_routine_from_chat(
+        &self,
+        expected: &RoutineDefinition,
+        caller: ChatCaller,
+    ) -> Result<(), StoreError> {
+        self.delete_routine_inner(
+            &DeleteRoutineInput {
+                routine: expected.id,
+                deleted_at: Timestamp::now(),
+            },
+            Some((expected, caller)),
+        )
+    }
+
+    fn check_chat_caller(
+        &self,
+        transaction: &Transaction<'_>,
+        project: ProjectId,
+        caller: ChatCaller,
+    ) -> Result<(), StoreError> {
+        if caller.2 != self.hull_seat_id() {
+            return Err(StoreError::Work(crate::WorkErrorKind::WrongOwner));
+        }
+        crate::project_reads::validate_project_target(transaction, project, caller)
+    }
+
+    fn delete_routine_inner(
+        &self,
+        input: &DeleteRoutineInput,
+        expected: Option<(&RoutineDefinition, ChatCaller)>,
+    ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let project = routine_project(&transaction, input.routine)?;
             let record = load_routine(&transaction, project, input.routine)?;
+            if let Some((definition, caller)) = expected {
+                self.check_chat_caller(&transaction, project, caller)?;
+                if definition != &record.definition {
+                    return Err(StoreError::Command(
+                        crate::CommandErrorKind::RevisionConflict,
+                    ));
+                }
+            }
             if record.deleted_at.is_some() {
                 transaction.commit()?;
                 return Ok(());
@@ -674,10 +748,7 @@ fn decode_routine(
     let definition = serde_json::from_str::<RoutineDefinition>(definition)?;
     Ok(RoutineListItem {
         last_run: terminal_runs(transaction, project, routine, 1, 0)?.pop(),
-        run_now_busy: if matches!(
-            definition.recurrence,
-            hull_core::Recurrence::Interval { .. }
-        ) {
+        run_now_busy: if definition.recurrence.repeats() {
             has_unfinished_occurrence(transaction, project, routine)?
         } else {
             has_active_manual_run(transaction, project, routine)?

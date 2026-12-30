@@ -488,7 +488,11 @@ impl RoutinesView {
             return;
         }
         self.discard_failed_save(window, cx);
-        self.interval.show_errors = false;
+        if frequency == Frequency::Repeats && self.date_picker.read(cx).date().start().is_none() {
+            let date = picker_date(jiff::ZonedDateTime::now().date());
+            self.date_picker
+                .update(cx, |state, cx| state.set_date(date, window, cx));
+        }
         self.frequency = frequency;
         self.frequency_change = FrequencyChange::UserSelected;
         cx.notify();
@@ -501,7 +505,7 @@ impl RoutinesView {
         cx: &Context<Self>,
     ) -> Result<Recurrence, &'static str> {
         let original = self.editing.as_ref().map(|item| &item.recurrence);
-        if self.frequency == Frequency::Interval {
+        if self.frequency == Frequency::Repeats {
             return self
                 .interval
                 .snapshot(cx)
@@ -511,15 +515,6 @@ impl RoutinesView {
                     jiff::civil::time(hour, minute, 0, 0),
                 )
                 .map_err(|(_, message)| message);
-        }
-        if self.frequency != Frequency::Once {
-            return recurring_schedule(
-                original,
-                self.frequency,
-                self.frequency_change,
-                hour,
-                minute,
-            );
         }
         let date = self
             .date_picker
@@ -544,8 +539,7 @@ impl RoutinesView {
     ) -> Option<Recurrence> {
         self.build_editor_recurrence(hour, minute, cx)
             .map_err(|message| {
-                if self.frequency == Frequency::Interval {
-                    self.interval.show_errors = true;
+                if self.frequency == Frequency::Repeats {
                     self.editor_error = None;
                 } else {
                     self.editor_error = Some(message);

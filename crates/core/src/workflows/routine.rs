@@ -14,7 +14,7 @@ pub struct RoutineDefinition {
     pub target: SeatId,
     pub work: PinnedRoutineWork,
     pub recurrence: Recurrence,
-    /// Scheduled admissions in this interval series. Manual runs and skipped slots do not count.
+    /// Scheduled admissions in this series. Manual runs and skipped slots do not count.
     pub runs_started: u32,
     pub enabled: bool,
     pub missed_policy: MissedRunPolicy,
@@ -38,23 +38,26 @@ pub struct PinnedRoutineWork {
 pub enum Recurrence {
     Interval {
         first: Timestamp,
-        hours: u32,
+        minutes: u64,
         limit: IntervalLimit,
     },
     OneOff {
         at: Timestamp,
     },
     Daily {
+        repeat: CalendarRepeat,
         at_local: jiff::civil::Time,
         zone: ValidatedZone,
     },
     Weekly {
+        repeat: CalendarRepeat,
         #[serde(with = "weekday_serde")]
         weekdays: Vec<jiff::civil::Weekday>,
         at_local: jiff::civil::Time,
         zone: ValidatedZone,
     },
     Monthly {
+        repeat: CalendarRepeat,
         day_of_month: u8,
         at_local: jiff::civil::Time,
         zone: ValidatedZone,
@@ -65,24 +68,86 @@ pub enum Recurrence {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum IntervalLimit {
+    Never,
     Runs(u32),
     Until(Timestamp),
 }
 
+/// The first local date anchors the phase, including Monday-based weeks.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CalendarRepeat {
+    pub every: u32,
+    pub anchor: jiff::civil::Date,
+    pub limit: IntervalLimit,
+}
+
+impl Default for CalendarRepeat {
+    fn default() -> Self {
+        Self {
+            every: 1,
+            anchor: jiff::civil::date(1, 1, 1),
+            limit: IntervalLimit::Never,
+        }
+    }
+}
+
 impl Recurrence {
-    /// First elapsed-hour slot at or after `from`. Duration arithmetic preserves the first
+    #[must_use]
+    pub fn calendar(&self) -> Option<CalendarRepeat> {
+        match self {
+            Self::Daily { repeat, .. }
+            | Self::Weekly { repeat, .. }
+            | Self::Monthly { repeat, .. } => Some(*repeat),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn limit(&self) -> IntervalLimit {
+        match self {
+            Self::OneOff { .. } => IntervalLimit::Never,
+            Self::Interval { limit, .. } => *limit,
+            Self::Daily { repeat, .. }
+            | Self::Weekly { repeat, .. }
+            | Self::Monthly { repeat, .. } => repeat.limit,
+        }
+    }
+
+    #[must_use]
+    pub fn repeats(&self) -> bool {
+        !matches!(self, Self::OneOff { .. })
+    }
+
+    pub fn set_limit(&mut self, end: IntervalLimit) {
+        match self {
+            Self::OneOff { .. } => (),
+            Self::Interval { limit, .. } => *limit = end,
+            Self::Daily { repeat, .. }
+            | Self::Weekly { repeat, .. }
+            | Self::Monthly { repeat, .. } => repeat.limit = end,
+        }
+    }
+
+    #[must_use]
+    pub fn same_cadence(&self, other: &Self) -> bool {
+        let mut cadence = self.clone();
+        cadence.set_limit(other.limit());
+        &cadence == other
+    }
+
+    /// First elapsed-time slot at or after `from`. Duration arithmetic preserves the first
     /// instant's subsecond precision and never shifts the cadence at a clock change.
     #[must_use]
     pub fn interval_slot(&self, from: Timestamp, started: u32) -> Option<Timestamp> {
         let Self::Interval {
             first,
-            hours,
+            minutes,
             limit,
         } = *self
         else {
             return None;
         };
-        let step = i128::from(hours) * 3_600_000_000_000;
+        let step = i128::from(minutes) * 60_000_000_000;
         let origin = first.as_utc().as_nanosecond();
         let elapsed = (from.as_utc().as_nanosecond() - origin).max(0);
         let slots = (elapsed + step - 1).checked_div(step)?;
@@ -97,11 +162,67 @@ impl Recurrence {
 
     #[must_use]
     pub fn matches_civil_date(&self, date: jiff::civil::Date) -> bool {
+        self.calendar_date(date) == Some(date)
+    }
+
+    /// Whether the selected calendar phase contains any matching date. In particular,
+    /// every February on the 31st is impossible, but monthly on the 31st is not.
+    #[must_use]
+    pub fn has_matching_date(&self) -> bool {
+        self.calendar()
+            .is_none_or(|r| self.calendar_date(r.anchor).is_some())
+    }
+
+    /// Jump directly to the next selected period, skipping months without that day.
+    #[must_use]
+    pub fn calendar_date(&self, from: jiff::civil::Date) -> Option<jiff::civil::Date> {
+        use jiff::civil::Date;
+        let CalendarRepeat { anchor, every, .. } = self.calendar()?;
+        let step = i64::from(every);
+        if step == 0 {
+            return None;
+        }
+        let date = from.max(anchor);
+        let days = anchor.duration_until(date).as_secs() / 86400;
+        let add = |n: i64| date.checked_add(jiff::Span::new().try_days(n).ok()?).ok();
         match self {
-            Self::OneOff { .. } | Self::Interval { .. } => false,
-            Self::Daily { .. } => true,
-            Self::Weekly { weekdays, .. } => weekdays.contains(&date.weekday()),
-            Self::Monthly { day_of_month, .. } => i16::from(date.day()) == i16::from(*day_of_month),
+            Self::Daily { .. } => add((-days).rem_euclid(step)),
+            Self::Weekly { weekdays, .. } => {
+                let day = i64::from(date.weekday().to_monday_one_offset());
+                let weeks = (days + i64::from(anchor.weekday().to_monday_one_offset()) - 1) / 7;
+                let jump = (-weeks).rem_euclid(step);
+                weekdays
+                    .iter()
+                    .map(|d| {
+                        let offset = i64::from(d.to_monday_one_offset()) - day;
+                        (if jump == 0 && offset < 0 { step } else { jump }) * 7 + offset
+                    })
+                    .min()
+                    .and_then(add)
+            }
+            Self::Monthly { day_of_month, .. } => {
+                let month = |d: Date| i64::from(d.year()) * 12 + i64::from(d.month()) - 1;
+                let mut m = month(date) + i64::from(date.day() > i8::try_from(*day_of_month).ok()?);
+                m += (month(anchor) - m).rem_euclid(step);
+                // Gregorian months repeat every 400 years; an impossible phase must terminate.
+                let end = m + 4800 * step;
+                while m < end {
+                    let year = i16::try_from(m.div_euclid(12)).ok()?;
+                    if year > 9999 {
+                        return None;
+                    }
+                    if let Ok(candidate) = Date::new(
+                        year,
+                        i8::try_from(m.rem_euclid(12) + 1).ok()?,
+                        i8::try_from(*day_of_month).ok()?,
+                    ) {
+                        return Some(candidate);
+                    }
+                    m += step;
+                }
+                None
+            }
+            _ => None,
         }
     }
 }
@@ -201,6 +322,8 @@ pub enum RoutineError {
     NonCanonicalWeekdays,
     #[error("monthly recurrence day must be between 1 and 31")]
     InvalidMonthDay,
+    #[error("the selected months never contain this day")]
+    ImpossibleCalendar,
     #[error("civil time is invalid")]
     InvalidCivilTime,
     #[error("time zone is invalid")]
@@ -267,18 +390,25 @@ impl RoutineDefinition {
         if self.work.instruction.len() > MAX_ROUTINE_INSTRUCTION_BYTES {
             return Err(RoutineError::InstructionTooLong);
         }
+        if self
+            .recurrence
+            .calendar()
+            .is_some_and(|repeat| repeat.every == 0)
+            || matches!(self.recurrence.limit(),IntervalLimit::Runs(total) if total==0 || self.runs_started>total || (self.runs_started==total && self.next_due.is_some()))
+            || matches!(self.recurrence.limit(),IntervalLimit::Until(end) if self.next_due.as_ref().and_then(|due|due.resolved_at).is_some_and(|at|at>end))
+        {
+            return Err(RoutineError::InvalidInterval);
+        }
         match &self.recurrence {
             Recurrence::Interval {
                 first,
-                hours,
+                minutes,
                 limit,
             } => {
                 if (self.enabled && self.next_due.is_none())
-                    || *hours == 0
-                    || match limit {
-                        IntervalLimit::Runs(total) => *total == 0 || self.runs_started > *total,
-                        IntervalLimit::Until(end) => end < first,
-                    }
+                    || *minutes == 0
+                    || *minutes > u64::from(u32::MAX) * 60
+                    || matches!(limit, IntervalLimit::Until(end) if end<first)
                 {
                     return Err(RoutineError::InvalidInterval);
                 }
@@ -292,6 +422,9 @@ impl RoutineDefinition {
             } => {
                 if !(1..=31).contains(day_of_month) {
                     return Err(RoutineError::InvalidMonthDay);
+                }
+                if !self.recurrence.has_matching_date() {
+                    return Err(RoutineError::ImpossibleCalendar);
                 }
                 validate_local_time(*at_local)?;
             }
@@ -411,6 +544,7 @@ mod tests {
                 instruction: "Summarize the week".to_owned(),
             },
             recurrence: Recurrence::Weekly {
+                repeat: Default::default(),
                 weekdays: vec![
                     jiff::civil::Weekday::Monday,
                     jiff::civil::Weekday::Wednesday,
@@ -432,6 +566,7 @@ mod tests {
 
         let mut duplicate = definition.clone();
         duplicate.recurrence = Recurrence::Weekly {
+            repeat: Default::default(),
             weekdays: vec![jiff::civil::Weekday::Monday, jiff::civil::Weekday::Monday],
             at_local: jiff::civil::time(9, 30, 0, 0),
             zone: zone.clone(),
@@ -440,6 +575,7 @@ mod tests {
 
         let mut unsorted = definition;
         unsorted.recurrence = Recurrence::Weekly {
+            repeat: Default::default(),
             weekdays: vec![
                 jiff::civil::Weekday::Wednesday,
                 jiff::civil::Weekday::Monday,

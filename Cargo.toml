@@ -101,7 +101,7 @@ rmcp = { version = "3.17.0", default-features = false, features = ["auth", "clie
 rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"] }
 serde = { version = "1.0.230", features = ["derive", "rc"] }
 # gpui turns this on for the app; without it here a crate built alone orders tool fields differently.
-serde_json = { version = "1.0.157", features = ["preserve_order"] }
+serde_json = { version = "1.0.158", features = ["preserve_order"] }
 serde_path_to_error = "0.1.20"
 serde_yaml_ng = "0.10.0"
 shlex = "2.0.1"

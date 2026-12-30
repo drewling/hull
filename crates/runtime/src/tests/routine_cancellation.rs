@@ -234,3 +234,109 @@ fn routine_definition(
         report_requested: false,
     }
 }
+
+#[tokio::test]
+async fn chat_changes_only_the_selected_duplicate_and_rejects_a_stale_delete() {
+    use crate::{DeliverSeatMessageInput, SeatMessageExecution};
+    let root = tempfile::tempdir().unwrap();
+    let (project, seat, other) = (ProjectId::new(), SeatId::new(), SeatId::new());
+    let (id, duplicate) = (RoutineId::new(), RoutineId::new());
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "list",
+            "code_mode",
+            serde_json::json!({"code":"return (await tools.list_routines({})).json"}),
+        ),
+        tool_turn(
+            "edit",
+            "change_routine",
+            serde_json::json!({"routine_id":id,"revision":1,"action":"edit","title":"Friday review","report_requested":true,"schedule":{"schedule_kind":"weekly","weekdays":[5],"time":"09:00","timezone":"UTC"},"runs":6}),
+        ),
+        tool_turn(
+            "stale",
+            "change_routine",
+            serde_json::json!({"routine_id":id,"revision":1,"action":"delete"}),
+        ),
+        text_turn("changed"),
+        tool_turn(
+            "delete",
+            "change_routine",
+            serde_json::json!({"routine_id":id,"revision":2,"action":"delete"}),
+        ),
+        text_turn("deleted"),
+    ]));
+    let runtime = test_runtime_with_tools(root.path(), provider.clone(), vec![]);
+    create_project_and_task(&runtime, project, seat, TaskId::new()).await;
+    create_test_seat(&runtime, project, other).await;
+    assert!(
+        runtime
+            .scope_tool(Some(project), "change_routine")
+            .unwrap()
+            .is_none()
+    );
+    for (seat, id) in [(seat, id), (other, duplicate)] {
+        runtime
+            .create_routine(CreateRoutineInput {
+                scheduled_at: Timestamp::now(),
+                definition: routine_definition(project, seat, id, "Weekly review"),
+            })
+            .await
+            .unwrap();
+    }
+    runtime
+        .set_routine_paused(hull_core::SetRoutinePausedInput {
+            routine: id,
+            paused_at: Timestamp::now(),
+            paused: true,
+        })
+        .await
+        .unwrap();
+    let tell = async |text: &str| {
+        runtime
+            .send_to_seat(DeliverSeatMessageInput {
+                steer_busy: false,
+                seat: runtime.hull_seat_id(),
+                message: Message::from_text(Role::User, text),
+                execution: SeatMessageExecution {
+                    run: RunId::new(),
+                    work: None,
+                    max_output_tokens: None,
+                },
+            })
+            .await
+            .unwrap()
+            .wait_for_completion()
+            .await
+            .unwrap();
+    };
+    tell("Move that review to Friday and deliver six reports.").await;
+    let selected = runtime.routine(project, id).await.unwrap().unwrap();
+    assert!(selected.deleted_at.is_none());
+    let d = selected.definition;
+    assert_eq!(d.work.outcome, "Friday review");
+    assert_eq!(d.work.instruction, "Review the work");
+    assert!(d.report_requested && !d.enabled && d.next_due.is_some());
+    assert_eq!(d.recurrence.limit(), hull_core::IntervalLimit::Runs(6));
+    provider.requests(|requests| {
+        let listed = format!("{:?}", requests[1].messages);
+        assert!(
+            listed.contains(&duplicate.to_string()) && listed.contains(&id.to_string()),
+            "{listed}"
+        );
+        assert!(format!("{:?}", requests[3].messages).contains("routine_changed"));
+    });
+    tell("Delete that Friday review.").await;
+    assert!(
+        runtime
+            .routine(project, id)
+            .await
+            .unwrap()
+            .unwrap()
+            .deleted_at
+            .is_some()
+    );
+    let untouched = runtime.routine(project, duplicate).await.unwrap().unwrap();
+    assert!(untouched.deleted_at.is_none());
+    assert_eq!(untouched.definition.revision, RoutineRevision::FIRST);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}

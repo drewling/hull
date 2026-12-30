@@ -266,7 +266,11 @@ fn builtin_tools() -> &'static (
             .partition(|schema| {
                 matches!(
                     schema.name.as_str(),
-                    "add_project" | "correct_profile" | "set_seat_models"
+                    "add_project"
+                        | "correct_profile"
+                        | "set_seat_models"
+                        | "list_routines"
+                        | "change_routine"
                 )
             });
         let everywhere = host

@@ -910,6 +910,17 @@ DELETE FROM pending_messages WHERE id IN (
 ALTER TABLE decisions DROP COLUMN ambiguous_triage_json;",
     // Earlier schedules were all unbounded or one-offs; none belong to an interval series.
     "UPDATE routines SET definition_json=json_set(definition_json,'$.runs_started',0);",
+    // Keep absolute slots, revision keys and interval progress. Calendar routines used to
+    // repeat every period forever; count only their scheduled admissions, never Run now.
+    "UPDATE routines SET definition_json=json_remove(json_set(definition_json,
+        '$.recurrence.schedule.minutes',60*json_extract(definition_json,'$.recurrence.schedule.hours')),
+        '$.recurrence.schedule.hours') WHERE json_extract(definition_json,'$.recurrence.kind')='interval';
+    UPDATE routines SET definition_json=json_set(definition_json,
+        '$.recurrence.schedule.repeat',json_object('every',1,'anchor',
+            coalesce(substr(json_extract(definition_json,'$.next_due.nominal.key.local'),1,10),date('now')),'limit','never'),
+        '$.runs_started',(SELECT count(*) FROM routine_occurrences o
+        WHERE o.project_id=routines.project_id AND o.routine_id=routines.routine_id AND o.command_id LIKE 'scheduled:%'))
+    WHERE json_extract(definition_json,'$.recurrence.kind') IN ('daily','weekly','monthly');",
 ];
 
 /// Creates the schema or upgrades it; `true` when an existing database was upgraded.

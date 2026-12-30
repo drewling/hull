@@ -72,6 +72,7 @@ mod provider_usage;
 pub use plan_usage::SubscriptionUsage;
 mod route_access;
 mod routine_scheduler;
+pub use routine_scheduler::routine_preview;
 mod routine_scheduler_task;
 mod routines;
 mod runtime_builder;

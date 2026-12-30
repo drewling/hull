@@ -21,8 +21,8 @@ pub use occurrence::{
     OccurrenceTiming,
 };
 pub use routine::{
-    IntervalLimit, MissedRunPolicy, NextDue, PausedRange, PinnedRoutineWork, Recurrence,
-    RoutineDefinition, RoutineError, ValidatedZone,
+    CalendarRepeat, IntervalLimit, MissedRunPolicy, NextDue, PausedRange, PinnedRoutineWork,
+    Recurrence, RoutineDefinition, RoutineError, ValidatedZone,
 };
 
 /// A request to create a decision for its owner.
