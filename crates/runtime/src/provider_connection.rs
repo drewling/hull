@@ -235,6 +235,7 @@ impl Runtime {
     ) -> Result<HostProviderRouteSettings, HostProviderConfigError> {
         let loaded = load_host_provider_routes(data_dir)?;
         let mut registry = RouteRegistry {
+            plan_usage: Default::default(),
             catalog_identities: loaded.catalog_identities.iter().cloned().collect(),
             seat_preference: loaded.seat_preference,
             auto_compact_percent: loaded.auto_compact_percent,
