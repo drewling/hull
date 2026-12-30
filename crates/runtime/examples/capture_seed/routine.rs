@@ -79,6 +79,7 @@ fn definition(
     outcome: String,
 ) -> Result<RoutineDefinition, hull_core::RoutineError> {
     Ok(RoutineDefinition {
+        runs_started: 0,
         id: RoutineId::new(),
         revision: RoutineRevision::FIRST,
         scope: Scope::of_project(project),

@@ -2,6 +2,16 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.91 (2026-12-30) — On Repeat
+
+### New
+
+- Ask Hull to repeat a check every few hours for a set number of runs or until a time you choose. One routine shows your progress and keeps earlier results together. You can also set it up in the routine editor.
+
+### Fixed
+
+- An unanswered question now appears once in the Away briefing. Open it from Waiting instead of seeing a second update with an internal ID.
+
 ## v0.1.1-beta.90 (2026-12-30) — Fuel Gauge
 
 ### New

@@ -114,6 +114,7 @@ async fn submitted_routine_create_stays_in_its_original_project(
                         },
                         enabled: true,
                         missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+                        runs_started: 0,
                         paused_ranges: Vec::new(),
                         next_due: None,
                         report_requested: false,
@@ -191,9 +192,18 @@ fn one_off_schedule_rejects_dst_gaps_and_uses_the_earlier_fold() {
 
 #[test]
 fn one_off_next_label_distinguishes_a_scheduled_occurrence_from_an_expired_deadline() {
+    let definition = one_off_review();
+    assert_eq!(super::presentation::next_run_label(&definition, true), "—");
+    assert_eq!(
+        super::presentation::next_run_label(&definition, false),
+        "Expired"
+    );
+}
+
+fn one_off_review() -> RoutineDefinition {
     let project = ProjectId::new();
     let routine = RoutineId::new();
-    let definition = RoutineDefinition {
+    RoutineDefinition {
         id: routine,
         revision: RoutineRevision::FIRST,
         scope: Scope::of_project(project),
@@ -209,13 +219,73 @@ fn one_off_next_label_distinguishes_a_scheduled_occurrence_from_an_expired_deadl
         },
         enabled: true,
         missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+        runs_started: 0,
         paused_ranges: Vec::new(),
         next_due: None,
         report_requested: false,
+    }
+}
+
+#[test]
+fn interval_editor_preserves_instants_and_rejects_erasing_started_runs() {
+    use super::{
+        IntervalDraft, local_date,
+        presentation::{recurrence_label, status_label},
     };
-    assert_eq!(super::presentation::next_run_label(&definition, true), "—");
+    use hull_core::{IntervalLimit, NextDue, NominalScheduledOccurrenceKey};
+    let first = Timestamp::from_utc("2027-01-02T11:00:45Z".parse().unwrap()).unwrap();
+    let local = first
+        .as_utc()
+        .to_zoned_datetime(jiff::tz::TimeZone::system());
+    let time = jiff::civil::time(local.hour(), local.minute(), 0, 0);
+    let mut routine = one_off_review();
+    routine.recurrence = Recurrence::Interval {
+        first,
+        hours: 2,
+        limit: IntervalLimit::Runs(10),
+    };
+    routine.next_due = Some(NextDue {
+        nominal: NominalScheduledOccurrenceKey::OneOff {
+            routine: routine.id,
+            revision: routine.revision,
+            at: first,
+        },
+        resolved_at: Some(first),
+    });
+    routine.runs_started = 3;
+    assert_eq!(recurrence_label(&routine.recurrence), "Every 2 hours");
+    assert_eq!(status_label(&routine), "Active · 3 of 10 runs");
+    let draft = |limit| {
+        IntervalDraft::from_schedule(Some(&Recurrence::Interval {
+            first,
+            hours: 2,
+            limit,
+        }))
+    };
+    assert!(
+        draft(IntervalLimit::Runs(2))
+            .schedule(Some(&routine), local_date(first), time)
+            .is_err()
+    );
     assert_eq!(
-        super::presentation::next_run_label(&definition, false),
-        "Expired"
+        draft(IntervalLimit::Runs(10))
+            .schedule(Some(&routine), local_date(first), time)
+            .unwrap(),
+        routine.recurrence
+    );
+    routine.runs_started = 10;
+    routine.enabled = false;
+    routine.next_due = None;
+    assert_eq!(status_label(&routine), "Finished · 10 of 10 runs");
+    routine.recurrence = Recurrence::Interval {
+        first,
+        hours: 1,
+        limit: IntervalLimit::Until(first),
+    };
+    assert_eq!(
+        IntervalDraft::from_schedule(Some(&routine.recurrence))
+            .schedule(Some(&routine), local_date(first), time)
+            .unwrap(),
+        routine.recurrence
     );
 }

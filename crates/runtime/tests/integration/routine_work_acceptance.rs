@@ -185,6 +185,7 @@ pub(super) async fn create_one_off(
         .create_routine(CreateRoutineInput {
             scheduled_at: at,
             definition: RoutineDefinition {
+                runs_started: 0,
                 id,
                 revision: RoutineRevision::FIRST,
                 scope: Scope::of_project(project),
@@ -258,11 +259,12 @@ async fn edit_routine_instruction(
         at: Timestamp::from_utc(jiff::Timestamp::now() + jiff::SignedDuration::from_hours(24))
             .expect("a valid time"),
     };
-    definition.next_due = None;
+    let expected_due = definition.next_due.take();
     runtime
         .edit_routine(hull_core::EditRoutineInput {
             routine: definition.id,
             expected_revision,
+            expected_due,
             scheduled_at: Timestamp::now(),
             definition,
         })
@@ -288,6 +290,7 @@ async fn admit_routine_task(
         .create_routine(CreateRoutineInput {
             scheduled_at: now,
             definition: RoutineDefinition {
+                runs_started: 0,
                 id: routine,
                 revision: RoutineRevision::FIRST,
                 scope: Scope::of_project(project),
@@ -576,6 +579,7 @@ async fn skipped_routine_time_stays_skipped_after_reopen_and_the_next_one_runs()
         .create_routine(CreateRoutineInput {
             scheduled_at: at("2026-01-01T00:00:00Z"),
             definition: RoutineDefinition {
+                runs_started: 0,
                 id: routine,
                 revision: RoutineRevision::FIRST,
                 scope: Scope::of_project(project),
@@ -665,6 +669,8 @@ async fn skipped_routine_time_stays_skipped_after_reopen_and_the_next_one_runs()
         current = Runtime::open_local(directory.path()).await?;
         let record = current.routine(project, routine).await?.unwrap();
         let last = record.last_run.unwrap();
+        let history = current.routine_history(project, routine, 0).await?;
+        assert_eq!(history.first(), Some(&last));
         assert_eq!(last.occurrence, occurrence.id);
         assert_eq!(last.state, hull_core::RoutineLastRunState::Interrupted);
         assert_eq!(

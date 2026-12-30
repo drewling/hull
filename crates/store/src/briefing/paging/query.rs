@@ -71,7 +71,7 @@ const CANDIDATE_QUERY: &str = "WITH latest_decision AS (
     FROM latest_decision latest
     JOIN activity a ON a.id=latest.id
     LEFT JOIN decisions d ON d.decision_id=a.ref_id AND d.project_id IS a.project_id
-    WHERE a.kind='decision_opened'
+    WHERE (a.kind='decision_opened' AND d.state='open')
        OR (a.kind='decision_answered' AND a.id>?4)
     UNION ALL
     SELECT 'blocked/'||i.id||'/'||task.value,
@@ -93,8 +93,18 @@ const CANDIDATE_QUERY: &str = "WITH latest_decision AS (
             AND changed.kind IN ('work_blocked','work_unblocked','work_completed')
       )
 ), page AS MATERIALIZED (
-    SELECT * FROM candidates
-    WHERE (?6 IS NULL OR occurred_at<?6 OR (occurred_at=?6 AND item_id<?7))
+    SELECT * FROM candidates c
+    -- A question also blocks its source task. Show only the linked question, not its
+    -- machine-generated blocker (even in an earlier interval reopened after withdrawal).
+    WHERE NOT EXISTS (
+        SELECT 1 FROM decisions d
+        WHERE (c.kind='work_blocked' OR c.source='carry')
+          AND d.project_id=c.project_id AND d.blocker_task_id=c.reference
+          AND d.decision_id=substr(COALESCE(c.reason,json_extract(c.payload_json,'$.blocked_reason')),
+                                   length('Waiting for an answer to decision ')+1)
+          AND COALESCE(c.reason,json_extract(c.payload_json,'$.blocked_reason'))=
+              'Waiting for an answer to decision '||d.decision_id
+    ) AND (?6 IS NULL OR occurred_at<?6 OR (occurred_at=?6 AND item_id<?7))
     ORDER BY occurred_at DESC,item_id DESC LIMIT ?8
 )
 SELECT c.item_id,c.occurred_at,c.source,c.activity_id,c.project_id,c.reference,c.kind,

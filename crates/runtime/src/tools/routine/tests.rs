@@ -20,7 +20,7 @@ fn own_routine_listing_excludes_other_seats_and_deleted_records() {
         definition,
         deleted_at,
         last_run: None,
-        has_active_manual_run: false,
+        run_now_busy: false,
         has_scheduled_occurrence: false,
     };
     let page = RoutineListPage {
@@ -44,17 +44,11 @@ fn own_routine_listing_excludes_other_seats_and_deleted_records() {
 fn a_relative_one_off_crosses_the_minute_without_rounding() {
     let now = Timestamp::from_utc("2026-12-13T23:59:49Z".parse().unwrap()).unwrap();
     let at = Timestamp::from_utc("2026-12-14T00:00:49Z".parse().unwrap()).unwrap();
-    assert_eq!(
-        super::one_off(None, Some(60), now),
-        Some(Recurrence::OneOff { at })
-    );
-    assert_eq!(
-        super::one_off(Some(at), None, now),
-        Some(Recurrence::OneOff { at })
-    );
-    assert!(super::one_off(Some(at), Some(60), now).is_none());
+    assert_eq!(super::first_run(None, Some(60), now), Some(at));
+    assert_eq!(super::first_run(Some(at), None, now), Some(at));
+    assert!(super::first_run(Some(at), Some(60), now).is_none());
     for delay in [None, Some(0), Some(-1), Some(i64::MAX)] {
-        assert!(super::one_off(None, delay, now).is_none());
+        assert!(super::first_run(None, delay, now).is_none());
     }
 }
 
@@ -71,6 +65,9 @@ fn routine_schedule_rejects_an_invalid_time() {
         timezone: Some("America/Chicago".into()),
         weekdays: None,
         day_of_month: None,
+        hours: None,
+        runs: None,
+        until: None,
         report_requested: false,
     };
     assert!(recurrence(&arguments).is_none());
@@ -78,6 +75,7 @@ fn routine_schedule_rejects_an_invalid_time() {
 
 fn routine_definition(project: ProjectId, target: SeatId) -> RoutineDefinition {
     RoutineDefinition {
+        runs_started: 0,
         id: RoutineId::new(),
         revision: RoutineRevision::FIRST,
         scope: Scope::of_project(project),
@@ -97,4 +95,32 @@ fn routine_definition(project: ProjectId, target: SeatId) -> RoutineDefinition {
         next_due: None,
         report_requested: false,
     }
+}
+
+#[test]
+fn interval_requires_exactly_one_limit() {
+    let mut arguments:CreateRoutineArguments=serde_json::from_value(serde_json::json!({"title":"Check", "instruction":"Check the build", "schedule_kind":"interval", "hours":2,"runs":10})).unwrap();
+    assert!(matches!(
+        recurrence(&arguments),
+        Some(Recurrence::Interval {
+            hours: 2,
+            limit: hull_core::IntervalLimit::Runs(10),
+            ..
+        })
+    ));
+    arguments.time = Some("09:00".into());
+    assert!(recurrence(&arguments).is_none());
+    arguments.time = None;
+    arguments.until = Timestamp::from_utc("2099-01-01T00:00:00Z".parse().unwrap());
+    assert!(recurrence(&arguments).is_none());
+    arguments.runs = None;
+    assert!(matches!(
+        recurrence(&arguments),
+        Some(Recurrence::Interval {
+            limit: hull_core::IntervalLimit::Until(_),
+            ..
+        })
+    ));
+    arguments.until = None;
+    assert!(recurrence(&arguments).is_none());
 }

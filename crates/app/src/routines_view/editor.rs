@@ -161,6 +161,11 @@ impl RoutinesView {
     ) {
         self.editor_return = window.focused(cx).map(EditorReturnTarget::Focus);
         self.editing.clone_from(&routine.cloned());
+        self.interval.restore(
+            IntervalDraft::from_schedule(routine.map(|r| &r.recurrence)),
+            window,
+            cx,
+        );
         self.create_enabled = true;
         self.report_requested = routine.is_some_and(|item| item.report_requested);
         self.editor_error = None;
@@ -378,6 +383,7 @@ impl RoutinesView {
             draft.frequency_change = self.frequency_change;
             draft.title = self.outcome_input.read(cx).value().to_string();
             draft.time = self.time_input.read(cx).value().to_string();
+            draft.interval = self.interval.snapshot(cx);
             draft.date = self.date_picker.read(cx).date();
             draft.instruction = self.instruction_input.read(cx).value().to_string();
         }
@@ -438,6 +444,11 @@ impl RoutinesView {
                 .date_picker
                 .focus_handle(cx)
                 .contains_focused(window, cx)
+                || self
+                    .interval
+                    .date
+                    .focus_handle(cx)
+                    .contains_focused(window, cx)
             {
                 return;
             }
@@ -477,6 +488,7 @@ impl RoutinesView {
             return;
         }
         self.discard_failed_save(window, cx);
+        self.interval.show_errors = false;
         self.frequency = frequency;
         self.frequency_change = FrequencyChange::UserSelected;
         cx.notify();
@@ -489,6 +501,17 @@ impl RoutinesView {
         cx: &Context<Self>,
     ) -> Result<Recurrence, &'static str> {
         let original = self.editing.as_ref().map(|item| &item.recurrence);
+        if self.frequency == Frequency::Interval {
+            return self
+                .interval
+                .snapshot(cx)
+                .schedule(
+                    self.editing.as_ref(),
+                    self.date_picker.read(cx).date(),
+                    jiff::civil::time(hour, minute, 0, 0),
+                )
+                .map_err(|(_, message)| message);
+        }
         if self.frequency != Frequency::Once {
             return recurring_schedule(
                 original,
@@ -521,7 +544,12 @@ impl RoutinesView {
     ) -> Option<Recurrence> {
         self.build_editor_recurrence(hour, minute, cx)
             .map_err(|message| {
-                self.editor_error = Some(message);
+                if self.frequency == Frequency::Interval {
+                    self.interval.show_errors = true;
+                    self.editor_error = None;
+                } else {
+                    self.editor_error = Some(message);
+                }
                 cx.notify();
             })
             .ok()

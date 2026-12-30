@@ -10,6 +10,7 @@ fn at(text: &str) -> Timestamp {
 
 fn daily_at_nine_utc(paused_ranges: Vec<PausedRange>) -> RoutineDefinition {
     let mut definition = RoutineDefinition {
+        runs_started: 0,
         id: RoutineId::new(),
         revision: RoutineRevision::FIRST,
         scope: Scope::of_project(ProjectId::new()),
@@ -99,4 +100,23 @@ fn delayed_one_off_waits_until_its_due_time() {
 
     let input = prepare_scheduled_input(&definition, due).unwrap();
     assert_eq!(scheduled_for(&input), Some(due));
+}
+
+#[test]
+fn interval_coalesces_missed_slots_and_includes_the_exact_deadline() {
+    let mut definition = daily_at_nine_utc(Vec::new());
+    let first = at("2026-01-01T09:00:00Z");
+    let end = at("2026-01-01T15:00:00Z");
+    definition.recurrence = Recurrence::Interval {
+        first,
+        hours: 2,
+        limit: hull_core::IntervalLimit::Until(end),
+    };
+    definition.next_due = crate::routine_scheduler::next_due(&definition, first);
+    let missed = prepare(&definition, at("2026-01-01T14:30:00Z"));
+    assert_eq!(scheduled_for(&missed), Some(at("2026-01-01T13:00:00Z")));
+    definition.next_due = missed.following_due;
+    let final_run = prepare(&definition, end);
+    assert_eq!(scheduled_for(&final_run), Some(end));
+    assert!(final_run.following_due.is_none());
 }

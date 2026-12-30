@@ -109,9 +109,7 @@ pub(super) fn validate_scheduled_occurrence_input(
     }
     match (&input.expected_due.nominal, &input.following_due) {
         (NominalScheduledOccurrenceKey::OneOff { .. }, None) => Ok(()),
-        (NominalScheduledOccurrenceKey::Recurring { .. }, Some(next))
-            if nominal_key_precedes(&input.expected_due.nominal, &next.nominal) =>
-        {
+        (_, Some(next)) if nominal_key_precedes(&input.expected_due.nominal, &next.nominal) => {
             Ok(())
         }
         _ => Err(StoreError::Routine(crate::RoutineErrorKind::Invalid)),
@@ -148,6 +146,21 @@ fn scheduled_nominal_matches(
     definition: &RoutineDefinition,
 ) -> bool {
     match (&definition.recurrence, key) {
+        (
+            hull_core::Recurrence::Interval { .. },
+            NominalScheduledOccurrenceKey::OneOff {
+                at,
+                routine,
+                revision,
+            },
+        ) => {
+            *routine == definition.id
+                && *revision == definition.revision
+                && definition
+                    .recurrence
+                    .interval_slot(*at, definition.runs_started)
+                    == Some(*at)
+        }
         (
             hull_core::Recurrence::OneOff { at },
             NominalScheduledOccurrenceKey::OneOff {

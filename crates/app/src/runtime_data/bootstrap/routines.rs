@@ -175,6 +175,22 @@ impl RuntimeProjectData {
         }
     }
 
+    pub(crate) async fn routine_history(
+        &self,
+        routine: RoutineId,
+        offset: usize,
+    ) -> Result<Vec<hull_core::RoutineLastRun>, ProjectLoadError> {
+        let runtime = self.runtime.clone();
+        let project = self.project;
+        self.tracker
+            .run_read(&self.executor, async move {
+                runtime.routine_history(project, routine, offset).await
+            })
+            .await
+            .map_err(ProjectLoadError::from)?
+            .map_err(ProjectLoadError::from)
+    }
+
     /// Loads every routine through Runtime, never through Store on the UI thread.
     pub async fn load_routines(
         &self,
@@ -246,7 +262,7 @@ pub(crate) struct RoutinesViewState {
     request: Option<CommandId>,
     pub rows: Vec<RoutineDefinition>,
     pub last_runs: HashMap<RoutineId, Option<hull_core::RoutineLastRun>>,
-    pub active_manual_runs: HashSet<RoutineId>,
+    pub run_now_busy: HashSet<RoutineId>,
     pub scheduled_occurrences: HashSet<RoutineId>,
     pub loading: bool,
     pub error: bool,
@@ -264,7 +280,7 @@ impl RoutinesViewState {
         self.request = Some(request);
         self.rows.clear();
         self.last_runs.clear();
-        self.active_manual_runs.clear();
+        self.run_now_busy.clear();
         self.scheduled_occurrences.clear();
         self.loading = true;
         self.error = false;
@@ -299,8 +315,8 @@ impl RoutinesViewState {
                 continue;
             }
             self.last_runs.insert(item.definition.id, item.last_run);
-            if item.has_active_manual_run {
-                self.active_manual_runs.insert(item.definition.id);
+            if item.run_now_busy {
+                self.run_now_busy.insert(item.definition.id);
             }
             if item.has_scheduled_occurrence {
                 self.scheduled_occurrences.insert(item.definition.id);

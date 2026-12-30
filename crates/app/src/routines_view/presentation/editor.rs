@@ -499,7 +499,7 @@ impl RoutinesView {
         let theme = cx.hull_theme();
         let recurrence = self.editing.as_ref().map(|item| &item.recurrence);
         let system_zone = jiff::tz::TimeZone::system();
-        let zone_label = if self.frequency == Frequency::Once {
+        let zone_label = if matches!(self.frequency, Frequency::Once | Frequency::Interval) {
             system_zone.iana_name().map_or_else(
                 || "local time".to_owned(),
                 |zone| format!("Time zone: {zone}"),
@@ -527,6 +527,7 @@ impl RoutinesView {
             Frequency::Weekdays,
             Frequency::Weekly(weekly),
             Frequency::Monthly(monthly),
+            Frequency::Interval,
         ];
         let weak = cx.weak_entity();
         let selected = self.frequency;
@@ -580,7 +581,11 @@ impl RoutinesView {
                                 )
                             }),
                     ),
-            )
+            );
+        if self.frequency == Frequency::Interval {
+            return self.render_interval(schedule, zone_label, cx);
+        }
+        let schedule = schedule
             .when(
                 matches!(self.frequency, Frequency::Weekly(_) | Frequency::Monthly(_)),
                 |row| row.child(self.render_recurrence_day(cx)),
@@ -817,7 +822,7 @@ pub(in crate::routines_view) fn recurrence_zone_name(recurrence: &Recurrence) ->
         Recurrence::Daily { zone, .. }
         | Recurrence::Weekly { zone, .. }
         | Recurrence::Monthly { zone, .. } => Some(zone.name()),
-        Recurrence::OneOff { .. } => None,
+        Recurrence::Interval { .. } | Recurrence::OneOff { .. } => None,
     }
 }
 
@@ -874,6 +879,7 @@ pub(in crate::routines_view) fn recurring_schedule(
             at_local,
             zone,
         },
+        Frequency::Interval => return Err("Choose a first run date."),
         Frequency::Once => return Err("Choose a date for this one-off routine."),
     })
 }
@@ -884,10 +890,23 @@ pub(in crate::routines_view) fn one_off_schedule(
     time: jiff::civil::Time,
     zone: &jiff::tz::TimeZone,
 ) -> Result<Recurrence, &'static str> {
-    if let Some(Recurrence::OneOff { at }) = original {
+    let original = match original {
+        Some(Recurrence::OneOff { at }) => Some(*at),
+        _ => None,
+    };
+    local_instant(original, date, time, zone).map(|at| Recurrence::OneOff { at })
+}
+
+pub(in crate::routines_view) fn local_instant(
+    original: Option<Timestamp>,
+    date: jiff::civil::Date,
+    time: jiff::civil::Time,
+    zone: &jiff::tz::TimeZone,
+) -> Result<Timestamp, &'static str> {
+    if let Some(at) = original {
         let local = at.as_utc().to_zoned_datetime(zone.clone());
         if local.date() == date && local.hour() == time.hour() && local.minute() == time.minute() {
-            return Ok(Recurrence::OneOff { at: *at });
+            return Ok(at);
         }
     }
     let time = zone.to_ambiguous_timestamp(date.to_datetime(time));
@@ -897,13 +916,12 @@ pub(in crate::routines_view) fn one_off_schedule(
     time.earlier()
         .ok()
         .and_then(Timestamp::from_utc)
-        .map(|at| Recurrence::OneOff { at })
         .ok_or("Choose a valid date and time.")
 }
 
 pub(in crate::routines_view) fn recurrence_time(recurrence: &Recurrence) -> String {
     let time = match recurrence {
-        Recurrence::OneOff { at } => {
+        Recurrence::OneOff { at } | Recurrence::Interval { first: at, .. } => {
             let local = at.as_utc().to_zoned_datetime(jiff::tz::TimeZone::system());
             return local.strftime("%H:%M").to_string();
         }
@@ -937,5 +955,177 @@ pub(in crate::routines_view) fn editor_key_action(
         }
     } else {
         EditorKeyAction::Unhandled
+    }
+}
+
+impl RoutinesView {
+    fn render_interval(
+        &self,
+        schedule: gpui::Div,
+        zone_label: String,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        use interval::Field;
+        let theme = cx.hull_theme();
+        let fields = &self.interval;
+        let error = if fields.show_errors {
+            parse_clock(&self.time_input.read(cx).value()).and_then(|(h, m)| {
+                fields
+                    .snapshot(cx)
+                    .schedule(
+                        self.editing.as_ref(),
+                        self.date_picker.read(cx).date(),
+                        jiff::civil::time(h, m, 0, 0),
+                    )
+                    .err()
+            })
+        } else {
+            None
+        };
+        let message = |field| error.filter(|(which, _)| *which == field).map(|(_, e)| e);
+        let field =
+            |label: &'static str, control: gpui::AnyElement, error: Option<&'static str>| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::XS))
+                    .max_w_full()
+                    .child(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .line_height(px(crate::theme::BODY_LINE_HEIGHT))
+                            .child(label),
+                    )
+                    .child(control)
+                    .when_some(error, |d, e| {
+                        d.child(
+                            div()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.status_error)
+                                .child(e),
+                        )
+                    })
+            };
+        let input = |label: &'static str,
+                     id: &'static str,
+                     state: &Entity<InputState>,
+                     error: Option<&'static str>| {
+            field(
+                label,
+                InputGroup::new(id)
+                    .w(px(TIME_INPUT_WIDTH))
+                    .invalid(error.is_some())
+                    .input(Input::new(state).aria_label(label))
+                    .into_any_element(),
+                error,
+            )
+        };
+        let date = |label: &'static str, state: &Entity<DatePickerState>, error| {
+            field(
+                label,
+                DatePicker::new(state)
+                    .placeholder("Choose date")
+                    .w(px(SCHEDULE_SELECT_WIDTH))
+                    .max_w_full()
+                    .into_any_element(),
+                error,
+            )
+        };
+        let row = || {
+            h_flex()
+                .w_full()
+                .flex_wrap()
+                .items_start()
+                .gap(px(spacing::SM))
+        };
+        let selected = fields.ends;
+        let weak = cx.weak_entity();
+        let ends = crate::components::select_trigger("routine-ends", false, cx)
+            .label(selected.label())
+            .w(px(SCHEDULE_SELECT_WIDTH))
+            .dropdown_menu(move |menu, _, _| {
+                [Ends::Runs, Ends::Time].into_iter().fold(
+                    routine_choice_menu(menu),
+                    |menu, choice| {
+                        let weak = weak.clone();
+                        menu.item(
+                            PopupMenuItem::new(choice.label())
+                                .checked(choice == selected)
+                                .on_click(move |_, window, cx| {
+                                    // The editor may have closed with its window.
+                                    weak.update(cx, |view, cx| {
+                                        if view.interval.ends != choice {
+                                            view.discard_failed_save(window, cx);
+                                            view.interval.ends = choice;
+                                            view.interval.show_errors = false;
+                                            cx.notify();
+                                        }
+                                    })
+                                    .ok();
+                                }),
+                        )
+                    },
+                )
+            });
+        let limit = row().child(field("Ends", ends.into_any_element(), None));
+        let limit = match selected {
+            Ends::Runs => limit.child(input(
+                "Runs",
+                "routine-runs",
+                &fields.runs,
+                message(Field::Runs),
+            )),
+            Ends::Time => limit
+                .child(date("Date", &fields.date, message(Field::Date)))
+                .child(input(
+                    "Time",
+                    "routine-until",
+                    &fields.time,
+                    message(Field::Time),
+                )),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .gap(px(spacing::SM))
+            .child(schedule.items_start().child(input(
+                "Every (hours)",
+                "routine-hours",
+                &fields.hours,
+                message(Field::Hours),
+            )))
+            .child(
+                row()
+                    .child(date(
+                        "First run date",
+                        &self.date_picker,
+                        message(Field::First),
+                    ))
+                    .child(input(
+                        "Time",
+                        "routine-time-group",
+                        &self.time_input,
+                        self.time_error_visible.then_some(INVALID_TIME_MESSAGE),
+                    ))
+                    .child(
+                        div()
+                            .self_end()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .child(zone_label),
+                    ),
+            )
+            .child(limit)
+    }
+}
+
+impl Ends {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Runs => "After runs",
+            Self::Time => "At a time",
+        }
     }
 }
