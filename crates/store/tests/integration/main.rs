@@ -381,7 +381,7 @@ fn previous_schema_is_moved_aside_and_reported_without_losing_data() {
     let project = ProjectId::new();
     let store = Store::open(&path).unwrap();
     store
-        .create_project(project, "Preserved", std::path::Path::new("/project"))
+        .create_project(project, "Preserved", directory.path())
         .unwrap();
     drop(store);
     let connection = rusqlite::Connection::open(&path).unwrap();

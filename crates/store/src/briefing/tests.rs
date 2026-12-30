@@ -13,10 +13,7 @@ fn large_unrelated_task_does_not_truncate_later_briefing_activity() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("briefing-large-event.sqlite3");
     let store = Store::open(&path).unwrap();
-    let project = ProjectId::new();
-    store
-        .create_project(project, "large event test", "/project".as_ref())
-        .unwrap();
+    let project = add_project(&store);
 
     let owner = SeatId::new();
     store

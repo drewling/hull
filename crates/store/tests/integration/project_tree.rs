@@ -11,7 +11,7 @@ fn mission_tree_counts_latest_user_decisions_and_survives_reopen() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("project-tree.sqlite3");
     let store = Store::open(&database).unwrap();
-    let project = ProjectId::new();
+    let project = crate::create_project(&store, directory.path());
     let seat = SeatId::new();
     let first_mission = hull_core::MissionId::new();
     let second_mission = hull_core::MissionId::new();
@@ -46,9 +46,6 @@ fn create_tree(
     first_mission: hull_core::MissionId,
     second_mission: hull_core::MissionId,
 ) {
-    store
-        .create_project(project, "Sidebar project", std::path::Path::new("/project"))
-        .unwrap();
     store
         .create_seat(project, seat, "Builder", "implementer")
         .unwrap();
