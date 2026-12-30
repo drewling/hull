@@ -30,11 +30,9 @@ updates. The in-app updater requires a release signed by
 the publisher key compiled into the installed app. This unsigned preview
 does not establish a public update channel.
 
-Windows 11 Home 25H2 on an x64 Rook host has been tested. This build statically
-links the Visual C++ runtime, so there is no separate runtime installer in the
-preview. A clean Windows installation without development tools, other Windows
-versions, and a public update through a published release remain to be
-qualified.
+The preview links the Visual C++ runtime statically and needs no separate
+runtime installer. Testing on a clean Windows installation without development
+tools and updating through a published release are still outstanding.
 
 Compared with the Mac release, macOS Services integration, Finder actions,
 menu bar behavior, Apple Keychain, and native Mac dictation are Mac-specific.
