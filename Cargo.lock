@@ -4172,6 +4172,7 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-security",
  "thiserror 2.0.27",
+ "uuid",
  "windows-sys 0.61.2",
 ]
 

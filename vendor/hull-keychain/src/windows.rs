@@ -26,11 +26,114 @@ fn error(operation: KeychainOperation) -> KeychainError {
     }
 }
 
+// Legacy project data is UTF-8 JSON. A non-UTF-8 marker distinguishes a pointer from it.
+// Write a fresh generation first; replacing the small root credential commits the change.
+const PARTS: &[u8] = b"\xffHull1";
+const MAX_BYTES: usize = 1024 * 1024;
+
+struct Parts {
+    id: uuid::Uuid,
+    len: usize,
+}
+
+impl Parts {
+    fn decode(blob: &[u8]) -> Result<Option<Self>, KeychainError> {
+        let Some(header) = blob.strip_prefix(PARTS) else {
+            return Ok(None);
+        };
+        let invalid = KeychainError::InvalidResponse("invalid credential manifest");
+        let Some((id, len)) = header.split_at_checked(16) else {
+            return Err(invalid);
+        };
+        let id = uuid::Uuid::from_slice(id)
+            .map_err(|_| KeychainError::InvalidResponse("invalid credential generation"))?;
+        let len = u32::from_le_bytes(len.try_into().map_err(|_| invalid)?) as usize;
+        if !(1..=MAX_BYTES).contains(&len) {
+            return Err(KeychainError::InvalidResponse("invalid credential length"));
+        }
+        Ok(Some(Self { id, len }))
+    }
+
+    fn names<'a>(&'a self, server: &'a str) -> impl Iterator<Item = String> + 'a {
+        (0..self.len.div_ceil(MAX_BLOB_BYTES)).map(move |i| format!("{server}:{}:{i}", self.id))
+    }
+
+    fn remove(&self, server: &str) -> Result<(), KeychainError> {
+        self.names(server).try_for_each(|part| delete_blob(&part))
+    }
+}
+
 pub fn write_credentials(
     server: &str,
     account: &str,
     password: &[u8],
 ) -> Result<(), KeychainError> {
+    if password.is_empty() || password.len() > MAX_BYTES {
+        return Err(KeychainError::InvalidResponse("invalid credential length"));
+    }
+    let old = read_blob(server)?
+        .map(|(_, blob)| Parts::decode(&blob))
+        .transpose()?
+        .flatten();
+    if password.len() <= MAX_BLOB_BYTES && !password.starts_with(PARTS) {
+        write_blob(server, account, password)?;
+    } else {
+        let parts = Parts {
+            id: uuid::Uuid::now_v7(),
+            len: password.len(),
+        };
+        let header = [
+            PARTS,
+            parts.id.as_bytes(),
+            &(parts.len as u32).to_le_bytes(),
+        ]
+        .concat();
+        let result = parts
+            .names(server)
+            .zip(password.chunks(MAX_BLOB_BYTES))
+            .try_for_each(|(part, data)| write_blob(&part, account, data))
+            .and_then(|()| write_blob(server, account, &header));
+        if let Err(error) = result {
+            parts.remove(server)?;
+            return Err(error);
+        }
+    }
+    if let Some(old) = old {
+        old.remove(server)?;
+    }
+    Ok(())
+}
+
+pub fn read_credentials(server: &str) -> Result<Option<(String, Vec<u8>)>, KeychainError> {
+    let Some((account, blob)) = read_blob(server)? else {
+        return Ok(None);
+    };
+    let Some(parts) = Parts::decode(&blob)? else {
+        return Ok(Some((account, blob)));
+    };
+    let mut bytes = Vec::with_capacity(parts.len);
+    for part in parts.names(server) {
+        let Some((owner, data)) = read_blob(&part)? else {
+            return Err(KeychainError::InvalidResponse("missing credential part"));
+        };
+        if owner != account || data.len() != MAX_BLOB_BYTES.min(parts.len - bytes.len()) {
+            return Err(KeychainError::InvalidResponse("invalid credential part"));
+        }
+        bytes.extend(data);
+    }
+    Ok(Some((account, bytes)))
+}
+
+pub fn delete_credentials(server: &str) -> Result<(), KeychainError> {
+    if let Some((_, blob)) = read_blob(server)?
+        && let Some(parts) = Parts::decode(&blob)?
+    {
+        parts.remove(server)?;
+    }
+    delete_blob(server)
+}
+
+fn write_blob(server: &str, account: &str, password: &[u8]) -> Result<(), KeychainError> {
     if password.is_empty() || password.len() > MAX_BLOB_BYTES {
         return Err(KeychainError::InvalidResponse(
             "credential size exceeds Windows limit",
@@ -54,7 +157,7 @@ pub fn write_credentials(
     Ok(())
 }
 
-pub fn read_credentials(server: &str) -> Result<Option<(String, Vec<u8>)>, KeychainError> {
+fn read_blob(server: &str) -> Result<Option<(String, Vec<u8>)>, KeychainError> {
     let target = target(server);
     let mut raw: *mut CREDENTIALW = ptr::null_mut();
     // SAFETY: The target is NUL terminated and raw is an output pointer released with CredFree.
@@ -96,7 +199,7 @@ pub fn read_credentials(server: &str) -> Result<Option<(String, Vec<u8>)>, Keych
     Ok(Some((account, bytes)))
 }
 
-pub fn delete_credentials(server: &str) -> Result<(), KeychainError> {
+fn delete_blob(server: &str) -> Result<(), KeychainError> {
     let target = target(server);
     // SAFETY: The target is NUL terminated and no UI is requested.
     if unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) } == 0 {
@@ -139,9 +242,24 @@ mod tests {
     }
 
     #[test]
-    fn oversize_blob_is_rejected_without_writing() {
-        let server = format!("hull.keychain.oversize.{}", std::process::id());
-        assert!(write_credentials(&server, "environment", &[0; MAX_BLOB_BYTES + 1]).is_err());
-        assert_eq!(read_credentials(&server).unwrap(), None);
+    fn project_secrets_span_credentials_and_are_removed_together() {
+        let server = format!("hull.project-environment.{}", uuid::Uuid::now_v7());
+        let json = format!(
+            r#"{{"A":"{}","B":"{}","C":"{}"}}"#,
+            "a".repeat(1500),
+            "b".repeat(1500),
+            "c".repeat(1500)
+        );
+        write_credentials(&server, "environment", json.as_bytes()).unwrap();
+        let (_, bytes) = read_credentials(&server).unwrap().unwrap();
+        assert_eq!(bytes, json.as_bytes());
+        let parts = Parts::decode(&read_blob(&server).unwrap().unwrap().1)
+            .unwrap()
+            .unwrap();
+        delete_credentials(&server).unwrap();
+        assert!(read_credentials(&server).unwrap().is_none());
+        for name in parts.names(&server) {
+            assert!(read_blob(&name).unwrap().is_none());
+        }
     }
 }

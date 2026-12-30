@@ -15,4 +15,5 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
 objc2-security = { version = "0.3.2", default-features = false, features = ["std", "SecBase", "SecItem"] }
 
 [target.'cfg(windows)'.dependencies]
+uuid = { version = "1", features = ["v7"] }
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security_Credentials"] }
