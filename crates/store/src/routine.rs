@@ -189,7 +189,7 @@ impl Store {
                     ));
                 }
             }
-            if input.definition.revision != RoutineRevision::FIRST {
+            if input.definition.revision != RoutineRevision::FIRST || input.definition.runs_started != 0 {
                 return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
             }
             validate_scope_parents(&transaction, &input.definition.scope)?;
@@ -224,11 +224,7 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if validation, revision checks, or persistence fails.
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "Routine edits are submitted as one owned, revision-checked Store command."
-    )]
-    pub fn edit_routine(&self, input: EditRoutineInput) -> Result<(), StoreError> {
+    pub fn edit_routine(&self, mut input: EditRoutineInput) -> Result<(), StoreError> {
         validate_routine_definition(&input.definition)?;
         self.with_connection(|connection| {
             let transaction =
@@ -247,10 +243,51 @@ impl Store {
                 input.definition.scope.project(),
                 input.routine,
             )?;
-            if current.definition.revision != input.expected_revision {
+            // Scheduling does not change the edit revision. Reject an editor snapshot that
+            // would wind progress back after a concurrent admission.
+            let started = if matches!(
+                input.definition.recurrence,
+                hull_core::Recurrence::Interval { .. }
+            ) {
+                current.definition.runs_started
+            } else {
+                0
+            };
+            if current.definition.revision != input.expected_revision
+                || current.definition.next_due != input.expected_due
+                || current.definition.paused_ranges != input.definition.paused_ranges
+                || input.definition.runs_started != started
+            {
                 return Err(StoreError::Command(
                     crate::CommandErrorKind::RevisionConflict,
                 ));
+            }
+            // A title or instruction edit must not put a previously skipped slot back on the calendar.
+            if current.definition.recurrence == input.definition.recurrence
+                && matches!(
+                    input.definition.recurrence,
+                    hull_core::Recurrence::Interval { .. }
+                )
+                && let Some(mut due) = input.expected_due
+                && let hull_core::NominalScheduledOccurrenceKey::OneOff { revision, .. } =
+                    &mut due.nominal
+            {
+                *revision = input.definition.revision;
+                input.definition.next_due = Some(due);
+            }
+            // A finished schedule has no open pause. Extending it makes it runnable again.
+            if matches!(
+                current.definition.recurrence,
+                hull_core::Recurrence::Interval { .. }
+            ) && current.definition.next_due.is_none()
+                && input.definition.next_due.is_some()
+                && !current
+                    .definition
+                    .paused_ranges
+                    .last()
+                    .is_some_and(|range| range.resumed_at.is_none())
+            {
+                input.definition.enabled = true;
             }
             if current.deleted_at.is_some() {
                 return Err(StoreError::Routine(crate::RoutineErrorKind::NotFound));
@@ -301,6 +338,15 @@ impl Store {
             let mut record = load_routine(&transaction, project, input.routine)?;
             if record.deleted_at.is_some() {
                 return Err(StoreError::Routine(crate::RoutineErrorKind::NotFound));
+            }
+            if !input.paused
+                && matches!(
+                    record.definition.recurrence,
+                    hull_core::Recurrence::Interval { .. }
+                )
+                && record.definition.next_due.is_none()
+            {
+                return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
             }
             if record.definition.enabled != input.paused {
                 transaction.commit()?;
@@ -470,14 +516,15 @@ fn load_routine(
         .ok_or(StoreError::Routine(crate::RoutineErrorKind::NotFound))
 }
 
-fn latest_terminal_run(
+fn terminal_runs(
     transaction: &Transaction<'_>,
     project: ProjectId,
     routine: RoutineId,
-) -> Result<Option<RoutineLastRun>, StoreError> {
-    let occurrence_json: Option<(String, String, bool)> = transaction
-        .query_row(
-            "SELECT o.occurrence_json, r.seat_id,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<RoutineLastRun>, StoreError> {
+    let mut statement = transaction.prepare(
+        "SELECT o.occurrence_json, r.seat_id,
                     EXISTS(SELECT 1 FROM tasks t
                            WHERE t.id=json_extract(o.occurrence_json,'$.task')
                              AND t.outcome_source_task_id=t.id)
@@ -491,47 +538,53 @@ fn latest_terminal_run(
              ORDER BY COALESCE(json_extract(o.occurrence_json,'$.finished_at'),
                                json_extract(o.occurrence_json,'$.started_at')) DESC,
                       o.occurrence_id DESC
-             LIMIT 1",
-            params![project.to_string(), routine.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()?;
-    occurrence_json
-        .map(|(json, seat, has_declared_result)| {
-            let occurrence: Occurrence = serde_json::from_str(&json)?;
-            let state = match occurrence.disposition {
-                OccurrenceDisposition::Completed => RoutineLastRunState::Ok,
-                OccurrenceDisposition::Cancelled | OccurrenceDisposition::Failed { .. } => {
-                    RoutineLastRunState::Failed
-                }
-                OccurrenceDisposition::Interrupted => RoutineLastRunState::Interrupted,
-                _ => {
-                    return Err(StoreError::Persistence(
-                        crate::PersistenceError::MalformedRecord,
-                    ));
-                }
-            };
-            let at =
-                occurrence
-                    .finished_at
-                    .or(occurrence.started_at)
-                    .ok_or(StoreError::Persistence(
-                        crate::PersistenceError::MalformedRecord,
-                    ))?;
-            Ok(RoutineLastRun {
-                project,
-                routine,
-                occurrence: occurrence.id,
-                seat: parse_id(&seat)?,
-                task: occurrence.task.ok_or(StoreError::Persistence(
+             LIMIT ?3 OFFSET ?4",
+    )?;
+    let mut rows = statement.query(params![
+        project.to_string(),
+        routine.to_string(),
+        limit,
+        offset
+    ])?;
+    let mut runs = Vec::new();
+    while let Some(row) = rows.next()? {
+        let json: String = row.get(0)?;
+        let seat: String = row.get(1)?;
+        let has_declared_result = row.get(2)?;
+        let occurrence: Occurrence = serde_json::from_str(&json)?;
+        let state = match occurrence.disposition {
+            OccurrenceDisposition::Completed => RoutineLastRunState::Ok,
+            OccurrenceDisposition::Cancelled | OccurrenceDisposition::Failed { .. } => {
+                RoutineLastRunState::Failed
+            }
+            OccurrenceDisposition::Interrupted => RoutineLastRunState::Interrupted,
+            _ => {
+                return Err(StoreError::Persistence(
                     crate::PersistenceError::MalformedRecord,
-                ))?,
-                has_declared_result,
-                state,
-                at,
-            })
-        })
-        .transpose()
+                ));
+            }
+        };
+        let at =
+            occurrence
+                .finished_at
+                .or(occurrence.started_at)
+                .ok_or(StoreError::Persistence(
+                    crate::PersistenceError::MalformedRecord,
+                ))?;
+        runs.push(RoutineLastRun {
+            project,
+            routine,
+            occurrence: occurrence.id,
+            seat: parse_id(&seat)?,
+            task: occurrence.task.ok_or(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ))?,
+            has_declared_result,
+            state,
+            at,
+        });
+    }
+    Ok(runs)
 }
 
 fn has_unfinished_occurrence(
@@ -617,7 +670,7 @@ fn decode_routine(
 ) -> Result<RoutineListItem, StoreError> {
     let definition = serde_json::from_str::<RoutineDefinition>(definition)?;
     Ok(RoutineListItem {
-        last_run: latest_terminal_run(transaction, project, routine)?,
+        last_run: terminal_runs(transaction, project, routine, 1, 0)?.pop(),
         has_active_manual_run: has_active_manual_run(transaction, project, routine)?,
         has_scheduled_occurrence: has_scheduled_occurrence(
             transaction,

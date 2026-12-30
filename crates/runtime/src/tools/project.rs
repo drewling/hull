@@ -477,16 +477,19 @@ pub(crate) fn project_create_routine_schema() -> hull_core::ToolSchema {
                 "target": {"type": "string", "description": "Project-lead only: a seat name from project.list_seats or that seat's ID. Omit to schedule yourself."},
                 "schedule_kind": {
                     "type": "string",
-                    "enum": ["one_off", "daily", "weekly", "monthly"],
-                    "description": "Use one_off with either delay_seconds or at; daily, weekly, and monthly repeat at a local time."
+                    "enum": ["one_off", "interval", "daily", "weekly", "monthly"],
+                    "description": "For a bounded repeat use one interval routine with hours and either runs or until. Use one_off with either delay_seconds or at; daily, weekly, and monthly repeat at a local time."
                 },
+                "hours": {"type":"integer","description":"For interval, repeat every N hours. First run after N hours unless at or delay_seconds is given."},
+                "runs": {"type":"integer","description":"Stop after this many scheduled runs. Omit until."},
+                "until": {"type":"string","description":"Inclusive RFC 3339 end time with offset. Omit runs."},
                 "delay_seconds": {
                     "type": "integer",
-                    "description": "For a relative one-off, pass the positive delay in seconds (one minute = 60). Hull uses the current clock. Omit at."
+                    "description": "For a relative one-off or interval start, pass the positive delay in seconds (one minute = 60). Hull uses the current clock. Omit at."
                 },
                 "at": {
                     "type": "string",
-                    "description": "For an absolute one-off, use an RFC 3339 datetime with an explicit UTC offset."
+                    "description": "For an absolute one-off or interval start, use an RFC 3339 datetime with an explicit UTC offset."
                 },
                 "time": {
                     "type": "string",

@@ -904,6 +904,8 @@ ALTER TABLE seats DROP COLUMN max_rounds;
 DELETE FROM pending_messages WHERE id IN (
     SELECT held.value FROM decisions, json_each(decisions.ambiguous_triage_json) held);
 ALTER TABLE decisions DROP COLUMN ambiguous_triage_json;",
+    // Earlier schedules were all unbounded or one-offs; none belong to an interval series.
+    "UPDATE routines SET definition_json=json_set(definition_json,'$.runs_started',0);",
 ];
 
 /// Creates the schema or upgrades it; `true` when an existing database was upgraded.

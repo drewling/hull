@@ -163,11 +163,18 @@ impl Runtime {
             &definition,
             &expected_due.nominal,
             &resolution,
-        )
-        .ok_or(RuntimeError::InvalidProjectCommand)?;
+        );
+        if following_due.is_none()
+            && !matches!(
+                definition.recurrence,
+                hull_core::Recurrence::Interval { .. }
+            )
+        {
+            return Err(RuntimeError::InvalidProjectCommand);
+        }
         let input = AdmitScheduledOccurrenceInput {
             expected_due,
-            following_due: Some(following_due),
+            following_due,
             occurrence: None,
         };
         self.with_routine_admission(project, move |store, project| {
@@ -271,6 +278,20 @@ impl Runtime {
         routine: RoutineId,
     ) -> Result<Option<RoutineListItem>, RuntimeError> {
         self.store_call(move |store| store.routine(project, routine))
+            .await
+    }
+
+    /// Reads up to 25 finished runs for the selected project and routine, newest first.
+    ///
+    /// # Errors
+    /// Returns an error on shutdown or if the records cannot be read.
+    pub async fn routine_history(
+        &self,
+        project: ProjectId,
+        routine: RoutineId,
+        offset: usize,
+    ) -> Result<Vec<hull_core::RoutineLastRun>, RuntimeError> {
+        self.store_call(move |store| store.routine_history(project, routine, offset))
             .await
     }
 

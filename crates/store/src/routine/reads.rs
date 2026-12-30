@@ -7,6 +7,32 @@ use hull_core::Occurrence;
 use rusqlite::OptionalExtension;
 
 impl Store {
+    /// Completed routine attempts, newest first, using the card's last-run projection.
+    ///
+    /// # Errors
+    /// Returns an error if the occurrence records cannot be read.
+    pub fn routine_history(
+        &self,
+        project: ProjectId,
+        routine: RoutineId,
+        offset: usize,
+    ) -> Result<Vec<hull_core::RoutineLastRun>, StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let runs = super::terminal_runs(
+                &transaction,
+                project,
+                routine,
+                25,
+                i64::try_from(offset)
+                    .map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?,
+            )?;
+            transaction.commit()?;
+            Ok(runs)
+        })
+    }
+
     /// Reads the latest occurrence of one project-scoped routine.
     ///
     /// # Errors

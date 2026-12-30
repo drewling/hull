@@ -50,6 +50,13 @@ pub(crate) fn resolve_nominal(key: &NominalScheduledOccurrenceKey) -> Occurrence
 #[must_use]
 pub(crate) fn next_due(definition: &RoutineDefinition, scheduled_at: Timestamp) -> Option<NextDue> {
     let nominal = match &definition.recurrence {
+        Recurrence::Interval { .. } => NominalScheduledOccurrenceKey::OneOff {
+            routine: definition.id,
+            revision: definition.revision,
+            at: definition
+                .recurrence
+                .interval_slot(scheduled_at, definition.runs_started)?,
+        },
         Recurrence::OneOff { at } => NominalScheduledOccurrenceKey::OneOff {
             routine: definition.id,
             revision: definition.revision,
@@ -130,6 +137,17 @@ pub(crate) fn next_nominal_key(
     definition: &RoutineDefinition,
     current: &NominalScheduledOccurrenceKey,
 ) -> Option<NominalScheduledOccurrenceKey> {
+    // Absolute instants already have a unique (routine, revision, timestamp) key.
+    if let NominalScheduledOccurrenceKey::OneOff { at, .. } = current
+        && matches!(definition.recurrence, Recurrence::Interval { .. })
+    {
+        let after = Timestamp::from_utc(
+            at.as_utc()
+                .checked_add(jiff::SignedDuration::from_nanos(1))
+                .ok()?,
+        )?;
+        return next_due(definition, after).map(|due| due.nominal);
+    }
     let NominalScheduledOccurrenceKey::Recurring {
         routine,
         revision,
@@ -143,7 +161,7 @@ pub(crate) fn next_nominal_key(
         return None;
     }
     let (at_local, zone) = match &definition.recurrence {
-        Recurrence::OneOff { .. } => return None,
+        Recurrence::OneOff { .. } | Recurrence::Interval { .. } => return None,
         Recurrence::Daily { at_local, zone }
         | Recurrence::Weekly { at_local, zone, .. }
         | Recurrence::Monthly { at_local, zone, .. } => (*at_local, zone),
@@ -266,6 +284,7 @@ mod tests {
 
     fn routine_definition(recurrence: Recurrence) -> RoutineDefinition {
         RoutineDefinition {
+            runs_started: 0,
             id: RoutineId::new(),
             revision: RoutineRevision::FIRST,
             scope: hull_core::Scope::of_project(ProjectId::new()),

@@ -15,6 +15,8 @@ pub struct CreateRoutineInput {
 pub struct EditRoutineInput {
     pub routine: RoutineId,
     pub expected_revision: RoutineRevision,
+    /// A skip or scheduled admission can advance the due time without an edit.
+    pub expected_due: Option<NextDue>,
     /// Frozen scheduler evaluation time so exact retries derive the same projection.
     pub scheduled_at: Timestamp,
     pub definition: RoutineDefinition,

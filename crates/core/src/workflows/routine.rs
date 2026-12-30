@@ -14,6 +14,8 @@ pub struct RoutineDefinition {
     pub target: SeatId,
     pub work: PinnedRoutineWork,
     pub recurrence: Recurrence,
+    /// Scheduled admissions in this interval series. Manual runs and skipped slots do not count.
+    pub runs_started: u32,
     pub enabled: bool,
     pub missed_policy: MissedRunPolicy,
     pub paused_ranges: Vec<PausedRange>,
@@ -34,6 +36,11 @@ pub struct PinnedRoutineWork {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "schedule", rename_all = "snake_case")]
 pub enum Recurrence {
+    Interval {
+        first: Timestamp,
+        hours: u32,
+        limit: IntervalLimit,
+    },
     OneOff {
         at: Timestamp,
     },
@@ -54,11 +61,44 @@ pub enum Recurrence {
     },
 }
 
+/// An inclusive deadline or a total number of scheduled runs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IntervalLimit {
+    Runs(u32),
+    Until(Timestamp),
+}
+
 impl Recurrence {
+    /// First elapsed-hour slot at or after `from`. Duration arithmetic preserves the first
+    /// instant's subsecond precision and never shifts the cadence at a clock change.
+    #[must_use]
+    pub fn interval_slot(&self, from: Timestamp, started: u32) -> Option<Timestamp> {
+        let Self::Interval {
+            first,
+            hours,
+            limit,
+        } = *self
+        else {
+            return None;
+        };
+        let step = i128::from(hours) * 3_600_000_000_000;
+        let origin = first.as_utc().as_nanosecond();
+        let elapsed = (from.as_utc().as_nanosecond() - origin).max(0);
+        let slots = (elapsed + step - 1).checked_div(step)?;
+        let at =
+            Timestamp::from_utc(jiff::Timestamp::from_nanosecond(origin + slots * step).ok()?)?;
+        match limit {
+            IntervalLimit::Runs(total) if started >= total => None,
+            IntervalLimit::Until(end) if at > end => None,
+            _ => Some(at),
+        }
+    }
+
     #[must_use]
     pub fn matches_civil_date(&self, date: jiff::civil::Date) -> bool {
         match self {
-            Self::OneOff { .. } => false,
+            Self::OneOff { .. } | Self::Interval { .. } => false,
             Self::Daily { .. } => true,
             Self::Weekly { weekdays, .. } => weekdays.contains(&date.weekday()),
             Self::Monthly { day_of_month, .. } => i16::from(date.day()) == i16::from(*day_of_month),
@@ -153,6 +193,8 @@ pub enum RoutineError {
     InstructionTooLong,
     #[error("weekly recurrence must select at least one weekday")]
     EmptyWeekdays,
+    #[error("choose a positive interval and run count or an end at or after the first run")]
+    InvalidInterval,
     #[error("weekly recurrence contains duplicate weekdays")]
     DuplicateWeekday,
     #[error("weekly weekdays are not in canonical order")]
@@ -226,6 +268,21 @@ impl RoutineDefinition {
             return Err(RoutineError::InstructionTooLong);
         }
         match &self.recurrence {
+            Recurrence::Interval {
+                first,
+                hours,
+                limit,
+            } => {
+                if (self.enabled && self.next_due.is_none())
+                    || *hours == 0
+                    || match limit {
+                        IntervalLimit::Runs(total) => *total == 0 || self.runs_started > *total,
+                        IntervalLimit::Until(end) => end < first,
+                    }
+                {
+                    return Err(RoutineError::InvalidInterval);
+                }
+            }
             Recurrence::OneOff { .. } => {}
             Recurrence::Daily { at_local, .. } => validate_local_time(*at_local)?,
             Recurrence::Monthly {
@@ -343,6 +400,7 @@ mod tests {
         let zone = ValidatedZone::parse("America/Los_Angeles").unwrap();
         let scope = Scope::of_project(crate::ProjectId::new());
         let definition = RoutineDefinition {
+            runs_started: 0,
             id: RoutineId::new(),
             revision: RoutineRevision::FIRST,
             scope,
@@ -396,6 +454,7 @@ mod tests {
         let routine_id = RoutineId::new();
         let scope = Scope::of_project(crate::ProjectId::new());
         let mut definition = RoutineDefinition {
+            runs_started: 0,
             id: routine_id,
             revision: RoutineRevision::FIRST,
             scope,

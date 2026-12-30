@@ -208,12 +208,21 @@ impl RoutinesView {
             original.target = target;
             original.work.outcome = title.trim().to_owned();
             original.work.instruction = instruction;
+            match recurrence {
+                Recurrence::Interval {
+                    limit: IntervalLimit::Runs(n),
+                    ..
+                } if n == original.runs_started => original.enabled = false,
+                Recurrence::Interval { .. } => {}
+                _ => original.runs_started = 0,
+            }
             original.recurrence = recurrence;
-            original.next_due = None;
+            let expected_due = original.next_due.take();
             original.report_requested = self.report_requested;
             PendingCommand::Edit(EditRoutineInput {
                 routine: original.id,
                 expected_revision,
+                expected_due,
                 scheduled_at: Timestamp::now(),
                 definition: original,
             })
@@ -235,6 +244,7 @@ impl RoutinesView {
                     enabled: self.create_enabled,
                     report_requested: self.report_requested,
                     missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+                    runs_started: 0,
                     paused_ranges: Vec::new(),
                     next_due: None,
                 },

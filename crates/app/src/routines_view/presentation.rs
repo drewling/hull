@@ -8,11 +8,13 @@ mod labels;
 mod rows;
 use crate::components::{back_button, page_column, page_title};
 pub(super) use editor::{
-    EditorKeyAction, editor_key_action, one_off_schedule, parse_clock, recurrence_time,
-    recurring_schedule,
+    EditorKeyAction, editor_key_action, local_instant, one_off_schedule, parse_clock,
+    recurrence_time, recurring_schedule,
 };
-pub(super) use labels::next_run_label;
-use labels::{last_run_failed, next_run_tooltip, recurrence_label, render_last_run};
+use labels::{last_run_failed, next_run_tooltip, render_last_run, series_finished};
+pub(super) use labels::{
+    local_run_time, next_run_label, recurrence_label, run_state, status_label,
+};
 use rows::{RoutineRowContent, render_schedule, render_seat, routine_row_content};
 
 const ROUTINE_NEW_BUTTON_WIDTH: f32 = 112.0;
@@ -55,7 +57,7 @@ impl RoutinesView {
         let seat = render_seat(seat, routine.target, routine.id, cx).into_any_element();
         let schedule = render_schedule(schedule_label, routine.id, cx).into_any_element();
         let status = h_flex()
-            .flex_shrink_0()
+            .min_w_0()
             .items_center()
             .line_height(px(crate::theme::BODY_LINE_HEIGHT))
             .gap(px(spacing::XXS))
@@ -64,12 +66,14 @@ impl RoutinesView {
                 div()
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
-                    .child(if routine.enabled { "Active" } else { "Paused" }),
+                    .min_w_0()
+                    .truncate()
+                    .child(status_label(routine)),
             )
             .into_any_element();
         let next = self.render_next_run_cell(routine, cx);
         let result_last_run = last_run;
-        let result_available = result_last_run.is_some_and(|run| run.has_declared_result);
+
         let queued = self.state.active_manual_runs.contains(&routine.id);
         let command_busy = self.commands_blocked();
         let run_now_blocked_reason = run_now_blocked_reason(command_busy, queued);
@@ -77,16 +81,15 @@ impl RoutinesView {
         let last_run =
             render_last_run(last_run, routine.id, queued, one_off, cx).into_any_element();
         let expanded = detail.is_some();
-        let actions = Self::render_routine_actions(
-            routine,
-            result_last_run,
-            result_available,
-            expanded,
-            run_now_blocked_reason,
-            (command_busy, self.selection),
-            cx,
-        )
-        .into_any_element();
+        let actions = self
+            .render_routine_actions(
+                routine,
+                result_last_run,
+                expanded,
+                run_now_blocked_reason,
+                cx,
+            )
+            .into_any_element();
         let row_content = RoutineRowContent {
             title,
             seat,
@@ -96,6 +99,8 @@ impl RoutinesView {
             last_run,
             last_label: if queued {
                 "Run status"
+            } else if matches!(routine.recurrence, Recurrence::Interval { .. }) {
+                "Last run"
             } else {
                 "Last recorded run"
             },
@@ -126,6 +131,9 @@ impl RoutinesView {
             .flex()
             .flex_col()
             .child(row.child(content));
+        if let Some(history) = self.history.as_ref().filter(|h| h.routine == routine.id) {
+            item = item.child(self.render_history(history, cx));
+        }
         if let Some(detail) = detail {
             item = item.child(declared_result::render_declared_result_detail(
                 routine.id,
@@ -143,7 +151,7 @@ impl RoutinesView {
         cx: &gpui::App,
     ) -> gpui::AnyElement {
         let theme = cx.hull_theme();
-        if !routine.enabled {
+        if !routine.enabled || series_finished(routine) {
             return div()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
@@ -169,20 +177,33 @@ impl RoutinesView {
     }
 
     fn render_routine_actions(
+        &self,
         routine: &RoutineDefinition,
         last_run: Option<hull_core::RoutineLastRun>,
-        result_available: bool,
         expanded: bool,
         run_now_blocked_reason: Option<&'static str>,
-        (command_busy, delete_selection): (bool, ProjectSelection),
         cx: &mut Context<Self>,
     ) -> gpui::Div {
+        let command_busy = self.commands_blocked();
+        let delete_selection = self.selection;
+        let result_available = last_run.is_some_and(|run| run.has_declared_result);
+        let interval = matches!(routine.recurrence, Recurrence::Interval { .. });
+        let finished = series_finished(routine);
+        let history_open = self
+            .history
+            .as_ref()
+            .is_some_and(|h| h.routine == routine.id);
         let routine_for_pause = routine.clone();
         let routine_for_delete = routine.clone();
         let routine_for_edit = routine.clone();
         let routine_for_run = routine.clone();
         let routine_for_skip = routine.clone();
         let routine_id = routine.id;
+        let history_handler = Rc::new(cx.listener(move |this, _, window, cx| {
+            if this.selection == delete_selection {
+                this.toggle_history(routine_id, window, cx);
+            }
+        }));
         let result_handler = Rc::new(cx.listener(move |this, _, _, cx| {
             this.toggle_declared_result(routine_id, last_run, cx);
         }));
@@ -236,29 +257,37 @@ impl RoutinesView {
             .items_center()
             .justify_end()
             .gap(px(spacing::XS))
-            .child(
-                action_button(
-                    format!("routine-run-{}", routine.id),
-                    ActionVariant::Default,
-                    ActionSize::Default,
+            .when(!finished, |row| {
+                row.child(
+                    action_button(
+                        format!("routine-run-{}", routine.id),
+                        ActionVariant::Default,
+                        ActionSize::Default,
+                    )
+                    .label("Run now")
+                    .w(px(ROUTINE_RUN_BUTTON_WIDTH))
+                    .h(px(crate::theme::CONTROL_HEIGHT))
+                    .bg(cx.hull_theme().bg)
+                    .disabled(run_now_blocked_reason.is_some())
+                    .when_some(run_now_blocked_reason, |button, reason| {
+                        button.tooltip(reason)
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.run_now(&routine_for_run, delete_selection, cx);
+                    })),
                 )
-                .label("Run now")
-                .w(px(ROUTINE_RUN_BUTTON_WIDTH))
-                .h(px(crate::theme::CONTROL_HEIGHT))
-                .bg(cx.hull_theme().bg)
-                .disabled(run_now_blocked_reason.is_some())
-                .when_some(run_now_blocked_reason, |button, reason| {
-                    button.tooltip(reason)
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.run_now(&routine_for_run, delete_selection, cx);
-                })),
-            )
+            })
             .child(
                 action_button(
                     format!("routine-actions-{}", routine.id),
                     ActionVariant::Default,
                     ActionSize::SmallIcon,
+                )
+                .when_some(
+                    self.history_return
+                        .as_ref()
+                        .filter(|(id, _)| *id == routine.id),
+                    |button, (_, focus)| button.track_focus(focus),
                 )
                 .icon(IconName::Ellipsis)
                 .disabled(command_busy)
@@ -284,6 +313,21 @@ impl RoutinesView {
                     } else {
                         menu
                     };
+                    let menu = if interval {
+                        menu.item(
+                            PopupMenuItem::new(if history_open {
+                                "Hide run history"
+                            } else {
+                                "Run history"
+                            })
+                            .on_click({
+                                let handler = Rc::clone(&history_handler);
+                                move |event, window, app| handler(event, window, app)
+                            }),
+                        )
+                    } else {
+                        menu
+                    };
                     let menu = menu.item(PopupMenuItem::new("Edit").on_click({
                         let handler = Rc::clone(&edit_handler);
                         move |event, window, app| handler(event, window, app)
@@ -296,17 +340,23 @@ impl RoutinesView {
                     } else {
                         menu
                     };
-                    menu.item(
-                        PopupMenuItem::new(if enabled { "Pause" } else { "Resume" }).on_click({
-                            let handler = Rc::clone(&pause_handler);
+                    let menu = if finished {
+                        menu
+                    } else {
+                        menu.item(
+                            PopupMenuItem::new(if enabled { "Pause" } else { "Resume" }).on_click(
+                                {
+                                    let handler = Rc::clone(&pause_handler);
+                                    move |event, window, app| handler(event, window, app)
+                                },
+                            ),
+                        )
+                    };
+                    menu.separator()
+                        .item(PopupMenuItem::new("Delete").danger().on_click({
+                            let handler = Rc::clone(&delete_handler);
                             move |event, window, app| handler(event, window, app)
-                        }),
-                    )
-                    .separator()
-                    .item(PopupMenuItem::new("Delete").danger().on_click({
-                        let handler = Rc::clone(&delete_handler);
-                        move |event, window, app| handler(event, window, app)
-                    }))
+                        }))
                 }),
             )
     }

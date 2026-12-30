@@ -175,6 +175,22 @@ impl RuntimeProjectData {
         }
     }
 
+    pub(crate) async fn routine_history(
+        &self,
+        routine: RoutineId,
+        offset: usize,
+    ) -> Result<Vec<hull_core::RoutineLastRun>, ProjectLoadError> {
+        let runtime = self.runtime.clone();
+        let project = self.project;
+        self.tracker
+            .run_read(&self.executor, async move {
+                runtime.routine_history(project, routine, offset).await
+            })
+            .await
+            .map_err(ProjectLoadError::from)?
+            .map_err(ProjectLoadError::from)
+    }
+
     /// Loads every routine through Runtime, never through Store on the UI thread.
     pub async fn load_routines(
         &self,

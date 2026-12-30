@@ -5,6 +5,8 @@ use jiff::tz::TimeZone;
 
 pub(in crate::routines_view) fn recurrence_label(recurrence: &hull_core::Recurrence) -> String {
     match recurrence {
+        Recurrence::Interval { hours: 1, .. } => "Every hour".to_owned(),
+        Recurrence::Interval { hours, .. } => format!("Every {hours} hours"),
         hull_core::Recurrence::OneOff { at } => {
             let at_utc = at.as_utc();
             format!(
@@ -149,6 +151,9 @@ pub(in crate::routines_view) fn next_run_label(
     let Some(resolved_at) = due.resolved_at else {
         return "Time unresolved".to_owned();
     };
+    if matches!(routine.recurrence, Recurrence::Interval { .. }) {
+        return local_run_time(resolved_at);
+    }
     match &due.nominal {
         NominalScheduledOccurrenceKey::OneOff { .. } => {
             format!("Next: {}", one_off_date_label(resolved_at))
@@ -196,11 +201,7 @@ pub(in crate::routines_view) fn last_run_display(
     let Some(last_run) = last_run else {
         return ("Not run yet".to_owned(), None);
     };
-    let state = match last_run.state {
-        hull_core::RoutineLastRunState::Ok => "Succeeded",
-        hull_core::RoutineLastRunState::Failed => "Failed",
-        hull_core::RoutineLastRunState::Interrupted => "Interrupted",
-    };
+    let state = run_state(last_run.state);
     let (compact, full) = crate::format::format_local_timestamp(last_run.at, now, timezone);
     let label = if one_off && last_run.state == hull_core::RoutineLastRunState::Ok {
         format!("Ran {compact}")
@@ -260,4 +261,53 @@ pub(in crate::routines_view) fn render_last_run(
                     element.tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
                 }),
         )
+}
+
+pub(super) fn series_finished(routine: &RoutineDefinition) -> bool {
+    matches!(routine.recurrence, Recurrence::Interval { .. }) && routine.next_due.is_none()
+}
+
+pub(in crate::routines_view) fn status_label(routine: &RoutineDefinition) -> String {
+    let status = if series_finished(routine) {
+        "Finished"
+    } else if routine.enabled {
+        "Active"
+    } else {
+        "Paused"
+    };
+    let Recurrence::Interval { limit, .. } = routine.recurrence else {
+        return status.to_owned();
+    };
+    let n = routine.runs_started;
+    let unit = |count| if count == 1 { "run" } else { "runs" };
+    match limit {
+        IntervalLimit::Runs(total) => format!("{status} · {n} of {total} {}", unit(total)),
+        IntervalLimit::Until(end) => format!(
+            "{status} · {n} {} · until {}",
+            unit(n),
+            end.as_utc()
+                .to_zoned_datetime(TimeZone::system())
+                .strftime("%a %-I:%M %p")
+        ),
+    }
+}
+
+pub(in crate::routines_view) fn local_run_time(at: Timestamp) -> String {
+    let local = at.as_utc().to_zoned_datetime(TimeZone::system());
+    let now = jiff::ZonedDateTime::now();
+    if local.date() == now.date() {
+        local.strftime("Today %-I:%M %p").to_string()
+    } else if local.year() == now.year() {
+        local.strftime("%b %-d %-I:%M %p").to_string()
+    } else {
+        local.strftime("%b %-d, %Y %-I:%M %p").to_string()
+    }
+}
+
+pub(in crate::routines_view) fn run_state(state: hull_core::RoutineLastRunState) -> &'static str {
+    match state {
+        hull_core::RoutineLastRunState::Ok => "Succeeded",
+        hull_core::RoutineLastRunState::Failed => "Failed",
+        hull_core::RoutineLastRunState::Interrupted => "Interrupted",
+    }
 }

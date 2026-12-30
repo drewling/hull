@@ -2,8 +2,13 @@
 
 mod commands;
 mod editor;
+mod history;
+mod interval;
 mod loading;
 mod presentation;
+
+use history::History;
+use interval::{Ends, IntervalDraft, IntervalFields};
 
 use crate::dialogs::WindowDialogExt as _;
 use presentation::{
@@ -26,9 +31,10 @@ use gpui_component::{
     tooltip::Tooltip,
 };
 use hull_core::{
-    CommandId, MissedRunPolicy, NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition,
-    OccurrenceId, OccurrenceKey, OccurrenceTiming, PinnedRoutineWork, ProjectId, Recurrence,
-    RoutineDefinition, RoutineId, RoutineRevision, Scope, SeatId, TaskId, Timestamp, ValidatedZone,
+    CommandId, IntervalLimit, MissedRunPolicy, NominalScheduledOccurrenceKey, Occurrence,
+    OccurrenceDisposition, OccurrenceId, OccurrenceKey, OccurrenceTiming, PinnedRoutineWork,
+    ProjectId, Recurrence, RoutineDefinition, RoutineId, RoutineRevision, Scope, SeatId, TaskId,
+    Timestamp, ValidatedZone,
 };
 use hull_core::{CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, SetRoutinePausedInput};
 
@@ -40,8 +46,13 @@ use crate::theme::{BODY_SIZE, META_SIZE, spacing};
 const ROUTINES_EDITOR_MAX_WIDTH: f32 = 520.;
 const INVALID_TIME_MESSAGE: &str = "Enter a valid local time, such as 09:00.";
 
-pub(crate) fn editor_tab_bindings() -> [gpui::KeyBinding; 2] {
+pub(crate) fn editor_tab_bindings() -> [gpui::KeyBinding; 3] {
     [
+        gpui::KeyBinding::new(
+            "escape",
+            gpui_kit::base::actions::Cancel,
+            Some("RoutineHistory"),
+        ),
         gpui::KeyBinding::new("tab", gpui::NoAction, Some("RoutineEditor > Input")),
         gpui::KeyBinding::new("shift-tab", gpui::NoAction, Some("RoutineEditor > Input")),
     ]
@@ -68,6 +79,9 @@ pub(crate) struct RoutinesView {
     seat_names: HashMap<SeatId, (String, Option<String>)>,
     roster_availability: crate::view_model::RosterAvailability,
     load_task: Option<Task<()>>,
+    history: Option<History>,
+    history_focus: FocusHandle,
+    history_return: Option<(RoutineId, FocusHandle)>,
     declared_result: Option<DeclaredResultDetail>,
     declared_result_focus: FocusHandle,
     declared_result_task: Option<Task<()>>,
@@ -103,6 +117,7 @@ pub(crate) struct RoutinesView {
     outcome_input: Entity<InputState>,
     instruction_input: Entity<TextareaState>,
     time_input: Entity<InputState>,
+    interval: IntervalFields,
     date_picker: Entity<DatePickerState>,
     _date_subscription: Subscription,
     _outcome_subscription: Subscription,
@@ -173,6 +188,7 @@ enum DeclaredResultLoad {
 enum Frequency {
     #[default]
     Once,
+    Interval,
     Daily,
     Weekdays,
     Weekly(jiff::civil::Weekday),
@@ -182,6 +198,7 @@ enum Frequency {
 impl Frequency {
     fn label(self) -> &'static str {
         match self {
+            Self::Interval => "Every few hours",
             Self::Once => "Once",
             Self::Daily => "Daily",
             Self::Weekdays => "Weekdays",
@@ -213,14 +230,19 @@ fn frequency_for_recurrence(recurrence: &Recurrence) -> Frequency {
         ),
         Recurrence::Daily { .. } => Frequency::Daily,
         Recurrence::Monthly { day_of_month, .. } => Frequency::Monthly(*day_of_month),
+        Recurrence::Interval { .. } => Frequency::Interval,
         Recurrence::OneOff { .. } => Frequency::Once,
     }
 }
 
 fn recurrence_date(recurrence: &Recurrence) -> Date {
-    let Recurrence::OneOff { at } = recurrence else {
+    let (Recurrence::OneOff { at } | Recurrence::Interval { first: at, .. }) = recurrence else {
         return Date::Single(None);
     };
+    local_date(*at)
+}
+
+fn local_date(at: Timestamp) -> Date {
     Date::Single(
         at.as_utc()
             .to_zoned_datetime(jiff::tz::TimeZone::system())
@@ -232,13 +254,16 @@ fn recurrence_date(recurrence: &Recurrence) -> Date {
 }
 
 fn reconcile_unmodified_schedule(draft: &mut ConflictDraft, recurrence: &Recurrence) {
-    let date_changed = draft.frequency == Frequency::Once
+    let date_changed = matches!(draft.frequency, Frequency::Once | Frequency::Interval)
         && draft.date != recurrence_date(&draft.editing.recurrence);
-    if date_changed {
+    let interval_changed = draft.frequency == Frequency::Interval
+        && draft.interval != IntervalDraft::from_schedule(Some(&draft.editing.recurrence));
+    if date_changed || interval_changed {
         draft.frequency_change = FrequencyChange::UserSelected;
     } else if draft.frequency_change == FrequencyChange::Unchanged {
         draft.frequency = frequency_for_recurrence(recurrence);
         draft.date = recurrence_date(recurrence);
+        draft.interval = IntervalDraft::from_schedule(Some(recurrence));
     }
     if draft.time == recurrence_time(&draft.editing.recurrence) {
         draft.time = recurrence_time(recurrence);
@@ -254,6 +279,7 @@ struct ConflictDraft {
     title: String,
     time: String,
     date: Date,
+    interval: IntervalDraft,
     instruction: String,
 }
 
@@ -378,6 +404,9 @@ impl RoutinesView {
             seat_names,
             roster_availability,
             load_task: None,
+            history: None,
+            history_focus: cx.focus_handle(),
+            history_return: None,
             declared_result: None,
             declared_result_focus: cx.focus_handle(),
             declared_result_task: None,
@@ -413,6 +442,7 @@ impl RoutinesView {
             outcome_input,
             instruction_input,
             time_input,
+            interval: IntervalFields::new(window, cx),
             date_picker,
             _date_subscription: date_subscription,
             _outcome_subscription: outcome_subscription,
@@ -455,6 +485,8 @@ impl RoutinesView {
             self.selection = ProjectSelection::new(self.data.project(), CommandId::new());
             self.list_scroll = gpui::ScrollHandle::new();
             self.state = RoutinesViewState::default();
+            self.history = None;
+            self.history_return = None;
             self.pending_command = None;
             self.confirm_delete = None;
             if let Some((Some(owner), _)) = self.delete_dialog.take() {

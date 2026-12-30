@@ -30,6 +30,7 @@ fn fixture_with_report_requested(report_requested: bool) -> Fixture {
     let at = Timestamp::now();
     let scope = Scope::of_project(project);
     let definition = RoutineDefinition {
+        runs_started: 0,
         id: routine,
         revision: RoutineRevision::FIRST,
         scope,
@@ -124,12 +125,13 @@ impl Fixture {
     /// Saves revision 2 of the fixture's routine, with no further due time.
     fn edit(&self, change: impl FnOnce(&mut RoutineDefinition)) {
         let mut definition = self.item().definition;
+        let expected_due = definition.next_due.take();
         definition.revision = RoutineRevision::new(2).unwrap();
-        definition.next_due = None;
         change(&mut definition);
         self.store
             .edit_routine(EditRoutineInput {
                 routine: self.input.routine,
+                expected_due,
                 expected_revision: RoutineRevision::FIRST,
                 scheduled_at: Timestamp::now(),
                 definition,
@@ -485,13 +487,14 @@ fn routine_reads_and_mutations_preserve_revision_and_pause_state_across_reopen()
     );
 
     let mut revision = paused.definition;
+    let expected_due = revision.next_due.take();
     revision.revision = RoutineRevision::new(2).unwrap();
     revision.work.outcome = "updated routine work".to_owned();
-    revision.next_due = None;
     fixture
         .store
         .edit_routine(EditRoutineInput {
             routine,
+            expected_due: expected_due.clone(),
             expected_revision: RoutineRevision::FIRST,
             scheduled_at: Timestamp::now(),
             definition: revision.clone(),
@@ -501,6 +504,7 @@ fn routine_reads_and_mutations_preserve_revision_and_pause_state_across_reopen()
     assert!(matches!(
         fixture.store.edit_routine(EditRoutineInput {
             routine,
+            expected_due: expected_due.clone(),
             expected_revision: RoutineRevision::FIRST,
             scheduled_at: Timestamp::now(),
             definition: revision.clone(),
@@ -635,4 +639,183 @@ fn run_now_rolls_back_every_write_when_occurrence_insert_fails() {
         fixture.run_now(fixture.input.clone()).unwrap(),
         fixture.input
     );
+}
+
+#[test]
+fn an_interval_consumes_one_admission_once_across_restart() {
+    let fixture = fixture();
+    let first = fixture.due().resolved_at.unwrap();
+    let due = |at| NextDue {
+        nominal: NominalScheduledOccurrenceKey::OneOff {
+            routine: fixture.input.routine,
+            revision: RoutineRevision::new(2).unwrap(),
+            at,
+        },
+        resolved_at: Some(at),
+    };
+    fixture.edit(|definition| {
+        definition.recurrence = Recurrence::Interval {
+            first,
+            hours: 2,
+            limit: hull_core::IntervalLimit::Runs(1),
+        };
+        definition.next_due = Some(due(first));
+    });
+    let mut command = scheduled_input(&fixture, fixture.due(), Timestamp::now());
+    command.occurrence.as_mut().unwrap().routine_revision = RoutineRevision::new(2).unwrap();
+    command.following_due = Some(due(Timestamp::from_utc(
+        first
+            .as_utc()
+            .checked_add(jiff::SignedDuration::from_hours(2))
+            .unwrap(),
+    )
+    .unwrap()));
+    let mut manual = fixture.input.clone();
+    manual.routine_revision = RoutineRevision::new(2).unwrap();
+    assert!(fixture.admit_scheduled(command.clone()).unwrap().is_some());
+    assert!(fixture.run_now(manual).is_err());
+    drop(fixture.store);
+    let store = Store::open(&fixture.database).unwrap();
+    assert!(
+        store
+            .admit_scheduled_occurrence(command, fixture.project)
+            .is_err()
+    );
+    let item = listed(&store, fixture.project);
+    assert_eq!(item.definition.runs_started, 1);
+    assert!(!item.definition.enabled);
+    assert!(item.definition.next_due.is_none());
+    let mut extended = item.definition;
+    let revision = extended.revision;
+    extended.revision = revision.next().unwrap();
+    extended.recurrence = Recurrence::Interval {
+        first,
+        hours: 2,
+        limit: hull_core::IntervalLimit::Runs(2),
+    };
+    let at = extended
+        .recurrence
+        .interval_slot(Timestamp::now(), 1)
+        .unwrap();
+    extended.next_due = Some(NextDue {
+        nominal: NominalScheduledOccurrenceKey::OneOff {
+            routine: extended.id,
+            revision: extended.revision,
+            at,
+        },
+        resolved_at: Some(at),
+    });
+    store
+        .edit_routine(EditRoutineInput {
+            routine: extended.id,
+            expected_revision: revision,
+            expected_due: None,
+            scheduled_at: Timestamp::now(),
+            definition: extended,
+        })
+        .unwrap();
+    assert!(listed(&store, fixture.project).definition.enabled);
+    assert_eq!(
+        persisted_count(
+            &store,
+            "routine_occurrences",
+            "routine_id",
+            &fixture.input.routine.to_string()
+        ),
+        1
+    );
+}
+
+#[test]
+fn upgrading_a_copy_of_a_pre_interval_database_preserves_one_offs() {
+    let fixture = fixture();
+    let before = fixture.item().definition;
+    drop(fixture.store);
+    let copy = fixture.database.with_file_name("copy.sqlite");
+    std::fs::copy(&fixture.database, &copy).unwrap();
+    let connection = rusqlite::Connection::open(&copy).unwrap();
+    connection.execute_batch("UPDATE routines SET definition_json=json_remove(definition_json,'$.runs_started'); PRAGMA user_version=145;").unwrap();
+    drop(connection);
+    let upgraded = Store::open(&copy).unwrap();
+    assert_eq!(listed(&upgraded, fixture.project).definition, before);
+}
+
+#[test]
+fn routine_edit_cannot_restore_a_skipped_slot_or_undo_a_pause() {
+    for pause in [true, false] {
+        let fixture = fixture();
+        let first = fixture.due().resolved_at.unwrap();
+        fixture.edit(|definition| {
+            definition.recurrence = Recurrence::Interval {
+                first,
+                hours: 2,
+                limit: hull_core::IntervalLimit::Runs(4),
+            };
+            definition.next_due = Some(NextDue {
+                nominal: NominalScheduledOccurrenceKey::OneOff {
+                    routine: definition.id,
+                    revision: definition.revision,
+                    at: first,
+                },
+                resolved_at: Some(first),
+            });
+        });
+        let mut definition = fixture.item().definition;
+        let expected_due = fixture.due();
+        let routine = definition.id;
+        let expected_revision = definition.revision;
+        if pause {
+            fixture
+                .store
+                .set_routine_paused(SetRoutinePausedInput {
+                    routine,
+                    paused: true,
+                    paused_at: Timestamp::now(),
+                })
+                .unwrap();
+        } else {
+            let at = Timestamp::from_utc(
+                first
+                    .as_utc()
+                    .checked_add(jiff::SignedDuration::from_hours(2))
+                    .unwrap(),
+            )
+            .unwrap();
+            fixture
+                .admit_scheduled(AdmitScheduledOccurrenceInput {
+                    expected_due: expected_due.clone(),
+                    following_due: Some(NextDue {
+                        nominal: NominalScheduledOccurrenceKey::OneOff {
+                            routine,
+                            revision: expected_revision,
+                            at,
+                        },
+                        resolved_at: Some(at),
+                    }),
+                    occurrence: None,
+                })
+                .unwrap();
+        }
+        definition.revision = expected_revision.next().unwrap();
+        definition.next_due = Some(NextDue {
+            nominal: NominalScheduledOccurrenceKey::OneOff {
+                routine,
+                revision: definition.revision,
+                at: first,
+            },
+            resolved_at: Some(first),
+        });
+        assert!(matches!(
+            fixture.store.edit_routine(EditRoutineInput {
+                routine,
+                expected_revision,
+                expected_due: Some(expected_due),
+                scheduled_at: Timestamp::now(),
+                definition
+            }),
+            Err(StoreError::Command(
+                crate::CommandErrorKind::RevisionConflict
+            ))
+        ));
+    }
 }

@@ -151,6 +151,7 @@ CREATE TABLE routines(
     project_id TEXT NOT NULL REFERENCES projects(id),
     routine_id TEXT NOT NULL UNIQUE,
     revision INTEGER NOT NULL CHECK(revision > 0),
+    -- RoutineDefinition includes runs_started, updated with the durable next due time.
     definition_json TEXT NOT NULL,
     deleted_at TEXT,
     updated_at TEXT NOT NULL,
