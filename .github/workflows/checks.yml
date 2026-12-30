@@ -137,8 +137,10 @@ jobs:
         env:
           RUSTFLAGS: -C target-feature=+crt-static
         run: cargo build --locked --release -p hull-runtime --bin hull-updater --features windows-updater
-      - name: Test interrupted update recovery
-        run: cargo test --locked -p hull-runtime --test windows_recovery
+      - name: Windows tests
+        run: cargo test --locked -p hull-store -p hull-dpapi -p hull-keychain -p hull-mcp -p hull-providers -p hull-runtime -p hull-cli
+      - name: Lint Windows code and tests
+        run: cargo clippy --locked -p hull-store -p hull-dpapi -p hull-keychain -p hull-mcp -p hull-providers -p hull-runtime -p hull-cli --all-targets -- -D warnings
       - name: Download pinned Windows Cua Driver
         if: github.event_name == 'pull_request'
         shell: pwsh
@@ -173,10 +175,3 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $projects.projects.Count -ne 0) {
             throw 'Packaged Hull CLI did not open an empty isolated profile.'
           }
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name == 'pull_request'
-        with:
-          name: Hull-Windows-x64-${{ github.sha }}
-          path: preview/
-          if-no-files-found: error
-          retention-days: 14
