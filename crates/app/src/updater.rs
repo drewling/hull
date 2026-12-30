@@ -240,11 +240,12 @@ fn track_download(
     sender
 }
 
-async fn wait_for_active_work(
+async fn when_idle<T>(
     this: &WeakEntity<Updater>,
     host: &RuntimeHostData,
     cx: &mut AsyncApp,
-) -> Result<(), String> {
+    start: impl FnOnce(&mut AsyncApp) -> T,
+) -> Result<T, String> {
     let mut changes = host.subscribe_changes();
     let mut waiting = false;
     while host.runtime.has_outstanding_work() {
@@ -262,7 +263,7 @@ async fn wait_for_active_work(
             }
         }
     }
-    Ok(())
+    Ok(start(cx))
 }
 
 async fn drain_host(runtime_host: &RuntimeHost, cx: &mut AsyncApp) -> Result<(), String> {
@@ -315,12 +316,11 @@ async fn install_windows_managed(
         .map_err(|error| error.to_string())?;
     // The helper takes the launcher's exclusive update lock. Keep Send To available
     // throughout the potentially long wait for active seats.
-    wait_for_active_work(this, &host, cx).await?;
     let expected = staged.candidate_hash().clone();
     let profile = handoff.profile().to_owned();
     let working_dir = handoff.working_dir().to_owned();
-    let published = cx
-        .background_spawn(async move {
+    let published = when_idle(this, &host, cx, |cx| {
+        cx.background_spawn(async move {
             let transaction = update::windows_transaction::Transaction::open_for_profile(
                 handoff.root(),
                 &profile,
@@ -330,8 +330,10 @@ async fn install_windows_managed(
             drop(transaction);
             handoff.prepare(&expected)
         })
-        .await
-        .map_err(|error| error.to_string())?;
+    })
+    .await?
+    .await
+    .map_err(|error| error.to_string())?;
     this.update(cx, |this, cx| this.set_phase(Phase::Installing, cx))
         .map_err(|error| error.to_string())?;
     if !cx.update(|cx| {
@@ -384,9 +386,11 @@ async fn install_and_restart(
         .await
         .map_err(|error| error.to_string())?
         .map_err(|error| error.to_string())?;
-    wait_for_active_work(this, &host, cx).await?;
-    this.update(cx, |this, cx| this.set_phase(Phase::Installing, cx))
-        .map_err(|error| error.to_string())?;
+    when_idle(this, &host, cx, |cx| {
+        this.update(cx, |this, cx| this.set_phase(Phase::Installing, cx))
+    })
+    .await?
+    .map_err(|error| error.to_string())?;
     if !cx.update(|cx| {
         cx.global::<crate::quit_warning::QuitWarningState>()
             .begin_shutdown()
@@ -436,6 +440,60 @@ async fn install_and_restart(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn update_helper_waits_for_active_work(cx: &mut gpui::TestAppContext) {
+        use crate::runtime_data::test_support::{host_without_projects, scripted_host_runtime};
+        use hull_core::{Message, Role, RunId};
+        use hull_runtime::{
+            DeliverSeatMessageInput, SeatMessageExecution,
+            testing::{ScriptedProvider, text_turn},
+        };
+        let root = tempfile::tempdir().unwrap();
+        let executor = tokio::runtime::Runtime::new().unwrap();
+        let updater = cx.new(|_| Updater::new(None));
+        let weak = updater.downgrade();
+        let mut app = cx.to_async();
+        executor.block_on(async {
+            let started = Arc::new(tokio::sync::Notify::new());
+            let release = Arc::new(tokio::sync::Notify::new());
+            let provider = ScriptedProvider::new(vec![text_turn("done")])
+                .with_gate(started.clone(), release.clone());
+            let runtime = scripted_host_runtime(root.path(), Arc::new(provider)).await;
+            let host = host_without_projects(runtime.clone(), executor.handle().clone());
+            let turn = runtime
+                .send_to_seat(DeliverSeatMessageInput {
+                    seat: runtime.hull_seat_id(),
+                    steer_busy: false,
+                    message: Message::from_text(Role::User, "Finish before updating"),
+                    execution: SeatMessageExecution {
+                        run: RunId::new(),
+                        work: None,
+                        max_output_tokens: None,
+                    },
+                })
+                .await
+                .unwrap();
+            started.notified().await;
+            let prepared = std::cell::Cell::new(false);
+            let mut install =
+                std::pin::pin!(when_idle(&weak, &host, &mut app, |_| prepared.set(true)));
+            assert!(futures_util::poll!(&mut install).is_pending());
+            assert_eq!(
+                cx.update(|cx| updater.read(cx).phase()),
+                Phase::WaitingForAgents
+            );
+            assert!(!prepared.get());
+            release.notify_one();
+            turn.completion.await.unwrap().unwrap();
+            tokio::time::timeout(Duration::from_secs(5), install)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(prepared.get());
+            runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        });
+    }
 
     #[gpui::test]
     fn manual_checks_refresh_offers_but_leave_in_flight_updates_alone(

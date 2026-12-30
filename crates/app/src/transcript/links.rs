@@ -1032,6 +1032,8 @@ mod tests {
             "open.url",
             "installer.msi",
             "run.scr",
+            "run.pyw",
+            "install.application",
         ] {
             let path = directory.path().join(name);
             std::fs::write(&path, b"test").unwrap();
