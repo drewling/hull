@@ -159,7 +159,7 @@ async fn signed_windows_download_discards_or_publishes_without_touching_installe
         .unwrap();
     for name in executable_names {
         let hash = hull_core::ContentHash::sha256(name.as_bytes());
-        write!(zip, "{hash}  {name}\n").unwrap();
+        writeln!(zip, "{hash}  {name}").unwrap();
     }
     let archive = zip.finish().unwrap().into_inner();
     let digest = hull_core::ContentHash::sha256(&archive);

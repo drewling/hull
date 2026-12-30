@@ -652,14 +652,15 @@ async fn a_socket_request_is_resent_only_when_it_stops_moving() {
                 match connection {
                     // Never reads the request.
                     0 => {}
-                    // Reads it only when told, as if it were still on its way.
-                    2 => {
-                        held.send(()).unwrap();
-                        replying.recv().unwrap();
-                        let _ = socket.next().await;
-                    }
                     _ => {
-                        let _ = socket.next().await;
+                        let frame = socket.next().await.unwrap().unwrap();
+                        assert!(frame.is_text());
+                        if connection == 2 {
+                            // Only jump the client's clock after the entire request was sent.
+                            // Leave pings unread so the client sees no progress or reply.
+                            held.send(()).unwrap();
+                            replying.recv().unwrap();
+                        }
                     }
                 }
                 if connection > 0 {

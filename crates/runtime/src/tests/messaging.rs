@@ -3525,6 +3525,15 @@ async fn a_command_for_a_request_that_joined(stopped_later: bool) {
     };
     assert_eq!(state().await, hull_core::TaskState::Pending);
     if stopped_later {
+        // Starting the task does not mean its shell has run the first line yet.
+        eventually(
+            "the command recorded its start before cancellation",
+            || async {
+                std::fs::read_to_string(root.path().join("runs"))
+                    .is_ok_and(|text| text.lines().next() == Some("run"))
+            },
+        )
+        .await;
         ask(dora, "stop that").await;
     } else {
         std::fs::write(root.path().join("go"), "").unwrap();

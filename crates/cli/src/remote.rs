@@ -87,7 +87,7 @@ pub struct QuickEntryIntent {
 impl QuickEntryIntent {
     /// Confirms whether the UI was able to show the popup.
     pub fn confirm(self, shown: bool) {
-        let _ = self.confirmation.send(shown);
+        self.confirmation.send(shown).ok();
     }
 }
 
