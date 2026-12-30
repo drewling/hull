@@ -120,7 +120,8 @@ jobs:
   windows-build:
     name: Windows x64 build
     needs: changes
-    if: needs.changes.outputs.skip_rust != 'true'
+    # Main CI gates Mac publication. Validate the Windows preview only on PRs.
+    if: github.event_name == 'pull_request' && needs.changes.outputs.skip_rust != 'true'
     runs-on: windows-2022
     timeout-minutes: 90
     env:
@@ -139,6 +140,12 @@ jobs:
         run: cargo build --locked --release -p hull-runtime --bin hull-updater --features windows-updater
       - name: Windows tests
         run: cargo test --locked --no-fail-fast -p hull-store -p hull-dpapi -p hull-keychain -p hull-mcp -p hull-providers -p hull-runtime -p hull-cli
+      - name: Test Windows transcript links and updater ordering
+        run: >-
+          cargo test --locked -p hull-app --bin hull-app -- --exact
+          transcript::links::tests::windows_file_links_resolve_drive_paths_and_refuse_device_paths
+          transcript::links::tests::system_open_refuses_executables_and_symlinks_to_them
+          updater::tests::update_helper_waits_for_active_work
       - name: Lint Windows code and tests
         if: ${{ !cancelled() }}
         run: cargo clippy --locked -p hull-store -p hull-dpapi -p hull-keychain -p hull-mcp -p hull-providers -p hull-runtime -p hull-cli --all-targets -- -D warnings
