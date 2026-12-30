@@ -136,7 +136,7 @@ impl Store {
 
             // Identifier reuse is reported first, even while another run is active.
             ensure_occurrence_identifiers_available(&transaction, &occurrence)?;
-            if record.has_active_manual_run {
+            if record.run_now_busy {
                 return Err(StoreError::Command(crate::CommandErrorKind::Conflict(
                     "this routine is already queued or running",
                 )));

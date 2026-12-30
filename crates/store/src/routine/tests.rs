@@ -152,7 +152,7 @@ fn listed(store: &Store, project: ProjectId) -> RoutineListItem {
 fn routine_list_keeps_an_active_run_now_visible_after_reopen() {
     let fixture = fixture();
     fixture.run_now(fixture.input.clone()).unwrap();
-    assert!(fixture.listed().has_active_manual_run);
+    assert!(fixture.listed().run_now_busy);
     // The seat is told this is the run; the chat shows only the instruction.
     let sql = "SELECT json_extract(input_json,'$[0]') FROM tasks WHERE id=?1";
     let task = fixture.input.task.unwrap().to_string();
@@ -176,7 +176,7 @@ fn routine_list_keeps_an_active_run_now_visible_after_reopen() {
     ));
     drop(fixture.store);
     let reopened = Store::open(&fixture.database).unwrap();
-    assert!(listed(&reopened, fixture.project).has_active_manual_run);
+    assert!(listed(&reopened, fixture.project).run_now_busy);
 }
 
 #[test]
@@ -224,13 +224,13 @@ fn a_routine_run_waits_for_its_own_turn_and_for_unblocked_work() {
 }
 
 #[test]
-fn a_scheduled_run_does_not_block_run_now() {
+fn a_scheduled_one_off_does_not_block_run_now() {
     let fixture = fixture();
     fixture
         .admit_scheduled(scheduled_input(&fixture, fixture.due(), Timestamp::now()))
         .unwrap();
 
-    assert!(!fixture.listed().has_active_manual_run);
+    assert!(!fixture.listed().run_now_busy);
     fixture.run_now(fixture.input.clone()).unwrap();
 }
 
@@ -714,7 +714,15 @@ fn an_interval_consumes_one_admission_once_across_restart() {
             definition: extended,
         })
         .unwrap();
-    assert!(listed(&store, fixture.project).definition.enabled);
+    let extended = listed(&store, fixture.project);
+    assert!(extended.definition.enabled);
+    assert!(extended.run_now_busy);
+    let mut manual = fixture.input.clone();
+    manual.routine_revision = extended.definition.revision;
+    assert!(matches!(
+        store.run_routine_now(manual, fixture.project),
+        Err(StoreError::Command(crate::CommandErrorKind::Conflict(_)))
+    ));
     assert_eq!(
         persisted_count(
             &store,
@@ -818,4 +826,54 @@ fn routine_edit_cannot_restore_a_skipped_slot_or_undo_a_pause() {
             ))
         ));
     }
+}
+
+#[test]
+fn skipping_the_final_interval_and_renaming_does_not_reopen_it() {
+    let fixture = fixture();
+    let first = fixture.due().resolved_at.unwrap();
+    fixture.edit(|definition| {
+        definition.recurrence = Recurrence::Interval {
+            first,
+            hours: 2,
+            limit: hull_core::IntervalLimit::Until(first),
+        };
+        definition.next_due = Some(NextDue {
+            nominal: NominalScheduledOccurrenceKey::OneOff {
+                routine: definition.id,
+                revision: definition.revision,
+                at: first,
+            },
+            resolved_at: Some(first),
+        });
+    });
+    let mut due = fixture.due();
+    fixture
+        .admit_scheduled(AdmitScheduledOccurrenceInput {
+            expected_due: due.clone(),
+            following_due: None,
+            occurrence: None,
+        })
+        .unwrap();
+    let mut definition = fixture.item().definition;
+    let expected_revision = definition.revision;
+    definition.revision = expected_revision.next().unwrap();
+    definition.work.outcome = "Renamed".into();
+    if let NominalScheduledOccurrenceKey::OneOff { revision, .. } = &mut due.nominal {
+        *revision = definition.revision;
+    }
+    definition.next_due = Some(due);
+    fixture
+        .store
+        .edit_routine(EditRoutineInput {
+            routine: definition.id,
+            expected_revision,
+            expected_due: None,
+            scheduled_at: first,
+            definition,
+        })
+        .unwrap();
+    drop(fixture.store);
+    let saved = listed(&Store::open(&fixture.database).unwrap(), fixture.project);
+    assert!(!saved.definition.enabled && saved.definition.next_due.is_none());
 }

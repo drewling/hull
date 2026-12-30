@@ -214,7 +214,7 @@ impl Store {
                     definition,
                     deleted_at: None,
                     last_run: None,
-                    has_active_manual_run: false,
+                    run_now_busy: false,
                     has_scheduled_occurrence: false,
                 });
             }

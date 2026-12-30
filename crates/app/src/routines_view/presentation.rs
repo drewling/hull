@@ -74,7 +74,7 @@ impl RoutinesView {
         let next = self.render_next_run_cell(routine, cx);
         let result_last_run = last_run;
 
-        let queued = self.state.active_manual_runs.contains(&routine.id);
+        let queued = self.state.run_now_busy.contains(&routine.id);
         let command_busy = self.commands_blocked();
         let run_now_blocked_reason = run_now_blocked_reason(command_busy, queued);
         let one_off = matches!(routine.recurrence, hull_core::Recurrence::OneOff { .. });

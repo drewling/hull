@@ -268,12 +268,15 @@ impl Store {
                     input.definition.recurrence,
                     hull_core::Recurrence::Interval { .. }
                 )
-                && let Some(mut due) = input.expected_due
-                && let hull_core::NominalScheduledOccurrenceKey::OneOff { revision, .. } =
-                    &mut due.nominal
             {
-                *revision = input.definition.revision;
-                input.definition.next_due = Some(due);
+                input.definition.next_due = input.expected_due;
+                if let Some(hull_core::NextDue {
+                    nominal: hull_core::NominalScheduledOccurrenceKey::OneOff { revision, .. },
+                    ..
+                }) = &mut input.definition.next_due
+                {
+                    *revision = input.definition.revision;
+                }
             }
             // A finished schedule has no open pause. Extending it makes it runnable again.
             if matches!(
@@ -671,7 +674,14 @@ fn decode_routine(
     let definition = serde_json::from_str::<RoutineDefinition>(definition)?;
     Ok(RoutineListItem {
         last_run: terminal_runs(transaction, project, routine, 1, 0)?.pop(),
-        has_active_manual_run: has_active_manual_run(transaction, project, routine)?,
+        run_now_busy: if matches!(
+            definition.recurrence,
+            hull_core::Recurrence::Interval { .. }
+        ) {
+            has_unfinished_occurrence(transaction, project, routine)?
+        } else {
+            has_active_manual_run(transaction, project, routine)?
+        },
         has_scheduled_occurrence: has_scheduled_occurrence(
             transaction,
             project,
