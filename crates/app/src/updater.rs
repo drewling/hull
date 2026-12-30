@@ -313,6 +313,9 @@ async fn install_windows_managed(
         .await
         .map_err(|error| error.to_string())?
         .map_err(|error| error.to_string())?;
+    // The helper takes the launcher's exclusive update lock. Keep Send To available
+    // throughout the potentially long wait for active seats.
+    wait_for_active_work(this, &host, cx).await?;
     let expected = staged.candidate_hash().clone();
     let profile = handoff.profile().to_owned();
     let working_dir = handoff.working_dir().to_owned();
@@ -329,7 +332,6 @@ async fn install_windows_managed(
         })
         .await
         .map_err(|error| error.to_string())?;
-    wait_for_active_work(this, &host, cx).await?;
     this.update(cx, |this, cx| this.set_phase(Phase::Installing, cx))
         .map_err(|error| error.to_string())?;
     if !cx.update(|cx| {
