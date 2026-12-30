@@ -62,7 +62,7 @@ impl Transaction {
     }
 
     pub(super) fn restore_pending_store(&self) -> io::Result<Option<UpdateStore>> {
-        let Some(record) = self.pending_database_record()? else {
+        let Some(record) = self.database_record(PENDING)? else {
             return Ok(None);
         };
         let store = UpdateStore::lock(&self.profile)?;
@@ -74,7 +74,7 @@ impl Transaction {
     }
 
     pub(super) fn pending_binding(&self) -> io::Result<Option<(PathBuf, PathBuf)>> {
-        self.pending_database_record()?.map_or(Ok(None), |record| {
+        self.database_record(PENDING)?.map_or(Ok(None), |record| {
             if !record.profile.is_absolute() || !record.working_dir.is_absolute() {
                 return Err(invalid("update profile binding is invalid"));
             }
@@ -82,12 +82,36 @@ impl Transaction {
         })
     }
 
-    fn pending_database_record(&self) -> io::Result<Option<DatabaseRecord>> {
+    // Only a retired record for this pinned profile can nominate a snapshot for deletion.
+    pub(super) fn prune_snapshot(&self, archive: &str) -> io::Result<()> {
+        let Some(old) = self.database_record(&format!("{archive}/{CONFIRMED}"))? else {
+            return Ok(());
+        };
+        let current = self
+            .database_record(CONFIRMED)?
+            .ok_or_else(|| invalid("missing active rollback record"))?;
+        if self._profile_guard.is_none()
+            || old.profile != self.profile
+            || current.profile != self.profile
+            || current.root_identity != old.root_identity
+            || current.snapshot_id == old.snapshot_id
+        {
+            return Err(invalid(
+                "rollback snapshot does not belong to the retired profile",
+            ));
+        }
+        match std::fs::remove_file(self.profile.join(snapshot_name(old.snapshot_id))) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        }
+    }
+
+    fn database_record(&self, name: &str) -> io::Result<Option<DatabaseRecord>> {
         let input = OpenOptions::new()
             .read(true)
             .share_mode(0)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(self.root.join(PENDING))?;
+            .open(self.root.join(name))?;
         let mut content = Vec::new();
         input.take(MAX_RECORD_BYTES + 1).read_to_end(&mut content)?;
         if content.is_empty() {

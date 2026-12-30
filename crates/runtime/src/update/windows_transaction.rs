@@ -140,7 +140,7 @@ impl Transaction {
     }
 
     /// Publishes a verified download into the stable staging slot under this installation lock.
-    /// A confirmed prior update is archived first so a later update keeps both rollback pairs.
+    /// Retain the last rollback pair until the next replacement confirms startup.
     pub fn publish_verified_staging(&self, staged: StagedWindowsUpdate) -> io::Result<()> {
         let payload = staged.payload();
         let parent = payload
@@ -289,7 +289,13 @@ impl Transaction {
     /// Records that the restarted application reported healthy.
     fn confirm(&self) -> io::Result<()> {
         self.expect_pending([true, false, true])?;
-        self.rename(PENDING, CONFIRMED)
+        self.rename(PENDING, CONFIRMED)?;
+        // The live previous/confirmed pair now supersedes older archives. Cleanup failure
+        // must never turn a healthy startup into a rollback.
+        if let Err(error) = self.prune_archives() {
+            tracing::warn!(%error, "could not prune obsolete Windows updates");
+        }
+        Ok(())
     }
 
     /// Recovers the old installation after an incomplete switch.

@@ -1,4 +1,4 @@
-use std::{io, path::PathBuf};
+use std::{fs, io, path::PathBuf};
 
 use super::{CONFIRMED, INSTALLED, PENDING, PREVIOUS, RETIRING, STAGED, Transaction, invalid};
 
@@ -6,6 +6,37 @@ const RETIRING_INSTALLATION: &str = "update.retiring/previous";
 const RETIRING_RECORD: &str = "update.retiring/update.confirmed";
 
 impl Transaction {
+    pub(super) fn prune_archives(&self) -> io::Result<()> {
+        for entry in fs::read_dir(&self.root)? {
+            let entry = entry?;
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            let retained = name.strip_prefix("update-retained-");
+            let Some(id) = retained.or_else(|| name.strip_prefix("update-abandoned-")) else {
+                continue;
+            };
+            if !uuid::Uuid::parse_str(id)
+                .is_ok_and(|uuid| uuid.get_version_num() == 7 && uuid.simple().to_string() == id)
+                || !self.has_slot(&name)?
+            {
+                continue;
+            }
+            if retained.is_some() {
+                if !self.has_slot(&format!("{name}/{PREVIOUS}"))?
+                    || !self.marker(&format!("{name}/{CONFIRMED}"))?
+                {
+                    continue;
+                }
+                self.prune_snapshot(&name)?;
+            } else if !self.marker(&format!("{name}/hull-app.exe"))? {
+                continue;
+            }
+            fs::remove_dir_all(entry.path())?;
+        }
+        Ok(())
+    }
+
     /// Retains the preceding installation and rollback record while freeing the update slots.
     /// Invoke after the replacement runtime has attached and is running successfully.
     /// An interruption leaves the pair in the retirement directory for the next call to resume.
@@ -84,29 +115,47 @@ mod tests {
     }
 
     #[test]
-    fn archives_the_rollback_pair_and_accepts_a_second_update() {
-        let (_scratch, root) = installation();
-        let transaction = Transaction::open(&root).unwrap();
-        switch(&transaction, "second");
-        fs::write(root.join(CONFIRMED), b"first backup record").unwrap();
-        let first = transaction.archive_confirmed().unwrap().unwrap();
-        assert_eq!(contents(&first.join(PREVIOUS)), "first");
-        assert_eq!(
-            fs::read(first.join(CONFIRMED)).unwrap(),
-            b"first backup record"
-        );
-        assert!(transaction.archive_confirmed().unwrap().is_none());
-        assert_eq!(
-            transaction.recover().unwrap(),
-            super::super::Recovery::NoUpdate
-        );
-        switch(&transaction, "third");
-        let second = transaction.archive_confirmed().unwrap().unwrap();
-        assert_ne!(first, second);
-        assert_eq!(contents(&first.join(PREVIOUS)), "first");
-        assert_eq!(contents(&second.join(PREVIOUS)), "second");
-        assert_eq!(contents(&root.join(INSTALLED)), "third");
-        assert!(!root.join(RETIRING).exists());
+    fn three_updates_keep_only_the_latest_rollback_pair() {
+        let (scratch, root) = installation();
+        let profile = scratch.path().join("profile");
+        let guard = hull_store::prepare_data_root(&profile).unwrap();
+        let directory = guard.try_clone_directory().unwrap();
+        for file in ["hull.sqlite", "hull.sqlite.lock"] {
+            drop(hull_store::create_private_staging_file(&directory, file).unwrap());
+        }
+        drop(hull_store::Store::open(profile.join("hull.sqlite")).unwrap());
+        let unrelated = root.join("update-retained-user");
+        fs::create_dir(&unrelated).unwrap();
+        let transaction = Transaction::open_for_profile(&root, &profile, &profile).unwrap();
+        payload(&root.join(STAGED), "abandoned");
+        let abandoned = transaction.quarantine_abandoned_stage().unwrap().unwrap();
+        for version in ["second", "third", "fourth"] {
+            let archive = transaction.archive_confirmed().unwrap();
+            payload(&root.join(STAGED), version);
+            transaction.begin_with_store().unwrap();
+            transaction.retire_installed().unwrap();
+            transaction.activate_staged().unwrap();
+            if let Some(path) = &archive {
+                assert!(path.exists());
+            }
+            transaction.confirm().unwrap();
+            assert!(archive.is_none_or(|path| !path.exists()));
+        }
+        assert!(!abandoned.exists());
+        assert!(unrelated.exists());
+        assert_eq!(contents(&root.join(PREVIOUS)), "third");
+        assert_eq!(contents(&root.join(INSTALLED)), "fourth");
+        let snapshots = fs::read_dir(profile)
+            .unwrap()
+            .filter(|file| {
+                file.as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("update-")
+            })
+            .count();
+        assert_eq!(snapshots, 1);
     }
 
     #[test]
