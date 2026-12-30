@@ -380,9 +380,9 @@ async fn failing_hook_never_exposes_command_or_stderr_credentials() {
         &user_data_dir,
         &serde_json::json!({"hooks": {"UserPromptSubmit": [{"hooks": [
             {"type": "command", "command": native("printf 'Cookie: fixture-cookie-value' >&2; exit 9", "[Console]::Error.WriteLine('Cookie: fixture-cookie-value'); exit 9")},
-            {"type": "command", "command": native("'/no/such/hook-tool' --key fixture-argument-value", "try { & '/no/such/hook-tool' --key fixture-argument-value } catch { [Console]::Error.WriteLine($_); exit 127 }")},
-            {"type": "command", "command": native("h='Authorization: Bearer fixture-bearer-value'; \"$h\"", "$h='Authorization: Bearer fixture-bearer-value'; & $h")},
-            {"type": "command", "command": native("h=fixture-unmarked-value; \"$h\"", "$h='fixture-unmarked-value'; & $h")}
+            {"type": "command", "command": native("'/no/such/hook-tool' --key fixture-argument-value", "$PSModuleAutoLoadingPreference='None'; try { & '/no/such/hook-tool' --key fixture-argument-value } catch { [Console]::Error.WriteLine($_); exit 127 }")},
+            {"type": "command", "command": native("h='Authorization: Bearer fixture-bearer-value'; \"$h\"", "$PSModuleAutoLoadingPreference='None'; $h='Authorization: Bearer fixture-bearer-value'; & $h")},
+            {"type": "command", "command": native("h=fixture-unmarked-value; \"$h\"", "$PSModuleAutoLoadingPreference='None'; $h='fixture-unmarked-value'; & $h")}
         ]}]}}),
     );
     let provider = Arc::new(ScriptedProvider::new(vec![text_turn("must not run")]));

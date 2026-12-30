@@ -2434,7 +2434,7 @@ async fn unrelated_requests_reach_a_busy_seat_together_and_each_sender_is_answer
                 return tool_turn(
                     "build",
                     "shell",
-                    serde_json::json!({"command":shell_fixture::command("touch started; while [ ! -f go ]; do sleep 0.02; done","New-Item started -ItemType File | Out-Null; while (!(Test-Path go)) { Start-Sleep -Milliseconds 20 }")}),
+                    serde_json::json!({"command":shell_fixture::command("touch started; while [ ! -f go ]; do sleep 0.02; done","[IO.File]::WriteAllText('started', ''); while (![IO.File]::Exists('go')) { [Threading.Thread]::Sleep(20) }")}),
                 );
             }
             // A word to a requester who is still waiting is only read; the answer follows.
@@ -3456,7 +3456,7 @@ async fn a_command_for_a_request_that_joined(stopped_later: bool) {
                 }
                 let start = |named: Option<&str>| {
                     let mut arguments = serde_json::json!({"action":"start","wake_on_exit":true,
-                        "command":shell_fixture::command("echo run >> runs; while [ ! -f go ]; do sleep 0.02; done; echo $((6*7)) beds","Add-Content runs run -Encoding Ascii; while (!(Test-Path go)) { Start-Sleep -Milliseconds 20 }; Write-Output ((6*7).ToString() + ' beds')")});
+                        "command":shell_fixture::command("echo run >> runs; while [ ! -f go ]; do sleep 0.02; done; echo $((6*7)) beds","[IO.File]::AppendAllText('runs', 'run' + [Environment]::NewLine); while (![IO.File]::Exists('go')) { [Threading.Thread]::Sleep(20) }; [Console]::WriteLine((6*7).ToString() + ' beds')")});
                     if let Some(named) = named {
                         arguments["on_behalf_of"] = named.into();
                     }
@@ -3641,7 +3641,7 @@ async fn a_request_waits_for_the_command_its_turn_left_running() {
             tool_turn(
                 "build",
                 "shell",
-                serde_json::json!({"action":"start","wake_on_exit":true,"command":shell_fixture::command("while [ ! -f go ]; do sleep 0.02; done","while (!(Test-Path go)) { Start-Sleep -Milliseconds 20 }")}),
+                serde_json::json!({"action":"start","wake_on_exit":true,"command":shell_fixture::command("while [ ! -f go ]; do sleep 0.02; done","while (![IO.File]::Exists('go')) { [Threading.Thread]::Sleep(20) }")}),
             ),
             text_turn("started, waiting"),
             text_turn("the build passed"),
@@ -3815,7 +3815,7 @@ async fn a_read_reply_starts_no_turn_while_another_request_waits_for_a_command()
                             "shell",
                             serde_json::json!({"action":"start","wake_on_exit":true,
                                 "on_behalf_of":"Alpha",
-                                "command":shell_fixture::command("while [ ! -f go ]; do sleep 0.02; done; echo $((6*7)) beds","while (!(Test-Path go)) { Start-Sleep -Milliseconds 20 }; Write-Output ((6*7).ToString() + ' beds')")}),
+                                "command":shell_fixture::command("while [ ! -f go ]; do sleep 0.02; done; echo $((6*7)) beds","while (![IO.File]::Exists('go')) { [Threading.Thread]::Sleep(20) }; [Console]::WriteLine((6*7).ToString() + ' beds')")}),
                         )
                     }
                     4 => text_turn("the garden has roses"),

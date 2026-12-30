@@ -37,5 +37,9 @@ pub fn command<'a>(sh: &'a str, powershell: &'a str) -> &'a str {
 #[must_use]
 pub fn emit(json: impl std::fmt::Display) -> String {
     let json = json.to_string().replace('\'', command("'\\''", "''"));
-    format!("{} '{json}'", command("printf '%s'", "Write-Output"))
+    if cfg!(windows) {
+        format!("[Console]::Write('{json}')")
+    } else {
+        format!("printf '%s' '{json}'")
+    }
 }
