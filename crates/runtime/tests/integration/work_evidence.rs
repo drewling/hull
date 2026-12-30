@@ -1,5 +1,7 @@
+#[cfg(unix)]
+use hull_core::ProjectRelativePath;
 use hull_core::{
-    CreateWorkInput, Message, ProjectId, ProjectRelativePath, Role, RunId, Scope, SeatId, TaskId,
+    CreateWorkInput, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId,
     WorkEvidenceArtifactSelection,
 };
 use hull_providers::{ProviderId, Route, RouteId};

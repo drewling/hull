@@ -1,4 +1,6 @@
-use hull_core::{ContentBlock, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId};
+#[cfg(unix)]
+use hull_core::ContentBlock;
+use hull_core::{Message, ProjectId, Role, RunId, Scope, SeatId, TaskId};
 use hull_providers::RouteId;
 use hull_runtime::{
     Runtime, ShutdownMode, ToolRegistration,
@@ -438,7 +440,6 @@ async fn setup_file_acceptance() -> FileAcceptance {
     }
 }
 
-#[cfg(unix)]
 async fn create_file_project_and_task(
     runtime: &Runtime,
     project: ProjectId,

@@ -41,7 +41,6 @@ sha1_smol.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
 uuid.workspace = true
-libc.workspace = true
 reqwest.workspace = true
 regex.workspace = true
 rquickjs.workspace = true
@@ -50,6 +49,9 @@ dom_smoothie.workspace = true
 roxmltree.workspace = true
 url.workspace = true
 hull-keychain = { path = "../../vendor/hull-keychain" }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 cap-fs-ext = "=4.0.3"
