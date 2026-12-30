@@ -23,6 +23,8 @@ struct ProjectEntry {
 pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
     vec![
         super::code_mode::schema(&[]),
+        super::routine::chat::list_schema(),
+        super::routine::chat::change_schema(),
         schema(
             "list_projects",
             serde_json::json!({
@@ -171,6 +173,12 @@ fn validate_hook_input(original: &ToolCall, call: &ToolCall) -> Option<ToolOutco
             "A hook cannot change the selected project.",
         ));
     }
+    if call.name() == "change_routine" && original.arguments() != call.arguments() {
+        return Some(tool_error(
+            "not_authorized",
+            "A hook cannot change a routine instruction or selection.",
+        ));
+    }
     // Its arguments are the user's request: a hook may not widen the scope or swap the model.
     if call.name() == "set_seat_models" && original.arguments() != call.arguments() {
         return Some(tool_error(
@@ -233,6 +241,9 @@ async fn execute(
     match call.name() {
         "code_mode" => super::code_mode::execute(context, call, cancellation, native_search).await,
         "list_projects" => list_projects(runtime, (context.run.run, context.run.owner)).await,
+        "list_routines" | "change_routine" => {
+            super::routine::chat::execute(runtime, &context, call, &cancellation).await
+        }
         "add_project" => add_project(runtime, call).await,
         "correct_profile" => correct_profile(runtime, call, cancellation).await,
         "set_seat_models" => set_seat_models(runtime, &context, call, &cancellation).await,

@@ -7,6 +7,31 @@ use hull_core::Occurrence;
 use rusqlite::OptionalExtension;
 
 impl Store {
+    /// List live routine targets across non-archived projects for the user’s own chat.
+    ///
+    /// # Errors
+    /// Rejects a stale or non-chat caller and invalid stored definitions.
+    pub fn chat_routines(
+        &self,
+        caller: super::ChatCaller,
+        offset: u32,
+    ) -> Result<Vec<(String, String, RoutineDefinition)>, StoreError> {
+        self.with_connection(|connection| {
+            let tx=connection.unchecked_transaction()?;
+            let (run,attempt,owner)=caller;
+            let source=crate::runs::load_run(&tx,run)?;
+            crate::runs::validate_live_run(&tx,&source,owner)?;
+            if owner!=self.hull_seat_id() || source.attempt!=attempt || source.context.project().is_some(){return Err(StoreError::Work(crate::WorkErrorKind::WrongOwner));}
+            let mut query=tx.prepare("SELECT p.name,s.name,r.definition_json FROM routines r JOIN projects p ON p.id=r.project_id
+            JOIN seats s ON s.id=json_extract(r.definition_json,'$.target') AND s.project_id=p.id
+            WHERE p.archived_at IS NULL AND r.deleted_at IS NULL ORDER BY p.id,r.routine_id LIMIT 26 OFFSET ?1")?;
+            let mut rows=query.query([offset])?;
+            let mut out=Vec::new();
+            while let Some(row)=rows.next()? { out.push((row.get(0)?,row.get(1)?,serde_json::from_str(&row.get::<_,String>(2)?)?)); }
+            Ok(out)
+        })
+    }
+
     /// Completed routine attempts, newest first, using the card's last-run projection.
     ///
     /// # Errors

@@ -1,5 +1,7 @@
 mod reads;
 
+type ChatCaller = (RunId, hull_core::AttemptId, SeatId);
+
 use super::{
     ProjectId, Store, StoreError, Timestamp, TransactionBehavior, parse_id, parse_timestamp,
     validate_project_exists, validate_scope_parents, validate_seat_membership,
@@ -227,7 +229,27 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if validation, revision checks, or persistence fails.
-    pub fn edit_routine(&self, mut input: EditRoutineInput) -> Result<(), StoreError> {
+    pub fn edit_routine(&self, input: EditRoutineInput) -> Result<(), StoreError> {
+        self.edit_routine_inner(input, None)
+    }
+
+    /// Apply a Hull chat edit without transferring the routine to another seat.
+    ///
+    /// # Errors
+    /// Refuses stale callers, archived projects, concurrent edits and changed ownership.
+    pub fn edit_routine_from_chat(
+        &self,
+        input: EditRoutineInput,
+        caller: ChatCaller,
+    ) -> Result<(), StoreError> {
+        self.edit_routine_inner(input, Some(caller))
+    }
+
+    fn edit_routine_inner(
+        &self,
+        mut input: EditRoutineInput,
+        caller: Option<ChatCaller>,
+    ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -245,6 +267,14 @@ impl Store {
                 input.definition.scope.project(),
                 input.routine,
             )?;
+            if let Some(caller) = caller {
+                self.check_chat_caller(&transaction, input.definition.scope.project(), caller)?;
+                if current.definition.target != input.definition.target
+                    || current.definition.scope != input.definition.scope
+                {
+                    return Err(StoreError::Work(crate::WorkErrorKind::WrongOwner));
+                }
+            }
             // Scheduling does not change the edit revision. Reject an editor snapshot that
             // would wind progress back after a concurrent admission.
             if current.definition.revision != input.expected_revision
@@ -286,7 +316,9 @@ impl Store {
                     }
                 }
             }
-            if input.definition.recurrence.repeats() || current.definition.recurrence != input.definition.recurrence {
+            if input.definition.recurrence.repeats()
+                || current.definition.recurrence != input.definition.recurrence
+            {
                 input.definition.enabled = input.definition.next_due.is_some()
                     && !current
                         .definition
@@ -398,16 +430,58 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if the routine is missing, the revision is stale, or persistence fails.
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "Routine deletion is submitted as one owned Store command."
-    )]
     pub fn delete_routine(&self, input: DeleteRoutineInput) -> Result<(), StoreError> {
+        self.delete_routine_inner(&input, None)
+    }
+
+    /// Remove future occurrences only if chat still targets the selected revision.
+    ///
+    /// # Errors
+    /// Refuses stale callers or a changed project, target, revision or pause state.
+    pub fn delete_routine_from_chat(
+        &self,
+        expected: &RoutineDefinition,
+        caller: ChatCaller,
+    ) -> Result<(), StoreError> {
+        self.delete_routine_inner(
+            &DeleteRoutineInput {
+                routine: expected.id,
+                deleted_at: Timestamp::now(),
+            },
+            Some((expected, caller)),
+        )
+    }
+
+    fn check_chat_caller(
+        &self,
+        transaction: &Transaction<'_>,
+        project: ProjectId,
+        caller: ChatCaller,
+    ) -> Result<(), StoreError> {
+        if caller.2 != self.hull_seat_id() {
+            return Err(StoreError::Work(crate::WorkErrorKind::WrongOwner));
+        }
+        crate::project_reads::validate_project_target(transaction, project, caller)
+    }
+
+    fn delete_routine_inner(
+        &self,
+        input: &DeleteRoutineInput,
+        expected: Option<(&RoutineDefinition, ChatCaller)>,
+    ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let project = routine_project(&transaction, input.routine)?;
             let record = load_routine(&transaction, project, input.routine)?;
+            if let Some((definition, caller)) = expected {
+                self.check_chat_caller(&transaction, project, caller)?;
+                if definition != &record.definition {
+                    return Err(StoreError::Command(
+                        crate::CommandErrorKind::RevisionConflict,
+                    ));
+                }
+            }
             if record.deleted_at.is_some() {
                 transaction.commit()?;
                 return Ok(());

@@ -1,3 +1,4 @@
+pub(super) mod chat;
 use super::{tool_error, tool_success};
 use crate::runtime_error::RuntimeStoreFailure;
 use crate::{Runtime, RuntimeError, ToolExecutionContext, ToolOutcome};
@@ -17,8 +18,17 @@ struct CreateRoutineArguments {
     instruction: String,
     #[serde(default)]
     target: Option<String>,
+    #[serde(flatten)]
+    schedule: Schedule,
+    #[serde(default)]
+    report_requested: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Schedule {
     schedule_kind: String,
-    minutes: Option<u32>,
+    minutes: Option<u64>,
     every: Option<u32>,
     hours: Option<u32>,
     runs: Option<u32>,
@@ -29,8 +39,6 @@ struct CreateRoutineArguments {
     timezone: Option<String>,
     weekdays: Option<Vec<i8>>,
     day_of_month: Option<u8>,
-    #[serde(default)]
-    report_requested: bool,
 }
 
 const ROUTINE_LIST_PAGE_SIZE: usize = 25;
@@ -332,7 +340,7 @@ pub(crate) async fn create_routine(
             "Only the project lead can target another seat. Omit target to schedule yourself.",
         );
     }
-    if arguments.schedule_kind != "one_off" && !is_lead {
+    if arguments.schedule.schedule_kind != "one_off" && !is_lead {
         return tool_error(
             "routine_schedule_not_authorized",
             "Only the project lead can create repeating routines.",
@@ -351,7 +359,7 @@ pub(crate) async fn create_routine(
             Err(error) => return tool_error("routine_target_lookup_failed", error.to_string()),
         },
     };
-    let Some(recurrence) = recurrence(&arguments) else {
+    let Some(recurrence) = recurrence(&arguments.schedule) else {
         return tool_error(
             "invalid_routine",
             "For interval, give positive minutes or hours. For any repeat use runs, an inclusive RFC 3339 until, or neither. Check schedule_kind and its required time and timezone. For a one-off provide either a positive delay_seconds or an RFC 3339 at timestamp.",
@@ -452,7 +460,7 @@ fn created_routine(definition: RoutineDefinition) -> ToolOutcome {
         "Its result stays in the target seat's chat and is not sent anywhere else."
     };
     tool_success(format!(
-        "Saved routine {} in project {} for target {}. Schedule: {schedule}. Next run: {next}. {result} Say that when confirming. Only the target can list or cancel it. Use project.read_routine_status to verify execution if requested. Do not recreate.",
+        "Saved routine {} in project {} for target {}. Schedule: {schedule}. Next run: {next}. {result} Say that when confirming. Its target can cancel it; the user can edit or delete it in Hull chat. Use project.read_routine_status to verify execution if requested. Do not recreate.",
         definition.id,
         definition.scope.project(),
         definition.target,
@@ -558,7 +566,7 @@ fn first_run(
     Some(at)
 }
 
-fn recurrence(arguments: &CreateRoutineArguments) -> Option<Recurrence> {
+fn recurrence(arguments: &Schedule) -> Option<Recurrence> {
     use hull_core::IntervalLimit;
     let now = Timestamp::now();
     let limit = match (arguments.runs, arguments.until) {
@@ -577,7 +585,7 @@ fn recurrence(arguments: &CreateRoutineArguments) -> Option<Recurrence> {
             return None;
         }
         let minutes = match (arguments.minutes, arguments.hours) {
-            (Some(n), None) if n > 0 => u64::from(n),
+            (Some(n), None) if n > 0 && n <= u64::from(u32::MAX) * 60 => n,
             (None, Some(n)) if n > 0 => u64::from(n) * 60,
             _ => return None,
         };
@@ -651,10 +659,11 @@ fn recurrence(arguments: &CreateRoutineArguments) -> Option<Recurrence> {
                 {
                     return None;
                 }
-                let weekdays = requested_days
+                let mut weekdays = requested_days
                     .iter()
                     .map(|day| jiff::civil::Weekday::from_monday_one_offset(*day).ok())
                     .collect::<Option<Vec<_>>>()?;
+                weekdays.sort_by_key(|day| day.to_monday_one_offset());
                 Some(Recurrence::Weekly {
                     repeat,
                     weekdays,

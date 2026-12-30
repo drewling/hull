@@ -1,4 +1,4 @@
-use super::{CreateRoutineArguments, format_own_routines, recurrence};
+use super::{Schedule, format_own_routines, recurrence};
 use hull_core::{
     MissedRunPolicy, PinnedRoutineWork, ProjectId, Recurrence, RoutineDefinition, RoutineId,
     RoutineRevision, Scope, SeatId, Timestamp, ValidatedZone,
@@ -54,10 +54,7 @@ fn a_relative_one_off_crosses_the_minute_without_rounding() {
 
 #[test]
 fn routine_schedule_rejects_an_invalid_time() {
-    let arguments = CreateRoutineArguments {
-        title: "Review".into(),
-        instruction: "Review the result".into(),
-        target: Some(SeatId::new().to_string()),
+    let arguments = Schedule {
         schedule_kind: "daily".into(),
         at: None,
         delay_seconds: None,
@@ -70,12 +67,11 @@ fn routine_schedule_rejects_an_invalid_time() {
         hours: None,
         runs: None,
         until: None,
-        report_requested: false,
     };
     assert!(recurrence(&arguments).is_none());
 }
 
-fn routine_definition(project: ProjectId, target: SeatId) -> RoutineDefinition {
+pub(super) fn routine_definition(project: ProjectId, target: SeatId) -> RoutineDefinition {
     RoutineDefinition {
         runs_started: 0,
         id: RoutineId::new(),
@@ -102,7 +98,10 @@ fn routine_definition(project: ProjectId, target: SeatId) -> RoutineDefinition {
 
 #[test]
 fn any_repeat_accepts_at_most_one_limit() {
-    let mut arguments:CreateRoutineArguments=serde_json::from_value(serde_json::json!({"title":"Check", "instruction":"Check the build", "schedule_kind":"interval", "hours":2,"runs":10})).unwrap();
+    let mut arguments: Schedule = serde_json::from_value(
+        serde_json::json!({ "schedule_kind":"interval", "hours":2,"runs":10}),
+    )
+    .unwrap();
     assert!(matches!(
         recurrence(&arguments),
         Some(Recurrence::Interval {

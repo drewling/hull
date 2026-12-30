@@ -447,6 +447,8 @@ impl Runtime {
                         | "answer_decision"
                         | "correct_profile"
                         | "set_seat_models"
+                        | "list_routines"
+                        | "change_routine"
                         | "github_skill_install"
                         | "mcp_servers"
                 )

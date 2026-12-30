@@ -143,6 +143,8 @@ pub(crate) fn description(name: &str) -> Option<&'static str> {
         "list_projects" => Some("Listing projects"),
         "correct_profile" => Some("Correcting what Hull learned"),
         "add_project" => Some("Adding a project"),
+        "list_routines" => Some("Checking routines"),
+        "change_routine" => Some("Changing a routine"),
         "set_seat_models" => Some("Changing models"),
         "project.rename" => Some("Renaming the project"),
         "search_chat_history" => Some("Searching chat history"),
