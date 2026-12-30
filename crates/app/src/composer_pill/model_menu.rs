@@ -488,7 +488,7 @@ impl Focusable for ModelMenu {
 impl EventEmitter<DismissEvent> for ModelMenu {}
 
 /// Approved FigCraft provider marks, shipped unmodified. Each mark is drawn in its exported fill colour.
-pub(in crate::composer_pill) fn provider_mark(
+pub(crate) fn provider_mark(
     provider: &str,
     theme: crate::theme::Theme,
 ) -> Option<(&'static str, gpui::Rgba)> {

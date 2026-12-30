@@ -482,6 +482,7 @@ impl Runtime {
                 session_starts: Mutex::default(),
                 host_project: Mutex::new(None),
                 route_registry: RwLock::new(super::RouteRegistry {
+                    plan_usage: Default::default(),
                     catalog_identities: HashMap::new(),
                     routes: route_map,
                     providers: provider_map,

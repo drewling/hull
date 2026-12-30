@@ -34,6 +34,7 @@ mod nav;
 mod projects;
 mod rail;
 mod rows;
+mod usage;
 
 pub(crate) use projects::load_consistent_project_window;
 
@@ -169,6 +170,9 @@ pub(crate) struct Sidebar {
     refreshing: bool,
     error: bool,
     load_task: Option<Task<()>>,
+    /// Each signed-in subscription and its limits once read.
+    plan_usage: Vec<usage::Account>,
+    usage_task: Option<Task<()>>,
     event_task: Option<Task<()>>,
     menu_project: Option<ProjectId>,
     switcher_menu: Rc<RefCell<Option<Entity<SwitcherMenu>>>>,
@@ -198,6 +202,8 @@ impl Sidebar {
             refreshing: false,
             error: false,
             load_task: None,
+            plan_usage: Vec::new(),
+            usage_task: None,
             event_task: None,
             menu_project: None,
             switcher_menu: Rc::new(RefCell::new(None)),
@@ -568,6 +574,13 @@ impl Sidebar {
             })
             .child(nav)
             .child(body)
+            .children(usage::rows(
+                &self.plan_usage,
+                morph,
+                panel_width,
+                window,
+                cx,
+            ))
             .child(footer)
             .when(!props.overlay, |panel| {
                 // The rail's divider fades out as the sidebar opens.

@@ -409,6 +409,22 @@ pub(crate) fn log_response_headers(response: &mut Response, secret: Option<&str>
 
 /// Checks HTTP status and retry semantics. The provider's own error text is shown unless it
 /// echoes the request's secret.
+/// One bounded GET of a subscription's limits.
+pub(crate) async fn usage_json(
+    request: RequestBuilder,
+    token: &super::Secret,
+    cancellation: &CancellationToken,
+) -> Result<Value, ProviderError> {
+    let request = request.timeout(std::time::Duration::from_secs(15));
+    let response = send_cancellable(request, cancellation).await?;
+    let response = checked_response(response, cancellation, Some(token.expose())).await?;
+    let mut budget = 64 * 1024;
+    response_json_with_budget(response, cancellation, &mut budget, || {
+        ProviderError::Protocol
+    })
+    .await
+}
+
 pub(crate) async fn checked_response(
     mut response: Response,
     cancellation: &CancellationToken,

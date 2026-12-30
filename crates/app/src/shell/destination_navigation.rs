@@ -407,6 +407,8 @@ impl AppShell {
         match event {
             crate::settings_view::SettingsEvent::RetryRuntime => self.retry_runtime_host(cx),
             crate::settings_view::SettingsEvent::ProviderChanged => {
+                self.sidebar
+                    .update(cx, crate::sidebar::Sidebar::restart_usage);
                 for view in [self.hull_conversation.as_ref(), self.seat_view.as_ref()]
                     .into_iter()
                     .flatten()
@@ -415,6 +417,8 @@ impl AppShell {
                 }
             }
             crate::settings_view::SettingsEvent::ProviderCredentialsChanged => {
+                self.sidebar
+                    .update(cx, crate::sidebar::Sidebar::restart_usage);
                 for view in [self.hull_conversation.as_ref(), self.seat_view.as_ref()]
                     .into_iter()
                     .flatten()
