@@ -9,11 +9,11 @@ mod rows;
 use crate::components::{back_button, page_column, page_title};
 pub(super) use editor::{
     EditorKeyAction, editor_key_action, local_instant, one_off_schedule, parse_clock,
-    recurrence_time, recurring_schedule,
+    recurrence_time, recurrence_zone_name,
 };
 use labels::{last_run_failed, next_run_tooltip, render_last_run, series_finished};
 pub(super) use labels::{
-    local_run_time, next_run_label, recurrence_label, run_state, status_label,
+    local_run_time, next_run_label, recurrence_label, run_state, schedule_summary, status_label,
 };
 use rows::{RoutineRowContent, render_schedule, render_seat, routine_row_content};
 
@@ -99,7 +99,7 @@ impl RoutinesView {
             last_run,
             last_label: if queued {
                 "Run status"
-            } else if matches!(routine.recurrence, Recurrence::Interval { .. }) {
+            } else if routine.recurrence.repeats() {
                 "Last run"
             } else {
                 "Last recorded run"
@@ -187,7 +187,7 @@ impl RoutinesView {
         let command_busy = self.commands_blocked();
         let delete_selection = self.selection;
         let result_available = last_run.is_some_and(|run| run.has_declared_result);
-        let interval = matches!(routine.recurrence, Recurrence::Interval { .. });
+        let repeats = routine.recurrence.repeats();
         let finished = series_finished(routine);
         let history_open = self
             .history
@@ -313,7 +313,7 @@ impl RoutinesView {
                     } else {
                         menu
                     };
-                    let menu = if interval {
+                    let menu = if repeats {
                         menu.item(
                             PopupMenuItem::new(if history_open {
                                 "Hide run history"

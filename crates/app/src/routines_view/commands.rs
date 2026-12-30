@@ -208,14 +208,6 @@ impl RoutinesView {
             original.target = target;
             original.work.outcome = title.trim().to_owned();
             original.work.instruction = instruction;
-            match recurrence {
-                Recurrence::Interval {
-                    limit: IntervalLimit::Runs(n),
-                    ..
-                } if n == original.runs_started => original.enabled = false,
-                Recurrence::Interval { .. } => {}
-                _ => original.runs_started = 0,
-            }
             original.recurrence = recurrence;
             let expected_due = original.next_due.take();
             original.report_requested = self.report_requested;

@@ -8,12 +8,11 @@ mod loading;
 mod presentation;
 
 use history::History;
-use interval::{Ends, IntervalDraft, IntervalFields};
+use interval::{Ends, IntervalDraft, IntervalFields, Unit};
 
 use crate::dialogs::WindowDialogExt as _;
 use presentation::{
     EditorKeyAction, editor_key_action, one_off_schedule, parse_clock, recurrence_time,
-    recurring_schedule,
 };
 use std::{collections::HashMap, rc::Rc};
 
@@ -188,75 +187,45 @@ enum DeclaredResultLoad {
 enum Frequency {
     #[default]
     Once,
-    Interval,
-    Daily,
-    Weekdays,
-    Weekly(jiff::civil::Weekday),
-    Monthly(u8),
+    Repeats,
 }
-
 impl Frequency {
     fn label(self) -> &'static str {
         match self {
-            Self::Interval => "Every few hours",
             Self::Once => "Once",
-            Self::Daily => "Daily",
-            Self::Weekdays => "Weekdays",
-            Self::Weekly(_) => "Weekly",
-            Self::Monthly(_) => "Monthly",
+            Self::Repeats => "Repeats",
         }
     }
 }
-
 fn frequency_for_recurrence(recurrence: &Recurrence) -> Frequency {
-    match recurrence {
-        Recurrence::Weekly { weekdays, .. }
-            if weekdays
-                == &[
-                    jiff::civil::Weekday::Monday,
-                    jiff::civil::Weekday::Tuesday,
-                    jiff::civil::Weekday::Wednesday,
-                    jiff::civil::Weekday::Thursday,
-                    jiff::civil::Weekday::Friday,
-                ] =>
-        {
-            Frequency::Weekdays
-        }
-        Recurrence::Weekly { weekdays, .. } => Frequency::Weekly(
-            weekdays
-                .first()
-                .copied()
-                .unwrap_or(jiff::civil::Weekday::Monday),
-        ),
-        Recurrence::Daily { .. } => Frequency::Daily,
-        Recurrence::Monthly { day_of_month, .. } => Frequency::Monthly(*day_of_month),
-        Recurrence::Interval { .. } => Frequency::Interval,
-        Recurrence::OneOff { .. } => Frequency::Once,
+    if recurrence.repeats() {
+        Frequency::Repeats
+    } else {
+        Frequency::Once
     }
 }
-
 fn recurrence_date(recurrence: &Recurrence) -> Date {
-    let (Recurrence::OneOff { at } | Recurrence::Interval { first: at, .. }) = recurrence else {
-        return Date::Single(None);
-    };
-    local_date(*at)
+    match recurrence {
+        Recurrence::OneOff { at } | Recurrence::Interval { first: at, .. } => local_date(*at),
+        Recurrence::Daily { repeat, .. }
+        | Recurrence::Weekly { repeat, .. }
+        | Recurrence::Monthly { repeat, .. } => picker_date(repeat.anchor),
+    }
 }
-
+fn picker_date(date: jiff::civil::Date) -> Date {
+    Date::Single(date.to_string().parse().ok())
+}
 fn local_date(at: Timestamp) -> Date {
-    Date::Single(
+    picker_date(
         at.as_utc()
             .to_zoned_datetime(jiff::tz::TimeZone::system())
-            .date()
-            .to_string()
-            .parse()
-            .ok(),
+            .date(),
     )
 }
 
 fn reconcile_unmodified_schedule(draft: &mut ConflictDraft, recurrence: &Recurrence) {
-    let date_changed = matches!(draft.frequency, Frequency::Once | Frequency::Interval)
-        && draft.date != recurrence_date(&draft.editing.recurrence);
-    let interval_changed = draft.frequency == Frequency::Interval
+    let date_changed = draft.date != recurrence_date(&draft.editing.recurrence);
+    let interval_changed = draft.frequency == Frequency::Repeats
         && draft.interval != IntervalDraft::from_schedule(Some(&draft.editing.recurrence));
     if date_changed || interval_changed {
         draft.frequency_change = FrequencyChange::UserSelected;

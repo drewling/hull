@@ -4,51 +4,95 @@ use super::*;
 use jiff::tz::TimeZone;
 
 pub(in crate::routines_view) fn recurrence_label(recurrence: &hull_core::Recurrence) -> String {
+    let every = |n: u64, unit: Unit| {
+        if n == 1 {
+            format!("Every {}", unit.label(true))
+        } else {
+            format!("Every {n} {}", unit.label(false))
+        }
+    };
+    let clock = |time: &jiff::civil::Time| clock_label(time.hour(), time.minute());
     match recurrence {
-        Recurrence::Interval { hours: 1, .. } => "Every hour".to_owned(),
-        Recurrence::Interval { hours, .. } => format!("Every {hours} hours"),
-        hull_core::Recurrence::OneOff { at } => {
-            let at_utc = at.as_utc();
-            format!(
-                "One-time · {} {}",
-                at_utc
-                    .to_zoned_datetime(TimeZone::system())
-                    .strftime("%a %-I:%M %p"),
-                local_zone_label_at(at_utc)
-            )
+        Recurrence::Interval { minutes, .. } => {
+            let (unit, n) = Unit::elapsed(*minutes);
+            every(n, unit)
         }
-        hull_core::Recurrence::Daily { at_local, zone } => {
-            let schedule = format!("Daily {}", clock_label(at_local.hour(), at_local.minute()));
-            append_zone_label(&schedule, zone.name())
-        }
-        hull_core::Recurrence::Monthly {
-            day_of_month,
-            at_local,
-            zone,
-        } => {
-            let schedule = format!(
-                "Monthly on day {day_of_month} {}",
-                clock_label(at_local.hour(), at_local.minute())
-            );
-            append_zone_label(&schedule, zone.name())
-        }
-        hull_core::Recurrence::Weekly {
+        Recurrence::OneOff { at } => format!(
+            "Once · {}",
+            at.as_utc()
+                .to_zoned_datetime(TimeZone::system())
+                .strftime("%a, %b %-d %-I:%M %p")
+        ),
+        Recurrence::Daily {
+            repeat, at_local, ..
+        } => format!(
+            "{} {}",
+            every(repeat.every.into(), Unit::Days),
+            clock(at_local)
+        ),
+        Recurrence::Weekly {
             weekdays,
+            repeat,
             at_local,
-            zone,
+            ..
         } => {
-            let schedule = format!(
-                "{} {}",
-                weekly_pattern_label(weekdays),
-                clock_label(at_local.hour(), at_local.minute())
-            );
-            append_zone_label(&schedule, zone.name())
+            let days = weekly_pattern_label(weekdays);
+            if repeat.every == 1 && days == "Weekdays" {
+                format!("Weekdays {}", clock(at_local))
+            } else {
+                format!(
+                    "{} · {days} {}",
+                    every(repeat.every.into(), Unit::Weeks),
+                    clock(at_local)
+                )
+            }
         }
+        Recurrence::Monthly {
+            day_of_month,
+            repeat,
+            ..
+        } => format!(
+            "{} · day {day_of_month}",
+            every(repeat.every.into(), Unit::Months)
+        ),
     }
 }
 
-pub(in crate::routines_view) fn append_zone_label(schedule: &str, zone: &str) -> String {
-    format!("{schedule} {}", short_zone_label(zone))
+pub(in crate::routines_view) fn schedule_summary(
+    schedule: &Recurrence,
+    editing: Option<&RoutineDefinition>,
+    now: Timestamp,
+) -> String {
+    let started = editing.map_or(0, |r| r.runs_started);
+    let Some(next) = hull_runtime::routine_preview(schedule, started, now, editing) else {
+        return "No runs left. It will be saved as Finished.".into();
+    };
+    let zone = interval::schedule_zone(Some(schedule));
+    let mut summary = recurrence_label(schedule).replace(" · ", " on ");
+    if let Recurrence::Monthly { at_local, .. } = schedule {
+        summary.push_str(&format!(
+            " at {}",
+            clock_label(at_local.hour(), at_local.minute())
+        ));
+    }
+    let end = match schedule.limit() {
+        IntervalLimit::Never => String::new(),
+        IntervalLimit::Runs(1) => ", 1 run".to_owned(),
+        IntervalLimit::Runs(n) => format!(", {n} runs"),
+        IntervalLimit::Until(at) => format!(
+            " until {}",
+            at.as_utc()
+                .to_zoned_datetime(zone.clone())
+                .strftime("%a, %b %-d at %-I:%M %p")
+        ),
+    };
+    let next = next.as_utc().to_zoned_datetime(zone.clone());
+    let date = if next.date() == now.as_utc().to_zoned_datetime(zone).date() {
+        "today at %-I:%M %p"
+    } else {
+        "%a, %b %-d at %-I:%M %p"
+    };
+    format!("{summary}{end}. Next run {}.", next.strftime(date))
 }
 
 pub(in crate::routines_view) fn local_zone_label_at(at_utc: jiff::Timestamp) -> String {
@@ -161,6 +205,13 @@ pub(in crate::routines_view) fn next_run_label(
         NominalScheduledOccurrenceKey::Recurring {
             local, zone_name, ..
         } => {
+            if routine.recurrence.calendar().is_some_and(|r| r.every > 1) {
+                return format!(
+                    "Next: {} {}",
+                    local.strftime("%a, %b %-d at %-I:%M %p"),
+                    short_zone_label(zone_name)
+                );
+            }
             let weekday = weekday_label(local.date().weekday().to_monday_one_offset());
             let time = local.time();
             format!(
@@ -264,7 +315,7 @@ pub(in crate::routines_view) fn render_last_run(
 }
 
 pub(super) fn series_finished(routine: &RoutineDefinition) -> bool {
-    matches!(routine.recurrence, Recurrence::Interval { .. }) && routine.next_due.is_none()
+    routine.recurrence.repeats() && routine.next_due.is_none()
 }
 
 pub(in crate::routines_view) fn status_label(routine: &RoutineDefinition) -> String {
@@ -275,19 +326,16 @@ pub(in crate::routines_view) fn status_label(routine: &RoutineDefinition) -> Str
     } else {
         "Paused"
     };
-    let Recurrence::Interval { limit, .. } = routine.recurrence else {
-        return status.to_owned();
-    };
     let n = routine.runs_started;
     let unit = |count| if count == 1 { "run" } else { "runs" };
-    match limit {
+    match routine.recurrence.limit() {
+        IntervalLimit::Never => status.to_owned(),
         IntervalLimit::Runs(total) => format!("{status} · {n} of {total} {}", unit(total)),
         IntervalLimit::Until(end) => format!(
-            "{status} · {n} {} · until {}",
-            unit(n),
+            "{status} · until {}",
             end.as_utc()
-                .to_zoned_datetime(TimeZone::system())
-                .strftime("%a %-I:%M %p")
+                .to_zoned_datetime(interval::schedule_zone(Some(&routine.recurrence)))
+                .strftime("%a, %b %-d %-I:%M %p")
         ),
     }
 }

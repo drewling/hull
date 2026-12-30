@@ -52,9 +52,9 @@ pub(crate) fn prepare_scheduled_input(
         if !crate::routine_scheduler::is_due(&next.nominal, &next_resolution, now) {
             break;
         }
-        if visited == MAX_SCHEDULED_CATCH_UP_KEYS {
-            // ponytail: a long backlog only advances here; the next pass reaches the recent times.
-            latest = None;
+        if visited >= MAX_SCHEDULED_CATCH_UP_KEYS && latest.is_none() {
+            // Once a slot is eligible, keep it until we know whether a more recent
+            // slot is eligible too. At most 24 hours of minute slots remain.
             break;
         }
         nominal = next.nominal.clone();
@@ -164,12 +164,7 @@ impl Runtime {
             &expected_due.nominal,
             &resolution,
         );
-        if following_due.is_none()
-            && !matches!(
-                definition.recurrence,
-                hull_core::Recurrence::Interval { .. }
-            )
-        {
+        if !definition.recurrence.repeats() {
             return Err(RuntimeError::InvalidProjectCommand);
         }
         let input = AdmitScheduledOccurrenceInput {

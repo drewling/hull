@@ -497,38 +497,17 @@ impl RoutinesView {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let theme = cx.hull_theme();
-        let recurrence = self.editing.as_ref().map(|item| &item.recurrence);
-        let system_zone = jiff::tz::TimeZone::system();
-        let zone_label = if matches!(self.frequency, Frequency::Once | Frequency::Interval) {
-            system_zone.iana_name().map_or_else(
-                || "local time".to_owned(),
-                |zone| format!("Time zone: {zone}"),
-            )
-        } else {
-            recurring_zone(recurrence, system_zone.iana_name()).map_or_else(
-                || "Time zone: unavailable".to_owned(),
-                |zone| format!("Time zone: {zone}"),
-            )
-        };
-        let today = jiff::ZonedDateTime::now().date();
-        let weekday = today.weekday();
-        let day = today.day().cast_unsigned();
-        let weekly = match self.frequency {
-            Frequency::Weekly(day) => day,
-            _ => weekday,
-        };
-        let monthly = match self.frequency {
-            Frequency::Monthly(day) => day,
-            _ => day,
-        };
-        let choices = [
-            Frequency::Once,
-            Frequency::Daily,
-            Frequency::Weekdays,
-            Frequency::Weekly(weekly),
-            Frequency::Monthly(monthly),
-            Frequency::Interval,
-        ];
+        let zone = interval::schedule_zone(
+            self.editing
+                .as_ref()
+                .filter(|_| self.frequency == Frequency::Repeats)
+                .map(|r| &r.recurrence),
+        );
+        let zone_label = zone.iana_name().map_or_else(
+            || "Local time".to_owned(),
+            |zone| format!("Time zone: {zone}"),
+        );
+        let choices = [Frequency::Once, Frequency::Repeats];
         let weak = cx.weak_entity();
         let selected = self.frequency;
 
@@ -582,14 +561,10 @@ impl RoutinesView {
                             }),
                     ),
             );
-        if self.frequency == Frequency::Interval {
+        if self.frequency == Frequency::Repeats {
             return self.render_interval(schedule, zone_label, cx);
         }
         let schedule = schedule
-            .when(
-                matches!(self.frequency, Frequency::Weekly(_) | Frequency::Monthly(_)),
-                |row| row.child(self.render_recurrence_day(cx)),
-            )
             .child(
                 div()
                     .flex()
@@ -662,67 +637,6 @@ impl RoutinesView {
             })
     }
 
-    fn render_recurrence_day(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let (label, field, choices) = match self.frequency {
-            Frequency::Weekly(day) => {
-                let days = (1..=7)
-                    .zip([
-                        "Monday",
-                        "Tuesday",
-                        "Wednesday",
-                        "Thursday",
-                        "Friday",
-                        "Saturday",
-                        "Sunday",
-                    ])
-                    .filter_map(|(offset, label)| {
-                        jiff::civil::Weekday::from_monday_one_offset(offset)
-                            .ok()
-                            .map(|day| (label.to_owned(), Frequency::Weekly(day)))
-                    })
-                    .collect::<Vec<_>>();
-                (
-                    weekday_label(day.to_monday_one_offset()).to_owned(),
-                    "Day of week",
-                    days,
-                )
-            }
-            Frequency::Monthly(day) => (
-                day.to_string(),
-                "Day of month",
-                (1..=31)
-                    .map(|day| (day.to_string(), Frequency::Monthly(day)))
-                    .collect(),
-            ),
-            _ => (String::new(), "Day", Vec::new()),
-        };
-        let weak = cx.weak_entity();
-        let selected = self.frequency;
-        crate::components::select_trigger("routine-recurrence-day", false, cx)
-            .label(label)
-            .accessibility_label(field)
-            .dropdown_menu(move |menu, _, _| {
-                choices.iter().fold(
-                    routine_choice_menu(menu).scrollable(true),
-                    |menu, (label, frequency)| {
-                        let weak = weak.clone();
-                        let frequency = *frequency;
-                        menu.item(
-                            PopupMenuItem::new(label.clone())
-                                .checked(frequency == selected)
-                                .on_click(move |_, window, cx| {
-                                    weak.update(cx, |view, cx| {
-                                        view.select_frequency(frequency, window, cx)
-                                    })
-                                    .ok();
-                                }),
-                        )
-                    },
-                )
-            })
-    }
-
-    /// Return and the Save button run the same save under the same gating.
     pub(in crate::routines_view) fn editor_save_action(
         &self,
         intent: &Rc<()>,
@@ -732,7 +646,10 @@ impl RoutinesView {
         let (save_intent, save_owner) = (intent.clone(), owner.clone());
         let weak = cx.weak_entity();
         let enabled = !(self.editor_save_blocked()
-            || parse_clock(&self.time_input.read(cx).value()).is_none()
+            || parse_clock(&self.time_input.read(cx).value()).is_none_or(|(h, m)| {
+                self.frequency == Frequency::Repeats
+                    && self.build_editor_recurrence(h, m, cx).is_err()
+            })
             || self.selected_target.is_none()
             || self.edit_base_state == super::EditBaseState::Stale);
         crate::components::DefaultAction::new(enabled, move |window, app| {
@@ -826,64 +743,6 @@ pub(in crate::routines_view) fn recurrence_zone_name(recurrence: &Recurrence) ->
     }
 }
 
-fn recurring_zone<'a>(
-    original: Option<&'a Recurrence>,
-    system_zone: Option<&'a str>,
-) -> Option<&'a str> {
-    original.and_then(recurrence_zone_name).or(system_zone)
-}
-
-pub(in crate::routines_view) fn recurring_schedule(
-    original: Option<&Recurrence>,
-    frequency: Frequency,
-    changed: FrequencyChange,
-    hour: i8,
-    minute: i8,
-) -> Result<Recurrence, &'static str> {
-    let system_zone = jiff::tz::TimeZone::system();
-    let name = recurring_zone(original, system_zone.iana_name()).ok_or(
-        "This Mac's time zone could not be read, so a recurring schedule cannot be saved.",
-    )?;
-    let zone = ValidatedZone::parse(name).map_err(|_| "The schedule time zone is unavailable.")?;
-    let at_local = match original {
-        Some(
-            Recurrence::Daily { at_local, .. }
-            | Recurrence::Weekly { at_local, .. }
-            | Recurrence::Monthly { at_local, .. },
-        ) if at_local.hour() == hour && at_local.minute() == minute => *at_local,
-        _ => jiff::civil::time(hour, minute, 0, 0),
-    };
-    Ok(match frequency {
-        Frequency::Daily => Recurrence::Daily { at_local, zone },
-        Frequency::Weekdays => Recurrence::Weekly {
-            weekdays: (1..=5)
-                .filter_map(|day| jiff::civil::Weekday::from_monday_one_offset(day).ok())
-                .collect(),
-            at_local,
-            zone,
-        },
-        Frequency::Weekly(day) => Recurrence::Weekly {
-            weekdays: match original {
-                Some(Recurrence::Weekly { weekdays, .. })
-                    if changed == FrequencyChange::Unchanged =>
-                {
-                    weekdays.clone()
-                }
-                _ => vec![day],
-            },
-            at_local,
-            zone,
-        },
-        Frequency::Monthly(day_of_month) => Recurrence::Monthly {
-            day_of_month,
-            at_local,
-            zone,
-        },
-        Frequency::Interval => return Err("Choose a first run date."),
-        Frequency::Once => return Err("Choose a date for this one-off routine."),
-    })
-}
-
 pub(in crate::routines_view) fn one_off_schedule(
     original: Option<&Recurrence>,
     date: jiff::civil::Date,
@@ -968,53 +827,56 @@ impl RoutinesView {
         use interval::Field;
         let theme = cx.hull_theme();
         let fields = &self.interval;
-        let error = if fields.show_errors {
-            parse_clock(&self.time_input.read(cx).value()).and_then(|(h, m)| {
-                fields
-                    .snapshot(cx)
-                    .schedule(
-                        self.editing.as_ref(),
-                        self.date_picker.read(cx).date(),
-                        jiff::civil::time(h, m, 0, 0),
-                    )
-                    .err()
-            })
-        } else {
-            None
+        let result = parse_clock(&self.time_input.read(cx).value()).map(|(hour, minute)| {
+            fields.snapshot(cx).schedule(
+                self.editing.as_ref(),
+                self.date_picker.read(cx).date(),
+                jiff::civil::time(hour, minute, 0, 0),
+            )
+        });
+        let error = result.as_ref().and_then(|result| result.as_ref().err());
+        let message = |field| match error {
+            Some((Field::BelowStarted(n), _)) if field == Field::Runs => {
+                Some(format!("This routine has already run {n} times."))
+            }
+            Some((which, message)) if *which == field => Some((*message).to_owned()),
+            _ => None,
         };
-        let message = |field| error.filter(|(which, _)| *which == field).map(|(_, e)| e);
-        let field =
-            |label: &'static str, control: gpui::AnyElement, error: Option<&'static str>| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::XS))
-                    .max_w_full()
-                    .child(
+        let field = |label: &'static str, control: gpui::AnyElement, error: Option<String>| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::XS))
+                .max_w_full()
+                .child(
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .line_height(px(crate::theme::BODY_LINE_HEIGHT))
+                        .child(label),
+                )
+                .child(control)
+                .when_some(error, |d, e| {
+                    d.child(
                         div()
                             .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .line_height(px(crate::theme::BODY_LINE_HEIGHT))
-                            .child(label),
+                            .text_color(theme.status_error)
+                            .child(e),
                     )
-                    .child(control)
-                    .when_some(error, |d, e| {
-                        d.child(
-                            div()
-                                .text_size(px(META_SIZE))
-                                .text_color(theme.status_error)
-                                .child(e),
-                        )
-                    })
-            };
+                })
+        };
         let input = |label: &'static str,
                      id: &'static str,
                      state: &Entity<InputState>,
-                     error: Option<&'static str>| {
+                     error: Option<String>| {
             field(
                 label,
                 InputGroup::new(id)
-                    .w(px(TIME_INPUT_WIDTH))
+                    .w(px(match label {
+                        "Every" => 64.,
+                        "Runs" | "End time" => 88.,
+                        _ => TIME_INPUT_WIDTH,
+                    }))
                     .invalid(error.is_some())
                     .input(Input::new(state).aria_label(label))
                     .into_any_element(),
@@ -1040,36 +902,22 @@ impl RoutinesView {
                 .gap(px(spacing::SM))
         };
         let selected = fields.ends;
-        let weak = cx.weak_entity();
-        let ends = crate::components::select_trigger("routine-ends", false, cx)
-            .label(selected.label())
-            .w(px(SCHEDULE_SELECT_WIDTH))
-            .dropdown_menu(move |menu, _, _| {
-                [Ends::Runs, Ends::Time].into_iter().fold(
-                    routine_choice_menu(menu),
-                    |menu, choice| {
-                        let weak = weak.clone();
-                        menu.item(
-                            PopupMenuItem::new(choice.label())
-                                .checked(choice == selected)
-                                .on_click(move |_, window, cx| {
-                                    // The editor may have closed with its window.
-                                    weak.update(cx, |view, cx| {
-                                        if view.interval.ends != choice {
-                                            view.discard_failed_save(window, cx);
-                                            view.interval.ends = choice;
-                                            view.interval.show_errors = false;
-                                            cx.notify();
-                                        }
-                                    })
-                                    .ok();
-                                }),
-                        )
-                    },
+        let ends = self.repeat_select(
+            "routine-ends",
+            selected.label(),
+            SCHEDULE_SELECT_WIDTH,
+            [Ends::Never, Ends::Runs, Ends::Time].map(|choice| {
+                (
+                    choice.label().to_owned(),
+                    choice == selected,
+                    RepeatChoice::End(choice),
                 )
-            });
-        let limit = row().child(field("Ends", ends.into_any_element(), None));
+            }),
+            cx,
+        );
+        let limit = row().child(field("Ends", ends, None));
         let limit = match selected {
+            Ends::Never => limit,
             Ends::Runs => limit.child(input(
                 "Runs",
                 "routine-runs",
@@ -1077,37 +925,106 @@ impl RoutinesView {
                 message(Field::Runs),
             )),
             Ends::Time => limit
-                .child(date("Date", &fields.date, message(Field::Date)))
+                .child(date("End date", &fields.date, message(Field::Date)))
                 .child(input(
-                    "Time",
+                    "End time",
                     "routine-until",
                     &fields.time,
                     message(Field::Time),
                 )),
         };
+        let singular = fields.every.read(cx).value().trim().parse::<u64>() == Ok(1);
+        let unit = self.repeat_select(
+            "routine-unit",
+            fields.unit.label(singular),
+            120.,
+            [
+                Unit::Minutes,
+                Unit::Hours,
+                Unit::Days,
+                Unit::Weeks,
+                Unit::Months,
+            ]
+            .map(|choice| {
+                (
+                    choice.label(singular).to_owned(),
+                    fields.unit == choice,
+                    RepeatChoice::Unit(choice),
+                )
+            }),
+            cx,
+        );
+        let schedule = schedule
+            .items_start()
+            .child(input(
+                "Every",
+                "routine-every",
+                &fields.every,
+                message(Field::Every),
+            ))
+            .child(field("Unit", unit, None));
+        let schedule = match fields.unit {
+            Unit::Months => schedule.child(field(
+                "Day of month",
+                self.repeat_select(
+                    "routine-month-day",
+                    fields.month_day.to_string(),
+                    88.,
+                    (1..=31).map(|day| {
+                        (
+                            day.to_string(),
+                            fields.month_day == day,
+                            RepeatChoice::MonthDay(day),
+                        )
+                    }),
+                    cx,
+                ),
+                None,
+            )),
+            Unit::Weeks => schedule.child(field(
+                "Days",
+                self.repeat_select(
+                    "routine-days",
+                    weekly_pattern_label(&fields.days),
+                    SCHEDULE_SELECT_WIDTH,
+                    (1..=7).filter_map(|i| {
+                        jiff::civil::Weekday::from_monday_one_offset(i)
+                            .ok()
+                            .map(|day| {
+                                (
+                                    weekday_label(i).to_owned(),
+                                    fields.days.contains(&day),
+                                    RepeatChoice::Day(day),
+                                )
+                            })
+                    }),
+                    cx,
+                ),
+                message(Field::Days),
+            )),
+            _ => schedule,
+        };
+        let summary = result
+            .as_ref()
+            .and_then(|result| result.as_ref().ok())
+            .map(|recurrence| {
+                schedule_summary(recurrence, self.editing.as_ref(), Timestamp::now())
+            });
         div()
             .flex()
             .flex_col()
             .w_full()
             .gap(px(spacing::SM))
-            .child(schedule.items_start().child(input(
-                "Every (hours)",
-                "routine-hours",
-                &fields.hours,
-                message(Field::Hours),
-            )))
+            .child(schedule)
             .child(
                 row()
-                    .child(date(
-                        "First run date",
-                        &self.date_picker,
-                        message(Field::First),
-                    ))
+                    .child(date("Starts", &self.date_picker, message(Field::First)))
                     .child(input(
                         "Time",
                         "routine-time-group",
                         &self.time_input,
-                        self.time_error_visible.then_some(INVALID_TIME_MESSAGE),
+                        self.time_error_visible
+                            .then(|| INVALID_TIME_MESSAGE.to_owned()),
                     ))
                     .child(
                         div()
@@ -1118,6 +1035,67 @@ impl RoutinesView {
                     ),
             )
             .child(limit)
+            .when_some(summary, |fields, summary| {
+                fields.child(
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(summary),
+                )
+            })
+    }
+
+    fn repeat_select(
+        &self,
+        id: &'static str,
+        label: impl Into<gpui::SharedString>,
+        width: f32,
+        choices: impl IntoIterator<Item = (String, bool, RepeatChoice)>,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let choices = choices.into_iter().collect::<Vec<_>>();
+        let weak = cx.weak_entity();
+        crate::components::select_trigger(id, false, cx)
+            .label(label)
+            .w(px(width))
+            .dropdown_menu(move |menu, _, _| {
+                choices.iter().fold(
+                    routine_choice_menu(menu),
+                    |menu, (label, selected, choice)| {
+                        let choice = *choice;
+                        let weak = weak.clone();
+                        menu.item(
+                            PopupMenuItem::new(label.clone())
+                                .checked(*selected)
+                                .on_click(move |_, window, cx| {
+                                    // The editor may have closed with its window.
+                                    weak.update(cx, |view, cx| {
+                                        view.discard_failed_save(window, cx);
+                                        let fields = &mut view.interval;
+                                        match choice {
+                                            RepeatChoice::Unit(unit) => fields.unit = unit,
+                                            RepeatChoice::End(end) => fields.ends = end,
+                                            RepeatChoice::MonthDay(day) => fields.month_day = day,
+                                            RepeatChoice::Day(day) => {
+                                                if fields.days.contains(&day) {
+                                                    fields.days.retain(|d| *d != day);
+                                                } else {
+                                                    fields.days.push(day);
+                                                    fields
+                                                        .days
+                                                        .sort_by_key(|d| d.to_monday_one_offset());
+                                                }
+                                            }
+                                        }
+                                        cx.notify();
+                                    })
+                                    .ok();
+                                }),
+                        )
+                    },
+                )
+            })
+            .into_any_element()
     }
 }
 
@@ -1125,7 +1103,16 @@ impl Ends {
     fn label(self) -> &'static str {
         match self {
             Self::Runs => "After runs",
-            Self::Time => "At a time",
+            Self::Time => "On date",
+            Self::Never => "Never",
         }
     }
+}
+
+#[derive(Clone, Copy)]
+enum RepeatChoice {
+    Unit(Unit),
+    End(Ends),
+    Day(jiff::civil::Weekday),
+    MonthDay(u8),
 }

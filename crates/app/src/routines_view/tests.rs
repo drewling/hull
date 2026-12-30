@@ -109,6 +109,7 @@ async fn submitted_routine_create_stays_in_its_original_project(
                             instruction: "Review the work".into(),
                         },
                         recurrence: Recurrence::Daily {
+                            repeat: hull_core::CalendarRepeat::default(),
                             at_local: jiff::civil::time(9, 0, 0, 0),
                             zone: ValidatedZone::parse("Etc/UTC").unwrap(),
                         },
@@ -241,7 +242,7 @@ fn interval_editor_preserves_instants_and_rejects_erasing_started_runs() {
     let mut routine = one_off_review();
     routine.recurrence = Recurrence::Interval {
         first,
-        hours: 2,
+        minutes: 120,
         limit: IntervalLimit::Runs(10),
     };
     routine.next_due = Some(NextDue {
@@ -258,7 +259,7 @@ fn interval_editor_preserves_instants_and_rejects_erasing_started_runs() {
     let draft = |limit| {
         IntervalDraft::from_schedule(Some(&Recurrence::Interval {
             first,
-            hours: 2,
+            minutes: 120,
             limit,
         }))
     };
@@ -279,7 +280,7 @@ fn interval_editor_preserves_instants_and_rejects_erasing_started_runs() {
     assert_eq!(status_label(&routine), "Finished · 10 of 10 runs");
     routine.recurrence = Recurrence::Interval {
         first,
-        hours: 1,
+        minutes: 60,
         limit: IntervalLimit::Until(first),
     };
     assert_eq!(
@@ -288,4 +289,92 @@ fn interval_editor_preserves_instants_and_rejects_erasing_started_runs() {
             .unwrap(),
         routine.recurrence
     );
+}
+
+#[test]
+fn repeat_editor_keeps_calendar_phase_and_preview_when_changing_ends() {
+    use super::{IntervalDraft, picker_date, presentation::schedule_summary};
+    use hull_core::{CalendarRepeat, IntervalLimit, ValidatedZone};
+    use jiff::civil::{Weekday, date, time};
+    let at = |s: &str| Timestamp::from_utc(s.parse().unwrap()).unwrap();
+    let now = at("2027-02-01T00:00:00Z");
+    let mut routine = one_off_review();
+    let repeat = CalendarRepeat {
+        every: 2,
+        anchor: date(2027, 1, 31),
+        limit: IntervalLimit::Never,
+    };
+    let zone = ValidatedZone::parse("America/New_York").unwrap();
+    let at_local = time(9, 0, 0, 0);
+    routine.runs_started = 3;
+    for schedule in [
+        Recurrence::Daily {
+            repeat,
+            zone: zone.clone(),
+            at_local,
+        },
+        Recurrence::Weekly {
+            repeat,
+            weekdays: vec![Weekday::Monday, Weekday::Friday],
+            zone: zone.clone(),
+            at_local,
+        },
+        Recurrence::Monthly {
+            repeat,
+            day_of_month: 31,
+            zone,
+            at_local,
+        },
+    ] {
+        routine.recurrence = schedule.clone();
+        for limit in [
+            IntervalLimit::Runs(3),
+            IntervalLimit::Runs(6),
+            IntervalLimit::Until(at("2027-03-31T13:00:00Z")),
+        ] {
+            let mut edited = schedule.clone();
+            edited.set_limit(limit);
+            let draft = IntervalDraft::from_schedule(Some(&edited));
+            let actual = draft
+                .schedule(Some(&routine), picker_date(repeat.anchor), at_local)
+                .unwrap();
+            assert_eq!(actual, edited);
+            let summary = schedule_summary(&actual, Some(&routine), now);
+            assert_eq!(
+                summary.contains("No runs left"),
+                limit == IntervalLimit::Runs(3)
+            );
+            if matches!(actual, Recurrence::Monthly { .. }) && limit == IntervalLimit::Runs(6) {
+                assert!(
+                    summary.contains("Next run Wed, Mar 31 at 9:00 AM"),
+                    "{summary}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn monthly_editor_rejects_a_phase_that_never_reaches_the_selected_day() {
+    let anchor = jiff::civil::date(2027, 2, 1);
+    let time = jiff::civil::time(9, 0, 0, 0);
+    for every in [1, 12] {
+        let schedule = Recurrence::Monthly {
+            repeat: hull_core::CalendarRepeat {
+                anchor,
+                every,
+                limit: hull_core::IntervalLimit::Never,
+            },
+            day_of_month: 31,
+            at_local: time,
+            zone: hull_core::ValidatedZone::parse("UTC").unwrap(),
+        };
+        let draft = super::IntervalDraft::from_schedule(Some(&schedule));
+        assert_eq!(
+            draft
+                .schedule(None, super::picker_date(anchor), time)
+                .is_ok(),
+            every == 1
+        );
+    }
 }

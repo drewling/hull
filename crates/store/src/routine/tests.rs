@@ -656,7 +656,7 @@ fn an_interval_consumes_one_admission_once_across_restart() {
     fixture.edit(|definition| {
         definition.recurrence = Recurrence::Interval {
             first,
-            hours: 2,
+            minutes: 120,
             limit: hull_core::IntervalLimit::Runs(1),
         };
         definition.next_due = Some(due(first));
@@ -690,7 +690,7 @@ fn an_interval_consumes_one_admission_once_across_restart() {
     extended.revision = revision.next().unwrap();
     extended.recurrence = Recurrence::Interval {
         first,
-        hours: 2,
+        minutes: 120,
         limit: hull_core::IntervalLimit::Runs(2),
     };
     let at = extended
@@ -756,7 +756,7 @@ fn routine_edit_cannot_restore_a_skipped_slot_or_undo_a_pause() {
         fixture.edit(|definition| {
             definition.recurrence = Recurrence::Interval {
                 first,
-                hours: 2,
+                minutes: 120,
                 limit: hull_core::IntervalLimit::Runs(4),
             };
             definition.next_due = Some(NextDue {
@@ -835,7 +835,7 @@ fn skipping_the_final_interval_and_renaming_does_not_reopen_it() {
     fixture.edit(|definition| {
         definition.recurrence = Recurrence::Interval {
             first,
-            hours: 2,
+            minutes: 120,
             limit: hull_core::IntervalLimit::Until(first),
         };
         definition.next_due = Some(NextDue {
@@ -876,4 +876,193 @@ fn skipping_the_final_interval_and_renaming_does_not_reopen_it() {
     drop(fixture.store);
     let saved = listed(&Store::open(&fixture.database).unwrap(), fixture.project);
     assert!(!saved.definition.enabled && saved.definition.next_due.is_none());
+}
+
+#[test]
+fn schema_146_keeps_interval_progress_and_unlimited_calendar_slots() {
+    let fixture = fixture();
+    let first = fixture.due().resolved_at.unwrap();
+    let routine = fixture.input.routine;
+    let project = fixture.project;
+    let calendar = RoutineId::new();
+    let mut daily = fixture.item().definition;
+    daily.id = calendar;
+    daily.recurrence = Recurrence::Daily {
+        at_local: jiff::civil::time(9, 0, 0, 0),
+        zone: hull_core::ValidatedZone::parse("UTC").unwrap(),
+        repeat: Default::default(),
+    };
+    daily.next_due = Some(NextDue {
+        nominal: NominalScheduledOccurrenceKey::Recurring {
+            routine: calendar,
+            revision: RoutineRevision::FIRST,
+            local: jiff::civil::date(2027, 1, 1).at(9, 0, 0, 0),
+            zone_name: "UTC".into(),
+        },
+        resolved_at: Timestamp::from_utc("2027-01-01T09:00:00Z".parse().unwrap()),
+    });
+    fixture
+        .store
+        .create_routine(CreateRoutineInput {
+            definition: daily.clone(),
+            scheduled_at: first,
+        })
+        .unwrap();
+    drop(fixture.store);
+    let connection = rusqlite::Connection::open(&fixture.database).unwrap();
+    let interval = serde_json::json!({"kind":"interval","schedule":{"first":first,"hours":2,"limit":{"runs":8}}});
+    connection.execute("UPDATE routines SET definition_json=json_set(definition_json,'$.recurrence',json(?1),'$.runs_started',3) WHERE routine_id=?2",params![interval.to_string(),routine.to_string()]).unwrap();
+    connection.execute_batch("UPDATE routines SET definition_json=json_remove(definition_json,'$.recurrence.schedule.repeat'); PRAGMA user_version=146;").unwrap();
+    drop(connection);
+    let store = Store::open(&fixture.database).unwrap();
+    let interval = store.routine(project, routine).unwrap().unwrap().definition;
+    assert_eq!(interval.runs_started, 3);
+    assert_eq!(
+        interval.recurrence,
+        Recurrence::Interval {
+            first,
+            minutes: 120,
+            limit: hull_core::IntervalLimit::Runs(8)
+        }
+    );
+    let upgraded = store
+        .routine(project, calendar)
+        .unwrap()
+        .unwrap()
+        .definition;
+    assert_eq!(upgraded.next_due, daily.next_due);
+    assert_eq!(
+        upgraded.recurrence.calendar().unwrap(),
+        hull_core::CalendarRepeat {
+            anchor: jiff::civil::date(2027, 1, 1),
+            ..Default::default()
+        }
+    );
+}
+
+#[test]
+fn final_calendar_deadline_can_be_admitted_or_skipped_once() {
+    for skip in [false, true] {
+        let fixture = fixture();
+        let routine = fixture.input.routine;
+        let at = Timestamp::from_utc("2025-01-06T09:00:00Z".parse().unwrap()).unwrap();
+        let revision = RoutineRevision::new(2).unwrap();
+        let date = jiff::civil::date(2025, 1, 6);
+        fixture.edit(|d| {
+            d.recurrence = Recurrence::Weekly {
+                weekdays: vec![jiff::civil::Weekday::Monday],
+                at_local: jiff::civil::time(9, 0, 0, 0),
+                zone: hull_core::ValidatedZone::parse("UTC").unwrap(),
+                repeat: hull_core::CalendarRepeat {
+                    anchor: date,
+                    every: 2,
+                    limit: hull_core::IntervalLimit::Until(at),
+                },
+            };
+            d.next_due = Some(NextDue {
+                nominal: NominalScheduledOccurrenceKey::Recurring {
+                    routine,
+                    revision,
+                    local: date.at(9, 0, 0, 0),
+                    zone_name: "UTC".into(),
+                },
+                resolved_at: Some(at),
+            });
+        });
+        let mut input = scheduled_input(&fixture, fixture.due(), at);
+        if skip {
+            input.occurrence = None;
+        } else {
+            input.occurrence.as_mut().unwrap().routine_revision = revision;
+        }
+        assert_eq!(
+            fixture.admit_scheduled(input.clone()).unwrap().is_some(),
+            !skip
+        );
+        assert!(fixture.admit_scheduled(input).is_err());
+        drop(fixture.store);
+        let reopened = Store::open(&fixture.database).unwrap();
+        let d = reopened
+            .routine(fixture.project, routine)
+            .unwrap()
+            .unwrap()
+            .definition;
+
+        assert!(!d.enabled && d.next_due.is_none());
+        assert_eq!(d.runs_started, u32::from(!skip));
+        let mut once = d;
+        let later = Timestamp::from_utc("2099-02-01T00:00:00Z".parse().unwrap()).unwrap();
+        once.recurrence = Recurrence::OneOff { at: later };
+        once.revision = revision.next().unwrap();
+        once.next_due = Some(NextDue {
+            nominal: NominalScheduledOccurrenceKey::OneOff {
+                routine,
+                revision: once.revision,
+                at: later,
+            },
+            resolved_at: Some(later),
+        });
+        reopened
+            .edit_routine(EditRoutineInput {
+                routine,
+                expected_due: None,
+                expected_revision: revision,
+                scheduled_at: Timestamp::now(),
+                definition: once,
+            })
+            .unwrap();
+        assert!(
+            reopened
+                .routine(fixture.project, routine)
+                .unwrap()
+                .unwrap()
+                .definition
+                .enabled
+        );
+    }
+}
+
+#[test]
+fn impossible_month_phase_cannot_create_or_disable_a_routine() {
+    let fixture = fixture();
+    let saved = fixture.item().definition;
+    let mut definition = saved.clone();
+    definition.recurrence = Recurrence::Monthly {
+        repeat: hull_core::CalendarRepeat {
+            anchor: jiff::civil::date(2027, 2, 1),
+            every: 12,
+            limit: hull_core::IntervalLimit::Never,
+        },
+        day_of_month: 31,
+        at_local: jiff::civil::time(9, 0, 0, 0),
+        zone: hull_core::ValidatedZone::parse("UTC").unwrap(),
+    };
+    let scheduled_at = Timestamp::now();
+    definition.next_due = None;
+    definition.id = RoutineId::new();
+    assert!(!definition.recurrence.has_matching_date());
+    assert!(
+        fixture
+            .store
+            .create_routine(CreateRoutineInput {
+                definition: definition.clone(),
+                scheduled_at
+            })
+            .is_err()
+    );
+    definition.id = saved.id;
+    definition.revision = saved.revision.next().unwrap();
+    assert!(
+        fixture
+            .store
+            .edit_routine(EditRoutineInput {
+                routine: saved.id,
+                expected_revision: saved.revision,
+                expected_due: saved.next_due.clone(),
+                scheduled_at,
+                definition
+            })
+            .is_err()
+    );
+    assert_eq!(fixture.item().definition, saved);
 }

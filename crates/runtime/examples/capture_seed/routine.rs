@@ -90,6 +90,7 @@ fn definition(
             instruction: "Review the release checklist.".into(),
         },
         recurrence: Recurrence::Daily {
+            repeat: Default::default(),
             at_local: jiff::civil::time(9, 0, 0, 0),
             zone: ValidatedZone::parse("Etc/UTC")?,
         },

@@ -124,11 +124,7 @@ impl Store {
                 ));
             }
             let definition = record.definition;
-            if matches!(
-                definition.recurrence,
-                hull_core::Recurrence::Interval { .. }
-            ) && definition.next_due.is_none()
-            {
+            if definition.recurrence.repeats() && definition.next_due.is_none() {
                 return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
             }
             validate_scope_parents(&transaction, &definition.scope)?;
@@ -212,7 +208,8 @@ impl Store {
 
             let mut advanced = record.definition;
             advanced.next_due = input.following_due;
-            if let hull_core::Recurrence::Interval { limit, .. } = advanced.recurrence {
+            if advanced.recurrence.repeats() {
+                let limit=advanced.recurrence.limit();
                 // Overlapping slots and manual runs do not consume a scheduled run.
                 if occurrence.is_some() {
                     advanced.runs_started = advanced.runs_started.checked_add(1)

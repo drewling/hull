@@ -108,7 +108,7 @@ pub(super) fn validate_scheduled_occurrence_input(
         })?;
     }
     match (&input.expected_due.nominal, &input.following_due) {
-        (NominalScheduledOccurrenceKey::OneOff { .. }, None) => Ok(()),
+        (_, None) => Ok(()),
         (_, Some(next)) if nominal_key_precedes(&input.expected_due.nominal, &next.nominal) => {
             Ok(())
         }
@@ -132,7 +132,23 @@ pub(super) fn validate_scheduled_occurrence_definition(
         nominal_key_precedes(last_due, &next.nominal)
             && scheduled_nominal_matches(&next.nominal, definition)
     });
-    if !scheduled_nominal_matches(&input.expected_due.nominal, definition)
+    let within_limit = match definition.recurrence.limit() {
+        hull_core::IntervalLimit::Runs(n)=>definition.runs_started<n,
+        hull_core::IntervalLimit::Until(end)=>input.occurrence.as_ref().is_none_or(|occurrence| {
+            matches!(occurrence.timing,OccurrenceTiming::Scheduled { resolution: hull_core::OccurrenceResolution::Resolved {scheduled_for,..}} if scheduled_for<=end)
+        }),
+        hull_core::IntervalLimit::Never=>true,
+    };
+    // The scheduler truncates calendar projections only at an inclusive end date.
+    let truncated = input.following_due.is_none()
+        && definition.recurrence.calendar().is_some()
+        && !matches!(
+            definition.recurrence.limit(),
+            hull_core::IntervalLimit::Until(_)
+        );
+    if truncated
+        || !within_limit
+        || !scheduled_nominal_matches(&input.expected_due.nominal, definition)
         || !scheduled_nominal_matches(last_due, definition)
         || !following_matches
     {
@@ -170,21 +186,8 @@ fn scheduled_nominal_matches(
             },
         ) => *at == *key_at && *routine == definition.id && *revision == definition.revision,
         (
-            hull_core::Recurrence::Daily { at_local, zone },
-            NominalScheduledOccurrenceKey::Recurring {
-                routine,
-                revision,
-                local,
-                zone_name,
-            },
-        ) => {
-            *routine == definition.id
-                && *revision == definition.revision
-                && local.time() == *at_local
-                && zone.name() == zone_name
-        }
-        (
-            hull_core::Recurrence::Weekly { at_local, zone, .. }
+            hull_core::Recurrence::Daily { at_local, zone, .. }
+            | hull_core::Recurrence::Weekly { at_local, zone, .. }
             | hull_core::Recurrence::Monthly { at_local, zone, .. },
             NominalScheduledOccurrenceKey::Recurring {
                 routine,

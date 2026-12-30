@@ -65,7 +65,7 @@ impl RoutinesView {
             .state
             .rows
             .iter()
-            .any(|row| row.id == routine && matches!(row.recurrence, Recurrence::Interval { .. }))
+            .any(|row| row.id == routine && row.recurrence.repeats())
         {
             self.history = None;
             return;

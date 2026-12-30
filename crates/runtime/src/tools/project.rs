@@ -478,8 +478,10 @@ pub(crate) fn project_create_routine_schema() -> hull_core::ToolSchema {
                 "schedule_kind": {
                     "type": "string",
                     "enum": ["one_off", "interval", "daily", "weekly", "monthly"],
-                    "description": "For a bounded repeat use one interval routine with hours and either runs or until. Use one_off with either delay_seconds or at; daily, weekly, and monthly repeat at a local time."
+                    "description": "For interval set minutes or hours. Any repeat ends after runs, at until, or never (omit both). Use one_off with either delay_seconds or at; daily, weekly, and monthly repeat at a local time."
                 },
+                "minutes":{"type":"integer","description":"For interval, repeat every N minutes instead of hours. First run after N minutes unless at or delay_seconds is given."},
+                "every":{"type":"integer","description":"Period count for daily, weekly or monthly; default 1. Optional at anchors the first local date."},
                 "hours": {"type":"integer","description":"For interval, repeat every N hours. First run after N hours unless at or delay_seconds is given."},
                 "runs": {"type":"integer","description":"Stop after this many scheduled runs. Omit until."},
                 "until": {"type":"string","description":"Inclusive RFC 3339 end time with offset. Omit runs."},

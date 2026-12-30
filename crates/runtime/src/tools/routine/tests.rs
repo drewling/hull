@@ -65,6 +65,8 @@ fn routine_schedule_rejects_an_invalid_time() {
         timezone: Some("America/Chicago".into()),
         weekdays: None,
         day_of_month: None,
+        every: None,
+        minutes: None,
         hours: None,
         runs: None,
         until: None,
@@ -86,6 +88,7 @@ fn routine_definition(project: ProjectId, target: SeatId) -> RoutineDefinition {
             instruction: "Review the open support tickets".into(),
         },
         recurrence: Recurrence::Daily {
+            repeat: Default::default(),
             at_local: "09:30".parse().unwrap(),
             zone: ValidatedZone::parse("America/Chicago").unwrap(),
         },
@@ -98,12 +101,12 @@ fn routine_definition(project: ProjectId, target: SeatId) -> RoutineDefinition {
 }
 
 #[test]
-fn interval_requires_exactly_one_limit() {
+fn any_repeat_accepts_at_most_one_limit() {
     let mut arguments:CreateRoutineArguments=serde_json::from_value(serde_json::json!({"title":"Check", "instruction":"Check the build", "schedule_kind":"interval", "hours":2,"runs":10})).unwrap();
     assert!(matches!(
         recurrence(&arguments),
         Some(Recurrence::Interval {
-            hours: 2,
+            minutes: 120,
             limit: hull_core::IntervalLimit::Runs(10),
             ..
         })
@@ -122,5 +125,26 @@ fn interval_requires_exactly_one_limit() {
         })
     ));
     arguments.until = None;
-    assert!(recurrence(&arguments).is_none());
+    assert_eq!(
+        recurrence(&arguments).unwrap().limit(),
+        hull_core::IntervalLimit::Never
+    );
+    arguments.hours = None;
+    arguments.minutes = Some(15);
+    arguments.runs = Some(8);
+    assert!(matches!(
+        recurrence(&arguments),
+        Some(Recurrence::Interval {
+            minutes: 15,
+            limit: hull_core::IntervalLimit::Runs(8),
+            ..
+        })
+    ));
+    arguments.minutes = None;
+    arguments.schedule_kind = "weekly".into();
+    arguments.weekdays = Some(vec![1]);
+    arguments.time = Some("09:00".into());
+    arguments.timezone = Some("UTC".into());
+    arguments.every = Some(2);
+    assert_eq!(recurrence(&arguments).unwrap().calendar().unwrap().every, 2);
 }
