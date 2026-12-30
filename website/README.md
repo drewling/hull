@@ -4,16 +4,17 @@ Static HTML, CSS and local scripts. No build step is needed to serve it.
 
 | Page | Styles beyond `base.css` and `site.css` | Scripts |
 | --- | --- | --- |
-| `index.html` | `keys.css`, `away.css` | `inbox.js`, `keys.js`, `away.js` |
+| `index.html` | `keys.css`, `away.css` | `inbox.js`, `keys.js`, `away.js`, `eyes.js` |
 | `features.html` | `overview.css` | |
 | `teams.html` | `inner.css` | `inner.js` |
 | `inbox-away.html` | `briefing.css`, `inner.css` | `briefing.js`, `inner.js` |
 | `models-tools.html` | `inner.css`, `pickers.css`, `editorial.css` | `pickers.js` |
-| `download.html` | | `copy.js` |
+| `download.html` | | `copy.js`, `eyes.js` |
+| `404.html` | `lost.css` | `eyes.js` |
 | `compare/index.html` | `compare/compare.css` | `compare/compare.js` |
 | `changelog.html` | `pages.css`, `editorial.css` | `changelog.js` |
 
-The shared header and footer are repeated in each page and in `scripts/changelog.template.html`. Keep them in sync. `navigation.js` adds dismissal to the native Features disclosure.
+The shared header and footer are repeated in each page and in `scripts/changelog.template.html`. Keep them in sync. `eyes.js` moves the characters’ pupils toward the pointer, unless reduced motion is on. GitHub Pages serves `404.html` for any unknown address under `/hull/`, so its local links start with `/hull/`. `navigation.js` adds dismissal to the native Features disclosure.
 
 Keep the `releases">Download` prefix for the Pages release rewrite, and `oauth/client.json` for provider sign-in. Verify the matrix against product documentation before editing. The two old URLs redirect to the corresponding columns. `img/ui-*.webp` are crops of the app's design frames with sample content.
 

@@ -65,3 +65,22 @@
 .calls::before{content:'';position:absolute;pointer-events:none;z-index:-1;inset:-13px -16px -20px;border-radius:22px;
  background:url(img/linen.webp) center/420px 420px #eee0c9;box-shadow:inset 0 1px 1px #fff9,0 1px 1px #6f4b1952,0 12px 20px -16px #4b331940}
 @media(max-width:800px){.calls::before{inset:-12px -10px -18px;border-radius:20px}}
+
+/* Each question's asker peeks over its card, and nods off once the question is answered. */
+.call{position:relative}
+.peek{position:absolute;right:22px;bottom:100%;width:104px;display:grid;pointer-events:none}
+.peek img{grid-area:1/1;display:block;width:100%;height:auto;transition:opacity .18s var(--ease)}
+.peek .zz,.calls[data-away=on] .call:not(.yours) .up,.calls .call[data-answered] .up{opacity:0}
+.calls[data-away=on] .call:not(.yours) .zz,.calls .call[data-answered] .zz{opacity:1}
+.away-bar{margin-bottom:58px}
+@media(max-width:800px){.away-bar{margin-bottom:56px}.calls{row-gap:62px}}
+@media(prefers-reduced-motion:reduce){.peek img{transition:none}}
+
+/* The two askers watch their questions over the Inbox closeup; the Designer nods off once you answer. */
+.decision{position:relative}
+.decision .peek{width:clamp(76px,6.4em,112px)}
+.decision .p1{right:9.2em}.decision .p2{right:1.8em}
+.decision:has(.answered.is-active) .p1 .up{opacity:0}.decision:has(.answered.is-active) .p1 .zz{opacity:1}
+
+.peek>*{grid-area:1/1;transition:opacity .18s var(--ease)}
+@media(prefers-reduced-motion:reduce){.peek>*{transition:none}}

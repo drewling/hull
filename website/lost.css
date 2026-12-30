@@ -1,0 +1,10 @@
+.lost{display:flex;flex-direction:column;align-items:center;text-align:center;padding-top:clamp(28px,4vw,64px)!important;padding-bottom:clamp(80px,9vw,140px)!important}
+.hello{position:relative;margin:0 0 26px;padding:.42em .8em .5em;border-radius:1em;background:var(--ink);color:#fff;font:650 clamp(26px,3vw,40px)/1 Aspekta,sans-serif;letter-spacing:-.035em}
+.hello::after{content:'';position:absolute;left:50%;top:calc(100% - 1px);margin-left:-11px;border:11px solid transparent;border-top:15px solid var(--ink);border-bottom:0}
+.crew{display:flex;align-items:flex-end;justify-content:center;gap:clamp(6px,1.4vw,20px);width:min(100%,860px);border-bottom:2px solid var(--ink)}
+.guy{position:relative;flex:var(--w) 1 0;min-width:0}
+.lost h1{margin:clamp(36px,4vw,56px) 0 0;font-size:clamp(38px,5vw,68px)}
+.lost h1+p{margin:.7em 0 0;color:var(--body);font-size:18px}
+.lost .download{margin-top:28px}.lost .more{margin-top:14px}
+/* On narrow screens the header's Download keeps the download page's colour without claiming to be the current page. */
+@media(max-width:900px){.lost-page .site-header .get{background:var(--action)}}
