@@ -129,6 +129,19 @@ impl ProcessChild {
         }
     }
 
+    /// Git and gh may leave a hook's own processes running on Unix. Disarm the
+    /// drop guard after normal exit, but keep killing the group on cancellation.
+    pub(super) async fn wait_for_tool(&mut self) -> std::io::Result<ExitStatus> {
+        let status = self.child.wait().await?;
+        #[cfg(unix)]
+        {
+            self.group = None;
+        }
+        #[cfg(windows)]
+        self.kill_tree();
+        Ok(status)
+    }
+
     pub(super) async fn wait_with_output(mut self) -> std::io::Result<Output> {
         async fn drain<R: AsyncRead + Unpin>(reader: Option<R>) -> std::io::Result<Vec<u8>> {
             let mut bytes = Vec::new();
@@ -141,15 +154,8 @@ impl ProcessChild {
         drop(self.stdin.take());
         let stdout = self.stdout.take();
         let stderr = self.stderr.take();
-        let (status, stdout, stderr) = tokio::try_join!(
-            async {
-                let status = self.wait().await?;
-                self.kill_tree();
-                Ok(status)
-            },
-            drain(stdout),
-            drain(stderr),
-        )?;
+        let (status, stdout, stderr) =
+            tokio::try_join!(self.wait_for_tool(), drain(stdout), drain(stderr),)?;
         Ok(Output {
             status,
             stdout,

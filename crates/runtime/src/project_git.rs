@@ -334,11 +334,7 @@ async fn git(
     let stderr = child.stderr.take().ok_or_else(missing_pipe)?;
     let result = tokio::time::timeout(Duration::from_secs(10), async {
         tokio::try_join!(
-            async {
-                let status = child.wait().await?;
-                child.kill_tree();
-                Ok(status)
-            },
+            child.wait_for_tool(),
             read_limited(stdout, OUTPUT_LIMIT, None, CancellationToken::new()),
             read_limited(stderr, 1024, None, CancellationToken::new())
         )
