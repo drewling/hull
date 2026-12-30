@@ -751,12 +751,11 @@ mod tests {
         path::Path,
     };
 
-    fn open_parent(path: &Path) -> File {
+    fn open_parent(path: &Path) -> io::Result<File> {
         OpenOptions::new()
             .read(true)
             .custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS)
             .open(path)
-            .unwrap()
     }
 
     struct OnRead<F>(Option<F>);
@@ -773,7 +772,7 @@ mod tests {
     #[test]
     fn windows_replacement_preserves_readonly_permission_and_guards_delete() {
         let directory = tempfile::tempdir().unwrap();
-        let parent = open_parent(directory.path());
+        let parent = open_parent(directory.path()).unwrap();
         let leaf = CString::new("café.txt").unwrap();
         let file = directory.path().join("café.txt");
         let initial = replace_in_directory(&parent, &leaf, None, Some(&b"initial"[..]))
@@ -802,7 +801,7 @@ mod tests {
     #[test]
     fn windows_creation_refuses_a_concurrently_created_leaf_without_leaving_a_temporary_file() {
         let directory = tempfile::tempdir().unwrap();
-        let parent = open_parent(directory.path());
+        let parent = open_parent(directory.path()).unwrap();
         let leaf = CString::new("entry").unwrap();
         let file = directory.path().join("entry");
         let race = OnRead(Some(|| fs::write(&file, "another writer")));
@@ -817,7 +816,7 @@ mod tests {
     #[test]
     fn windows_replacement_refuses_a_rebound_name_with_the_same_hash() {
         let directory = tempfile::tempdir().unwrap();
-        let parent = open_parent(directory.path());
+        let parent = open_parent(directory.path()).unwrap();
         let leaf = CString::new("entry").unwrap();
         let file = directory.path().join("entry");
         let original = directory.path().join("original");
@@ -841,7 +840,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let original = directory.path().join("original");
         fs::create_dir(&original).unwrap();
-        let parent = open_parent(&original);
+        let parent = open_parent(&original).unwrap();
         let moved = directory.path().join("moved");
         fs::rename(&original, &moved).unwrap();
         fs::create_dir(&original).unwrap();

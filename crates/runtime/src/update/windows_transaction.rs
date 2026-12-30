@@ -459,13 +459,13 @@ struct BootstrapCleanup {
 impl Drop for BootstrapCleanup {
     fn drop(&mut self) {
         if self.directory.exists() {
-            let _ = fs::remove_dir_all(&self.directory);
+            drop(fs::remove_dir_all(&self.directory));
         }
         if let Some(helper) = &self.helper {
-            let _ = fs::remove_file(helper);
+            drop(fs::remove_file(helper));
         }
         if let Some(digest) = &self.helper_digest {
-            let _ = fs::remove_file(digest);
+            drop(fs::remove_file(digest));
         }
     }
 }

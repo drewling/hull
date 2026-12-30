@@ -286,16 +286,9 @@ mod drive_root_tests {
     #[test]
     fn direct_child_of_drive_root_has_a_parent() {
         let temporary = std::env::temp_dir();
-        let prefix = temporary
-            .components()
-            .find_map(|component| match component {
-                Component::Prefix(prefix) => Some(prefix),
-                _ => None,
-            });
-        let prefix = prefix.expect("Windows temp directory is on a drive");
-        let path = PathBuf::from(prefix.as_os_str())
-            .join("\\")
-            .join("HullData");
+        let root = temporary.ancestors().last().expect("drive root");
+        assert!(root.is_absolute());
+        let path = root.join("HullData");
         match pin_parent(&path) {
             Ok((_, leaf, ancestors)) => {
                 assert_eq!(leaf, "HullData");

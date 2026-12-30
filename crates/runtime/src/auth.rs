@@ -540,7 +540,7 @@ pub(crate) fn launch_browser(url: &str) -> Result<bool, std::io::Error> {
                 SW_SHOWNORMAL,
             )
         };
-        return Ok((result as isize) > 32);
+        Ok((result as isize) > 32)
     }
     #[cfg(target_os = "macos")]
     {

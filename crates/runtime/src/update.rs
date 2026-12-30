@@ -34,7 +34,7 @@ fn loopback_release_origin() -> Option<String> {
 
 #[cfg(all(windows, feature = "test-support"))]
 fn parse_loopback_release_origin(candidate: &str) -> Option<String> {
-    let url = reqwest::Url::parse(&candidate).ok()?;
+    let url = reqwest::Url::parse(candidate).ok()?;
     (url.scheme() == "http"
         && url.host_str() == Some("127.0.0.1")
         && url.port().is_some()

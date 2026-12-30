@@ -233,7 +233,7 @@ impl ArmedHandoff {
             .name("hull-update-handoff".into())
             .spawn(move || {
                 let mut byte = [0];
-                let _ = ready.send(output.read_exact(&mut byte).map(|()| byte[0]));
+                drop(ready.send(output.read_exact(&mut byte).map(|()| byte[0])));
             })?;
         let mut handoff = Self {
             process,
@@ -264,7 +264,7 @@ impl ArmedHandoff {
 
     fn cancel(&mut self) {
         drop(self.process.stdin.take());
-        let _ = self.process.kill();
+        drop(self.process.kill());
     }
 }
 
@@ -290,7 +290,7 @@ impl Transaction {
         io::stdout().flush()?;
         let mut authorization = [0];
         io::stdin().read_exact(&mut authorization)?;
-        if authorization != [b'A'] {
+        if &authorization != b"A" {
             return Err(invalid("updater did not receive a completed drain"));
         }
         // SAFETY: We own the original process handle during the bounded wait and status query.
