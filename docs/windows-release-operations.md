@@ -8,7 +8,7 @@ When enabled on a `chore(release): vMAJOR.MINOR.PATCH-beta.N` main commit, `chec
 
 The main-only `release` environment job verifies the checked-out tag resolves to that main commit and downloads both artifacts by the same successful `ci.yml` push run ID. If the flag was unset at build time there is no Windows artifact: do not enable it retroactively.
 
-The release workflow requires the matching Ed25519 private key from the `release` environment, signs `windows-release.json`, verifies its signature, and publishes the Windows ZIP, manifest, signature, and a combined `SHA256SUMS.txt` alongside the notarized Mac ZIP. No Windows asset is published if any required step fails.
+The release workflow requires the matching Ed25519 private key from the `release` environment, signs `windows-release.json`, verifies its signature, and publishes the Windows ZIP, manifest, signature, and a combined `SHA256SUMS.txt` alongside the notarized Mac ZIP. Once enabled, a failure building, preparing or signing Windows assets also blocks Mac publication. With the flag unset, the Windows release steps are skipped.
 
 The private key is a PEM PKCS#8 Ed25519 key, base64 encoded as the `release` environment secret `HULL_WINDOWS_UPDATE_PRIVATE_KEY_PEM_B64`. The matching raw 32-byte public key is lowercase hexadecimal in the repository variable `HULL_WINDOWS_UPDATE_PUBLIC_KEY`. Generate and back up the key on a trusted owner-controlled machine. Keep the private PEM and its base64 value out of the repository, issue comments, logs, and chat. The release signer checks that the secret matches the compiled public key before writing release assets. Publisher key rotation needs a transition design because installed builds pin the old key.
 

@@ -48,7 +48,7 @@ jobs:
           set -euo pipefail
           sha=$(git rev-parse "refs/tags/$TAG^{commit}")
           [[ "$(git rev-parse HEAD)" == "$sha" && "$(git rev-parse "$TAG^{commit}")" == "$sha" ]]
-          git merge-base --is-ancestor "$sha" origin/main
+          git merge-base --is-ancestor "$sha" refs/remotes/origin/main
 
       - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
         with:
@@ -98,12 +98,16 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$BUILD_RUN" =~ ^[0-9]+$ ]]
+          [[ "$(gh run view "$BUILD_RUN" --json headBranch --jq .headBranch)" == main ]]
+          digest=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN/artifacts" --jq '.artifacts[] | select(.name == "release-windows") | .digest')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          printf 'Windows candidate from CI run %s, artifact digest `%s`.\n' "$BUILD_RUN" "$digest" >> "$GITHUB_STEP_SUMMARY"
           gh run download "$BUILD_RUN" --name release-windows --dir "$RUNNER_TEMP/release-windows"
           brew install openssl@3
           echo "OPENSSL_BIN=$(brew --prefix openssl@3)/bin/openssl" >> "$GITHUB_ENV"
 
       - name: Sign Windows update manifest
-        if: vars.HULL_WINDOWS_RELEASE_ENABLED == 'true' && github.ref == 'refs/heads/main' && github.repository == 'drewling/hull'
+        if: vars.HULL_WINDOWS_RELEASE_ENABLED == 'true' && github.ref == 'refs/heads/main' && github.repository == 'drewling/hull' && runner.environment == 'github-hosted'
         env:
           TAG: ${{ inputs.tag }}
           PUBLISHER_KEY: ${{ vars.HULL_WINDOWS_UPDATE_PUBLIC_KEY }}
@@ -265,6 +269,9 @@ jobs:
           (cd "$RUNNER_TEMP" && shasum -a 256 "$archive" > SHA256SUMS.txt)
           assets=("$RUNNER_TEMP/$archive" "$RUNNER_TEMP/SHA256SUMS.txt")
           if [ "$WINDOWS_ENABLED" = true ]; then
+            # Refuse a tag moved after checkout, including an annotated tag's peeled commit.
+            remote=$(git ls-remote --exit-code origin "refs/tags/$TAG" "refs/tags/$TAG^{}" | tail -1 | cut -f1)
+            [[ "$remote" == "$(git rev-parse HEAD)" ]]
             windows="Hull-$TAG-windows-x64.zip"
             (cd "$RUNNER_TEMP/windows-signed" && shasum -a 256 "$windows") >> "$RUNNER_TEMP/SHA256SUMS.txt"
             assets+=("$RUNNER_TEMP/windows-signed/$windows" \

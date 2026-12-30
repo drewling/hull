@@ -44,6 +44,8 @@ def sign(build_dir: Path, output: Path, tag: str, source_sha: str,
             or metadata.get("archive") != archive_name or metadata.get("signed") is not False):
         raise ValueError("Windows build metadata does not match the release")
     archive = build_dir / archive_name
+    if archive.lstat().st_size > 512 * 1024 * 1024:
+        raise ValueError("Windows archive exceeds the updater size limit")
     archive_bytes = read_regular(archive)
     if sha256(archive_bytes).hexdigest() != metadata.get("archive_sha256"):
         raise ValueError("Windows release archive differs from its build metadata")
