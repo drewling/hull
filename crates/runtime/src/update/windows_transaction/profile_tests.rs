@@ -96,7 +96,7 @@ fn bound_profile_rejects_a_shared_database_beneath_a_private_root() {
     hull_store::prepare_data_root(&root).unwrap();
     let guard = hull_store::prepare_data_root(&profile).unwrap();
     hull_store::prepare_data_root(&working).unwrap();
-    drop(hull_store::Store::open(profile.join("hull.sqlite")).unwrap());
+    private_database(&profile);
     guard.verify_private().unwrap();
     grant_everyone_read(&profile.join("hull.sqlite"), &guard);
     let error = Transaction::open_for_profile(&root, &profile, &working)
@@ -141,7 +141,7 @@ fn rollback_refuses_a_different_profile_and_preserves_the_pending_record() {
             .unwrap();
     }
     for dir in [&original, &other] {
-        drop(hull_store::Store::open(dir.join("hull.sqlite")).unwrap());
+        private_database(dir);
     }
     fs::create_dir(root.join(INSTALLED)).unwrap();
     fs::write(root.join(INSTALLED).join("hull-app.exe"), b"original").unwrap();
@@ -189,4 +189,38 @@ fn bound_locations_cannot_overlap_an_installation_slot() {
         .err()
         .unwrap();
     assert!(err.to_string().contains("overlap the installation slots"));
+}
+
+fn private_database(profile: &Path) {
+    let dir = hull_store::prepare_data_root(profile)
+        .unwrap()
+        .try_clone_directory()
+        .unwrap();
+    for name in ["hull.sqlite", "hull.sqlite.lock"] {
+        drop(hull_store::create_private_staging_file(&dir, name).unwrap());
+    }
+    drop(hull_store::Store::open(profile.join("hull.sqlite")).unwrap());
+    for name in ["hull.sqlite-wal", "hull.sqlite-shm"] {
+        if !profile.join(name).exists() {
+            drop(hull_store::create_private_staging_file(&dir, name).unwrap());
+        }
+    }
+}
+
+#[test]
+fn rollback_rechecks_the_destination_before_copying_data() {
+    let scratch = tempfile::tempdir().unwrap();
+    let profile = scratch.path().join("profile");
+    let guard = hull_store::prepare_data_root(&profile).unwrap();
+    private_database(&profile);
+    let store = hull_store::update_recovery::UpdateStore::lock(&profile).unwrap();
+    let digest = store.snapshot("backup.sqlite").unwrap();
+    grant_everyone_read(&profile.join("hull.sqlite"), &guard);
+    assert!(
+        store
+            .restore("backup.sqlite", &digest)
+            .unwrap_err()
+            .to_string()
+            .contains("unexpected ACEs")
+    );
 }

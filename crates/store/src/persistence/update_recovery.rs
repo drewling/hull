@@ -129,6 +129,8 @@ impl UpdateStore {
         }
         let source = read_database(&path)?;
         validate_contents(&source)?;
+        // The candidate may have changed the destination since the snapshot.
+        self._root_guard.verify_database(DATABASE)?;
         let mut target = write_database(&self.root.join(DATABASE))?;
         copy_database(&source, &mut target)?;
         validate_contents(&target)
