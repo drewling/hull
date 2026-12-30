@@ -1,0 +1,6 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#546BDA" android:pathData="M0,0H108V108H0Z" />
+    <!-- Hull mark, from assets/icon/Hull.icon/Assets/icon.svg -->
+    <path android:fillColor="#FFFFFF" android:pathData="M36,24H72V36A18,18 0,0 1,36 36Z M36,58H72V84H36Z" />
+</vector>

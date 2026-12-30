@@ -44,4 +44,4 @@ Never print or commit keys or tokens. Store keys and tokens in Hull's 0600 crede
 
 ## Not in beta
 
-Deep plugins, phone access and a separate swarm engine. Keep clean extension points and allow future remote inbox notifications.
+Deep plugins and a separate swarm engine. Phone access beyond a private Android sample: no real computer connection, network transport or push yet. Keep clean extension points and allow future remote inbox notifications.
