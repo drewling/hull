@@ -3,6 +3,7 @@
 import argparse
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
 import stat
@@ -10,27 +11,11 @@ import struct
 import subprocess
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
+from windows_layout import EXECUTABLES, FILES
 
 ROOT = Path(__file__).resolve().parents[2]
 DRIVER_STEM = "cua-driver-rs-0.73.3-windows-x86_64"
 DRIVER_HASH = "c0ee69bde9d6c28b269b75863539708b2fed0dcefd8e3ce88e35bf06aae9c183"
-DRIVER_FILES = (
-    "cua-driver.exe",
-    "cua-driver-uia.exe",
-    "cua-cursor-theme.exe",
-    "LICENSE",
-    "THIRD_PARTY_NOTICES.md",
-)
-EXECUTABLES = (
-    "hull-app.exe",
-    "hull.exe",
-    "hull-updater.exe",
-    "cua-driver/cua-driver.exe",
-    "cua-driver/cua-driver-uia.exe",
-    "cua-driver/cua-cursor-theme.exe",
-)
-FILES = (*EXECUTABLES, "cua-driver/LICENSE", "cua-driver/THIRD_PARTY_NOTICES.md",
-         "licenses/hound-3.5.1.txt", "LICENSE", "README.txt", "SHA256SUMS.txt")
 
 
 def regular_file(path: Path) -> bytes:
@@ -106,8 +91,9 @@ def package(bin_dir: Path, driver_zip: Path, output: Path, source_sha: str,
     if sha256(driver_bytes).hexdigest() != DRIVER_HASH:
         raise ValueError("Cua Driver 0.73.3 ZIP failed its pinned SHA-256")
     with ZipFile(driver_zip) as driver:
-        for name in DRIVER_FILES:
-            contents[f"cua-driver/{name}"] = driver.read(f"{DRIVER_STEM}/{name}")
+        for name in FILES:
+            if name.startswith("cua-driver/"):
+                contents[name] = driver.read(f"{DRIVER_STEM}/{name.removeprefix('cua-driver/')}")
     # Kept for compatibility with the existing Windows updater's fixed layout.
     contents["licenses/hound-3.5.1.txt"] = regular_file(
         ROOT / "assets" / "licenses" / "hound-3.5.1.txt"
@@ -160,6 +146,7 @@ def package(bin_dir: Path, driver_zip: Path, output: Path, source_sha: str,
     }
     if release_tag:
         metadata["release_tag"] = release_tag
+        metadata["publisher_key"] = os.environ["HULL_WINDOWS_UPDATE_PUBLIC_KEY"]
     (output / "BUILD.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(metadata, indent=2))
 

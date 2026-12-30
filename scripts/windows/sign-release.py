@@ -10,14 +10,8 @@ import stat
 import subprocess
 from zipfile import ZipFile
 
+from windows_layout import EXECUTABLES, FILES
 
-EXECUTABLES = (
-    "hull-app.exe", "hull.exe", "hull-updater.exe",
-    "cua-driver/cua-driver.exe", "cua-driver/cua-driver-uia.exe",
-    "cua-driver/cua-cursor-theme.exe",
-)
-FILES = (*EXECUTABLES, "cua-driver/LICENSE", "cua-driver/THIRD_PARTY_NOTICES.md",
-         "licenses/hound-3.5.1.txt", "LICENSE", "README.txt", "SHA256SUMS.txt")
 SPKI_ED25519_PREFIX = bytes.fromhex("302a300506032b6570032100")
 
 
@@ -43,14 +37,10 @@ def sign(build_dir: Path, output: Path, tag: str, source_sha: str,
         raise ValueError("invalid source SHA")
     if not re.fullmatch(r"[0-9a-f]{64}", publisher_key):
         raise ValueError("invalid Ed25519 publisher key")
-    read_regular(private_key)
-    public_der = openssl_run(openssl, "pkey", "-in", str(private_key), "-pubout", "-outform", "DER")
-    if public_der != SPKI_ED25519_PREFIX + bytes.fromhex(publisher_key):
-        raise ValueError("private signer does not match the compiled publisher key")
-
     metadata = json.loads(read_regular(build_dir / "BUILD.json"))
     archive_name = f"Hull-{tag}-windows-x64.zip"
     if (metadata.get("source_sha") != source_sha or metadata.get("release_tag") != tag
+            or metadata.get("publisher_key") != publisher_key
             or metadata.get("archive") != archive_name or metadata.get("signed") is not False):
         raise ValueError("Windows build metadata does not match the release")
     archive = build_dir / archive_name
@@ -58,21 +48,31 @@ def sign(build_dir: Path, output: Path, tag: str, source_sha: str,
     if sha256(archive_bytes).hexdigest() != metadata.get("archive_sha256"):
         raise ValueError("Windows release archive differs from its build metadata")
     with ZipFile(archive) as package:
-        if package.namelist() != list(FILES) or package.testzip() is not None:
+        if package.namelist() != list(FILES):
             raise ValueError("Windows release archive has an invalid layout or CRC")
         if (sum(member.file_size for member in package.infolist()) > 512 * 1024 * 1024
                 or any(member.is_dir() or member.external_attr >> 16 != 0o100644
                        for member in package.infolist())):
             raise ValueError("Windows release archive has an unsafe entry")
+        if package.testzip() is not None:
+            raise ValueError("Windows archive failed CRC verification")
         hashes = metadata.get("executables")
         if not isinstance(hashes, dict) or set(hashes) != set(EXECUTABLES):
             raise ValueError("Windows executable hashes are incomplete")
         for name in EXECUTABLES:
             if sha256(package.read(name)).hexdigest() != hashes[name]:
                 raise ValueError(f"Windows executable changed: {name}")
+        checksums = "".join(f"{hashes[name]}  {name}\n" for name in EXECUTABLES)
+        if package.read("SHA256SUMS.txt") != checksums.encode("ascii"):
+            raise ValueError("Windows executable checksums do not match")
         readme = package.read("README.txt")
         if archive_name.encode("ascii") not in readme or b"unsigned development preview" in readme:
             raise ValueError("Windows release README is not versioned for this archive")
+
+    read_regular(private_key)
+    public_der = openssl_run(openssl, "pkey", "-in", str(private_key), "-pubout", "-outform", "DER")
+    if public_der != SPKI_ED25519_PREFIX + bytes.fromhex(publisher_key):
+        raise ValueError("private signer does not match the compiled publisher key")
 
     manifest = json.dumps({
         "schema": 1,

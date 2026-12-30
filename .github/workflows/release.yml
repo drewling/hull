@@ -40,6 +40,16 @@ jobs:
             exit 1
           }
 
+      - name: Require the exact Windows release tag on trusted main before running tools
+        if: vars.HULL_WINDOWS_RELEASE_ENABLED == 'true'
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse "refs/tags/$TAG^{commit}")
+          [[ "$(git rev-parse HEAD)" == "$sha" && "$(git rev-parse "$TAG^{commit}")" == "$sha" ]]
+          git merge-base --is-ancestor "$sha" origin/main
+
       - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
         with:
           tool: cargo-deny@0.22.3,cargo-about@0.9.3
@@ -54,7 +64,9 @@ jobs:
           { printf '\n%s\nWeb search icons\n' '================================================================================'; cat crates/app/assets/search/LICENSE; } >> "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt"
 
       - name: Fetch the CI build for this tag
+        id: build
         env:
+          WINDOWS_ENABLED: ${{ vars.HULL_WINDOWS_RELEASE_ENABLED }}
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.inputs.tag }}
         run: |
@@ -65,7 +77,9 @@ jobs:
           git merge-base --is-ancestor "$sha" origin/main || { echo "$TAG is not on main." >&2; exit 1; }
           run=$(gh run list --workflow ci.yml --event push --commit "$sha" --status success --json databaseId --jq '.[0].databaseId // empty')
           [ -n "$run" ] || { echo "No successful Rust CI run for $TAG at $sha. Wait for CI on the release merge, or fix it." >&2; exit 1; }
-          printf '%s' "$run" > "$RUNNER_TEMP/release-run-id"
+          if [[ "$WINDOWS_ENABLED" == true ]]; then
+            echo "run=$run" >> "$GITHUB_OUTPUT"
+          fi
           dest="$RUNNER_TEMP/release-app"
           rm -rf "$dest"
           gh run download "$run" --name release-app --dir "$dest"
@@ -76,34 +90,36 @@ jobs:
           digest=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" --jq '.artifacts[] | select(.name == "release-app") | .digest')
           printf 'Published from [Rust CI run %s](%s/%s/actions/runs/%s), artifact `release-app` digest `%s`.\n' "$run" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$run" "$digest" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Sign Windows release candidate
+      - name: Fetch the matching Windows candidate and install OpenSSL
         if: vars.HULL_WINDOWS_RELEASE_ENABLED == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.inputs.tag }}
+          BUILD_RUN: ${{ steps.build.outputs.run }}
+        run: |
+          set -euo pipefail
+          [[ "$BUILD_RUN" =~ ^[0-9]+$ ]]
+          gh run download "$BUILD_RUN" --name release-windows --dir "$RUNNER_TEMP/release-windows"
+          brew install openssl@3
+          echo "OPENSSL_BIN=$(brew --prefix openssl@3)/bin/openssl" >> "$GITHUB_ENV"
+
+      - name: Sign Windows update manifest
+        if: vars.HULL_WINDOWS_RELEASE_ENABLED == 'true' && github.ref == 'refs/heads/main' && github.repository == 'drewling/hull'
+        env:
+          TAG: ${{ inputs.tag }}
           PUBLISHER_KEY: ${{ vars.HULL_WINDOWS_UPDATE_PUBLIC_KEY }}
           PRIVATE_KEY_B64: ${{ secrets.HULL_WINDOWS_UPDATE_PRIVATE_KEY_PEM_B64 }}
         run: |
           set -euo pipefail
-          [[ "$PUBLISHER_KEY" =~ ^[0-9a-f]{64}$ ]] && [ -n "$PRIVATE_KEY_B64" ] || {
-            echo 'Windows release signing key or publisher pin is missing.' >&2
-            exit 1
-          }
-          run=$(cat "$RUNNER_TEMP/release-run-id")
-          sha=$(git rev-parse "$TAG^{commit}")
-          gh run download "$run" --name release-windows --dir "$RUNNER_TEMP/release-windows"
-          brew install openssl@3
-          key="$RUNNER_TEMP/windows-release-key.pem"
+          umask 077
+          [[ -n "$PRIVATE_KEY_B64" && "$PUBLISHER_KEY" =~ ^[0-9a-f]{64}$ ]]
+          key=$(mktemp "$RUNNER_TEMP/windows-release-key.XXXXXX")
           trap 'rm -f "$key"' EXIT
           printf '%s' "$PRIVATE_KEY_B64" | base64 -D > "$key"
-          chmod 600 "$key"
+          unset PRIVATE_KEY_B64
           python3 scripts/windows/sign-release.py \
-            --build-dir "$RUNNER_TEMP/release-windows" \
-            --output "$RUNNER_TEMP/windows-signed" \
-            --tag "$TAG" --source-sha "$sha" --private-key "$key" \
-            --publisher-key "$PUBLISHER_KEY" \
-            --openssl "$(brew --prefix openssl@3)/bin/openssl"
-          printf 'Windows asset signed from CI run %s with the pinned Ed25519 publisher key.\n' "$run" >> "$GITHUB_STEP_SUMMARY"
+            --build-dir "$RUNNER_TEMP/release-windows" --output "$RUNNER_TEMP/windows-signed" \
+            --tag "$TAG" --source-sha "$(git rev-parse HEAD)" --private-key "$key" \
+            --publisher-key "$PUBLISHER_KEY" --openssl "$OPENSSL_BIN"
 
       - name: Check the release PR's shipped issues
         id: issues
@@ -226,7 +242,7 @@ jobs:
           {
             printf 'Apple Silicon, macOS 26 or later. Signed with Developer ID and notarized by Apple. Read [Download and start](https://drewling.github.io/hull/docs/#download-and-start) before opening it.\n\n'
             if [ "$WINDOWS_ENABLED" = true ]; then
-              printf 'Windows 11 x64 beta is also available. Its in-app updates verify a publisher-signed manifest; the executable is not Authenticode signed. Check the ZIP against SHA256SUMS.txt and read its README before installing.\n\n'
+              printf 'Windows 11 x64 beta is also available. Its in-app updates verify a publisher-signed manifest; the Windows executables are not Authenticode signed. Check the ZIP against SHA256SUMS.txt and read its README before installing.\n\n'
             fi
             if [ -n "$previous" ] && [ "$(schema "$previous")" != "$current_schema" ]; then
               printf '> [!NOTE]\n> This release changes how Hull stores data. On first launch Hull upgrades your existing data and keeps a copy of the old database next to it.\n\n'

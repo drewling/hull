@@ -26,7 +26,7 @@ restarts into an update. Profiles created by older Windows previews with
 inherited permissions cannot yet use managed updates. Keep a copy of your
 project data before changing versions.
 
-Windows 11 Home 25H2 on an x64 Rook host has been tested. This build links
+This build links
 the Visual C++ runtime into the app and updater, so it needs no separate
 runtime installer. Other Windows versions and a clean installation without
 developer tools remain under qualification.
