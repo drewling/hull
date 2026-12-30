@@ -100,8 +100,10 @@ const CANDIDATE_QUERY: &str = "WITH latest_decision AS (
         SELECT 1 FROM decisions d
         WHERE (c.kind='work_blocked' OR c.source='carry')
           AND d.project_id=c.project_id AND d.blocker_task_id=c.reference
-          AND 'Waiting for an answer to decision '||d.decision_id=
-              COALESCE(c.reason,json_extract(c.payload_json,'$.blocked_reason'))
+          AND d.decision_id=substr(COALESCE(c.reason,json_extract(c.payload_json,'$.blocked_reason')),
+                                   length('Waiting for an answer to decision ')+1)
+          AND COALESCE(c.reason,json_extract(c.payload_json,'$.blocked_reason'))=
+              'Waiting for an answer to decision '||d.decision_id
     ) AND (?6 IS NULL OR occurred_at<?6 OR (occurred_at=?6 AND item_id<?7))
     ORDER BY occurred_at DESC,item_id DESC LIMIT ?8
 )
