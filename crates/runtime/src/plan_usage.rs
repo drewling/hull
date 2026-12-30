@@ -19,7 +19,10 @@ const RESET_RETRY: Duration = Duration::from_secs(60);
 /// One subscription as the sidebar shows it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SubscriptionUsage {
+    pub route: RouteId,
     pub provider: AuthProvider,
+    /// When the provider was last asked.
+    pub checked: Timestamp,
     /// The last successful reading; `None` when none has succeeded.
     pub usage: Option<(PlanUsage, Timestamp)>,
     /// Why the latest read failed. With a reading, that reading is stale.
@@ -43,9 +46,8 @@ impl Runtime {
         let accounts: Vec<_> = registry
             .host_settings
             .iter()
-            .flat_map(|settings| &settings.route_summaries)
-            .filter(|account| account.has_credential_metadata)
-            .filter_map(|account| Some((account.id.clone(), account.oauth_provider?)))
+            .flat_map(crate::HostProviderRouteSettings::subscriptions)
+            .map(|(route, provider)| (route.clone(), provider))
             .collect();
         let mut shown = Vec::new();
         for (id, provider) in accounts {
@@ -80,14 +82,18 @@ impl Runtime {
             };
             let entry = match result {
                 Ok(usage) => SubscriptionUsage {
+                    route: id.clone(),
                     provider,
+                    checked: Timestamp::now(),
                     usage: Some((usage, Timestamp::now())),
                     problem: None,
                 },
                 Err(error) => {
                     tracing::warn!(route = %id.as_str(), kind = ?error.failure_kind(), "could not read plan usage");
                     SubscriptionUsage {
+                        route: id.clone(),
                         provider,
+                        checked: Timestamp::now(),
                         usage: last,
                         problem: Some(problem(&error).to_owned()),
                     }

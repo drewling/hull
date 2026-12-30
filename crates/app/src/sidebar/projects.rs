@@ -21,6 +21,7 @@ impl Sidebar {
         drop(self.event_task.take());
         self.refreshing = false;
         self.data = Some(data.clone());
+        self.follow_usage(data.clone(), cx);
         self.follow_changes(data, cx);
         self.load(cx);
     }

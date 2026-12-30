@@ -2,6 +2,16 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.90 (2026-12-30) — Fuel Gauge
+
+### New
+
+- The sidebar shows how much is left on your Claude and ChatGPT subscriptions. Hover or focus one for each limit, when it resets and when it was last checked. The figures are the ones the provider reports; when it reports none, Hull says so.
+
+### Fixed
+
+- The Inbox’s Answer button keeps its rounded corners when you point at it, press it or while it is disabled.
+
 ## v0.1.1-beta.89 (2026-12-29) — Right Tool
 
 ### New
