@@ -70,8 +70,12 @@ internal class Session : ViewModel() {
         val closed get() = decision is Decision.Recorded || decision == Decision.Withdrawn
         val busy get() = sending || decision == Decision.Checking
         val locked get() = busy || decision == Decision.NotReceived
+        // The pending command freezes the exact source shown during send, check and retry.
+        private val response get() = choice?.let { Response.Choice(it) }
+            ?: draft.takeIf { it.isNotBlank() }?.let { Response.Typed(it) }
+        val visibleDraft get() = if (locked && choice != null) "" else draft
         val canSend get() = !busy && (decision == Decision.NotReceived ||
-            decision is Decision.Open && (choice != null || draft.isNotBlank()))
+            decision is Decision.Open && response != null)
 
         fun approve() {
             check(host.approve(SampleHost.CODE))
@@ -98,8 +102,7 @@ internal class Session : ViewModel() {
 
         fun send() {
             if (!canSend) return
-            val response = choice?.let { Response.Choice(it) } ?: Response.Typed(draft.trim())
-            val command = pending ?: Answer((decision as Decision.Open).revision, response)
+            val command = pending ?: Answer((decision as Decision.Open).revision, response ?: return)
             sending = true
             pending = command
             viewModelScope.launch {

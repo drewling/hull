@@ -169,7 +169,7 @@ import androidx.compose.ui.unit.sp
     Row(full.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         val custom = row.question.acceptsText
-        if (custom) BasicTextField(row.draft, row::type,
+        if (custom) BasicTextField(row.visibleDraft, row::type,
             modifier = Modifier.weight(1f).heightIn(min = 48.dp).border(1.dp, colors.outline, CircleShape)
                 .alpha(if (row.choice != null || row.busy) .5f else 1f)
                 .semantics { contentDescription = "Write an answer" },
@@ -177,7 +177,7 @@ import androidx.compose.ui.unit.sp
             textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
             cursorBrush = SolidColor(colors.primary), decorationBox = { input ->
                 Box(full.padding(horizontal = 16.dp, vertical = 10.dp), Alignment.CenterStart) {
-                    if (row.draft.isEmpty()) Text("Write an answer", color = colors.onSurfaceVariant)
+                    if (row.visibleDraft.isEmpty()) Text("Write an answer", color = colors.onSurfaceVariant)
                     input()
                 }
             })

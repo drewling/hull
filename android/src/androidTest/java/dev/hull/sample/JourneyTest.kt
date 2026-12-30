@@ -68,6 +68,26 @@ class JourneyTest {
         text("Hold publication").assertIsDisplayed()
     }
 
+    @Test fun reselectingAfterTypingSendsOnlyTheVisibleChoice() {
+        connect()
+        scenario("Not received")
+        tap(question.title)
+        val choice = question.choices.first()
+        tap(choice)
+        field.performTextInput("Publish on Monday instead")
+        text(choice).assertIsNotSelected()
+        tap(choice)
+        text(choice).assertIsSelected()
+        tap("Answer")
+        await("Retry")
+        text(choice).assertIsSelected()
+        text("Publish on Monday instead").assertDoesNotExist()
+        tap("Retry")
+        await("You answered just now")
+        text(choice).assertIsDisplayed()
+        text("Publish on Monday instead").assertDoesNotExist()
+    }
+
     @Test fun retryOnlyAfterNegativeReceipt() {
         connect()
         scenario("Not received")
