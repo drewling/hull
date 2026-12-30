@@ -26,7 +26,11 @@ pub struct PlanUsage {
 
 /// Percent used, as a whole share still available. Partly used never reads as untouched.
 fn remaining(used: f64) -> Option<u8> {
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "clamped to 0 to 100 and already whole"
+    )]
     (used.is_finite() && used >= 0.0).then(|| (100.0 - used.ceil().min(100.0)) as u8)
 }
 

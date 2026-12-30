@@ -420,7 +420,7 @@ fn card(account: &Account, now: Timestamp, cx: &gpui::App) -> gpui::Stateful<Div
 
 #[cfg(test)]
 mod tests {
-    use gpui::{Render, Styled as _};
+    use gpui::Render;
     use hull_runtime::{PlanUsage, UsageWindow};
 
     use super::*;
