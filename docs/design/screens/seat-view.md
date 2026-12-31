@@ -87,6 +87,7 @@ Frames: [light](../previews/seat-find-older-history-light.png), [dark](../previe
 
 - **Row:** 372×40pt, `color/raised`, 1pt `color/border`, 20pt radius, the popover shadow, 6pt padding, 4pt gaps.
 - **Contents, in order:** the existing find field (220×28pt), match count (52pt, centred, so the buttons don’t shift as it changes), Previous, Next, Close (24pt quiet icon buttons with their tooltips).
+- **Find field:** full pill (14pt radius, 17pt focus ring). Inset 6pt from the outer edge at left, top and bottom so the left curves share a centre. Keep the search icon and text vertically centred.
 - **Narrow:** the row never exceeds the pane less 32pt. Only the field shrinks, to 120pt at least.
 - **Active match:** stepping or typing scrolls the match clear of the row, at least 8pt below it (a 56pt top inset).
 - **Keys and behaviour:** unchanged. Return next, Shift-Return previous, Esc closes and returns focus to where it was.
