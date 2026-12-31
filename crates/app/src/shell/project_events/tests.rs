@@ -162,7 +162,12 @@ async fn beta_features_disclosures_are_independent_and_switches_stay_off(
         window.update(|window, cx| {
             window.draw(cx).clear(cx);
             let items = snapshots(window);
-            let mut states = states.into_iter();
+            let focused = items
+                .iter()
+                .filter(|item| item.try_focused() == Ok(Some(true)))
+                .map(|item| item.label())
+                .collect::<Vec<_>>();
+            let mut expected = states.into_iter();
             ["Connected computers", "Android companion"].map(|name| {
                 let find = |role| {
                     items
@@ -174,7 +179,11 @@ async fn beta_features_disclosures_are_independent_and_switches_stay_off(
                         .unwrap()
                 };
                 let row = find(Role::Button);
-                assert_eq!(row.expanded(), states.next());
+                assert_eq!(
+                    row.expanded(),
+                    expected.next(),
+                    "{name} in {states:?}, focus: {focused:?}"
+                );
                 let switch = find(Role::Switch);
                 assert_eq!(switch.disabled(), Some(true));
                 assert_eq!(switch.checked(), Some(false));
@@ -197,9 +206,11 @@ async fn beta_features_disclosures_are_independent_and_switches_stay_off(
     let [_, (android, _)] = controls(window, [false, true]);
     window.simulate_click(android, Modifiers::default());
     controls(window, [false, false]);
-    let general = window.debug_bounds("settings-nav-General").unwrap();
-    window.simulate_click(general.center(), Modifiers::default());
-    window.simulate_keystrokes("down down down down down down down down down down enter tab space");
+    let web_search = window.debug_bounds("settings-nav-Web search").unwrap();
+    window.simulate_click(web_search.center(), Modifiers::default());
+    window.simulate_keystrokes("down down enter");
+    controls(window, [false, false]);
+    window.simulate_keystrokes("tab space");
     controls(window, [true, false]);
     window.simulate_keystrokes("tab right right");
     controls(window, [true, true]);

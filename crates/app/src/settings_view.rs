@@ -120,6 +120,7 @@ pub(crate) struct SettingsView {
     scroll: gpui::ScrollHandle,
     page: SettingsPage,
     beta_expanded: [bool; 2],
+    beta_focus: [FocusHandle; 2],
     visible: bool,
     /// The app icon choices are one Tab stop; arrows move within them.
     app_icon_focus: FocusHandle,
@@ -212,6 +213,7 @@ impl SettingsView {
             scroll,
             page: SettingsPage::Providers,
             beta_expanded: [false; 2],
+            beta_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             visible: false,
             app_icon_focus: cx.focus_handle().tab_stop(true),
             theme_focus: cx.focus_handle().tab_stop(true),

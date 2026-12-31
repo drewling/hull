@@ -300,6 +300,20 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        // The sidebar is outside the page’s tab context. Enter the first disclosure
+        // instead of handing Tab to the project roster behind Settings.
+        if self.page == SettingsPage::BetaFeatures
+            && event.keystroke.key == "tab"
+            && !event.keystroke.modifiers.modified()
+            && self
+                .nav_focus
+                .last()
+                .is_some_and(|focus| focus.is_focused(window))
+        {
+            let [first, _] = &self.beta_focus;
+            first.focus(window, cx);
+            return true;
+        }
         let forward = match event.keystroke.key.as_str() {
             "down" | "right" => true,
             "up" | "left" => false,

@@ -17,7 +17,7 @@ impl SettingsView {
                 "Connected computers",
                 "Control Hull across your computers.",
                 "Not available yet: Hull can’t pair computers.",
-                "Nothing is connected, and no other computer can reach this Mac.",
+                "Nothing is connected, and no other computer can reach this Mac through Hull.",
                 "•  An encrypted connection between computers\n•  Pairing with a short code that expires\n•  Your approval on this Mac, for the projects you choose\n•  Separate view and control access that you can revoke\n•  One Inbox that reconnects across computers",
                 "Computers and phones will share one pairing and access setup.",
             ),
@@ -31,10 +31,11 @@ impl SettingsView {
             ),
         ];
         let mut group = settings_group(cx);
-        for (i, (name, summary, reason, status, needs, shared)) in features.into_iter().enumerate()
+        for (i, ((name, summary, reason, status, needs, shared), focus)) in
+            features.into_iter().zip(&self.beta_focus).enumerate()
         {
             let open = self.beta_expanded[i];
-            let disclosure = settings_row_box(HullRow::new(name).focusable())
+            let disclosure = settings_row_box(HullRow::new(name).track_focus(focus))
                 .flex_1()
                 .gap(px(spacing::XS))
                 .pl(px(spacing::XXS))
@@ -93,7 +94,11 @@ impl SettingsView {
                         .text_color(theme.text_muted)
                         .child(div().text_color(theme.text).child(status))
                         .child("Still needed:")
-                        .child(needs)
+                        .child(
+                            div()
+                                .line_height(px(SETTINGS_ROW_META_LINE_HEIGHT + spacing::XXS))
+                                .child(needs),
+                        )
                         .child(shared),
                 );
             }
