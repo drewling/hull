@@ -240,7 +240,7 @@ fn block_source_task(
     if state != "pending" || existing_reason.is_some() {
         return Err(StoreError::Work(crate::WorkErrorKind::Blocked));
     }
-    let reason = format!("Waiting for an answer to decision {}", request.id);
+    let reason = super::waiting_reason(request.id);
     transaction.execute(
         "UPDATE tasks SET blocked_reason=?2 WHERE id=?1",
         rusqlite::params![task.to_string(), reason],

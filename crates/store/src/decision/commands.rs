@@ -19,7 +19,87 @@ enum AutomaticAnswerTarget {
     Project,
 }
 
+/// Host-authorized scope and the exact version displayed before a client answered.
+#[derive(Clone, Copy)]
+pub struct QuestionPin {
+    pub project: hull_core::ProjectId,
+    pub revision: hull_core::DecisionRevision,
+    pub origin: hull_core::DecisionOrigin,
+    pub blocker: Option<hull_core::DecisionBlockerPin>,
+}
+
+impl QuestionPin {
+    fn check(
+        self,
+        snapshot: &DecisionSnapshot,
+        answer: &hull_core::DecisionAnswer,
+    ) -> Result<(), StoreError> {
+        use hull_core::{DecisionResponsePayload, DecisionValue};
+        let request = &snapshot.request;
+        if request.scope.project() != Some(self.project)
+            || answer.origin != AnswerOrigin::Manual
+            || request.proposal.is_some()
+            || !request.review_links.is_empty()
+            || !request.evidence.is_empty()
+        {
+            return Err(StoreError::Decision(
+                crate::DecisionErrorKind::NotAuthorized,
+            ));
+        }
+        // A committed answer advances the revision once. Only the original command and
+        // payload can then pass acknowledge_answer_retry, never a new submission.
+        let expected = match request.state {
+            DecisionState::Open => Some(self.revision),
+            DecisionState::Answered => self.revision.next(),
+            DecisionState::Cancelled => None,
+        };
+        if expected != Some(request.revision) || request.origin != self.origin {
+            return Err(StoreError::Command(
+                crate::CommandErrorKind::RevisionConflict,
+            ));
+        }
+        if snapshot.blocker_pin != self.blocker
+            || (self.blocker.is_some() && snapshot.source.is_none())
+        {
+            return Err(StoreError::Decision(
+                crate::DecisionErrorKind::BlockerChanged,
+            ));
+        }
+        match &answer.payload {
+            DecisionResponsePayload::Choose {
+                value: DecisionValue::Text(text),
+            } if request
+                .response_options
+                .iter()
+                .any(|choice| choice.id == answer.selected_option && choice.label == *text) =>
+            {
+                Ok(())
+            }
+            DecisionResponsePayload::ResolveBlock { answer }
+                if !answer.trim().is_empty() && self.blocker.is_some() =>
+            {
+                Ok(())
+            }
+            _ => Err(StoreError::Decision(
+                crate::DecisionErrorKind::InvalidPayload,
+            )),
+        }
+    }
+}
+
 impl Store {
+    /// Answer the project question only if its displayed revision and blocker still match.
+    ///
+    /// # Errors
+    /// Rejects stale, out-of-scope or unsupported answers before any mutation.
+    pub fn answer_pinned_question(
+        &self,
+        pin: QuestionPin,
+        input: AnswerDecisionInput,
+    ) -> Result<(), StoreError> {
+        self.answer_decision_inner(input, Some(pin), None)
+    }
+
     /// Records a decision answer and, for `ResolveBlock`, atomically unblocks and saves the answer for the asking seat.
     ///
     /// # Errors
@@ -27,7 +107,7 @@ impl Store {
     /// Returns an error for stale state, unauthorized actors, invalid answers, or a changed blocker pin.
     // Keep answer, blocker update, saved message, and activity in one transaction boundary.
     pub fn answer_decision(&self, input: AnswerDecisionInput) -> Result<(), StoreError> {
-        self.answer_decision_inner(input, None)
+        self.answer_decision_inner(input, None, None)
     }
 
     /// Answers a Host decision from a live tool invocation, atomically checking its authority.
@@ -40,7 +120,11 @@ impl Store {
         source: DecisionSource,
         owner: hull_core::SeatId,
     ) -> Result<(), StoreError> {
-        self.answer_decision_inner(input, Some((source, owner, AutomaticAnswerTarget::Host)))
+        self.answer_decision_inner(
+            input,
+            None,
+            Some((source, owner, AutomaticAnswerTarget::Host)),
+        )
     }
 
     /// Answers a project decision from a verified live tool invocation.
@@ -53,7 +137,11 @@ impl Store {
         source: DecisionSource,
         owner: hull_core::SeatId,
     ) -> Result<(), StoreError> {
-        self.answer_decision_inner(input, Some((source, owner, AutomaticAnswerTarget::Project)))
+        self.answer_decision_inner(
+            input,
+            None,
+            Some((source, owner, AutomaticAnswerTarget::Project)),
+        )
     }
 
     /// Withdraws an open question on behalf of the seat that asked it. Nothing is queued for the seat.
@@ -225,11 +313,7 @@ impl Store {
             super::DecisionActivity::Withdrawn { reason },
         )?;
         if let Some(pin) = &snapshot.blocker_pin {
-            let changed = transaction.execute(
-                "UPDATE tasks SET blocked_reason=NULL
-                 WHERE id=?1 AND state='pending' AND blocked_reason IS NOT NULL AND owner=?2",
-                params![pin.task.to_string(), pin.owner.to_string()],
-            )?;
+            let changed = clear_blocker(transaction, snapshot, pin)?;
             if changed == 1 {
                 crate::work_activity::append_work_activity(
                     transaction,
@@ -253,6 +337,7 @@ impl Store {
     fn answer_decision_inner(
         &self,
         input: AnswerDecisionInput,
+        expected: Option<QuestionPin>,
         source_run: Option<(DecisionSource, hull_core::SeatId, AutomaticAnswerTarget)>,
     ) -> Result<(), StoreError> {
         let answer = &input.answer;
@@ -267,6 +352,9 @@ impl Store {
                 let stored_answer: Option<String> = row.get("answer_command_json")?;
                 (snapshot, stored_answer)
             };
+            if let Some(pin) = expected {
+                pin.check(&snapshot, answer)?;
+            }
             match (answer.origin, snapshot.request.scope, source_run) {
                 (AnswerOrigin::Automatic { .. }, DecisionScope::Host, Some((source, owner, AutomaticAnswerTarget::Host)))
                 | (AnswerOrigin::Automatic { .. }, DecisionScope::Project(_), Some((source, owner, AutomaticAnswerTarget::Project))) => {
@@ -298,11 +386,7 @@ impl Store {
             let resolves_block = snapshot.blocker_pin.is_some();
             let resumes_source_run = matches!(snapshot.source, Some(DecisionSource::ToolCall { .. }));
             if let Some(pin) = snapshot.blocker_pin {
-                let changed = transaction.execute(
-                    "UPDATE tasks SET blocked_reason=NULL
-                     WHERE id=?1 AND state='pending' AND blocked_reason IS NOT NULL AND owner=?2",
-                    params![pin.task.to_string(), pin.owner.to_string()],
-                )?;
+                let changed = clear_blocker(&transaction, &snapshot, &pin)?;
                 if changed != 1 {
                     return Err(StoreError::Decision(crate::DecisionErrorKind::BlockerChanged));
                 }
@@ -424,6 +508,24 @@ impl Store {
             Ok(())
         })
     }
+}
+
+// A run-bound question installs its own blocker. A later block by the same owner
+// must survive an answer or withdrawal. Local standalone decisions predate that pin.
+fn clear_blocker(
+    transaction: &Transaction<'_>,
+    snapshot: &DecisionSnapshot,
+    pin: &hull_core::DecisionBlockerPin,
+) -> Result<usize, StoreError> {
+    let reason = snapshot
+        .source
+        .map(|_| super::waiting_reason(snapshot.request.id));
+    Ok(transaction.execute(
+        "UPDATE tasks SET blocked_reason=NULL
+         WHERE id=?1 AND state='pending' AND owner=?2 AND blocked_reason IS NOT NULL
+         AND (?3 IS NULL OR blocked_reason=?3)",
+        params![pin.task.to_string(), pin.owner.to_string(), reason],
+    )?)
 }
 
 fn acknowledge_answer_retry(
