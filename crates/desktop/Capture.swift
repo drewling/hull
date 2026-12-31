@@ -34,16 +34,19 @@ func prepareTextRecognition() {
   DispatchQueue.global().async {
     // Warm Vision with real text, but keep AppKit out of the catalog: drawing an NSImage
     // makes LaunchServices list this long-lived process as another foreground app.
-    guard let context = CGContext(
-      data: nil, width: 240, height: 48, bitsPerComponent: 8, bytesPerRow: 0,
-      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+    guard
+      let context = CGContext(
+        data: nil, width: 240, height: 48, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
     else { return }
     context.setFillColor(gray: 1, alpha: 1)
     context.fill(CGRect(x: 0, y: 0, width: 240, height: 48))
     context.setFillColor(gray: 0, alpha: 1)
-    let text = NSAttributedString(string: "Hull 123", attributes: [
-      .font: CTFontCreateWithName("Helvetica" as CFString, 32, nil)
-    ])
+    let text = NSAttributedString(
+      string: "Hull 123",
+      attributes: [
+        .font: CTFontCreateWithName("Helvetica" as CFString, 32, nil)
+      ])
     CTLineDraw(CTLineCreateWithAttributedString(text), context)
     if let image = context.makeImage() {
       _ = try? recognizeText(in: image)
