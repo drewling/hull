@@ -81,3 +81,12 @@ Show the next retry and delay in the current activity line or [working tool grou
 A saved image from a tool result is a [thumbnail inside its activity row](../previews/tool-group-expanded-light.png) and opens the [lightbox](../previews/chat-image-lightbox-light.png) with that result’s verified bytes, even if another file now occupies the original path. Relative links use the seat’s working folder. If several projects match a Hull chat link, ask for a full path.
 
 In the shared grouped tool rows, show counts for mixed outcomes. Only successful edits count as changes. Keep failed calls individually accessible with the file in the title and one reason in the details.
+
+## Find in chat
+Frames: [light](../previews/seat-find-older-history-light.png), [dark](../previews/seat-find-older-history-dark.png). ⌘F (Ctrl+F) opens one floating row over the conversation, top right: 8pt below the header, 16pt from the chat pane’s right edge. No strip, no divider, and the conversation does not move.
+
+- **Row:** 372×40pt, `color/raised`, 1pt `color/border`, 20pt radius, the popover shadow, 6pt padding, 4pt gaps.
+- **Contents, in order:** the existing find field (220×28pt), match count (52pt, centred, so the buttons don’t shift as it changes), Previous, Next, Close (24pt quiet icon buttons with their tooltips).
+- **Narrow:** the row never exceeds the pane less 32pt. Only the field shrinks, to 120pt at least.
+- **Active match:** stepping or typing scrolls the match clear of the row, at least 8pt below it (a 56pt top inset).
+- **Keys and behaviour:** unchanged. Return next, Shift-Return previous, Esc closes and returns focus to where it was.
