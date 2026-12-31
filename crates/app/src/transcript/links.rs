@@ -1,4 +1,4 @@
-use gpui::{App, AppContext as _, WeakEntity, Window};
+use gpui::{App, WeakEntity, Window};
 use std::{
     borrow::Cow,
     path::{Path, PathBuf},
@@ -522,83 +522,29 @@ pub(crate) fn open_link(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let (path, lines, fragment) = match resolve_message_link(value, context) {
-        Some(OpenLink::File(path, lines)) => (path, lines, None),
-        Some(OpenLink::Html(path, fragment)) => (path, None, fragment),
-        Some(OpenLink::Web(url)) => return open_browser(url, cx),
-        None => return notify_file_unavailable(window, cx),
-    };
-    if let Some(transcript) = weak.upgrade() {
-        transcript.update(cx, |view, cx| {
-            let event = file_action(view.target, path, lines, fragment, window.modifiers(), cx);
-            cx.emit(event);
-        });
-    }
-}
-
-fn file_action(
-    target: super::SeatViewTarget,
-    path: PathBuf,
-    lines: Option<CitedLines>,
-    fragment: Option<String>,
-    modifiers: gpui::Modifiers,
-    cx: &App,
-) -> TranscriptEvent {
-    if modifiers.secondary(cx) {
-        TranscriptEvent::RevealFileRequested { target, path }
-    } else {
-        TranscriptEvent::OpenFileRequested {
-            target,
-            path,
-            lines,
-            fragment,
-        }
-    }
-}
-
-pub(crate) fn reveal_file(
-    data: crate::runtime_data::RuntimeHostData,
-    path: PathBuf,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    window
-        .spawn(cx, async move |cx| {
-            let resolved = data.resolve_user_file_path(None, path).await;
-            let file = cx
-                .background_spawn(async move {
-                    let path = resolved.ok()?;
-                    #[cfg(windows)]
-                    if !windows::allowed_destination(&path, None) {
-                        return None;
-                    }
-                    let file = safe_external_file(&path)?;
-                    #[cfg(windows)]
-                    if !windows::allowed_destination(&file, None) {
-                        return None;
-                    }
-                    Some(file)
+    match resolve_message_link(value, context) {
+        Some(link @ (OpenLink::File(..) | OpenLink::Html(..))) => {
+            let Some(transcript) = weak.upgrade() else {
+                return;
+            };
+            let target = transcript.read(cx).target;
+            let (path, lines, fragment) = match link {
+                OpenLink::File(path, lines) => (path, lines, None),
+                OpenLink::Html(path, fragment) => (path, None, fragment),
+                OpenLink::Web(_) => return,
+            };
+            transcript.update(cx, |_, cx| {
+                cx.emit(TranscriptEvent::OpenFileRequested {
+                    target,
+                    path,
+                    lines,
+                    fragment,
                 })
-                .await;
-            // A closed window no longer needs the reveal or notice.
-            cx.update(|window, cx| {
-                if let Some(file) = file {
-                    #[cfg(windows)]
-                    let file = dunce::simplified(&file).to_path_buf();
-                    cx.reveal_path(&file);
-                } else {
-                    use crate::toast_stack::ToastWindowExt as _;
-                    window.push_toast(
-                        crate::toast_stack::Notice::error()
-                            .message("This file is unavailable.")
-                            .with_dismiss("reveal-file-dismiss"),
-                        cx,
-                    );
-                }
-            })
-            .ok();
-        })
-        .detach();
+            });
+        }
+        Some(OpenLink::Web(url)) => open_browser(url, cx),
+        None => notify_file_unavailable(window, cx),
+    }
 }
 
 fn resolve_message_link(
@@ -843,44 +789,6 @@ fn checked_target(path: &Path) -> Option<(PathBuf, std::fs::Metadata)> {
 
 #[cfg(test)]
 mod tests {
-    #[gpui::test]
-    fn chat_file_shortcut_reveals_instead_of_opening(cx: &mut gpui::TestAppContext) {
-        use super::TranscriptEvent;
-        use gpui::{Modifiers, OperatingSystem, PlatformInfo, PlatformTarget};
-        let target = crate::seat_view::SeatViewTarget {
-            project: None,
-            seat: hull_core::SeatId::new(),
-        };
-        let root = tempfile::tempdir().unwrap();
-        let context = hull_core::MessagePathContext {
-            folders: hull_core::ProjectFolders::new(root.path().to_owned(), vec![]),
-            working_directory: root.path().to_owned(),
-        };
-        let Some(super::OpenLink::File(path, lines)) =
-            super::resolve_message_link("my%20brief.md:12", Some(&context))
-        else {
-            panic!()
-        };
-        let command = Modifiers::command();
-        let ctrl = Modifiers::control();
-        for (os, reveal, other) in [
-            (OperatingSystem::Mac, command, ctrl),
-            (OperatingSystem::Windows, ctrl, command),
-        ] {
-            cx.set_platform_info(PlatformInfo {
-                os,
-                target: PlatformTarget::Native,
-            });
-            cx.update(|cx| {
-                let click = |mods| super::file_action(target, path.clone(), lines.clone(), None, mods, cx);
-                assert!(matches!(click(reveal), TranscriptEvent::RevealFileRequested { path, .. } if path == root.path().join("my brief.md")));
-                for mods in [other, Modifiers::default()] {
-                    assert!(matches!(click(mods), TranscriptEvent::OpenFileRequested { lines: Some(lines), .. } if lines == (12..=12)));
-                }
-            });
-        }
-    }
-
     #[test]
     fn message_links_keep_the_original_folder_and_refuse_unknown_context() {
         use super::{OpenLink, resolve_message_link};
