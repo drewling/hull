@@ -11,6 +11,7 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 ### Fixed
 
 - The browser page confirming sign-in now shows the current Hull icon.
+- The Dictation privacy note now says audio stays on this device.
 
 ## v0.1.1-beta.92 (2026-12-30) — Like Clockwork
 
