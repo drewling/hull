@@ -20,10 +20,25 @@ This slice is a private sample. It has no network, QR code, address or real Mac:
 - First answer wins. **Already answered** shows the recorded answer read only and says the draft was not sent. **Withdrawn** shows the reason and no controls.
 - **Offline**: keep the last loaded content and the draft, say "Office Mac can't be reached · Last seen 14:10", disable Answer, offer **Try again**. Never an empty Inbox.
 
+## Layout and hierarchy
+- One scrolling column in this order: notice (only when there is one), question, evidence, "Choose an answer", choices. 16 dp between blocks; choices follow the evidence directly, with no weighted spacer. Spare space falls below the choices.
+- Only the reply is pinned: the answer field and **Answer** on a hairline above the navigation bar or keyboard. A set-only question pins the full-width Answer.
+- Evidence is one card: file icon, file name and "read only", then the excerpt in full-strength text.
+- The top bar names who is asking (seat icon and name, then project and computer) and carries the one **Sample** chip.
+- While typing, one caption above the field says "Sends your words instead of a choice".
+- No label has a fixed height.
+
+## Sample controls
+Anything that only exists to drive the sample lives in the dashed sample tray above the navigation bar, never among the real actions: "Approve as Mac" while pairing, "Scenario" on the Inbox, a plain line on Connect. A real build removes the tray and the Sample chip and nothing else moves. Question screens have no sample controls.
+The scenario sheet opens fully expanded (skip the half state), so all six options show; it scrolls if the text size needs it.
+
+## Large text and keyboard
+The body scrolls and the composer stays above the keyboard. A choice cut at the composer edge is scroll content, not clipping. Focusing the field keeps the question's last line or the start of the evidence in view where height allows; the draft and selection survive dismissing the keyboard, Back and reopening.
+
 ## Android behaviour
 - System Back: Result to Answered, Question to Inbox (draft kept), Inbox leaves the app, Compare code to Connect.
 - Top app bar with the back arrow; text uses the Android text styles in sp so system font size applies. Body scrolls under a fixed bar; question and evidence start at the top.
-- Keyboard: the answer field and Answer stay above it; the question and evidence scroll. The choices stay visible, dimmed and unselected, while typing.
+- Keyboard: the answer field and Answer stay above it; question, evidence and choices scroll. The choices stay visible, dimmed and unselected, while typing.
 - Targets are at least 48 dp. Light and dark follow the system through the same semantic colour tokens.
 - TalkBack: title, question, excerpt (with file name), choices as one radio group with selected state, field, Answer. Sending, checking, offline and recorded states are live announcements. Scenario and Sample labels are read.
 - One pane at every width. A list beside the question is not part of this slice.
