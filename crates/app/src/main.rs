@@ -356,7 +356,15 @@ fn main() {
     };
     #[cfg(not(debug_assertions))]
     let appearance_overrides = theme::AppearanceOverrides::default();
-    gpui_kit::application()
+    let application = gpui_kit::application();
+    // Hiding the window alone still puts a second app in the Dock during a capture.
+    #[cfg(all(target_os = "macos", feature = "offscreen-capture"))]
+    let application = if offscreen.is_some() {
+        application.with_windowing(gpui::WindowingRequest::Headless)
+    } else {
+        application
+    };
+    application
         .with_assets(assets::AppAssets)
         .run(move |cx: &mut App| {
             #[cfg(target_os = "macos")]
