@@ -211,7 +211,7 @@ async fn beta_features_disclosures_are_independent_and_switches_stay_off(
     window.simulate_keystrokes("down down enter");
     controls(window, [false, false]);
     // simulate_keystrokes alone omits the release that triggers GPUI's click.
-    let activate = |window: &mut VisualTestContext, key: &str| {
+    let activate = |window: &mut VisualTestContext, key: &'static str| {
         window.simulate_keystrokes("tab");
         let keystroke = gpui::Keystroke::parse(key).unwrap();
         window.update(|window, cx| {
