@@ -16,7 +16,7 @@ use gpui_component::{
 };
 
 use super::{TranscriptMessageKey, TranscriptView, presentation, transcript_error_copy};
-use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT, META_SIZE, spacing};
 use hull_core::RunId;
 
 const FIND_WIDTH: f32 = 372.;
@@ -697,7 +697,9 @@ impl TranscriptView {
             .flex()
             .items_center()
             .gap(px(spacing::XXS))
-            .px(px(spacing::ICON_GAP))
+            // The surface border already contributes one point to the left inset.
+            .pl(px((FIND_HEIGHT - CONTROL_HEIGHT) / 2. - 1.))
+            .pr(px(spacing::ICON_GAP))
             .child(
                 div()
                     .flex_1()
@@ -718,6 +720,7 @@ impl TranscriptView {
                     ))
                     .child(
                         crate::components::settings_search_input(Input::new(&find.input), cx)
+                            .rounded(px(CONTROL_HEIGHT / 2.))
                             .aria_label("Find in this chat")
                             .w_full(),
                     ),
