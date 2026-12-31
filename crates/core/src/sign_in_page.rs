@@ -1,7 +1,6 @@
 //! The page a browser shows after a sign-in redirect lands on Hull's loopback listener.
 
-/// The Hull app icon (224 px PNG, base64) so the page needs no network request.
-const ICON: &str = include_str!("sign_in_icon.b64");
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 
 const STYLE: &str = r#":root{color-scheme:light dark;--bg:#f7f7f5;--fg:#16161a;--muted:#6c6c74;--ok:#2f9e6b;--glow:.5}
 @media(prefers-color-scheme:dark){:root{--bg:#0d0d10;--fg:#f4f4f6;--muted:#9a9aa3;--ok:#3dbb82;--glow:.6}}
@@ -10,8 +9,8 @@ body{margin:0;min-height:100vh;display:grid;place-items:center;overflow:hidden;b
 font:16px/1.5 -apple-system,BlinkMacSystemFont,'SF Pro Text',system-ui,sans-serif;-webkit-font-smoothing:antialiased}
 main{text-align:center;padding:24px}
 .icon{position:relative;width:112px;height:112px;margin:0 auto 36px}
-.icon img{display:block;width:112px;height:112px;border-radius:25%;position:relative;
-box-shadow:0 1px 1px rgba(0,0,0,.18),0 10px 28px -8px rgba(0,0,0,.35);animation:rise .9s cubic-bezier(.2,.8,.2,1) both}
+.icon img{display:block;width:112px;height:112px;position:relative;
+animation:rise .9s cubic-bezier(.2,.8,.2,1) both}
 .icon .glow{position:absolute;inset:0;z-index:0;width:112px;height:112px;filter:blur(38px) saturate(1.5);
 transform:scale(1.5);opacity:var(--glow);animation:breathe 6s ease-in-out infinite}
 .icon .glow+img{z-index:1}
@@ -30,13 +29,14 @@ p{margin:0;color:var(--muted);font-size:15px;animation:fade .8s .3s both}
 /// a plain refusal otherwise. The page runs no script and loads nothing from the network.
 pub fn sign_in_response(accepted: bool) -> String {
     let (status, content_type, body) = if accepted {
+        let icon = STANDARD.encode(include_bytes!("../../../assets/icon/about.png"));
         (
             "200 OK",
             "text/html; charset=utf-8",
             format!(
                 r#"<!doctype html><html lang=en><meta charset=utf-8><title>Signed in to Hull</title>
 <meta name=viewport content="width=device-width,initial-scale=1"><style>{STYLE}</style>
-<main><div class=icon><img class=glow alt="" src="data:image/png;base64,{ICON}"><img alt="Hull" src="data:image/png;base64,{ICON}">
+<main><div class=icon><img class=glow alt="" src="data:image/png;base64,{icon}"><img alt="Hull" src="data:image/png;base64,{icon}">
 <span class=ok><svg viewBox="0 0 24 24" aria-hidden=true><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span></div>
 <h1>You're signed in</h1><p>Return to Hull. You can close this tab.</p></main></html>"#
             ),
