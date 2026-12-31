@@ -2,6 +2,12 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.95 (2026-12-31) — In Orbit
+
+### Improved
+
+- The search field in Find in chat now follows the curve of the bar, with even spacing around its left edge.
+
 ## v0.1.1-beta.94 (2026-12-31) — Spot On
 
 ### Improved
