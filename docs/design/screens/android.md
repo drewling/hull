@@ -1,4 +1,5 @@
 # Android companion, first slice
+**Superseded for Inbox → question → answer → back** by [android-study.md](android-study.md). The frames for this page were removed; they remain in Git history at 37fc19e307.
 Job: "Hull needs an answer and I am away from the Mac." Connect, open the Inbox, read the question and its evidence, choose or type one answer, see that the Mac recorded it, then read the result.
 This slice is a private sample. It has no network, QR code, address or real Mac: every screen says **Sample**, and the Mac's approval is simulated.
 
