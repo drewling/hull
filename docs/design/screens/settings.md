@@ -30,7 +30,7 @@ Job: find a setting and change it, with every page built the same way.
 | Group | Rows |
 |---|---|
 | Messages | Send messages while a seat is working: "It reads them at its next step. Turn this off to wait until it finishes." The composer keeps the ⌘↩ hint. |
-| Dictation | Hold to talk, then Voice model with its name and "Downloaded" (or its state and action). The credit, "Audio stays on this Mac. Parakeet TDT 0.6B v3 int8 by NVIDIA · CC BY 4.0.", is 11pt muted at the end of the group. |
+| Dictation | Hold to talk, then Voice model with its name and "Downloaded" (or its state and action). The credit, "Audio stays on this device. Parakeet TDT 0.6B v3 int8 by NVIDIA · CC BY 4.0.", is 11pt muted at the end of the group in every install state on both platforms. |
 | This Mac | Keep Mac awake while seats work ("Only while plugged in. The display can still sleep."). It stays in the menu bar too. |
 
 ## Appearance
