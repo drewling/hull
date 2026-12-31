@@ -142,6 +142,97 @@ async fn sidebar_opens_seat_by_identity_after_roster_reorders(test_cx: &mut gpui
 }
 
 #[gpui::test]
+async fn beta_features_disclosures_are_independent_and_switches_stay_off(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{Modifiers, Role, VisualTestContext, px, size};
+    use gpui_kit::base::test_support::snapshots;
+
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (harness, window) = test_cx.add_window_view(shell_harness_view);
+    window.simulate_resize(size(px(1280.), px(900.)));
+    wait_for_shell_restore(&harness, window).await;
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| shell.open_settings(window, cx));
+        window.draw(cx).clear(cx);
+    });
+    let controls = |window: &mut VisualTestContext, states: [bool; 2]| {
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let items = snapshots(window);
+            let focused = items
+                .iter()
+                .filter(|item| item.try_focused() == Ok(Some(true)))
+                .map(|item| item.label())
+                .collect::<Vec<_>>();
+            let mut expected = states.into_iter();
+            ["Connected computers", "Android companion"].map(|name| {
+                let find = |role| {
+                    items
+                        .iter()
+                        .find(|item| {
+                            item.role() == Some(role)
+                                && item.label().is_some_and(|label| label.starts_with(name))
+                        })
+                        .unwrap()
+                };
+                let row = find(Role::Button);
+                assert_eq!(
+                    row.expanded(),
+                    expected.next(),
+                    "{name} in {states:?}, focus: {focused:?}"
+                );
+                let switch = find(Role::Switch);
+                assert_eq!(switch.disabled(), Some(true));
+                assert_eq!(switch.checked(), Some(false));
+                (row.bounds().center(), switch.bounds().center())
+            })
+        })
+    };
+    let nav = window.debug_bounds("settings-nav-Beta features").unwrap();
+    window.simulate_click(nav.center(), Modifiers::default());
+    let [(computers, off), (_, android_off)] = controls(window, [false, false]);
+    for switch in [off, android_off] {
+        window.simulate_click(switch, Modifiers::default());
+        controls(window, [false, false]);
+    }
+    window.simulate_click(computers, Modifiers::default());
+    let [_, (android, _)] = controls(window, [true, false]);
+    window.simulate_click(android, Modifiers::default());
+    controls(window, [true, true]);
+    window.simulate_click(computers, Modifiers::default());
+    let [_, (android, _)] = controls(window, [false, true]);
+    window.simulate_click(android, Modifiers::default());
+    controls(window, [false, false]);
+    let web_search = window.debug_bounds("settings-nav-Web search").unwrap();
+    window.simulate_click(web_search.center(), Modifiers::default());
+    window.simulate_keystrokes("down down enter");
+    controls(window, [false, false]);
+    // simulate_keystrokes alone omits the release that triggers GPUI's click.
+    let activate = |window: &mut VisualTestContext, key: &'static str| {
+        window.simulate_keystrokes("tab");
+        let keystroke = gpui::Keystroke::parse(key).unwrap();
+        window.update(|window, cx| {
+            window.dispatch_keystroke(keystroke.clone(), cx);
+            window.dispatch_event(
+                gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
+                cx,
+            );
+        });
+    };
+    activate(window, "space");
+    controls(window, [true, false]);
+    window.simulate_keystrokes("tab right right");
+    controls(window, [true, true]);
+    window.simulate_keystrokes("shift-tab left left");
+    controls(window, [false, true]);
+    activate(window, "enter");
+    controls(window, [false, false]);
+}
+
+#[gpui::test]
 async fn settings_returns_to_the_same_seat_after_roster_changes(
     test_cx: &mut gpui::TestAppContext,
 ) {

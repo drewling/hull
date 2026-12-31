@@ -16,7 +16,7 @@ Job: find a setting and change it, with every page built the same way.
 - One frame and one component for all of it: a page does not build its own header, section, group, row or tile.
 
 ## Sidebar
-"Settings", then General, Appearance, Shortcuts, Providers, Instructions, Skills, MCP servers, Hooks, Web search and Learned, every row the same distance apart. The "Settings" heading starts on the same edge as the icons. Settings still opens on Providers.
+"Settings", then General, Appearance, Shortcuts, Providers, Instructions, Skills, MCP servers, Hooks, Web search, Learned and Beta features, every row the same distance apart. The "Settings" heading starts on the same edge as the icons. Settings still opens on Providers.
 
 ## Providers
 [Light](../previews/settings-providers-new-seats-light.png), [dark](../previews/settings-providers-new-seats-dark.png).
@@ -61,6 +61,22 @@ Left out, because the theme code cannot support them cleanly: text size (Cmd +, 
 
 ## Learned
 [Frame](../previews/settings-learned-light.png). Subtitle "Learned from your answers and corrections." **Learning** holds the switch. **Profile** is a few short points, "To fix a point, forget what it’s based on." Hull updates it by itself, so there is no Update button. **What this is based on** leads each row with what the person said, then the question and date. Forget shows on hover and keyboard focus. Reset profile is after the last group.
+
+## Beta features
+Subtitle "Early features. None can be turned on yet." One group, no heading, two rows that open independently. Both start collapsed and off. Nothing here is saved, opens a port or stores a credential.
+
+**Row:** a disclosure chevron (the shared one, in a 28pt quiet button) before the title, then title and two help lines, then a switch at the right. The chevron and the text open and close the row; the switch never does. Both switches are off and disabled until the feature can connect.
+
+| Row | Help | Open |
+|---|---|---|
+| Connected computers | "Control Hull across your computers." / "Not available yet: Hull can’t pair computers." | "Nothing is connected, and no other computer can reach this Mac." "Still needed:" An encrypted connection between computers · Pairing with a short code that expires · Your approval on this Mac, for the projects you choose · Separate view and control access that you can revoke · One Inbox that reconnects across computers. Then "Computers and phones will share one pairing and access setup." |
+| Android companion | "Control Hull from a phone." / "Not available yet: the app can’t connect to this Mac." | "The Android app is a private sample with a simulated computer. It can’t reach this Mac." "Still needed:" A secure connection from the phone to this Mac · Pairing and your approval on this Mac · Push notifications. Then "It will use the same pairing and access as Connected computers." |
+
+Open content sits in the same group under its row, starting on the row's text edge, with no inner group or lines. It has no controls of its own.
+
+**Pointer:** hovering the disclosure area fills the row with its 6pt corners. The disabled switch has no hover and clicking it does nothing.
+
+**Keyboard and VoiceOver:** each row is one Tab stop, on its disclosure; Space or Return toggles it, Right opens and Left closes, and focus stays on the row with the shared focus ring. Disabled switches are skipped by Tab. The disclosure is a button named for the row with its expanded or collapsed state; the switch is named for the row, reads off and unavailable, and carries the reason line. Open text follows its row in reading order. Reduce Motion opens and closes at once.
 
 ## Words
 Say what the person can see or do. No "route", "last recorded", "registered" or "Enabled · Active" next to a switch that already says it. Keep licence credit, privacy notes and risk explanations.

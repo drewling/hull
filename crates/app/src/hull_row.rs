@@ -18,6 +18,7 @@ pub(crate) struct HullRow {
     selected: bool,
     interaction_feedback: bool,
     radio_checked: Option<bool>,
+    expanded: Option<bool>,
     accessibility_label: Option<SharedString>,
     tooltip: Option<SharedString>,
     on_click: Option<Rc<RowClickHandler>>,
@@ -40,6 +41,7 @@ impl HullRow {
             selected: false,
             interaction_feedback: true,
             radio_checked: None,
+            expanded: None,
             accessibility_label: None,
             tooltip: None,
             on_click: None,
@@ -72,6 +74,11 @@ impl HullRow {
 
     pub(crate) fn interaction_feedback(mut self, enabled: bool) -> Self {
         self.interaction_feedback = enabled;
+        self
+    }
+
+    pub(crate) fn expanded(mut self, expanded: bool) -> Self {
+        self.expanded = Some(expanded);
         self
     }
 
@@ -177,6 +184,9 @@ impl RenderOnce for HullRow {
         }
         if button {
             row = row.role(gpui::Role::Button);
+            if let Some(expanded) = self.expanded {
+                row = row.aria_expanded(expanded);
+            }
         }
         if let Some(group) = self.group {
             row = row.group(group);
@@ -214,7 +224,9 @@ impl RenderOnce for HullRow {
             };
         }
         if let Some(on_click) = self.on_click {
-            if keyboard_activatable {
+            // Disclosure buttons stay mounted: GPUI already clicks on key release.
+            // Activating on key down as well would immediately undo the toggle.
+            if keyboard_activatable && self.expanded.is_none() {
                 let enter_click = on_click.clone();
                 row = row.on_key_down(move |event, window, cx| {
                     if crate::components::is_plain_activation(event) {
