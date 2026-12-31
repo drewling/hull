@@ -20,8 +20,8 @@ This is a standalone Gradle build. The macOS and Windows builds do not depend on
 
 ## Walk through it
 
-Start pairing, compare the sample code, then simulate approval. In **Needs you**, open the timetable question. Select an option or write an answer. Only the selected source is submitted. **Sending** is local; the recorded panel appears only after the sample host confirms. Open **Result** for the simulated outcome. The photo question accepts preset options only.
+Start pairing, compare the sample code, then tap **Approve as Mac** in the sample tray. In **Needs you**, open the timetable question. Select an option or write an answer. Only the selected source is submitted. **Sending** is local; the recorded panel appears only after the sample host confirms. Open **Result** for the simulated outcome. The photo question accepts preset options only.
 
 - System Back dismisses the keyboard first, then returns to Inbox with the draft intact. From Result, Back returns to the recorded answer, then Answered. From pairing it cancels. At Inbox Android handles leaving the app.
-- Pull to refresh. **Sample scenario** starts a fresh session of fixtures, replacing previous answers and drafts. **Offline** keeps the loaded questions; Try again simulates reconnect without sending. **Lost confirmation** checks the original ID. **Not received** offers Retry only after that check. **Already answered** simulates another device winning at submit. **Withdrawn** opens Answered with read-only explanations.
+- Pull to refresh. **Scenario** in the tray starts a fresh session of fixtures, replacing previous answers and drafts. **Offline** keeps the loaded questions; Try again simulates reconnect without sending. **Lost confirmation** checks the original ID. **Not received** offers Retry only after that check. **Already answered** simulates another device winning at submit. **Withdrawn** opens Answered with read-only explanations.
 - The tablet layout is intentionally single-pane. No desktop host, cross-process persistence, real task continuation or lock-screen actions are part of the sample.

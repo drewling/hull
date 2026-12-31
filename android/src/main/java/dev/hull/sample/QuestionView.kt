@@ -1,11 +1,12 @@
 package dev.hull.sample
 
 import androidx.compose.animation.core.*
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -22,12 +23,12 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable internal fun Glyph(kind: String, modifier: Modifier) {
-    val color = if (kind == "back") colors.onSurface else colors.tertiary
+    val color = when (kind) { "back" -> colors.onSurface; "file" -> colors.onSurfaceVariant; else -> colors.tertiary }
     Canvas(modifier) {
         val w = size.width
         val stroke = w / 11
@@ -36,6 +37,11 @@ import androidx.compose.ui.unit.sp
         when (kind) {
             "back" -> {
                 line(.12f,.5f,.88f,.5f); line(.12f,.5f,.5f,.12f); line(.12f,.5f,.5f,.88f)
+            }
+            "file" -> {
+                line(.2f,.08f,.2f,.92f); line(.2f,.92f,.82f,.92f); line(.82f,.92f,.82f,.34f)
+                line(.82f,.34f,.56f,.08f); line(.56f,.08f,.2f,.08f)
+                line(.35f,.5f,.66f,.5f); line(.35f,.7f,.66f,.7f)
             }
             "Designer" -> {
                 drawCircle(color, w*.41f, style = Stroke(stroke))
@@ -64,16 +70,23 @@ import androidx.compose.ui.unit.sp
                                 dim: Boolean = false, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val active = selected || pressed
+    val fill by animateColorAsState(if (selected || pressed) colors.primaryContainer else colors.surfaceVariant,
+        tween(if (pressed) 45 else 140), label = "Choice fill")
+    val scale by animateFloatAsState(if (pressed) .985f else 1f,
+        spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy), label = "Choice press")
     val feedback = LocalHapticFeedback.current
-    LaunchedEffect(pressed) { if (pressed) feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
-    Row(full.heightIn(min = 56.dp).alpha(if (dim) .5f else 1f).clip(rounded)
-        .background(if (active) colors.primaryContainer else colors.surfaceVariant)
-        .then(if (active) Modifier.border(1.dp, colors.primary, rounded) else Modifier)
-        .selectable(selected, interaction, ripple(), enabled, Role.RadioButton, onClick)
+
+    Row(full.heightIn(min = 56.dp).graphicsLayer { scaleX = scale; scaleY = scale }
+        .alpha(if (dim && !pressed) .5f else 1f).clip(rounded)
+        .background(fill)
+        .then(if (selected || pressed) Modifier.border(1.dp, colors.primary, rounded) else Modifier)
+        .selectable(selected, interaction, ripple(), enabled, Role.RadioButton) {
+            if (!selected) feedback.performHapticFeedback(HapticFeedbackType.SegmentTick)
+            onClick()
+        }
         .padding(horizontal = 14.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        RadioButton(active, null, Modifier.size(18.dp))
+        RadioButton(selected, null, Modifier.size(18.dp))
         Text(label, lineHeight = 20.sp)
     }
 }
@@ -98,6 +111,7 @@ import androidx.compose.ui.unit.sp
     val feedback = LocalHapticFeedback.current
     var previous by remember { mutableStateOf(state) }
     val scroll = rememberScrollState()
+    val focus = LocalFocusManager.current
     LaunchedEffect(state) {
         if (state is Decision.Recorded && previous !is Decision.Recorded && !state.elsewhere) {
             feedback.performHapticFeedback(HapticFeedbackType.Confirm)
@@ -106,7 +120,7 @@ import androidx.compose.ui.unit.sp
         scroll.scrollTo(0)
     }
     Column(full.weight(1f).verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        verticalArrangement = Arrangement.spacedBy(16.dp)) {
         when (state) {
             Decision.Checking -> Notice("Checking whether your answer arrived",
                 "Hull is asking Office Mac about the same answer. Nothing is sent twice.")
@@ -118,11 +132,8 @@ import androidx.compose.ui.unit.sp
                 "Another device answered first. Your answer was not sent.")
             is Decision.Open -> Unit
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Glyph(q.seat, shared("seat:${q.title}").size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Heading(q.title, shared(q.title))
-        }
+        if (state == Decision.Offline) TextButton(reconnect, full) { Text("Try again") }
+        Heading(q.title, shared(q.title))
         if (state is Decision.Recorded) {
             Column(full.then(announce).background(colors.surfaceVariant, rounded).padding(12.dp)) {
                 Caption(when {
@@ -136,25 +147,32 @@ import androidx.compose.ui.unit.sp
                 Row(full.heightIn(min = 48.dp).clip(rounded).border(1.dp, colors.outline, rounded)
                     .clickable(role = Role.Button, onClick = result).padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically) {
+                    Glyph("file", Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
                     Text("Result · ${it.title}", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                     Text("›", color = colors.onSurfaceVariant)
                 }
             }
         } else {
-            Caption("From ${q.file} · read only")
-            Row(full.height(IntrinsicSize.Min)) {
-                Spacer(Modifier.width(2.dp).fillMaxHeight().background(colors.outline))
-                Text("“${q.excerpt}”", Modifier.padding(start = 12.dp),
-                    color = colors.onSurfaceVariant, lineHeight = 21.sp)
+            Column(full.background(colors.surfaceVariant, rounded).semantics(mergeDescendants = true) {}
+                .padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Glyph("file", Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Caption("${q.file} · read only")
+                }
+                Row(full.height(IntrinsicSize.Min)) {
+                    Spacer(Modifier.width(2.dp).fillMaxHeight().background(colors.outline))
+                    Text("“${q.excerpt}”", Modifier.padding(start = 12.dp), lineHeight = 21.sp)
+                }
             }
-            if (state == Decision.Offline) Action("Try again", full, primary = false, click = reconnect)
         }
         if (!row.closed) {
-            Spacer(Modifier.weight(1f))
-            HorizontalDivider(color = colors.outline)
-            Column(full.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Choose an answer", style = MaterialTheme.typography.labelLarge)
+            Column(full.selectableGroup(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 q.choices.forEachIndexed { i, label ->
                     Option(label, row.choice == i, !row.locked, row.busy || (row.choice == null && row.draft.isNotBlank())) {
+                        focus.clearFocus()
                         row.choose(i)
                     }
                 }
@@ -166,11 +184,19 @@ import androidx.compose.ui.unit.sp
 
 @Composable private fun Composer(row: Session.Row) {
     val focus = LocalFocusManager.current
-    Row(full.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+    var focused by remember { mutableStateOf(false) }
+    HorizontalDivider(color = colors.outline)
+    if (row.question.acceptsText && row.choice == null && row.draft.isNotBlank() && !row.locked) {
+        Box(full.padding(start = 16.dp, top = 10.dp, end = 16.dp)) {
+            Caption("Sends your words instead of a choice")
+        }
+    }
+    Row(full.padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         val custom = row.question.acceptsText
         if (custom) BasicTextField(row.visibleDraft, row::type,
-            modifier = Modifier.weight(1f).heightIn(min = 48.dp).border(1.dp, colors.outline, CircleShape)
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp).onFocusChanged { focused = it.isFocused }
+                .border(1.dp, if (focused) colors.primary else colors.outline, RoundedCornerShape(24.dp))
                 .alpha(if (row.choice != null || row.busy) .5f else 1f)
                 .semantics { contentDescription = "Write an answer" },
             readOnly = row.locked, maxLines = 3,

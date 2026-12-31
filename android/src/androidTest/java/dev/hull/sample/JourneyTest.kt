@@ -1,6 +1,7 @@
 package dev.hull.sample
 
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Rule
@@ -15,13 +16,14 @@ class JourneyTest {
     }
     private fun connect() {
         tap("Start pairing")
-        text("Simulate approval on Office Mac").assertIsNotEnabled()
+        text("Approve as Mac").assertIsNotEnabled()
         tap("The codes match")
-        tap("Simulate approval on Office Mac")
+        tap("Approve as Mac")
     }
     private fun scenario(name: String) {
-        tap("Sample scenario: Normal")
-        text(name).performScrollTo().performClick()
+        tap("Scenario")
+        text("Withdrawn").assertIsDisplayed()
+        tap(name)
     }
     private fun back() {
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(4)
@@ -34,7 +36,13 @@ class JourneyTest {
         connect()
         tap(question.title)
         text("Answer").assertIsNotEnabled()
-        text("From launch-notes.md · read only").assertIsDisplayed()
+        val evidence = app.onNodeWithText(question.excerpt, substring = true, useUnmergedTree = true)
+            .assertIsDisplayed().getUnclippedBoundsInRoot()
+        val label = text("Choose an answer").getUnclippedBoundsInRoot()
+        val option = text(question.choices.first()).getUnclippedBoundsInRoot()
+        // Allow rounding at fractional display densities. Neither gap should grow with screen height.
+        check(label.top - evidence.bottom in 26.dp..30.dp) // 12 dp inside card + 16 dp between blocks
+        check(option.top - label.bottom in 14.dp..18.dp)
         tap(question.choices.first())
         tap("Answer")
         await("You answered just now")

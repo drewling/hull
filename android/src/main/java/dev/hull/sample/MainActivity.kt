@@ -10,6 +10,7 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -17,6 +18,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import android.animation.ValueAnimator
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
@@ -119,9 +122,9 @@ internal val announce = Modifier.semantics { liveRegion = LiveRegionMode.Polite 
                             else -> page.name
                         }
                         val subtitle = when {
-                            detail -> "Launch · Office Mac · Sample"
-                            page == Page.Connect -> "Sample"
-                            else -> "Office Mac · Sample"
+                            detail -> "Launch · Office Mac"
+                            page == Page.Connect -> "Private preview"
+                            else -> "Office Mac"
                         }
                         Row(full.heightIn(min = 72.dp).padding(end = 16.dp),
                             verticalAlignment = Alignment.CenterVertically) {
@@ -130,11 +133,22 @@ internal val announce = Modifier.semantics { liveRegion = LiveRegionMode.Polite 
                                 Modifier.semantics { contentDescription = "Back" }) {
                                 Glyph("back", Modifier.size(22.dp))
                             }
-                            Column {
-                                Text(title, Modifier.semantics { heading() }, fontSize = 18.sp,
-                                    fontWeight = FontWeight.Medium)
+                            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (page == Page.Question) {
+                                        Glyph(title, shared("seat:${row.question.title}").size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                    }
+                                    Text(title, Modifier.semantics { heading() }, fontSize = 18.sp,
+                                        fontWeight = FontWeight.Medium)
+                                }
                                 Caption(subtitle)
                             }
+                            val ink = colors.onSurfaceVariant
+                            Box(Modifier.drawBehind {
+                                drawRoundRect(ink, cornerRadius = androidx.compose.ui.geometry.CornerRadius(12.dp.toPx()),
+                                    style = Stroke(1.dp.toPx(), pathEffect = sampleDash()))
+                            }.padding(horizontal = 10.dp, vertical = 4.dp)) { Caption("Sample") }
                         }
                         when (page) {
                             Page.Inbox -> Inbox(session, listScroll, shared)
@@ -169,30 +183,36 @@ internal val announce = Modifier.semantics { liveRegion = LiveRegionMode.Polite 
             } else Text("Check that Office Mac shows the same code.")
             Text(SampleHost.CODE, Modifier.align(Alignment.CenterHorizontally),
                 fontSize = 40.sp, lineHeight = 48.sp)
-            val outline = colors.onSurfaceVariant
-            Box(full) {
-                Canvas(Modifier.matchParentSize()) {
-                    drawRoundRect(outline, cornerRadius = androidx.compose.ui.geometry.CornerRadius(12.dp.toPx()),
-                        style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f))))
-                }
-                Column(full.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Sample: simulated Office Mac", style = MaterialTheme.typography.titleSmall)
-                    if (!waiting) Caption("Stands in for approving on the computer.")
-                    Action("Simulate approval on Office Mac", full, enabled = waiting) { session.connect() }
-                }
-            }
         }
     }
     Column(full.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (page == Page.Connect) Action("Start pairing", full) { session.page = Page.Compare }
         else {
             if (!waiting) Action("The codes match", full) { session.page = Page.Connecting }
-            Action("Cancel", full, primary = false) { session.back() }
+            TextButton(session::back, full) { Text("Cancel") }
         }
+    }
+    if (page == Page.Connect) SampleTray("nothing leaves this phone")
+    else SampleTray("stands in for the Mac") {
+        Action("Approve as Mac", primary = false, enabled = waiting) { session.connect() }
     }
 }
 
-@Composable private fun Inbox(session: Session, scroll: ScrollState, shared: @Composable (String) -> Modifier) {
+private fun androidx.compose.ui.unit.Density.sampleDash() =
+    PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))
+
+@Composable private fun SampleTray(message: String, action: @Composable () -> Unit = {}) {
+    val outline = colors.outline
+    Row(full.background(colors.surfaceVariant).drawBehind {
+        drawLine(outline, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx(), pathEffect = sampleDash())
+    }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.weight(1f)) { Caption("Sample only · $message") }
+        action()
+    }
+}
+
+@Composable private fun ColumnScope.Inbox(session: Session, scroll: ScrollState, shared: @Composable (String) -> Modifier) {
     var menu by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -205,7 +225,7 @@ internal val announce = Modifier.semantics { liveRegion = LiveRegionMode.Polite 
             delay(300)
             refreshing = false
         }
-    }) {
+    }, modifier = Modifier.weight(1f)) {
         Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
             Row(full.padding(horizontal = 40.dp).clip(RoundedCornerShape(28.dp)).background(colors.surfaceVariant)) {
                 listOf(false, true).forEach { history ->
@@ -222,8 +242,6 @@ internal val announce = Modifier.semantics { liveRegion = LiveRegionMode.Polite 
             if (session.rows.any { it.decision == Decision.Offline }) {
                 Box(full.padding(16.dp)) { OfflineNotice(false) }
             }
-            Action("Sample scenario: ${session.scenario.label}", Modifier.padding(start = 16.dp, top = 8.dp),
-                primary = false, enabled = session.rows.none { it.busy }) { menu = true }
             rows.forEach { row ->
                 val q = row.question
                 Row(full.clickable { session.open(row) }.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -243,8 +261,14 @@ internal val announce = Modifier.semantics { liveRegion = LiveRegionMode.Polite 
             }
         }
     }
-    if (menu) ModalBottomSheet({ menu = false }, containerColor = colors.surface) {
-        Column(full.verticalScroll(rememberScrollState()).padding(16.dp),
+    SampleTray("Office Mac is simulated") {
+        val label = if (session.scenario == Scenario.Normal) "Scenario" else session.scenario.label
+        Action(label, Modifier.semantics { contentDescription = "Sample scenario" },
+            primary = false, enabled = session.rows.none { it.busy }) { menu = true }
+    }
+    if (menu) ModalBottomSheet({ menu = false }, containerColor = colors.surface,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(full.selectableGroup().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Sample scenario", fontSize = 18.sp, fontWeight = FontWeight.Medium)
             Text("Choose what Office Mac does next. Starts a fresh sample.", style = MaterialTheme.typography.bodyMedium)
