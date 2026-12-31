@@ -4,11 +4,6 @@ Each release on the [Releases page](https://github.com/drewling/hull/releases) p
 
 ## v0.1.1-beta.93 (2026-12-31) — Spotlight
 
-### New
-
-- ⌘-click a local file link in chat to select it in Finder without opening it.
-- Open Hull in the Mac menu bar to see which seats are working, grouped by project.
-
 ### Improved
 
 - Hull and project leads now get a reminder to remove seats they created for one-off jobs once the work is done and the seats are no longer needed.
