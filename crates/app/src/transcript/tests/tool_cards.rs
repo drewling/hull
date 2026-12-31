@@ -406,6 +406,30 @@ fn find_counts_and_selects_matches_across_messages(test_cx: &mut gpui::TestAppCo
     // Typed text is searched at once, while the Markdown above it is still parsing.
     messages.push(Message::from_text(Role::User, "a typed zed".to_owned()));
     let (_executor, view, window) = mount_tool_history(test_cx, root.path(), messages);
+    for width in [1280., 350.] {
+        window.simulate_resize(gpui::size(gpui::px(width), gpui::px(700.)));
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let before = view.read_with(window, |view, _| {
+            (view.list.viewport_bounds(), view.list.bounds_for_item(0))
+        });
+        window.update(|window, cx| view.update(cx, |view, cx| view.open_find(window, cx)));
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let panel = window.debug_bounds("chat-find").unwrap();
+        let pane = window.debug_bounds("transcript-view").unwrap();
+        assert_eq!(
+            panel.right(),
+            pane.right() - gpui::px(crate::theme::spacing::MD)
+        );
+        assert_eq!(panel.size.width, gpui::px((width - 32.).min(372.)));
+        assert_eq!(panel.size.height, gpui::px(40.));
+        view.read_with(window, |view, _| {
+            assert_eq!(
+                before,
+                (view.list.viewport_bounds(), view.list.bounds_for_item(0))
+            )
+        });
+        window.update(|window, cx| view.update(cx, |view, cx| view.close_find(window, cx)));
+    }
     window.update(|window, cx| view.update(cx, |view, cx| view.open_find(window, cx)));
     window.update(|window, cx| window.draw(cx).clear(cx));
     window.simulate_input("zed");

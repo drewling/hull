@@ -546,6 +546,10 @@ impl TranscriptView {
         let rewind_boundary = self.rewind_boundary();
         let visibility_owner = weak.clone();
         let find_results = self.find.as_ref().map(|find| find.results.clone());
+        let selected_row = find_results
+            .as_ref()
+            .and_then(|results| results.matches.get(results.selected))
+            .map(|hit| hit.row);
         let long_markdown = self.long_markdown.views.clone();
         div().flex_1().min_h_0().w_full().flex().flex_col().child(
             div()
@@ -740,6 +744,19 @@ impl TranscriptView {
                                         row.px(px(super::navigator::RAIL_GUTTER))
                                     })
                                     .when(last, |row| row.pb(px(BOTTOM_FADE_HEIGHT)))
+                                    // Both Markdown and plain text request a line reveal during prepaint.
+                                    // Give that request headroom without moving the list on open.
+                                    .when(selected_row == Some(index), |row| {
+                                        row.on_children_prepainted(move |_, window, _| {
+                                            if let Some(mut bounds) = window.take_autoscroll() {
+                                                let clearance =
+                                                    px(top_inset + super::find::FIND_CLEARANCE);
+                                                bounds.origin.y -= clearance;
+                                                bounds.size.height += clearance;
+                                                window.request_autoscroll(bounds);
+                                            }
+                                        })
+                                    })
                                     .child(chat_column().child(row))
                                     .into_any()
                             };
@@ -927,9 +944,6 @@ impl Render for TranscriptView {
             .flex()
             .flex_col()
             .bg(theme.bg)
-            .child(self.render_find(cx).when(self.find.is_some(), |find| {
-                find.pt(px(self.headerless_inset()))
-            }))
             .children(toolbar.map(|toolbar| div().pt(px(self.title_strip_inset())).child(toolbar)))
             .child(
                 div()
@@ -950,7 +964,8 @@ impl Render for TranscriptView {
                     .child(scroll_fade(cx))
                     .children(navigator)
                     .children(follow_latest)
-                    .children(floating_toolbar),
+                    .children(floating_toolbar)
+                    .children(self.render_find(cx)),
             )
             .children(self.render_rewind_confirmation(cx))
     }
@@ -958,20 +973,11 @@ impl Render for TranscriptView {
 
 impl TranscriptView {
     /// The Hull chat has no header bar, so its transcript runs to the window's top edge.
-    fn headerless_inset(&self) -> f32 {
+    pub(super) fn title_strip_inset(&self) -> f32 {
         if self.target.project.is_none() {
             TITLEBAR_HEIGHT
         } else {
             0.
-        }
-    }
-
-    /// Room for the title strip at the top of the list, unless the find bar above it has it.
-    pub(super) fn title_strip_inset(&self) -> f32 {
-        if self.find.is_some() {
-            0.
-        } else {
-            self.headerless_inset()
         }
     }
 }
