@@ -146,20 +146,31 @@ pub(crate) fn start(cx: &mut App) {
             };
             match received {
                 None => {}
-                Some(Ok(hull_runtime::RuntimeChange::Data {
-                    project: None,
-                    decision: None,
-                }))
-                | Some(Err(RecvError::Lagged(_))) => {
-                    shown = None;
-                }
-                // Other changes show up in the next snapshot, which is compared before rendering.
-                Some(Ok(_)) => {}
+                Some(Ok(change)) => invalidate_roster(&mut shown, change),
+                Some(Err(RecvError::Lagged(_))) => shown = None,
                 Some(Err(RecvError::Closed)) => return,
             }
         }
     })
     .detach();
+}
+
+// A rename changes the label without changing the working seat IDs.
+fn invalidate_roster(shown: &mut Option<Snapshot>, change: hull_runtime::RuntimeChange) {
+    if let hull_runtime::RuntimeChange::Data {
+        project,
+        decision: None,
+    } = change
+    {
+        if let Some(id) = project {
+            if let Some(seats) = shown.as_mut().and_then(|s| s.working.get_mut(&Some(id))) {
+                // Keep the key so the next snapshot also differs if the last seat stops.
+                seats.clear();
+            }
+        } else {
+            *shown = None;
+        }
+    }
 }
 
 fn snapshot(cx: &App) -> Snapshot {
