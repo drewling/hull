@@ -18,8 +18,20 @@ Watched as frames from OPPO's own clips: `fluid-motion.mp4` and `flexible-feedba
 Taken: one object that travels, growth from the thing touched, touch-down feedback, one sliding selection, opaque surfaces. Not taken: glass, glows, wallpaper effects. These are marketing renders, so timings are estimates, not OPPO's values.
 
 ## Shape and hierarchy
-- **Inbox:** large title, then each question as a card (seat icon, question in 18 sp medium, "Seat · project · age"). Nothing else competes; **Sample** is one small chip in the header that opens the scenario sheet.
+- **Inbox:** large title, then each question as a row (seat icon, question in 18 sp medium, "Seat · project · age"). Nothing else competes; **Sample** is one small chip in the header that opens the scenario sheet.
 - **Question:** an opaque sheet of content height over the Inbox, which stays put under a scrim. Grabber, the same header as the row, evidence, three choices, one button. Everything you touch is in the lower half.
+
+## Composition
+Judge these as still screens.
+- **Two edges.** Icons and radios sit in a 20 dp column at 20 dp; every text starts at 52 dp (question, metadata, file name, excerpt, options, recorded answer, field label). Icons centre on the first line of their text.
+- **Inbox:** flat rows, 14 dp padding, hairline from the text edge. No cards, so the sheet is the only raised surface.
+- **Three blocks in the sheet**, 24 dp apart: the question with its evidence (6–12 dp inside, the excerpt under its file name with the quote rule), the answers, the action.
+- **Answers are one group** (`color/surface`, 16 dp radius, 12 dp from the screen edge) with hairlines from the text edge, so they read as one choice. The armed row fills with `color/selection-soft`; no outline box.
+- **Action** sits 12 dp under the group it sends. Unarmed, it is a plain label with no fill.
+- **Kept draft:** a second line under "Write your own" in body size: "Not sending: …".
+- **Writing** (replaces "the field sits under Write your own"): while "Write your own" is armed, the answer group gives way to the field. The sheet shows question, excerpt, "Your answer", field, "Choose a listed answer" (brings the group back and keeps the draft), button, keyboard. Nothing is left half cut. The sheet fits its content; it does not stretch.
+- **Long content:** the sheet grows to its maximum, grabber and question header stay, evidence and answers scroll, and a hairline above the button shows there is more.
+- **Large text:** same edges and order; no fixed label heights; rows grow.
 
 ## One armed answer
 One radio group: choice 1, choice 2, **Write your own**. Exactly one is armed or none is.
@@ -30,7 +42,7 @@ One radio group: choice 1, choice 2, **Write your own**. Exactly one is armed or
 | Own armed, empty | "Write your answer", disabled |
 | Own armed, text | "Send my words" |
 
-- Arming "Write your own" opens the field inside that option and raises the keyboard.
+- Arming "Write your own" swaps the group for the field (see Composition) and raises the keyboard.
 - Arming a choice keeps the typed draft and shows it under the group as "Your words (not sending): …". Arming own again restores it.
 - One selection outline slides between options. The button label changes with it.
 - Sent: the choices give way to the recorded answer and **Done**. Back on the Inbox the same row reads "Answered just now" for 1.2 s, then leaves; the list closes the gap.
@@ -51,4 +63,4 @@ One progress value, 0 (row) to 1 (sheet), drives everything. Spring: damping 0.8
 When system animations are off: the sheet appears and disappears at once, no scale, no slide of the selection outline, no predictive preview. Drag still works and snaps. State changes are announced to TalkBack; focus goes to the title on open and back to the row on close.
 
 ## Frames
-`Android study · 1-inbox` … `7-returned`, light and dark. `2-opening` is one instant of the motion, not a state. The dashed slot marks the row’s kept space; the app draws it empty.
+`Android study · 1-inbox` … `8-long`, light and dark. `2-opening` is one instant of the motion, not a state. The dashed slot marks the row’s kept space; the app draws it empty.
