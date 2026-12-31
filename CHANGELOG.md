@@ -2,6 +2,21 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.93 (2026-12-31) — Spotlight
+
+### New
+
+- ⌘-click a local file link in chat to select it in Finder without opening it.
+- Open Hull in the Mac menu bar to see which seats are working, grouped by project.
+
+### Improved
+
+- Hull and project leads now get a reminder to remove seats they created for one-off jobs once the work is done and the seats are no longer needed.
+
+### Fixed
+
+- The browser page confirming sign-in now shows the current Hull icon.
+
 ## v0.1.1-beta.92 (2026-12-30) — Like Clockwork
 
 ### New
