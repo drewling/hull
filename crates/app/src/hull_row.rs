@@ -224,7 +224,9 @@ impl RenderOnce for HullRow {
             };
         }
         if let Some(on_click) = self.on_click {
-            if keyboard_activatable {
+            // Disclosure buttons stay mounted: GPUI already clicks on key release.
+            // Activating on key down as well would immediately undo the toggle.
+            if keyboard_activatable && self.expanded.is_none() {
                 let enter_click = on_click.clone();
                 row = row.on_key_down(move |event, window, cx| {
                     if crate::components::is_plain_activation(event) {

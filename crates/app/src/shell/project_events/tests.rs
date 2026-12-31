@@ -210,13 +210,25 @@ async fn beta_features_disclosures_are_independent_and_switches_stay_off(
     window.simulate_click(web_search.center(), Modifiers::default());
     window.simulate_keystrokes("down down enter");
     controls(window, [false, false]);
-    window.simulate_keystrokes("tab space");
+    // simulate_keystrokes alone omits the release that triggers GPUI's click.
+    let activate = |window: &mut VisualTestContext, key: &str| {
+        window.simulate_keystrokes("tab");
+        let keystroke = gpui::Keystroke::parse(key).unwrap();
+        window.update(|window, cx| {
+            window.dispatch_keystroke(keystroke.clone(), cx);
+            window.dispatch_event(
+                gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
+                cx,
+            );
+        });
+    };
+    activate(window, "space");
     controls(window, [true, false]);
     window.simulate_keystrokes("tab right right");
     controls(window, [true, true]);
     window.simulate_keystrokes("shift-tab left left");
     controls(window, [false, true]);
-    window.simulate_keystrokes("tab enter");
+    activate(window, "enter");
     controls(window, [false, false]);
 }
 
