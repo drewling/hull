@@ -2,6 +2,12 @@
 
 Each release on the [Releases page](https://github.com/drewling/hull/releases) publishes its section from this file. Write for people who use Hull: what they can now do, what works better and what was fixed.
 
+## v0.1.1-beta.94 (2026-12-31) — Spot On
+
+### Improved
+
+- Find in chat now floats at the top right without shifting your conversation. Press Return or Shift-Return to move between matches, even in long replies and code blocks.
+
 ## v0.1.1-beta.93 (2026-12-31) — Spotlight
 
 ### Improved

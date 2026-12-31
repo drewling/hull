@@ -1094,23 +1094,6 @@ async fn wait_for_runs(
     .expect("the seat must start its runs");
 }
 
-/// Releases one gated call each time `provider` has made the next number of calls in `calls`, so
-/// each message it sends arrives during that call and gets a turn of its own.
-async fn follow_calls(
-    provider: &ScriptedProvider,
-    calls: std::ops::Range<usize>,
-    started: &tokio::sync::Notify,
-    release: &tokio::sync::Notify,
-) {
-    for count in calls {
-        started.notified().await;
-        while provider.request_count() < count {
-            tokio::task::yield_now().await;
-        }
-        release.notify_one();
-    }
-}
-
 fn notice(id: &str, to: &str, text: &str) -> hull_runtime::testing::Turn {
     tool_turn(
         id,
@@ -1151,22 +1134,30 @@ async fn a_result_the_lead_passed_on_reaches_hull_once() {
         ])
         .with_gate_at_call(2, reply_started.clone(), release_reply.clone()),
     );
-    let lead_provider = Arc::new(ScriptedProvider::new(vec![
-        tell("delegate", "Counter", "Count the beds"),
-        text_turn("I've asked the Counter"),
-        text_turn("Count only raised beds"),
-        text_turn("Verified: 2 beds"),
-    ]));
-    // The Counter asks the lead a question first: the lead's answer goes back to the Counter.
-    // Each of its messages is sent during the lead's last call, so each gets a turn of its own.
-    let (counter_started, release_counter) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    // Pair the calls before either side can send its message. Otherwise the lead's
+    // clarification can join the Counter's second call instead of starting its third.
+    let delegated = Arc::new(Notify::new());
+    let asking = Arc::new(Notify::new());
+    let clarifying = Arc::new(Notify::new());
+    let waiting = Arc::new(Notify::new());
+    let lead_provider = Arc::new(
+        ScriptedProvider::new(vec![
+            tell("delegate", "Counter", "Count the beds"),
+            text_turn("I've asked the Counter"),
+            text_turn("Count only raised beds"),
+            text_turn("Verified: 2 beds"),
+        ])
+        .with_gate_at_call(1, delegated.clone(), asking.clone())
+        .with_gate_at_call(2, clarifying.clone(), waiting.clone()),
+    );
     let counter_provider = Arc::new(
         ScriptedProvider::new(vec![
             assign_back("ask", "Lead", "Raised beds only?"),
             text_turn("Waiting for the lead"),
             text_turn("2 beds"),
         ])
-        .with_gate(counter_started.clone(), release_counter.clone()),
+        .with_gate_at_call(0, asking, delegated)
+        .with_gate_at_call(1, waiting, clarifying),
     );
     let garden = garden_with_counter(
         root.path(),
@@ -1179,7 +1170,6 @@ async fn a_result_the_lead_passed_on_reaches_hull_once() {
         tokio::join!(
             tell_hull(&garden.runtime, "How many beds? Wait until it is verified."),
             async {
-                follow_calls(&lead_provider, 2..5, &counter_started, &release_counter).await;
                 reply_started.notified().await;
                 release_reply.notify_one();
             }
