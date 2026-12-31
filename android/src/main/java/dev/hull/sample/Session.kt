@@ -6,32 +6,27 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-internal enum class Page { Connect, Compare, Connecting, Inbox, Question, Result }
+internal enum class Page { Inbox, Question }
 
 /** Rotation and Back keep the in-memory session. Each fixture has its own single-answer ledger. */
 internal class Session : ViewModel() {
-    var page by mutableStateOf(Page.Connect)
-    var history by mutableStateOf(false)
+    var page by mutableStateOf(Page.Inbox)
     var scenario by mutableStateOf(Scenario.Normal)
         private set
-    var rows by mutableStateOf(questions.map { Row(it, Scenario.Normal) })
+    var rows by mutableStateOf(fresh(Scenario.Normal))
         private set
     var active by mutableStateOf(rows.first())
         private set
 
-    fun connect() {
-        if (page != Page.Connecting) return
-        rows.forEach { it.approve() }
-        page = Page.Inbox
-    }
+    /** The row answered in the sheet just closed. It stays in Needs you long enough to be read. */
+    var lingering by mutableStateOf<Row?>(null)
 
     fun scenario(sample: Scenario) {
         if (rows.any { it.busy }) return
         scenario = sample
-        rows = questions.map { q ->
-            Row(q, if (q.previous == null) sample else Scenario.Normal).also { it.approve() }
-        }
-        history = sample == Scenario.Withdrawn
+        rows = fresh(sample)
+        active = rows.first()
+        lingering = null
     }
 
     fun reconnect() {
@@ -45,14 +40,13 @@ internal class Session : ViewModel() {
     }
 
     fun back() {
-        page = when (page) {
-            Page.Result -> Page.Question
-            Page.Question -> {
-                history = active.closed
-                Page.Inbox
-            }
-            else -> Page.Connect
-        }
+        if (page != Page.Question) return
+        if (active.decision is Decision.Recorded) lingering = active
+        page = Page.Inbox
+    }
+
+    private fun fresh(sample: Scenario) = questions.map { q ->
+        Row(q, sample).also { it.approve() }
     }
 
     inner class Row(val question: Question, sample: Scenario) {
@@ -63,17 +57,19 @@ internal class Session : ViewModel() {
             private set
         var choice by mutableStateOf<Int?>(null)
             private set
+        /** "Write your own" is the armed answer. Never true while a choice is. */
+        var own by mutableStateOf(false)
+            private set
         var sending by mutableStateOf(false)
             private set
         private var pending: Answer? = null
-        val result get() = if (decision is Decision.Recorded) host.result() else null
         val closed get() = decision is Decision.Recorded || decision == Decision.Withdrawn
         val busy get() = sending || decision == Decision.Checking
         val locked get() = busy || decision == Decision.NotReceived
-        // The pending command freezes the exact source shown during send, check and retry.
-        private val response get() = choice?.let { Response.Choice(it) }
-            ?: draft.takeIf { it.isNotBlank() }?.let { Response.Typed(it) }
-        val visibleDraft get() = if (locked && choice != null) "" else draft
+        /** Exactly what the screen shows as armed; a kept draft is not sent with a choice. */
+        private val response get() =
+            if (own) draft.takeIf { it.isNotBlank() }?.let { Response.Typed(it.trim()) }
+            else choice?.let { Response.Choice(it) }
         val canSend get() = !busy && (decision == Decision.NotReceived ||
             decision is Decision.Open && response != null)
 
@@ -93,12 +89,19 @@ internal class Session : ViewModel() {
             refresh()
         }
 
-        fun choose(index: Int) { if (!locked) choice = index }
-        fun type(text: String) {
+        fun choose(index: Int) {
+            if (locked) return
+            own = false
+            choice = index
+        }
+        fun write() {
             if (locked || !question.acceptsText) return
-            draft = text
+            own = true
             choice = null
         }
+        /** Back to the listed answers. Nothing is armed; the typed words are kept. */
+        fun list() { if (!locked) own = false }
+        fun type(text: String) { if (!locked && own) draft = text }
 
         fun send() {
             if (!canSend) return

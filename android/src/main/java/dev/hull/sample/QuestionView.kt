@@ -1,8 +1,14 @@
 package dev.hull.sample
 
-import androidx.compose.animation.core.*
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.*
 import androidx.compose.foundation.layout.*
@@ -18,26 +24,22 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable internal fun Glyph(kind: String, modifier: Modifier) {
-    val color = when (kind) { "back" -> colors.onSurface; "file" -> colors.onSurfaceVariant; else -> colors.tertiary }
+    val color = colors.onSurfaceVariant
     Canvas(modifier) {
         val w = size.width
         val stroke = w / 11
         fun line(x: Float, y: Float, x2: Float, y2: Float) =
             drawLine(color, Offset(x*w, y*w), Offset(x2*w, y2*w), stroke)
         when (kind) {
-            "back" -> {
-                line(.12f,.5f,.88f,.5f); line(.12f,.5f,.5f,.12f); line(.12f,.5f,.5f,.88f)
-            }
+            "check" -> { line(.12f,.55f,.38f,.8f); line(.38f,.8f,.9f,.24f) }
             "file" -> {
                 line(.2f,.08f,.2f,.92f); line(.2f,.92f,.82f,.92f); line(.82f,.92f,.82f,.34f)
                 line(.82f,.34f,.56f,.08f); line(.56f,.08f,.2f,.08f)
@@ -55,39 +57,26 @@ import androidx.compose.ui.unit.sp
     }
 }
 
-@Composable internal fun Spinner() {
-    val angle by rememberInfiniteTransition(label = "Hull").animateFloat(0f, 360f,
-        infiniteRepeatable(tween(1200, easing = LinearEasing)), label = "Waiting")
-    val ink = LocalContentColor.current
-    Canvas(Modifier.size(14.dp).graphicsLayer { rotationZ = angle }) {
-        val w = size.width
-        drawArc(ink, 0f, 180f, true, Offset(.2f*w, -.12f*w), Size(.6f*w, .64f*w))
-        drawRect(ink, Offset(.2f*w, .57f*w), Size(.6f*w, .42f*w))
-    }
-}
-
+/** One row of the answer group: radio at 20 dp, text at 52 dp. The armed one fills; no outline. */
 @Composable internal fun Option(label: String, selected: Boolean, enabled: Boolean = true,
-                                dim: Boolean = false, onClick: () -> Unit) {
+                                dim: Boolean = false, note: String? = null, inset: Dp = 12.dp,
+                                onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val fill by animateColorAsState(if (selected || pressed) colors.primaryContainer else colors.surfaceVariant,
-        tween(if (pressed) 45 else 140), label = "Choice fill")
-    val scale by animateFloatAsState(if (pressed) .985f else 1f,
-        spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy), label = "Choice press")
     val feedback = LocalHapticFeedback.current
-
-    Row(full.heightIn(min = 56.dp).graphicsLayer { scaleX = scale; scaleY = scale }
-        .alpha(if (dim && !pressed) .5f else 1f).clip(rounded)
-        .background(fill)
-        .then(if (selected || pressed) Modifier.border(1.dp, colors.primary, rounded) else Modifier)
+    val fill by animateColorAsState(if (selected) colors.primaryContainer else Color.Transparent, label = "Armed")
+    Row(full.heightIn(min = 52.dp).alpha(if (dim) .5f else 1f).background(fill)
         .selectable(selected, interaction, ripple(), enabled, Role.RadioButton) {
             if (!selected) feedback.performHapticFeedback(HapticFeedbackType.SegmentTick)
             onClick()
         }
-        .padding(horizontal = 14.dp, vertical = 10.dp),
+        .pressed(interaction).padding(start = 20.dp - inset, end = 20.dp - inset, top = 14.dp, bottom = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        RadioButton(selected, null, Modifier.size(18.dp))
-        Text(label, lineHeight = 20.sp)
+        RadioButton(selected, null, Modifier.size(20.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(label, fontSize = 14.sp, lineHeight = 20.sp)
+            if (note != null) Text(note, fontSize = 14.sp, lineHeight = 20.sp, color = colors.onSurfaceVariant,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
@@ -104,118 +93,144 @@ import androidx.compose.ui.unit.sp
         else "Last seen 14:10. Showing what was loaded.", true)
 }
 
-@Composable internal fun ColumnScope.QuestionView(row: Session.Row, shared: @Composable (String) -> Modifier,
-                                                reconnect: () -> Unit, result: () -> Unit) {
+/** A 20 dp icon column at 20 dp, then content at 52 dp, the sheet's two edges. */
+@Composable private fun Edge(icon: String?, line: Dp = 16.dp, content: @Composable ColumnScope.() -> Unit) {
+    Row(full.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.width(20.dp).height(line), Alignment.Center) {
+            if (icon != null) Glyph(icon, Modifier.size(16.dp))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable internal fun ColumnScope.QuestionView(row: Session.Row, reconnect: () -> Unit, done: () -> Unit) {
     val q = row.question
     val state = row.decision
     val feedback = LocalHapticFeedback.current
-    var previous by remember { mutableStateOf(state) }
-    val scroll = rememberScrollState()
-    val focus = LocalFocusManager.current
-    LaunchedEffect(state) {
+    var previous by remember(row) { mutableStateOf(state) }
+    val scroll = remember(row) { ScrollState(0) }
+    LaunchedEffect(row, state) {
         if (state is Decision.Recorded && previous !is Decision.Recorded && !state.elsewhere) {
             feedback.performHapticFeedback(HapticFeedbackType.Confirm)
         }
+        if (previous != state) scroll.scrollTo(0)
         previous = state
-        scroll.scrollTo(0)
     }
-    Column(full.weight(1f).verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        when (state) {
-            Decision.Checking -> Notice("Checking whether your answer arrived",
-                "Hull is asking Office Mac about the same answer. Nothing is sent twice.")
-            Decision.NotReceived -> Notice("Your answer didn’t arrive", "Retry sends the same answer once.", true)
-            Decision.Withdrawn -> Notice("Question withdrawn", if (q == questions.first()) "Reviewer withdrew it: the 07:10 crew was confirmed." else "${q.seat} withdrew this question.")
-            Decision.Offline -> OfflineNotice(true)
-            Decision.Conflict -> Notice("Question changed", "Your answer was not sent. Refresh the Inbox.")
-            is Decision.Recorded -> if (state.elsewhere) Notice("Already answered",
-                "Another device answered first. Your answer was not sent.")
-            is Decision.Open -> Unit
+    // Writing takes the group's place, so nothing is left half cut above the keyboard.
+    val writing = row.own && !row.closed
+    // Set by the tap that arms writing, so reopening the sheet does not raise the keyboard.
+    var raise by remember(row) { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    // With large text the body outgrows the space above the keyboard; keep the field whole.
+    val typing = writing && WindowInsets.isImeVisible
+    LaunchedEffect(typing, scroll.maxValue) { if (typing) scroll.scrollTo(scroll.maxValue) }
+    Column(full.weight(1f, fill = false).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        val notice: (@Composable () -> Unit)? = when (state) {
+            Decision.Checking -> { { Notice("Checking whether your answer arrived",
+                "Hull is asking Office Mac about the same answer. Nothing is sent twice.") } }
+            Decision.NotReceived -> { { Notice("Your answer didn’t arrive", "Retry sends the same answer once.", true) } }
+            Decision.Withdrawn -> { { Notice("Question withdrawn", if (q == questions.first())
+                "Reviewer withdrew it: the 07:10 crew was confirmed." else "${q.seat} withdrew this question.") } }
+            Decision.Offline -> { {
+                OfflineNotice(true)
+                TextButton(reconnect, full) { Text("Try again") }
+            } }
+            Decision.Conflict -> { { Notice("Question changed", "Your answer was not sent. Refresh the Inbox.") } }
+            is Decision.Recorded -> if (state.elsewhere) {
+                { Notice("Already answered", "Another device answered first. Your answer was not sent.") }
+            } else null
+            is Decision.Open -> null
         }
-        if (state == Decision.Offline) TextButton(reconnect, full) { Text("Try again") }
-        Heading(q.title, shared(q.title))
+        if (notice != null) Column(Modifier.padding(horizontal = 20.dp)) { notice() }
         if (state is Decision.Recorded) {
-            Column(full.then(announce).background(colors.surfaceVariant, rounded).padding(12.dp)) {
-                Caption(when {
-                    state.elsewhere -> "Answered on Office Mac · 2m ago"
-                    q.previous != null -> "You answered ${q.age} ago"
-                    else -> "You answered just now"
-                })
-                Text(q.label(state.answer.response), style = MaterialTheme.typography.bodyMedium)
-            }
-            row.result?.let {
-                Row(full.heightIn(min = 48.dp).clip(rounded).border(1.dp, colors.outline, rounded)
-                    .clickable(role = Role.Button, onClick = result).padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Glyph("file", Modifier.size(16.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Result · ${it.title}", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    Text("›", color = colors.onSurfaceVariant)
+            Edge("check") {
+                Column(announce) {
+                    Caption(if (state.elsewhere) "Answered on Office Mac · 2m ago" else "Sent to Office Mac · just now")
+                    Text(q.label(state.answer.response), fontSize = 14.sp, lineHeight = 20.sp)
                 }
             }
-        } else {
-            Column(full.background(colors.surfaceVariant, rounded).semantics(mergeDescendants = true) {}
-                .padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Glyph("file", Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
+        } else if (q.excerpt.isNotEmpty()) {
+            Box(Modifier.semantics(mergeDescendants = true) {}) {
+                Edge("file") {
                     Caption("${q.file} · read only")
-                }
-                Row(full.height(IntrinsicSize.Min)) {
-                    Spacer(Modifier.width(2.dp).fillMaxHeight().background(colors.outline))
-                    Text("“${q.excerpt}”", Modifier.padding(start = 12.dp), lineHeight = 21.sp)
-                }
-            }
-        }
-        if (!row.closed) {
-            Text("Choose an answer", style = MaterialTheme.typography.labelLarge)
-            Column(full.selectableGroup(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                q.choices.forEachIndexed { i, label ->
-                    Option(label, row.choice == i, !row.locked, row.busy || (row.choice == null && row.draft.isNotBlank())) {
-                        focus.clearFocus()
-                        row.choose(i)
-                    }
+                    val bar = colors.outline
+                    Text("“${q.excerpt}”", Modifier.drawBehind {
+                        drawRect(bar, size = Size(2.dp.toPx(), size.height))
+                    }.padding(start = 12.dp), fontSize = 14.sp, lineHeight = 20.sp)
                 }
             }
         }
+        if (writing) Own(row, raise) { raise = false } else if (!row.closed) Answers(row) { raise = true }
     }
-    if (!row.closed) Composer(row)
+    // More below the fold: a hairline says so.
+    if (scroll.canScrollForward) HorizontalDivider(color = colors.outline)
+    val label = when {
+        row.closed -> "Done"
+        row.sending -> "Sending"
+        state == Decision.Checking -> "Checking"
+        state == Decision.NotReceived -> "Retry"
+        row.own -> if (row.draft.isBlank()) "Write your answer" else "Send my words"
+        row.choice != null -> "Send this choice"
+        else -> "Choose an answer"
+    }
+    val touch = remember { MutableInteractionSource() }
+    val armed = row.closed || row.canSend
+    Button({ if (row.closed) done() else { focus.clearFocus(); row.send() } },
+        full.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+            .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 12.dp)
+            .heightIn(min = 56.dp).pressed(touch).then(announce),
+        enabled = armed, interactionSource = touch,
+        // Unarmed it is a plain label, so only a button that will send looks like one.
+        colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = colors.onPrimary,
+            disabledContainerColor = Color.Transparent, disabledContentColor = colors.onSurfaceVariant)) {
+        if (row.busy) { Spinner(); Spacer(Modifier.width(8.dp)) }
+        Text(label, fontSize = 16.sp)
+    }
 }
 
-@Composable private fun Composer(row: Session.Row) {
-    val focus = LocalFocusManager.current
-    var focused by remember { mutableStateOf(false) }
-    HorizontalDivider(color = colors.outline)
-    if (row.question.acceptsText && row.choice == null && row.draft.isNotBlank() && !row.locked) {
-        Box(full.padding(start = 16.dp, top = 10.dp, end = 16.dp)) {
-            Caption("Sends your words instead of a choice")
+/** One radio group on one surface, so it reads as one choice. */
+@Composable private fun Answers(row: Session.Row, writes: () -> Unit) {
+    val q = row.question
+    val kept = row.draft.takeIf { it.isNotBlank() }?.let { "Not sending: $it" }
+    Column(full.padding(horizontal = 12.dp).clip(RoundedCornerShape(16.dp)).background(colors.surfaceVariant)
+        .selectableGroup()) {
+        q.choices.forEachIndexed { i, label ->
+            if (i > 0) HorizontalDivider(Modifier.padding(start = 40.dp), color = colors.outline)
+            Option(label, row.choice == i, !row.locked, row.busy) { row.choose(i) }
+        }
+        if (q.acceptsText) {
+            HorizontalDivider(Modifier.padding(start = 40.dp), color = colors.outline)
+            Option("Write your own", row.own, !row.locked, row.busy, kept) {
+                writes()
+                row.write()
+            }
         }
     }
-    Row(full.padding(horizontal = 16.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        val custom = row.question.acceptsText
-        if (custom) BasicTextField(row.visibleDraft, row::type,
-            modifier = Modifier.weight(1f).heightIn(min = 48.dp).onFocusChanged { focused = it.isFocused }
-                .border(1.dp, if (focused) colors.primary else colors.outline, RoundedCornerShape(24.dp))
-                .alpha(if (row.choice != null || row.busy) .5f else 1f)
-                .semantics { contentDescription = "Write an answer" },
-            readOnly = row.locked, maxLines = 3,
-            textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
-            cursorBrush = SolidColor(colors.primary), decorationBox = { input ->
-                Box(full.padding(horizontal = 16.dp, vertical = 10.dp), Alignment.CenterStart) {
-                    if (row.visibleDraft.isEmpty()) Text("Write an answer", color = colors.onSurfaceVariant)
-                    input()
-                }
-            })
-        val label = when {
-            row.sending -> "Sending"
-            row.decision == Decision.Checking -> "Checking"
-            row.decision == Decision.NotReceived -> "Retry"
-            else -> "Answer"
+}
+
+/** The field in place of the group. The listed answers are one tap away and the words are kept. */
+@Composable private fun Own(row: Session.Row, raise: Boolean, raised: () -> Unit) {
+    val focus = remember { FocusRequester() }
+    val manager = LocalFocusManager.current
+    LaunchedEffect(raise) {
+        if (raise) {
+            focus.requestFocus()
+            raised()
         }
-        Action(label, if (custom) announce else full.then(announce), enabled = row.canSend, loading = row.busy) {
-            focus.clearFocus()
-            row.send()
+    }
+    Column(full) {
+        Text("Your answer", Modifier.padding(start = 52.dp, bottom = 6.dp), fontSize = 12.sp,
+            color = colors.onSurfaceVariant)
+        BasicTextField(row.draft, row::type, full.padding(horizontal = 12.dp).focusRequester(focus)
+            .alpha(if (row.busy) .5f else 1f).semantics { contentDescription = "Your answer" }
+            .border(1.dp, colors.outline, RoundedCornerShape(16.dp))
+            .padding(start = 40.dp, end = 16.dp, top = 16.dp, bottom = 16.dp),
+            readOnly = row.locked, maxLines = 4,
+            textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
+            cursorBrush = SolidColor(colors.primary))
+        if (!row.locked) TextButton({ manager.clearFocus(); row.list() }, Modifier.padding(start = 40.dp)) {
+            Text("Choose a listed answer", fontSize = 12.sp)
         }
     }
 }

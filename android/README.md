@@ -1,8 +1,8 @@
 # Hull Sample for Android
 
-A debug-only Kotlin/Compose walkthrough for [#7971](https://github.com/drewling/hull/issues/7971). **Office Mac is an in-memory example.** There is no network access, real pairing, message delivery, agent run, push registration or phone credential. Use fictional answers. Starting a new process resets the session. [Host requirements](HOST.md) describe what a real computer would need to provide.
+A debug-only Kotlin/Compose interaction study for [#7971](https://github.com/drewling/hull/issues/7971): Inbox → question → answer → back ([design](../docs/design/screens/android-study.md)). **Office Mac is an in-memory example.** There is no network access, pairing, message delivery, agent run, push or phone credential. Use fictional answers; a new process resets the session. [Host requirements](HOST.md) describe what a real computer would need to provide.
 
-## Run on a disposable emulator
+## Run
 
 Use JDK 17 and the Android SDK with platform 35, build-tools 35.0.0 and platform-tools. Set `ANDROID_HOME` and `JAVA_HOME`. From this folder:
 
@@ -20,8 +20,6 @@ This is a standalone Gradle build. The macOS and Windows builds do not depend on
 
 ## Walk through it
 
-Start pairing, compare the sample code, then tap **Approve as Mac** in the sample tray. In **Needs you**, open the timetable question. Select an option or write an answer. Only the selected source is submitted. **Sending** is local; the recorded panel appears only after the sample host confirms. Open **Result** for the simulated outcome. The photo question accepts preset options only.
+Open a question in **Needs you**. It grows out of its card. Arm one answer: a choice, or **Write your own**. Only the armed one is sent; typed words are kept while a choice is armed. Drag the sheet down, tap outside it or use Back to return to the same card; a draft survives.
 
-- System Back dismisses the keyboard first, then returns to Inbox with the draft intact. From Result, Back returns to the recorded answer, then Answered. From pairing it cancels. At Inbox Android handles leaving the app.
-- Pull to refresh. **Scenario** in the tray starts a fresh session of fixtures, replacing previous answers and drafts. **Offline** keeps the loaded questions; Try again simulates reconnect without sending. **Lost confirmation** checks the original ID. **Not received** offers Retry only after that check. **Already answered** simulates another device winning at submit. **Withdrawn** opens Answered with read-only explanations.
-- The tablet layout is intentionally single-pane. No desktop host, cross-process persistence, real task continuation or lock-screen actions are part of the sample.
+The **Sample** chip picks what the pretend computer does next: offline, lost confirmation, not received, already answered or withdrawn. It starts fresh sample questions.

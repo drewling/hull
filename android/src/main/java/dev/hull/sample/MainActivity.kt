@@ -1,13 +1,28 @@
-@file:OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class,
-    androidx.compose.material3.ExperimentalMaterial3Api::class)
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package dev.hull.sample
 
 import android.os.Bundle
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.AnimatedVisibility
+import android.animation.ValueAnimator
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.*
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.*
-import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectableGroup
@@ -19,8 +34,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import android.animation.ValueAnimator
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -29,7 +42,6 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.viewmodel.compose.viewModel
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -69,202 +81,144 @@ internal val announce = Modifier.semantics { liveRegion = LiveRegionMode.Polite 
         fontWeight = FontWeight.Medium)
 }
 
-@Composable internal fun Action(label: String, modifier: Modifier = Modifier, primary: Boolean = true,
-                                enabled: Boolean = true, loading: Boolean = false, click: () -> Unit) {
-    Button(click, modifier.heightIn(min = 48.dp), enabled = enabled,
-        colors = ButtonDefaults.buttonColors(
-            containerColor = if (primary) colors.primary else colors.secondaryContainer,
-            contentColor = if (primary) colors.onPrimary else colors.onSurface,
-            disabledContainerColor = colors.surfaceVariant,
-            disabledContentColor = colors.onSurfaceVariant),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
-        if (loading) { Spinner(); Spacer(Modifier.width(6.dp)) }
-        Text(label, fontSize = 14.sp)
-    }
-}
-
 @Composable private fun Hull(session: Session) {
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) dark else light) {
         Surface(Modifier.fillMaxSize()) {
             val listScroll = rememberScrollState()
-            val navigation = remember { SeekableTransitionState(session.page) }
-            val transition = rememberTransition(navigation, "Inbox journey")
-            LaunchedEffect(session.page) { navigation.animateTo(session.page) }
             val focus = LocalFocusManager.current
-            PredictiveBackHandler(session.page !in listOf(Page.Connect, Page.Inbox)) { events ->
-                val from = session.page
-                val previous = when (from) {
-                    Page.Question -> Page.Inbox
-                    Page.Result -> Page.Question
-                    else -> Page.Connect
+            val scope = rememberCoroutineScope()
+            val motion = remember { SheetMotion(scope) }
+            val origins = remember { mutableStateMapOf<String, Rect>() }
+            val open = session.page == Page.Question
+            val row = session.active
+            val close = { focus.clearFocus(); session.back() }
+            Box {
+                Box(if (open) Modifier.clearAndSetSemantics {} else Modifier) {
+                    Inbox(session, listScroll, origins, hidden = row.takeIf { open || motion.present },
+                        returned = row.takeIf { !open && !motion.present })
                 }
-                try {
-                    events.collect { if (ValueAnimator.areAnimatorsEnabled()) navigation.seekTo(it.progress, previous) }
-                    session.back()
-                } catch (cancel: CancellationException) {
-                    navigation.animateTo(from)
-                }
-            }
-            SharedTransitionLayout(Modifier.safeDrawingPadding().imePadding()) {
-                transition.AnimatedContent(transitionSpec = {
-                    fadeIn(tween(180)) togetherWith fadeOut(tween(120))
-                }) { page ->
-                    val shared: @Composable (String) -> Modifier = { key ->
-                        Modifier.sharedBounds(rememberSharedContentState(key), this@AnimatedContent,
-                            boundsTransform = { _, _ -> tween(240) })
-                    }
-                    Column(Modifier.fillMaxSize()) {
-                        val row = session.active
-                        val detail = page == Page.Question || page == Page.Result
-                        val title = when (page) {
-                            Page.Compare -> "Compare codes"
-                            Page.Question -> row.question.seat
-                            else -> page.name
-                        }
-                        val subtitle = when {
-                            detail -> "Launch · Office Mac"
-                            page == Page.Connect -> "Private preview"
-                            else -> "Office Mac"
-                        }
-                        Row(full.heightIn(min = 72.dp).padding(end = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            if (page == Page.Inbox || page == Page.Connect) Spacer(Modifier.width(16.dp))
-                            else IconButton({ focus.clearFocus(); session.back() },
-                                Modifier.semantics { contentDescription = "Back" }) {
-                                Glyph("back", Modifier.size(22.dp))
-                            }
-                            Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (page == Page.Question) {
-                                        Glyph(title, shared("seat:${row.question.title}").size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                    }
-                                    Text(title, Modifier.semantics { heading() }, fontSize = 18.sp,
-                                        fontWeight = FontWeight.Medium)
-                                }
-                                Caption(subtitle)
-                            }
-                            val ink = colors.onSurfaceVariant
-                            Box(Modifier.drawBehind {
-                                drawRoundRect(ink, cornerRadius = androidx.compose.ui.geometry.CornerRadius(12.dp.toPx()),
-                                    style = Stroke(1.dp.toPx(), pathEffect = sampleDash()))
-                            }.padding(horizontal = 10.dp, vertical = 4.dp)) { Caption("Sample") }
-                        }
-                        when (page) {
-                            Page.Inbox -> Inbox(session, listScroll, shared)
-                            Page.Question -> QuestionView(row, shared, session::reconnect) { session.page = Page.Result }
-                            Page.Result -> row.result?.let { result ->
-                                Column(full.verticalScroll(rememberScrollState()).padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Heading(result.title)
-                                    Caption("From ${row.question.seat} · just now")
-                                    Text(result.body)
-                                }
-                            }
-                            else -> Pairing(page, session)
-                        }
-                    }
+                Sheet(motion, open, row, { origins[row.question.title] }, close, { session.open(row) }) { drag ->
+                    val title = remember { FocusRequester() }
+                    LaunchedEffect(row, open) { if (open) title.requestFocus() }
+                    RowHeader(row, drag.focusRequester(title).focusable(),
+                        note = "${row.question.seat} · Launch".takeIf { row.decision is Decision.Recorded })
+                    QuestionView(row, session::reconnect, close)
                 }
             }
         }
     }
 }
 
-@Composable private fun ColumnScope.Pairing(page: Page, session: Session) {
-    val waiting = page == Page.Connecting
-    Column(full.weight(1f).verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        if (page == Page.Connect) {
-            Heading("Answer Hull from your phone")
-            Text("Pair with the computer running your project. This sample has no network: nothing is sent anywhere.", color = colors.onSurfaceVariant)
-        } else {
-            if (waiting) Row(announce, verticalAlignment = Alignment.CenterVertically) {
-                Spinner(); Spacer(Modifier.width(12.dp)); Text("Waiting for approval on Office Mac")
-            } else Text("Check that Office Mac shows the same code.")
-            Text(SampleHost.CODE, Modifier.align(Alignment.CenterHorizontally),
-                fontSize = 40.sp, lineHeight = 48.sp)
+/** The one title: the same in the list and in the sheet, so it only ever moves. */
+@Composable internal fun RowHeader(row: Session.Row, modifier: Modifier = Modifier, note: String? = null,
+                                  answered: Boolean = false) {
+    val q = row.question
+    // Two edges: the icon sits in a 20 dp column at 20 dp, every text starts at 52 dp.
+    Row(full.then(modifier).padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.width(20.dp).height(24.dp), Alignment.Center) {
+            Glyph(if (answered) "check" else q.seat, Modifier.size(16.dp))
         }
-    }
-    Column(full.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (page == Page.Connect) Action("Start pairing", full) { session.page = Page.Compare }
-        else {
-            if (!waiting) Action("The codes match", full) { session.page = Page.Connecting }
-            TextButton(session::back, full) { Text("Cancel") }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(q.title, Modifier.semantics { heading() }, fontSize = 18.sp, lineHeight = 24.sp,
+                fontWeight = FontWeight.Medium)
+            Text(note ?: "${q.seat} · Launch · ${q.age}", fontSize = 12.sp, lineHeight = 16.sp,
+                color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-    }
-    if (page == Page.Connect) SampleTray("nothing leaves this phone")
-    else SampleTray("stands in for the Mac") {
-        Action("Approve as Mac", primary = false, enabled = waiting) { session.connect() }
     }
 }
 
-private fun androidx.compose.ui.unit.Density.sampleDash() =
-    PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))
-
-@Composable private fun SampleTray(message: String, action: @Composable () -> Unit = {}) {
-    val outline = colors.outline
-    Row(full.background(colors.surfaceVariant).drawBehind {
-        drawLine(outline, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx(), pathEffect = sampleDash())
-    }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.weight(1f)) { Caption("Sample only · $message") }
-        action()
-    }
+/** A control gives a little under the finger and springs back. */
+@Composable internal fun Modifier.pressed(source: MutableInteractionSource): Modifier {
+    val down by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (down && ValueAnimator.areAnimatorsEnabled()) .97f else 1f,
+        spring(.6f, 700f), label = "Press")
+    return graphicsLayer { scaleX = scale; scaleY = scale }
 }
 
-@Composable private fun ColumnScope.Inbox(session: Session, scroll: ScrollState, shared: @Composable (String) -> Modifier) {
+@Composable private fun Inbox(session: Session, scroll: ScrollState, origins: MutableMap<String, Rect>,
+                              hidden: Session.Row?, returned: Session.Row?) {
     var menu by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val rows = session.rows.filter { it.closed == session.history }
-    val waiting = session.rows.count { !it.closed }
-    PullToRefreshBox(refreshing, {
-        scope.launch {
-            refreshing = true
-            session.rows.forEach { it.refresh() }
-            delay(300)
-            refreshing = false
-        }
-    }, modifier = Modifier.weight(1f)) {
-        Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
-            Row(full.padding(horizontal = 40.dp).clip(RoundedCornerShape(28.dp)).background(colors.surfaceVariant)) {
-                listOf(false, true).forEach { history ->
-                    val selected = history == session.history
-                    Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(28.dp))
-                        .background(if (selected) colors.secondaryContainer else Color.Transparent)
-                        .clickable(role = Role.Tab) { session.history = history }
-                        .semantics { this.selected = selected }.padding(8.dp), Alignment.Center) {
-                        Text(if (history) "Answered" else if (waiting > 0) "Needs you   $waiting" else "Needs you",
-                            style = MaterialTheme.typography.labelLarge)
-                    }
-                }
-            }
-            if (session.rows.any { it.decision == Decision.Offline }) {
-                Box(full.padding(16.dp)) { OfflineNotice(false) }
-            }
-            rows.forEach { row ->
-                val q = row.question
-                Row(full.clickable { session.open(row) }.padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Glyph(q.seat, shared("seat:${q.title}").size(16.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(q.title, shared(q.title), style = MaterialTheme.typography.titleSmall)
-                        Caption("${q.seat} · Launch")
-                    }
-                    Caption(q.age)
-                }
-                HorizontalDivider(color = colors.outline)
-            }
-            if (rows.isEmpty()) Column(full.padding(16.dp)) {
-                Text("Nothing waiting on you", style = MaterialTheme.typography.titleSmall)
-                Caption("Questions for you will appear here.")
-            }
+    val waiting = session.rows.count { it.decision !is Decision.Recorded }
+    LaunchedEffect(session.lingering) {
+        if (session.lingering != null) {
+            delay(1200)
+            session.lingering = null
         }
     }
-    SampleTray("Office Mac is simulated") {
-        val label = if (session.scenario == Scenario.Normal) "Scenario" else session.scenario.label
-        Action(label, Modifier.semantics { contentDescription = "Sample scenario" },
-            primary = false, enabled = session.rows.none { it.busy }) { menu = true }
+    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+        Row(full.padding(horizontal = 20.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Inbox", Modifier.semantics { heading() }, fontSize = 36.sp, lineHeight = 44.sp)
+                Caption(if (waiting == 0) "Office Mac" else "$waiting need you · Office Mac")
+            }
+            val ink = colors.onSurfaceVariant
+            Box(Modifier.heightIn(min = 48.dp)
+                .clickable(role = Role.Button, enabled = session.rows.none { it.busy }) { menu = true }
+                .semantics { contentDescription = "Sample scenario" }, Alignment.Center) {
+                Box(Modifier.drawBehind {
+                    drawRoundRect(ink, cornerRadius = CornerRadius(12.dp.toPx()), style = Stroke(1.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))))
+                }.padding(horizontal = 10.dp, vertical = 4.dp)) {
+                    Caption(if (session.scenario == Scenario.Normal) "Sample" else "Sample · ${session.scenario.label}")
+                }
+            }
+        }
+        PullToRefreshBox(refreshing, {
+            scope.launch {
+                refreshing = true
+                session.rows.forEach { it.refresh() }
+                delay(300)
+                refreshing = false
+            }
+        }, modifier = Modifier.weight(1f)) {
+            Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
+                if (session.rows.any { it.decision == Decision.Offline }) {
+                    Box(full.padding(16.dp)) { OfflineNotice(false) }
+                }
+                var any = false
+                session.rows.forEach { row ->
+                    val listed = row.decision !is Decision.Recorded || row == session.lingering || row == hidden
+                    any = any || listed
+                    key(row) {
+                        AnimatedVisibility(listed, enter = EnterTransition.None,
+                            exit = if (ValueAnimator.areAnimatorsEnabled()) shrinkVertically() else ExitTransition.None) {
+                            val touch = remember { MutableInteractionSource() }
+                            val focus = remember { FocusRequester() }
+                            var opened by remember { mutableStateOf(false) }
+                            LaunchedEffect(returned) {
+                                if (returned == row && opened) {
+                                    opened = false
+                                    focus.requestFocus()
+                                }
+                            }
+                            val answered = row == session.lingering
+                            Column {
+                            Box(full.onGloballyPositioned {
+                                origins[row.question.title] = Rect(it.positionInRoot(), it.size.toSize())
+                            }.graphicsLayer { alpha = if (row == hidden) 0f else 1f }
+                                .pressed(touch).background(if (answered) colors.secondaryContainer else colors.surface)
+                                .focusRequester(focus).clickable(touch, ripple()) {
+                                    opened = true
+                                    session.open(row)
+                                }) {
+                                val decision = row.decision
+                                RowHeader(row, answered = answered, note = if (answered && decision is Decision.Recorded)
+                                    "Answered just now · ${row.question.label(decision.answer.response)}" else null)
+                            }
+                            HorizontalDivider(Modifier.padding(start = 52.dp), color = colors.outline)
+                            }
+                        }
+                    }
+                }
+                if (!any) Column(full.padding(20.dp)) {
+                    Text("Nothing waiting on you", style = MaterialTheme.typography.titleSmall)
+                    Caption("Questions for you will appear here.")
+                }
+            }
+        }
     }
     if (menu) ModalBottomSheet({ menu = false }, containerColor = colors.surface,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {

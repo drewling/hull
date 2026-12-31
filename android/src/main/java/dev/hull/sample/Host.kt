@@ -6,7 +6,6 @@ import java.util.UUID
 internal interface Host {
     fun approve(code: String): Boolean
     fun read(): Decision
-    fun result(): Result?
     fun reconnect()
     fun answer(command: Answer): Decision
     fun check(id: UUID): Decision
@@ -40,20 +39,7 @@ internal class SampleHost(private val scenario: Scenario, private val question: 
     private var approved = false
     private var reachable = scenario != Scenario.Offline
     private val open = Decision.Open(1)
-    private var current: Decision = question.previous?.let { Decision.Recorded(Answer(1, Response.Choice(it))) } ?: open
-
-    override fun result(): Result? {
-        check(approved)
-        val receipt = current as? Decision.Recorded ?: return null
-        if (receipt.elsewhere || question.previous != null) return null
-        return when {
-            question == questions.first() && receipt.answer.response == Response.Choice(0) -> Result(
-                "Timetable published", "Published the spring timetable with Sunday sailings from 5 April. Only the 07:10 return is marked provisional; every other sailing is confirmed.")
-            question == questions.first() && receipt.answer.response == Response.Choice(1) -> Result(
-                "Publication on hold", "The timetable is on hold until the crew for the 07:10 return is confirmed.")
-            else -> Result("Launch notes updated", "Added your answer to the review notes: “${question.label(receipt.answer.response)}”")
-        }
-    }
+    private var current: Decision = open
 
     override fun approve(code: String): Boolean {
         if (approved || code != CODE) return false

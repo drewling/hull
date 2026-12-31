@@ -1,111 +1,152 @@
 package dev.hull.sample
 
+import androidx.activity.BackEventCompat
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.test.platform.app.InstrumentationRegistry
+import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
 class JourneyTest {
     @get:Rule val app = createAndroidComposeRule<MainActivity>()
+    private val question = questions.first()
+    private val choice = question.choices.first()
+
     private fun text(label: String) = app.onNodeWithText(label)
     private fun tap(label: String) = text(label).performClick()
+    private fun row() = tap(question.title)
+    private val sheet get() = app.onNodeWithTag("sheet")
+    private val field get() = app.onNode(hasSetTextAction())
     private fun await(label: String) = app.waitUntil(7000) {
         app.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
     }
-    private fun connect() {
-        tap("Start pairing")
-        text("Approve as Mac").assertIsNotEnabled()
-        tap("The codes match")
-        tap("Approve as Mac")
-    }
-    private fun scenario(name: String) {
-        tap("Scenario")
-        text("Withdrawn").assertIsDisplayed()
-        tap(name)
-    }
+    private fun armed() = app.onAllNodes(isSelected() and
+        SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
     private fun back() {
-        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(4)
+        app.runOnUiThread { app.activity.onBackPressedDispatcher.onBackPressed() }
         app.waitForIdle()
     }
-    private val field get() = app.onNode(hasSetTextAction())
-    private val question = questions.first()
-
-    @Test fun answerOnceAndReturnToHistory() {
-        connect()
-        tap(question.title)
-        text("Answer").assertIsNotEnabled()
-        val evidence = app.onNodeWithText(question.excerpt, substring = true, useUnmergedTree = true)
-            .assertIsDisplayed().getUnclippedBoundsInRoot()
-        val label = text("Choose an answer").getUnclippedBoundsInRoot()
-        val option = text(question.choices.first()).getUnclippedBoundsInRoot()
-        // Allow rounding at fractional display densities. Neither gap should grow with screen height.
-        check(label.top - evidence.bottom in 26.dp..30.dp) // 12 dp inside card + 16 dp between blocks
-        check(option.top - label.bottom in 14.dp..18.dp)
-        tap(question.choices.first())
-        tap("Answer")
-        await("You answered just now")
-        text("Answer").assertDoesNotExist()
-        tap("Result · Timetable published")
-        text("Timetable published").assertIsDisplayed()
-        back()
-        text("You answered just now").assertIsDisplayed()
-        back()
-        text("Answered").assertIsSelected()
-        tap(question.title)
-        text("Answer").assertDoesNotExist()
+    private fun gesture(progress: Float? = null, end: String? = null) {
+        app.runOnUiThread {
+            val dispatcher = app.activity.onBackPressedDispatcher
+            val event = BackEventCompat(0f, 0f, progress ?: 0f, BackEventCompat.EDGE_LEFT)
+            when {
+                end == "start" -> dispatcher.dispatchOnBackStarted(event)
+                end == "cancel" -> dispatcher.dispatchOnBackCancelled()
+                end == "commit" -> dispatcher.onBackPressed()
+                else -> dispatcher.dispatchOnBackProgressed(event)
+            }
+        }
+        app.waitForIdle()
     }
 
-    @Test fun draftAndSelectionAreSeparateAndSetOnlyHasNoComposer() {
-        connect()
-        tap(questions[1].title)
+    @Test fun exactlyOneAnswerIsArmedAndOnlyThatOneIsSent() {
+        row()
+        text("Choose an answer").assertIsDisplayed()
+        armed().assertCountEquals(0)
+        tap(choice)
+        text("Send this choice").assertIsDisplayed()
+        tap("Write your own")
+        armed().assertCountEquals(0) // the field is the armed answer; no choice is on screen
+        text("Write your answer").assertIsDisplayed()
+        field.performTextInput("Publish on Monday")
+        text("Send my words").assertIsDisplayed()
+        // Writing takes the group's place; going back keeps the words and arms nothing.
+        text(choice).assertDoesNotExist()
+        tap("Choose a listed answer")
+        armed().assertCountEquals(0)
         field.assertDoesNotExist()
-        back()
-        tap(question.title)
+        tap(question.choices[1])
+        armed().assertCountEquals(1)
+        app.onNodeWithText("Not sending: Publish on Monday", substring = true, useUnmergedTree = true).assertExists()
+        tap("Send this choice")
+        await("Done")
+        text(question.choices[1]).assertIsDisplayed()
+        app.onNodeWithText("Publish on Monday", substring = true).assertDoesNotExist()
+        app.mainClock.autoAdvance = false
+        tap("Done")
+        app.mainClock.advanceTimeBy(700)
+        text("Answered just now · ${question.choices[1]}").assertExists()
+        app.mainClock.autoAdvance = true
+        // Then the card leaves and the count follows.
+        app.waitUntil(7000) { app.onAllNodesWithText(question.title).fetchSemanticsNodes().isEmpty() }
+        text("2 need you · Office Mac").assertIsDisplayed()
+    }
+
+    @Test fun backReturnsToTheSameRowAndKeepsTheDraft() {
+        val before = text(question.title).getUnclippedBoundsInRoot()
+        row()
+        tap("Write your own")
         field.performTextInput("Hold")
-        app.onNodeWithContentDescription("Back").performClick()
-        tap(question.title)
+        app.waitForIdle()
+        back() // the keyboard first, when it is up
+        if (app.onAllNodesWithTag("sheet").fetchSemanticsNodes().isNotEmpty()) back()
+        sheet.assertDoesNotExist()
+        val after = text(question.title).getUnclippedBoundsInRoot()
+        assertTrue("row moved: $before -> $after", before.top == after.top)
+        row()
         field.assertTextContains("Hold")
-        tap(question.choices.first())
-        field.assertTextContains("Hold")
-        field.performTextReplacement("Hold publication")
-        text(question.choices.first()).assertIsNotSelected()
-        tap("Answer")
-        await("You answered just now")
-        text("Hold publication").assertIsDisplayed()
+        text(choice).assertDoesNotExist()
     }
 
-    @Test fun reselectingAfterTypingSendsOnlyTheVisibleChoice() {
-        connect()
-        scenario("Not received")
-        tap(question.title)
-        val choice = question.choices.first()
-        tap(choice)
-        field.performTextInput("Publish on Monday instead")
-        text(choice).assertIsNotSelected()
-        tap(choice)
-        text(choice).assertIsSelected()
-        tap("Answer")
-        await("Retry")
-        text(choice).assertIsSelected()
-        text("Publish on Monday instead").assertDoesNotExist()
-        tap("Retry")
-        await("You answered just now")
-        text(choice).assertIsDisplayed()
-        text("Publish on Monday instead").assertDoesNotExist()
+    @Test fun backGestureFollowsTheFingerAndCanBeReversed() {
+        row()
+        val rest = sheet.getUnclippedBoundsInRoot()
+        gesture(end = "start")
+        gesture(1f)
+        val away = sheet.fetchSemanticsNode()
+        val held = text("Choose an answer").getUnclippedBoundsInRoot()
+        gesture(.2f)
+        val returned = text("Choose an answer").getUnclippedBoundsInRoot()
+        // Back shrinks the sheet up towards its row; easing off brings it down again.
+        assertTrue("sheet did not follow back: $held $returned", returned.top - held.top > 8.dp)
+        gesture(end = "cancel")
+        assertTrue(away.id == sheet.fetchSemanticsNode().id)
+        assertTrue(rest.top == sheet.getUnclippedBoundsInRoot().top)
+        gesture(end = "start")
+        gesture(.6f)
+        gesture(end = "commit")
+        sheet.assertDoesNotExist()
+        text(question.title).assertIsDisplayed()
     }
 
-    @Test fun retryOnlyAfterNegativeReceipt() {
-        connect()
-        scenario("Not received")
-        tap(question.title)
-        tap(question.choices.first())
-        tap("Answer")
+    @Test fun closingCanBeInterruptedAndADragNeedsToGoFarEnough() {
+        row()
+        val handle = app.onNodeWithContentDescription("Close question")
+        handle.performTouchInput { swipeDown(endY = centerY + 40f, durationMillis = 600) }
+        sheet.assertIsDisplayed()
+        app.mainClock.autoAdvance = false
+        back()
+        app.mainClock.advanceTimeBy(64)
+        sheet.performTouchInput { click(topCenter.copy(y = 60f)) }
+        app.mainClock.autoAdvance = true
+        app.waitForIdle()
+        text("Choose an answer").assertIsDisplayed()
+        handle.performTouchInput { swipeDown(endY = centerY + 1500f, durationMillis = 100) }
+        app.waitForIdle()
+        sheet.assertDoesNotExist()
+    }
+
+    @Test fun retryOnlyAfterTheMacSaysItNeverArrived() {
+        app.onNodeWithContentDescription("Sample scenario").performClick()
+        tap("Not received")
+        row()
+        tap(choice)
+        tap("Send this choice")
         await("Checking whether your answer arrived")
         text("Retry").assertDoesNotExist()
         await("Retry")
         tap("Retry")
-        await("You answered just now")
+        await("Done")
+        text(choice).assertIsDisplayed()
+    }
+
+    @Test fun setOnlyQuestionOffersNoWriting() {
+        tap(questions[1].title)
+        text("Write your own").assertDoesNotExist()
+        field.assertDoesNotExist()
     }
 }

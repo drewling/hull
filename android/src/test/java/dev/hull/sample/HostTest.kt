@@ -48,7 +48,6 @@ class HostTest {
         val host = connected(Scenario.NotReceived)
         val command = Answer(1, Response.Choice(0))
         assertEquals(Decision.Checking, host.answer(command))
-        assertNull(host.result())
         assertEquals(Decision.NotReceived, host.check(command.id))
         assertEquals(Decision.Conflict, host.answer(command.copy(id = UUID.randomUUID())))
         assertEquals(Decision.Recorded(command), host.answer(command))
