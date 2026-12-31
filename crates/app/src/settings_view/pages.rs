@@ -29,10 +29,11 @@ pub(crate) enum SettingsPage {
     Mcp,
     Hooks,
     WebSearch,
+    BetaFeatures,
 }
 
 impl SettingsPage {
-    pub(super) const ALL: [Self; 10] = [
+    pub(super) const ALL: [Self; 11] = [
         // Hull and this Mac first, then what agents use.
         Self::General,
         Self::Appearance,
@@ -44,6 +45,7 @@ impl SettingsPage {
         Self::Hooks,
         Self::WebSearch,
         Self::Learned,
+        Self::BetaFeatures,
     ];
 
     pub(super) fn label(self) -> &'static str {
@@ -58,6 +60,7 @@ impl SettingsPage {
             Self::Mcp => "MCP servers",
             Self::Hooks => "Hooks",
             Self::WebSearch => "Web search",
+            Self::BetaFeatures => "Beta features",
         }
     }
 
@@ -67,7 +70,7 @@ impl SettingsPage {
             Self::Appearance => Icon::new(gpui_kit::assets::IconName::Moon),
             Self::Learned => Icon::new(gpui_kit::assets::IconName::Brain),
             Self::Instructions => Icon::new(gpui_kit::assets::IconName::ScrollText),
-            Self::Skills => Icon::new(gpui_kit::assets::IconName::Sparkles),
+            Self::Skills | Self::BetaFeatures => Icon::new(gpui_kit::assets::IconName::Sparkles),
             Self::Shortcuts => Icon::new(gpui_kit::assets::IconName::Keyboard),
             Self::General => Icon::new(gpui_kit::assets::IconName::SlidersHorizontal),
             Self::Mcp => Icon::new(gpui_kit::assets::IconName::Server),
@@ -105,6 +108,7 @@ impl SettingsView {
         if let Some(request) = self.filter_focus_request.take() {
             request.cancel();
         }
+        self.beta_expanded = [false; 2];
         self.stop_recording(cx);
         self.provider_profiles.clear_add_retry(cx);
         self.provider_profiles.close_account_page();

@@ -650,6 +650,17 @@ fn settings_palette_actions() -> Vec<PaletteResult> {
             ],
         ),
         page(
+            PaletteCommandId::OpenSettingsPage(crate::settings_view::SettingsPage::BetaFeatures),
+            "Settings: Beta features",
+            "Check availability of Connected computers and Android companion",
+            &[
+                "settings",
+                "beta",
+                "connected computers",
+                "android companion",
+            ],
+        ),
+        page(
             PaletteCommandId::OpenSettingsPage(crate::settings_view::SettingsPage::Learned),
             "Settings: Learned",
             "Review and correct what Hull has learned",

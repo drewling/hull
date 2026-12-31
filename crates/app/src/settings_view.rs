@@ -40,6 +40,7 @@ pub(crate) fn tab_bindings() -> [gpui::KeyBinding; 8] {
 }
 
 mod appearance;
+mod beta;
 mod hooks;
 mod instructions;
 mod mcp;
@@ -118,6 +119,7 @@ pub(crate) struct SettingsView {
     voice_install: Option<gpui::Entity<voice_install::VoiceInstall>>,
     scroll: gpui::ScrollHandle,
     page: SettingsPage,
+    beta_expanded: [bool; 2],
     visible: bool,
     /// The app icon choices are one Tab stop; arrows move within them.
     app_icon_focus: FocusHandle,
@@ -209,6 +211,7 @@ impl SettingsView {
             voice_install: None,
             scroll,
             page: SettingsPage::Providers,
+            beta_expanded: [false; 2],
             visible: false,
             app_icon_focus: cx.focus_handle().tab_stop(true),
             theme_focus: cx.focus_handle().tab_stop(true),
@@ -428,6 +431,7 @@ impl SettingsView {
             SettingsPage::WebSearch => self.render_tools(cx),
             SettingsPage::Shortcuts => self.render_shortcuts(window, cx),
             SettingsPage::General => self.render_general(cx),
+            SettingsPage::BetaFeatures => self.render_beta_features(cx).into_any_element(),
         }
     }
 }
