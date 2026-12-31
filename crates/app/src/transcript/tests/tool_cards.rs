@@ -447,8 +447,13 @@ fn find_counts_and_selects_matches_across_messages(test_cx: &mut gpui::TestAppCo
         })
     };
     assert_eq!(selected(window), 0);
-    for expected in [1, 2, 3, 0] {
-        window.update(|_, cx| view.update(cx, |view, cx| view.move_find_match(false, cx)));
+    for (key, expected) in [
+        ("enter", 1),
+        ("shift-enter", 0),
+        ("shift-enter", 3),
+        ("enter", 0),
+    ] {
+        window.simulate_keystrokes(key);
         window.run_until_parked();
         assert_eq!(selected(window), expected);
     }

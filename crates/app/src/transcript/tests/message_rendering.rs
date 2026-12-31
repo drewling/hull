@@ -229,9 +229,11 @@ fn readable_text(
 ) -> String {
     use gpui::{Modifiers, MouseButton, point, px};
     let viewport = view.read_with(window, |view, _| view.list.viewport_bounds());
-    let start = point(viewport.center().x - px(300.), viewport.top() + px(2.));
+    // Only count text below the floating Find panel, not a covered match.
+    let top = window.debug_bounds("chat-find").unwrap().bottom() + px(crate::theme::spacing::XS);
+    let start = point(viewport.left() + px(60.), top);
     let end = point(
-        viewport.center().x + px(300.),
+        viewport.right() - px(60.),
         viewport.bottom() - px(crate::theme::spacing::LG + 2.),
     );
     window.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
@@ -281,7 +283,7 @@ fn find_shows_a_match_deep_inside_a_very_long_reply(test_cx: &mut gpui::TestAppC
     let message = Message::from_text(Role::Assistant, reply);
     let (_executor, view, window) =
         super::tool_cards::mount_tool_history(test_cx, root.path(), vec![message]);
-    window.simulate_resize(gpui::size(gpui::px(900.), gpui::px(600.)));
+    window.simulate_resize(gpui::size(gpui::px(480.), gpui::px(600.)));
     draw_frames(window);
 
     for (query, from_end) in [
@@ -314,6 +316,7 @@ fn find_shows_a_match_deep_inside_a_very_long_reply(test_cx: &mut gpui::TestAppC
                 assert!(shown.contains(query), "{step} for {query}: {shown:?}");
                 continue;
             }
+            let panel_bottom = window.debug_bounds("chat-find").unwrap().bottom();
             // Code is not selectable text, so place its line from the block's bounds.
             view.read_with(window, |view, _| {
                 let block = view
@@ -329,7 +332,8 @@ fn find_shows_a_match_deep_inside_a_very_long_reply(test_cx: &mut gpui::TestAppC
                 let viewport = view.list.viewport_bounds();
                 let fade = gpui::px(crate::theme::spacing::LG);
                 assert!(
-                    top >= viewport.top() && top + line <= viewport.bottom() - fade,
+                    top >= panel_bottom + gpui::px(crate::theme::spacing::XS)
+                        && top + line <= viewport.bottom() - fade,
                     "{step}: line at {top:?} + {line:?} outside {viewport:?}"
                 );
             });

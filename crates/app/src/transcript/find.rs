@@ -17,7 +17,6 @@ use gpui_component::{
 
 use super::{TranscriptMessageKey, TranscriptView, presentation, transcript_error_copy};
 use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
-
 use hull_core::RunId;
 
 const FIND_WIDTH: f32 = 372.;
@@ -128,14 +127,12 @@ impl TranscriptView {
         if self.find.is_none() {
             let previous_focus = window.focused(cx);
             let input = cx.new(|cx| InputState::new(window, cx).placeholder("Find in this chat"));
-            let subscription = cx.subscribe(&input, |this, _, event, cx| match event {
-                InputEvent::Change => {
+            let subscription = cx.subscribe(&input, |this, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
                     this.build_find_segments(true, cx);
                     this.refresh_find_matches(true, true, None, cx);
                     this.reset_older_matches(cx);
                 }
-                InputEvent::PressEnter { shift, .. } => this.move_find_match(*shift, cx),
-                _ => {}
             });
             self.find = Some(FindState {
                 input,
@@ -702,11 +699,28 @@ impl TranscriptView {
             .gap(px(spacing::XXS))
             .px(px(spacing::ICON_GAP))
             .child(
-                div().flex_1().min_w_0().child(
-                    crate::components::settings_search_input(Input::new(&find.input), cx)
-                        .aria_label("Find in this chat")
-                        .w_full(),
-                ),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .capture_action(cx.listener(
+                        move |this, action: &gpui_component::input::Enter, window, cx| {
+                            if owns_find(this)
+                                && this
+                                    .find
+                                    .as_ref()
+                                    .is_some_and(|find| !find.input.read(cx).is_composing())
+                            {
+                                this.move_find_match(action.shift, cx);
+                                window.prevent_default();
+                                cx.stop_propagation();
+                            }
+                        },
+                    ))
+                    .child(
+                        crate::components::settings_search_input(Input::new(&find.input), cx)
+                            .aria_label("Find in this chat")
+                            .w_full(),
+                    ),
             )
             .child(
                 div()
