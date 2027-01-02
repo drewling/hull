@@ -416,3 +416,117 @@ async fn automatic_resolve_block_answer_commits_and_dispatches_one_continuation(
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn connected_answer_resumes_the_pinned_task_once() {
+    use hull_runtime::{AnswerRejection, QuestionAccess};
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn(
+        "Continued after approval",
+    )]));
+    let h = Box::pin(harness_with_provider(provider)).await;
+    let runtime = &h.runtime;
+    let client = runtime.share_question(h.project, h.decision, QuestionAccess::Control);
+    let question = client.read().await.unwrap();
+    assert_eq!(question.origin.task, Some(h.task));
+    assert_eq!(question.blocker.unwrap().owner, h.seat);
+    let response = DecisionResponsePayload::ResolveBlock {
+        answer: "Use the reversible option".into(),
+    };
+    let mut changed = question.clone();
+    changed.blocker = None;
+    assert_eq!(
+        client
+            .answer(&changed, h.option, response.clone())
+            .await
+            .unwrap_err()
+            .answer_rejection(),
+        Some(AnswerRejection::BlockerChanged)
+    );
+    assert!(
+        runtime
+            .work_snapshot(h.project, h.task, 8)
+            .await
+            .unwrap()
+            .blocked_reason
+            .is_some()
+    );
+    let (first, retry) = tokio::join!(
+        client.answer(&question, h.option, response.clone()),
+        client.answer(&question, h.option, response.clone())
+    );
+    let receipt = first.unwrap();
+    assert_eq!(receipt, retry.unwrap());
+    assert_eq!(receipt.command, question.command);
+    assert_eq!(receipt.actor, Actor::User);
+    assert_eq!(receipt.origin, AnswerOrigin::Manual);
+    assert_eq!(client.read().await.unwrap().answer, Some(receipt));
+    assert!(runtime.answer_decision(automatic_answer(&h)).await.is_err());
+    client.revoke().await;
+    assert!(client.read().await.is_err());
+    assert!(client.answer(&question, h.option, response).await.is_err());
+    assert!(
+        runtime
+            .work_snapshot(h.project, h.task, 8)
+            .await
+            .unwrap()
+            .blocked_reason
+            .is_none()
+    );
+    crate::deliver_saved(h._root.path(), runtime).await;
+    let run = runtime
+        .latest_run_for_seat(Some(h.project), h.seat)
+        .await
+        .unwrap()
+        .unwrap();
+    let transcript = runtime
+        .transcript_page(Some(h.project), run, None, 100, 65536)
+        .await
+        .unwrap();
+    assert!(transcript.blocks.iter().any(|block| {
+        block
+            .message
+            .content()
+            .iter()
+            .any(|c| matches!(c,ContentBlock::Text{text} if text=="Continued after approval"))
+    }));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    assert_eq!(h.provider.request_count(), 1);
+}
+
+#[tokio::test]
+async fn connected_answer_cannot_clear_a_replacement_blocker() {
+    let h = Box::pin(harness_with_provider(Arc::new(ScriptedProvider::new(
+        vec![],
+    ))))
+    .await;
+    let client =
+        h.runtime
+            .share_question(h.project, h.decision, hull_runtime::QuestionAccess::Control);
+    let question = client.read().await.unwrap();
+    h.runtime
+        .block_work(h.project, h.task, h.seat, "A later blocker".into())
+        .await
+        .unwrap();
+    let error = client
+        .answer(&question, h.option, automatic_answer(&h).answer.payload)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.answer_rejection(),
+        Some(hull_runtime::AnswerRejection::BlockerChanged)
+    );
+    assert_eq!(client.read().await.unwrap().state, DecisionState::Open);
+    assert_eq!(
+        h.runtime
+            .work_snapshot(h.project, h.task, 8)
+            .await
+            .unwrap()
+            .blocked_reason
+            .as_deref(),
+        Some("A later blocker")
+    );
+    h.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    assert_eq!(h.provider.request_count(), 0);
+}
+
+mod android;

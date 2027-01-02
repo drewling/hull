@@ -56,7 +56,7 @@ mod queries;
 mod triage;
 mod triage_status;
 
-pub use commands::WithdrawnQuestion;
+pub use commands::{QuestionPin, WithdrawnQuestion};
 pub use triage::AwayTriageClaim;
 
 fn canonical_projects(
@@ -121,6 +121,10 @@ fn validate_linked_work(
         ));
     }
     Ok(())
+}
+
+fn waiting_reason(id: DecisionId) -> String {
+    format!("Waiting for an answer to decision {id}")
 }
 
 fn load_blocker_pin(

@@ -604,3 +604,93 @@ async fn a_second_question_in_one_batch_is_held_and_can_be_asked_after_the_answe
     assert_eq!(held.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert_eq!(open().await.len(), 1, "the held question is asked once");
 }
+
+#[tokio::test]
+async fn connected_answer_requires_a_current_control_grant_and_exact_choice() {
+    use hull_core::{DecisionResponsePayload, DecisionValue};
+    use hull_runtime::QuestionAccess::{Control, Read};
+    let dir = TempDir::new().unwrap();
+    let store = Store::open(dir.path().join("hull.sqlite")).unwrap();
+    let (project, seat) = (ProjectId::new(), SeatId::new());
+    create_project_and_seat_at_root(&store, project, seat, dir.path().join("first"));
+    let other = ProjectId::new();
+    create_project_and_seat_at_root(&store, other, SeatId::new(), dir.path().join("other"));
+    let (request, _) = create_and_route_to_user(&store, project, seat, Timestamp::now()).await;
+    drop(store);
+    let runtime = Runtime::open_local(dir.path()).await.unwrap();
+    let share = |access| runtime.share_question(project, request.id, access);
+    let read = share(Read);
+    let question = read.read().await.unwrap();
+    let choice = &question.options[0];
+    let value = |s: &str| DecisionResponsePayload::Choose {
+        value: DecisionValue::Text(s.to_owned()),
+    };
+    let payload = value(&choice.label);
+    assert!(
+        read.answer(&question, choice.id, payload.clone())
+            .await
+            .is_err()
+    );
+    let wrong = runtime.share_question(other, request.id, Control);
+    assert!(wrong.read().await.is_err());
+    let revoked = share(Control);
+    let stale = revoked.read().await.unwrap();
+    revoked.clone().revoke().await;
+    assert!(
+        revoked
+            .answer(&stale, choice.id, payload.clone())
+            .await
+            .is_err()
+    );
+    let client = share(Control);
+    assert!(
+        client
+            .answer(&stale, choice.id, payload.clone())
+            .await
+            .is_err()
+    );
+    let current = client.read().await.unwrap();
+    let competitor = share(Control);
+    let losing_draft = competitor.read().await.unwrap();
+    let mut changed = current.clone();
+    changed.revision = current.revision.next().unwrap();
+    assert!(
+        client
+            .answer(&changed, choice.id, payload.clone())
+            .await
+            .is_err()
+    );
+    assert!(
+        client
+            .answer(&current, choice.id, value("not the chosen option"))
+            .await
+            .is_err()
+    );
+    assert!(read.read().await.unwrap().answer.is_none());
+    let receipt = client
+        .answer(&current, choice.id, payload.clone())
+        .await
+        .unwrap();
+    assert!(
+        client
+            .answer(&current, choice.id, value("mutated"))
+            .await
+            .is_err()
+    );
+    let conflict = competitor
+        .answer(&losing_draft, choice.id, payload)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        conflict.answer_rejection(),
+        Some(hull_runtime::AnswerRejection::QuestionChanged)
+    );
+    let record = read.read().await.unwrap();
+    assert_eq!(record.answer, Some(receipt));
+    assert_eq!(record.revision, current.revision.next().unwrap());
+    assert!(wrong.read().await.is_err());
+    runtime
+        .shutdown(hull_runtime::ShutdownMode::Drain)
+        .await
+        .unwrap();
+}

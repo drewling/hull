@@ -80,7 +80,7 @@ mod work_snapshot;
 mod work_validation;
 pub use decision::{
     AwayTriageClaim, CreateDecisionForRunInput, DecisionHistoryPage, DecisionReadScope,
-    DecisionRecord, WithdrawnQuestion,
+    DecisionRecord, QuestionPin, WithdrawnQuestion,
 };
 pub use generation_admission::GenerateAdmissionOptions;
 pub use hull_core::NewRun;

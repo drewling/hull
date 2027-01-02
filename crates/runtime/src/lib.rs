@@ -11,6 +11,8 @@ mod bounded_process;
 mod command_submission;
 pub use command_submission::ArchiveProjectOutcome;
 pub mod commands;
+mod connected_question;
+pub use connected_question::{QuestionAccess, QuestionClient, SharedQuestion};
 mod context_compaction;
 mod filesystem_scan;
 mod generation_activation;
