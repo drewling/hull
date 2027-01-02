@@ -343,7 +343,7 @@ kbd{display:inline-grid;place-items:center;min-width:38px;height:38px;padding:0 
 
 /* The pupils share the button's own timing. Its lift is only 2px, so they travel further to make it readable. */
 .button-spot{position:relative;width:fit-content;margin:74px auto 0}
-.button-spot .download{margin-top:0;z-index:1}
+.button-spot .download{position:relative;margin-top:0;z-index:1}
 .button-peek.gaze{bottom:calc(100% - 3px)}
 .button-peek i{--in:13%;transform:translate(var(--in),36%);transition:transform .1s linear}
 .button-peek i+i{--in:-13%}
