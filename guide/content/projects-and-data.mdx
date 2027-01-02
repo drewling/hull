@@ -47,7 +47,7 @@ To use a different folder, start the app with `--data-dir PATH` and set `HULL_DA
 
 ## Privacy and install checks [#privacy]
 
-Releases are signed with a Developer ID and notarized by Apple. To install by hand, check the zip against `SHA256SUMS.txt` from the [release page](https://github.com/drewling/hull/releases).
+Releases are signed with a Developer ID and notarized by Apple, and Hull verifies each update it downloads. To install by hand, check the zip against `SHA256SUMS.txt` from the [release page](https://github.com/drewling/hull/releases).
 
 Model providers receive what each request includes. Hull also connects to the MCP servers you add, web search when an agent uses it, GitHub for updates and skills, and a dictation model download if you ask for it. Agents' shell commands reach whatever those commands reach.
 
