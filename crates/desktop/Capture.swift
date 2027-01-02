@@ -32,16 +32,23 @@ private func recognizeText(in image: CGImage) throws -> [VNRecognizedTextObserva
 /// macOS prepares the text model on a new build's first read, which takes half a minute or more.
 func prepareTextRecognition() {
   DispatchQueue.global().async {
-    // The reading model loads only once there is text to read.
-    let text = NSImage(size: CGSize(width: 240, height: 48), flipped: false) { area in
-      NSColor.white.setFill()
-      area.fill()
-      "Hull 123".draw(
-        at: .zero,
-        withAttributes: [.font: NSFont.systemFont(ofSize: 32), .foregroundColor: NSColor.black])
-      return true
-    }
-    if let image = text.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+    // Warm Vision with real text, but keep AppKit out of the catalog: drawing an NSImage
+    // makes LaunchServices list this long-lived process as another foreground app.
+    guard
+      let context = CGContext(
+        data: nil, width: 240, height: 48, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+    else { return }
+    context.setFillColor(gray: 1, alpha: 1)
+    context.fill(CGRect(x: 0, y: 0, width: 240, height: 48))
+    context.setFillColor(gray: 0, alpha: 1)
+    let text = NSAttributedString(
+      string: "Hull 123",
+      attributes: [
+        .font: CTFontCreateWithName("Helvetica" as CFString, 32, nil)
+      ])
+    CTLineDraw(CTLineCreateWithAttributedString(text), context)
+    if let image = context.makeImage() {
       _ = try? recognizeText(in: image)
     }
   }

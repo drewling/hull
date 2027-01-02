@@ -5,6 +5,9 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 bundle="${1:?usage: build-icons <dir>}/Icons.bundle"
 mkdir -p "$bundle"
+# Let the asset compiler start its service before it needs ictool. On a cold start
+# macOS otherwise registers each ictool as another foreground copy of the caller.
+xcrun actool --version >/dev/null
 xcrun actool assets/icon/Hull.icon assets/icon/alternates/*.icon --compile "$bundle" --app-icon Hull --include-all-app-icons --enable-on-demand-resources NO --development-region en --target-device mac --platform macosx --minimum-deployment-target 26.0 --output-partial-info-plist "$bundle/partial.plist" >/dev/null
 # AppKit reads an asset catalog only from a bundle with an identifier.
 rm "$bundle/partial.plist"

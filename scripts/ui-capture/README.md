@@ -28,6 +28,8 @@ For a simulated recording in the real New Work composer, use `dev.sh recording <
 
 `dev.sh shot` invokes the offscreen renderer, which does not open or move a native window and does not need Accessibility permission. `capture.sh` is its internal worker; use `dev.sh shot` rather than launching the worker directly.
 
+After `dev.sh build`, run `python3 scripts/ui-capture/check-background.py` to check that macOS keeps the capture and the desktop tool catalog out of the Dock.
+
 When changing offscreen-capture Rust code or fixtures, compile with `cargo check -p hull-app --features offscreen-capture`; the default app check does not include that code.
 
 For other Away briefing states, `HULL_AWAY_CAPTURE` also accepts `long` and `empty`. The `updates` fixture adds 30 synthetic completed-work records only to the fresh scratch store; its scenario scrolls to the oldest update without opening any work.
