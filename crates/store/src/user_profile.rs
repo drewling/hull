@@ -42,16 +42,19 @@ impl Store {
     /// Records that the user said a learned point is wrong, for the next rewrite.
     ///
     /// # Errors
-    /// Returns a limit error when the retained evidence has no room, or a database error.
+    /// Returns a limit error for an oversized correction or full evidence, or a database error.
     pub fn record_profile_correction(
         &self,
         point: &str,
         correction: &str,
     ) -> Result<(), StoreError> {
+        if correction.len() > hull_core::user_profile::PROFILE_CORRECTION_MAX_BYTES {
+            return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
+        }
         // The shape the Learned page reads: what the user said, then what it was about.
         let text = serde_json::json!({
             "question": bounded_evidence_field(point, 512),
-            "user_correction": bounded_evidence_field(correction, 1024),
+            "user_correction": correction,
         });
         self.with_connection(|connection| {
             let transaction =

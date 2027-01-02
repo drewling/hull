@@ -276,16 +276,17 @@ async fn hull_chat_corrects_a_learned_point_that_is_on_the_profile() {
     let store = Store::open(path.join("hull.sqlite")).unwrap();
     super::profile_cadence::seed_profile(&store, &path, "- Likes long recaps.");
     drop(store);
-    let correct = |id: &str, point: &str| {
+    let correct = |id: &str, point: &str, correction: &str| {
         tool_turn(
             id,
             "correct_profile",
-            serde_json::json!({"point": point, "correction": "Keep recaps short."}),
+            serde_json::json!({"point": point, "correction": correction}),
         )
     };
     let provider = Arc::new(ScriptedProvider::new(vec![
-        correct("unknown", "Likes dogs."),
-        correct("known", "Likes long recaps."),
+        correct("unknown", "Likes dogs.", "Keep recaps short."),
+        correct("oversized", "Likes long recaps.", &"x".repeat(1025)),
+        correct("known", "Likes long recaps.", "Keep recaps short."),
         text_turn("- Likes short recaps."),
         text_turn("Done"),
     ]));
@@ -310,5 +311,8 @@ async fn hull_chat_corrects_a_learned_point_that_is_on_the_profile() {
     assert_eq!(profile.evidence.len(), 2);
     assert!(profile.evidence[1].text.contains("Keep recaps short."));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    provider.requests(|requests| assert_eq!(requests.len(), 4));
+    provider.requests(|requests| {
+        assert_eq!(requests.len(), 5);
+        assert!(format!("{:?}", requests[2].messages).contains("1024 bytes"));
+    });
 }

@@ -74,6 +74,26 @@ fn a_legacy_previous_profile_remains_readable_without_using_the_rewrite_budget()
 }
 
 #[test]
+fn learned_correction_is_saved_whole_or_not_at_all() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let before = store.user_profile().unwrap();
+    let correction = "é".repeat(512);
+    assert!(
+        store
+            .record_profile_correction("Point", &format!("x{correction}"))
+            .is_err()
+    );
+    assert_eq!(store.user_profile().unwrap(), before);
+    store
+        .record_profile_correction("Point", &correction)
+        .unwrap();
+    let profile = store.user_profile().unwrap();
+    let evidence: serde_json::Value = serde_json::from_str(&profile.evidence[0].text).unwrap();
+    assert_eq!(evidence["user_correction"], correction);
+}
+
+#[test]
 fn each_rewrite_frees_answer_evidence_for_the_largest_text() {
     use hull_core::{DecisionId, EventId, ProfileEvidenceSource, USER_PROFILE_MAX_TEXT_BYTES};
     let directory = TempDir::new().unwrap();
