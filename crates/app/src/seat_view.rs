@@ -509,6 +509,16 @@ impl SeatView {
             &transcript,
             window,
             |view, _, event, window, cx| match event {
+                crate::transcript::TranscriptEvent::RevealFileRequested { target, path }
+                    if view.active && view.target == *target =>
+                {
+                    crate::transcript::links::reveal_file(
+                        view.data.clone(),
+                        path.clone(),
+                        window,
+                        cx,
+                    );
+                }
                 crate::transcript::TranscriptEvent::OpenFileRequested {
                     target,
                     path,
