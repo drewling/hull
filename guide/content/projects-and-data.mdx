@@ -44,3 +44,13 @@ You don't need to write or edit it; ask the lead for changes. If an edit makes a
 Chats, history, sign-ins and settings live in `~/Library/Application Support/Hull`. Provider keys and sign-ins are in `credentials.json` there, readable only by your user account. Quit Hull before copying the folder as a backup.
 
 To use a different folder, start the app with `--data-dir PATH` and set `HULL_DATA_DIR` to the same path for the [command line](/cli). Choose a folder that isn't inside the default data folder or a parent of it. A new data folder starts with no projects or sign-ins.
+
+## Privacy and install checks [#privacy]
+
+Releases are signed with a Developer ID and notarized by Apple, and Hull verifies each update it downloads. To install by hand, check the zip against `SHA256SUMS.txt` from the [release page](https://github.com/drewling/hull/releases).
+
+Model providers receive what each request includes. Hull also connects to the MCP servers you add, web search when an agent uses it, GitHub for updates and skills, and a dictation model download if you ask for it. Agents' shell commands reach whatever those commands reach.
+
+Hull has no telemetry: it doesn't report your activity.
+
+Hull is in beta, so expect changes between releases. The [changelog](https://drewling.github.io/hull/changelog.html) says what's new, and the source is on [GitHub](https://github.com/drewling/hull) under Apache 2.0.

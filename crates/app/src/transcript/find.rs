@@ -16,8 +16,12 @@ use gpui_component::{
 };
 
 use super::{TranscriptMessageKey, TranscriptView, presentation, transcript_error_copy};
-use crate::theme::ActiveHullTheme as _;
+use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT, META_SIZE, spacing};
 use hull_core::RunId;
+
+const FIND_WIDTH: f32 = 372.;
+const FIND_HEIGHT: f32 = 40.;
+pub(super) const FIND_CLEARANCE: f32 = FIND_HEIGHT + 2. * spacing::XS;
 
 type SegmentKey = (TranscriptMessageKey, usize);
 
@@ -123,14 +127,12 @@ impl TranscriptView {
         if self.find.is_none() {
             let previous_focus = window.focused(cx);
             let input = cx.new(|cx| InputState::new(window, cx).placeholder("Find in this chat"));
-            let subscription = cx.subscribe(&input, |this, _, event, cx| match event {
-                InputEvent::Change => {
+            let subscription = cx.subscribe(&input, |this, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
                     this.build_find_segments(true, cx);
                     this.refresh_find_matches(true, true, None, cx);
                     this.reset_older_matches(cx);
                 }
-                InputEvent::PressEnter { shift, .. } => this.move_find_match(*shift, cx),
-                _ => {}
             });
             self.find = Some(FindState {
                 input,
@@ -656,10 +658,8 @@ impl TranscriptView {
         }
     }
 
-    pub(super) fn render_find(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let Some(find) = &self.find else {
-            return gpui::div();
-        };
+    pub(super) fn render_find(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let find = self.find.as_ref()?;
         let input_id = find.input.entity_id();
         let target = self.target;
         let owns_find = move |view: &Self| {
@@ -676,31 +676,63 @@ impl TranscriptView {
         } else {
             find.results.selected + 1
         };
-        gpui::div()
+        let theme = cx.hull_theme();
+        let status = if find.older.searching {
+            Some("Searching earlier messages…")
+        } else {
+            find.older.error
+        };
+        let count_label = format!("{position} of {count}");
+        let panel = crate::components::raised_surface(theme)
+            .debug_selector(|| "chat-find".to_owned())
+            .occlude()
             .w_full()
+            .max_w(px(FIND_WIDTH))
+            .h(px(FIND_HEIGHT))
+            .rounded(px(FIND_HEIGHT / 2.))
+            .shadow(gpui_component::popover_shadow(
+                gpui::transparent_black(),
+                1.,
+            ))
             .flex()
             .items_center()
-            .gap_2()
-            .px_4()
-            .py_2()
-            .border_b_1()
-            .border_color(cx.hull_theme().border)
+            .gap(px(spacing::XXS))
+            // The surface border already contributes one point to the left inset.
+            .pl(px((FIND_HEIGHT - CONTROL_HEIGHT) / 2. - 1.))
+            .pr(px(spacing::ICON_GAP))
             .child(
-                crate::components::search_input(Input::new(&find.input), cx)
-                    .aria_label("Find in this chat")
-                    .w_full(),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .capture_action(cx.listener(
+                        move |this, action: &gpui_component::input::Enter, window, cx| {
+                            if owns_find(this)
+                                && this
+                                    .find
+                                    .as_ref()
+                                    .is_some_and(|find| !find.input.read(cx).is_composing())
+                            {
+                                this.move_find_match(action.shift, cx);
+                                window.prevent_default();
+                                cx.stop_propagation();
+                            }
+                        },
+                    ))
+                    .child(
+                        crate::components::settings_search_input(Input::new(&find.input), cx)
+                            .rounded(px(CONTROL_HEIGHT / 2.))
+                            .aria_label("Find in this chat")
+                            .w_full(),
+                    ),
             )
             .child(
-                gpui::div()
-                    .flex_shrink_0()
-                    .text_color(cx.hull_theme().text_muted)
-                    .child(match (find.older.searching, find.older.error) {
-                        (true, _) => {
-                            format!("{position} of {count} · Searching earlier messages…")
-                        }
-                        (_, Some(error)) => format!("{position} of {count} · {error}"),
-                        _ => format!("{position} of {count}"),
-                    }),
+                div()
+                    .flex_none()
+                    .min_w(px(52.))
+                    .text_center()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(count_label),
             )
             .child(
                 crate::components::action_button(
@@ -748,7 +780,25 @@ impl TranscriptView {
                         this.close_find(window, cx);
                     }
                 })),
-            )
+            );
+        Some(
+            div()
+                .absolute()
+                .top(px(self.title_strip_inset() + spacing::XS))
+                .left(px(spacing::MD))
+                .right(px(spacing::MD))
+                .flex()
+                .flex_col()
+                .items_end()
+                .child(panel)
+                .children(status.map(|message| {
+                    crate::components::raised_surface(theme)
+                        .px(px(spacing::XS))
+                        .py(px(spacing::XXS))
+                        .text_size(px(META_SIZE))
+                        .child(message)
+                })),
+        )
     }
 }
 

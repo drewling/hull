@@ -183,6 +183,10 @@ impl TranscriptView {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum TranscriptEvent {
+    RevealFileRequested {
+        target: SeatViewTarget,
+        path: std::path::PathBuf,
+    },
     OpenFileRequested {
         target: SeatViewTarget,
         path: std::path::PathBuf,

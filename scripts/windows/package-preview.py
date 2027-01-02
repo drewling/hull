@@ -111,9 +111,11 @@ def package(bin_dir: Path, driver_zip: Path, output: Path, source_sha: str,
     hashes = {}
     for name in EXECUTABLES:
         imports = imported_dlls(contents[name], name)
-        if any(dll.startswith(("MSVCP", "VCRUNTIME", "API-MS-WIN-CRT"))
-               or dll in {"UCRTBASE.DLL", "MSVCRT.DLL"} for dll in imports):
-            raise ValueError(f"Windows runtime DLL dependency in {name}")
+        for dll in sorted(imports):
+            if (dll.startswith(("MSVCP", "VCRUNTIME", "API-MS-WIN-CRT"))
+                    or dll in {"UCRTBASE.DLL", "UCRTBASED.DLL", "MSVCRT.DLL", "MSVCRTD.DLL"}
+                    or re.match(r"(?:CONCRT|VCOMP|MFCM?|VCCORLIB|MSVCR)\d", dll)):
+                raise ValueError(f"Windows runtime DLL dependency in {name}: {dll}")
         hashes[name] = sha256(contents[name]).hexdigest()
     contents["SHA256SUMS.txt"] = "".join(
         f"{hashes[name]}  {name}\n" for name in EXECUTABLES
