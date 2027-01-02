@@ -233,14 +233,21 @@ impl CompletedResults {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let written = path.clone();
         let Some(path) = crate::transcript::links::message_path(path, context) else {
             crate::transcript::links::notify_file_unavailable(window, cx);
             return;
         };
+        let context = context.cloned();
         let data = self.data.clone();
         let project = self.selection.project();
         cx.spawn_in(window, async move |_, cx| {
-            let resolved = data.resolve_user_file_path(Some(project), path).await;
+            let resolved = match context {
+                Some(context) if written.is_relative() && !path.exists() => {
+                    data.find_linked_file(Some(project), context, written).await
+                }
+                _ => data.resolve_user_file_path(Some(project), path).await,
+            };
             cx.update(|window, cx| match resolved {
                 Ok(path) if crate::transcript::links::is_html_path(&path) => {
                     crate::transcript::links::open_html(&path, fragment.as_deref(), window, cx);

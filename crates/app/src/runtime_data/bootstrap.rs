@@ -176,6 +176,16 @@ impl RuntimeHostData {
         .await
     }
 
+    pub(crate) async fn find_linked_file(
+        &self,
+        project: Option<ProjectId>,
+        context: hull_core::MessagePathContext,
+        path: PathBuf,
+    ) -> Result<PathBuf, String> {
+        self.call(|runtime| async move { runtime.find_linked_file(project, context, path).await })
+            .await
+    }
+
     pub(crate) async fn resolve_user_file_path(
         &self,
         project: Option<ProjectId>,

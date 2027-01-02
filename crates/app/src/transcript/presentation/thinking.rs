@@ -56,6 +56,7 @@ pub(in crate::transcript) fn render_thinking_row(
             .into_any_element()
     };
     let link_owner = weak.clone();
+    let live = matches!(which, ThinkingRow::Live { .. });
     let path_context = path_context.cloned();
     let weak = weak.clone();
     let toggle = ActivityRow {
@@ -101,6 +102,7 @@ pub(in crate::transcript) fn render_thinking_row(
                             &link_owner,
                             url,
                             path_context.as_ref(),
+                            live,
                             window,
                             cx,
                         );

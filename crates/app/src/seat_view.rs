@@ -514,6 +514,7 @@ impl SeatView {
                 {
                     crate::transcript::links::reveal_file(
                         view.data.clone(),
+                        *target,
                         path.clone(),
                         window,
                         cx,

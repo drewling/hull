@@ -51,6 +51,19 @@ fn open_user_file(path: std::path::PathBuf) -> std::io::Result<std::fs::File> {
     options.open(path)
 }
 
+/// The other worktrees Git lists for the repository at `root`.
+fn git_worktrees(root: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let Ok(entries) = std::fs::read_dir(root.join(".git/worktrees")) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(|entry| {
+            let link = std::fs::read_to_string(entry.ok()?.path().join("gitdir")).ok()?;
+            Some(std::path::Path::new(link.trim()).parent()?.to_path_buf())
+        })
+        .collect()
+}
+
 fn file_offset_for_line(file: &mut std::fs::File, first_line: usize) -> std::io::Result<u64> {
     use std::io::BufRead as _;
     if first_line == 0 {
@@ -364,6 +377,107 @@ impl Runtime {
             })
             .await
         }
+    }
+
+    /// Where a path written in a chat message leads. The exact path wins. A relative path that
+    /// is not there is looked for above the folder the message was written in, in the project's
+    /// folders, seat worktrees and Git worktrees, then as the tail of one project file. Hull chat
+    /// looks in every project. With nothing found this is the exact path, so a notice can name it.
+    ///
+    /// # Errors
+    /// Returns a file error when several files match, or the storage error.
+    pub async fn find_linked_file(
+        &self,
+        project: Option<ProjectId>,
+        context: hull_core::MessagePathContext,
+        path: std::path::PathBuf,
+    ) -> Result<std::path::PathBuf, RuntimeError> {
+        use std::path::{Component, PathBuf};
+        if path.is_absolute() || path.starts_with("~") {
+            return self.resolve_user_file_path(None, path).await;
+        }
+        let exact = context.folders.resolve(&context.working_directory, &path);
+        // `..` is relative to one folder only.
+        if exact.exists() || path.components().any(|part| part == Component::ParentDir) {
+            return Ok(exact);
+        }
+        let Some(project) = project else {
+            return match self.resolve_user_file_path(None, path).await {
+                Err(RuntimeError::UserFileRead(error))
+                    if error.kind() == std::io::ErrorKind::NotFound =>
+                {
+                    Ok(exact)
+                }
+                found => found,
+            };
+        };
+        let mut checkouts = self
+            .store_call(|store| store.all_named_project_folders())
+            .await?;
+        checkouts.retain(|(id, _, _)| *id == project);
+        self.blocking_call(move || {
+            let path: PathBuf = path
+                .components()
+                .filter(|part| *part != Component::CurDir)
+                .collect();
+            let folders = &context.folders;
+            // Never above a project folder, where a same-named file is another project's.
+            let above = context.working_directory.ancestors().filter(|directory| {
+                folders
+                    .folders()
+                    .any(|folder| directory.starts_with(&folder.root))
+            });
+            if let Some(found) = above
+                .chain(folders.folders().map(|folder| folder.root.as_path()))
+                .map(|directory| directory.join(&path))
+                .find(|candidate| candidate.exists())
+            {
+                return Ok(found);
+            }
+            let mut found: Vec<_> = checkouts
+                .iter()
+                .map(|(_, _, folders)| folders.resolve(folders.root(), &path))
+                .chain(
+                    folders
+                        .folders()
+                        .flat_map(|folder| git_worktrees(&folder.root))
+                        .map(|worktree| worktree.join(&path)),
+                )
+                .filter(|candidate| candidate.exists())
+                .collect();
+            if found.is_empty() {
+                for folder in folders.folders() {
+                    // A partial scan cannot tell that a match is the only one.
+                    if let Ok((root, files, false)) =
+                        crate::project_search::project_files(&folder.root)
+                    {
+                        found.extend(
+                            files
+                                .iter()
+                                .filter(|file| std::path::Path::new(file).ends_with(&path))
+                                .map(|file| root.join(file)),
+                        );
+                    }
+                }
+            }
+            // One file can be listed by two routes, such as a seat worktree Git also lists.
+            found.sort_by_cached_key(|file| file.canonicalize().unwrap_or_else(|_| file.clone()));
+            found.dedup_by_key(|file| file.canonicalize().unwrap_or_else(|_| file.clone()));
+            match found.as_slice() {
+                [] => Ok(exact),
+                [only] => Ok(only.clone()),
+                [first, second, ..] => Err(RuntimeError::UserFileRead(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!(
+                        "Several files match {}, such as {} and {}. Ask for the full path.",
+                        path.display(),
+                        first.display(),
+                        second.display()
+                    ),
+                ))),
+            }
+        })
+        .await
     }
 
     /// Every folder of a project, its registered root first.

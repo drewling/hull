@@ -66,25 +66,27 @@ fn line_number(value: &str) -> Option<usize> {
 /// `12` or `12-20` (`L12-L20` in a `#L` suffix).
 fn cited_range(value: &str) -> Option<CitedLines> {
     let (start, end) = value
-        .split_once('-')
+        .split_once(['-', '–'])
         .map_or((value, value), |(start, end)| (start, end));
     let (start, end) = (line_number(start)?, line_number(end)?);
     (start <= end).then_some(start..=end)
 }
 
-/// Splits a trailing `:line`, `:line:column`, `:12-20` or `#L12`/`#L12-L20` location off a path.
+/// Splits a trailing `:line`, `:line:column`, `:12-20`, `#L12`/`#L12-L20` or `#heading` location
+/// off a path. A `#` before a dot, slash or space is part of the file name.
 fn split_location(value: &str) -> (&str, Option<CitedLines>) {
-    if let Some((head, lines)) = value.rsplit_once("#L")
-        && let Some(lines) = cited_range(lines)
+    if let Some((head, anchor)) = value.rsplit_once('#')
+        && !head.is_empty()
+        && !anchor.contains(['.', '/', ' '])
     {
-        return (head, Some(lines));
+        let lines = anchor
+            .strip_prefix('L')
+            .and_then(|lines| cited_range(lines).or_else(|| cited_range(lines.split_once('C')?.0)));
+        return (head, lines);
     }
     let Some((head, tail)) = value.rsplit_once(':') else {
         return (value, None);
     };
-    if tail.starts_with('L') {
-        return (value, None);
-    }
     if line_number(tail).is_some()
         && let Some((path, line)) = head.rsplit_once(':')
         && let Some(line) = line_number(line)
@@ -397,7 +399,7 @@ fn link_target(value: &str) -> Option<LinkTarget> {
         return None;
     }
     let value = value.trim();
-    let value = if value.contains("://") {
+    let value = if value.contains("://") && !value.starts_with("file://") {
         value
     } else {
         without_location(value)
@@ -498,7 +500,7 @@ pub(crate) fn resolve_link(value: &str, base: Option<&std::path::Path>) -> Optio
             if without_control_and_bidi(label) != label {
                 return None;
             }
-            let lines = if value.contains("://") {
+            let lines = if value.contains("://") && !value.starts_with("file://") {
                 None
             } else {
                 split_location(value.trim()).1
@@ -519,21 +521,65 @@ pub(crate) fn open_link(
     weak: &WeakEntity<TranscriptView>,
     value: &str,
     context: Option<&hull_core::MessagePathContext>,
+    // A reply still streaming has no saved folder; it is read in the seat's folder now.
+    live: bool,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let (path, lines, fragment) = match resolve_message_link(value, context) {
+    let resolved = if live {
+        resolve_link(value, None)
+    } else {
+        resolve_message_link(value, context)
+    };
+    let (path, lines, fragment) = match resolved {
         Some(OpenLink::File(path, lines)) => (path, lines, None),
         Some(OpenLink::Html(path, fragment)) => (path, None, fragment),
         Some(OpenLink::Web(url)) => return open_browser(url, cx),
-        None => return notify_file_unavailable(window, cx),
+        None => {
+            let shown = without_control_and_bidi(value);
+            // An old message has no saved folder, so a relative path in it leads nowhere.
+            let message = if resolve_link(value, None).is_some() {
+                format!("Hull doesn’t know which folder {shown} was in. Ask for the full path.")
+            } else {
+                format!("Hull can’t open this link: {shown}")
+            };
+            return notify(message, window, cx);
+        }
     };
-    if let Some(transcript) = weak.upgrade() {
-        transcript.update(cx, |view, cx| {
-            let event = file_action(view.target, path, lines, fragment, window.modifiers(), cx);
-            cx.emit(event);
-        });
-    }
+    let Some(transcript) = weak.upgrade() else {
+        return;
+    };
+    // The written path, to look further when it is not where the message's folder puts it.
+    let written = match resolve_link(value, None) {
+        Some(OpenLink::File(path, _) | OpenLink::Html(path, _)) => path,
+        _ => return,
+    };
+    let modifiers = window.modifiers();
+    transcript.update(cx, |view, cx| {
+        // The latest click wins: drop a search still running for an earlier one.
+        view.link_search = None;
+        let target = view.target;
+        let Some(context) = context.filter(|_| written.is_relative() && !path.exists()) else {
+            cx.emit(file_action(target, path, lines, fragment, modifiers, cx));
+            return;
+        };
+        let (data, context) = (view.data.clone(), context.clone());
+        view.link_search = Some(cx.spawn_in(window, async move |this, cx| {
+            let found = data
+                .find_linked_file(target.project, context.clone(), written)
+                .await;
+            this.update_in(cx, |_, window, cx| {
+                match found.map(|found| message_path(found, Some(&context))) {
+                    Ok(Some(path)) => {
+                        cx.emit(file_action(target, path, lines, fragment, modifiers, cx));
+                    }
+                    Ok(None) => notify_file_unavailable(window, cx),
+                    Err(error) => notify(error, window, cx),
+                }
+            })
+            .ok();
+        }));
+    });
 }
 
 fn file_action(
@@ -558,13 +604,16 @@ fn file_action(
 
 pub(crate) fn reveal_file(
     data: crate::runtime_data::RuntimeHostData,
+    target: super::SeatViewTarget,
     path: PathBuf,
     window: &mut Window,
     cx: &mut App,
 ) {
     window
         .spawn(cx, async move |cx| {
-            let resolved = data.resolve_user_file_path(None, path).await;
+            let origin = target.project.map(|project| (project, target.seat));
+            let (resolved, _) = data.resolve_seat_path(origin, path).await;
+            let looked_for = resolved.as_ref().ok().cloned();
             let file = cx
                 .background_spawn(async move {
                     let path = resolved.ok()?;
@@ -572,7 +621,7 @@ pub(crate) fn reveal_file(
                     if !windows::allowed_destination(&path, None) {
                         return None;
                     }
-                    let file = safe_external_file(&path)?;
+                    let file = shown_target(&path)?;
                     #[cfg(windows)]
                     if !windows::allowed_destination(&file, None) {
                         return None;
@@ -586,14 +635,10 @@ pub(crate) fn reveal_file(
                     #[cfg(windows)]
                     let file = dunce::simplified(&file).to_path_buf();
                     cx.reveal_path(&file);
+                } else if let Some(path) = looked_for {
+                    notify_not_opened(&path, window, cx);
                 } else {
-                    use crate::toast_stack::ToastWindowExt as _;
-                    window.push_toast(
-                        crate::toast_stack::Notice::error()
-                            .message("This file is unavailable.")
-                            .with_dismiss("reveal-file-dismiss"),
-                        cx,
-                    );
+                    notify_file_unavailable(window, cx);
                 }
             })
             .ok();
@@ -688,7 +733,7 @@ pub(crate) fn open_html(path: &Path, fragment: Option<&str>, window: &mut Window
 
     let url = safe_external_file(path).and_then(|path| url::Url::from_file_path(path).ok());
     let Some(mut url) = url else {
-        notify_file_unavailable(window, cx);
+        notify_not_opened(path, window, cx);
         return;
     };
     url.set_fragment(fragment);
@@ -754,18 +799,48 @@ pub(crate) fn open_external_file(path: PathBuf, window: &mut Window, cx: &mut Ap
         let file = dunce::simplified(&file).to_path_buf();
         cx.open_with_system(&file);
     } else {
-        notify_file_unavailable(window, cx);
+        notify_not_opened(&path, window, cx);
     }
 }
 
+/// Says whether the path is missing or refused, and which path that was.
+fn notify_not_opened(path: &Path, window: &mut Window, cx: &mut App) {
+    // A refused Windows network or device path is never touched again.
+    #[cfg(windows)]
+    let refused = !windows::is_shell_path(path) || path.exists();
+    #[cfg(not(windows))]
+    let refused = path.exists();
+    let shown = path.to_string_lossy();
+    let shown = without_control_and_bidi(&shown);
+    let message = if refused {
+        format!("Hull won’t open or reveal scripts, apps or programs: {shown}")
+    } else {
+        format!("Nothing is at {shown}")
+    };
+    notify(message, window, cx);
+}
+
 pub(crate) fn notify_file_unavailable(window: &mut Window, cx: &mut App) {
+    notify("Couldn’t open this file.".into(), window, cx);
+}
+
+fn notify(message: String, window: &mut Window, cx: &mut App) {
     use crate::toast_stack::ToastWindowExt as _;
     window.push_toast(
         crate::toast_stack::Notice::error()
-            .message("Couldn’t open this file.")
+            .message(message)
+            .show_full_message()
             .with_dismiss("external-file-open-dismiss"),
         cx,
     );
+}
+
+/// What a reveal or system open may show: a checked folder, or a file that cannot run.
+fn shown_target(path: &Path) -> Option<PathBuf> {
+    match checked_target(path) {
+        Some((folder, metadata)) if metadata.is_dir() => Some(folder),
+        _ => safe_external_file(path),
+    }
 }
 
 pub(crate) fn safe_external_file(path: &Path) -> Option<PathBuf> {
@@ -957,6 +1032,12 @@ mod tests {
             ("README.md#L30-L36", "README.md", Some(30..=36)),
             ("README.md#L30-36", "README.md", Some(30..=36)),
             ("src/main.rs", "src/main.rs", None),
+            ("src/main.rs#L3C7", "src/main.rs", Some(3..=3)),
+            ("src/main.rs:L12", "src/main.rs", Some(12..=12)),
+            ("src/main.rs:12–20", "src/main.rs", Some(12..=20)),
+            ("docs/guide.md#usage", "docs/guide.md", None),
+            ("docs/Road map #4.md", "docs/Road map #4.md", None),
+            ("file:///tmp/a.md:3", "file:///tmp/a.md", Some(3..=3)),
             ("src/main.rs:0", "src/main.rs:0", None),
             ("src/main.rs:10-8", "src/main.rs:10-8", None),
         ] {
@@ -1105,6 +1186,13 @@ mod tests {
             let path = directory.path().join(name);
             std::fs::write(&path, b"test").unwrap();
             assert!(super::safe_external_file(&path).is_none(), "{name}");
+            assert!(super::shown_target(&path).is_none(), "{name}");
+        }
+        // A reveal also takes a plain folder, never a bundle.
+        for (name, shown) in [("docs", true), ("Tool.app", false)] {
+            let path = directory.path().join(name);
+            std::fs::create_dir(&path).unwrap();
+            assert_eq!(super::shown_target(&path).is_some(), shown, "{name}");
         }
         #[cfg(unix)]
         {
