@@ -133,6 +133,43 @@ async fn a_project_with_two_folders_resolves_each_path_to_the_folder_it_names() 
         .await
         .unwrap_err();
     assert!(missing.to_string().contains("no project folder contains"));
+    // A chat link that is not where its folder puts it is looked for nearby: above that folder,
+    // in the other folders and Git worktrees, then as the tail of one project file.
+    let worktree = scratch.path().join("wt");
+    for file in [
+        app.join("docs/guide.md"),
+        app.join("crates/one/src/only.rs"),
+        app.join("crates/one/src/mod.rs"),
+        app.join("crates/two/src/mod.rs"),
+        worktree.join("fresh.md"),
+    ] {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "x\n").unwrap();
+    }
+    fs::create_dir_all(app.join(".git/worktrees/wt")).unwrap();
+    let gitdir = worktree.join(".git").display().to_string();
+    fs::write(app.join(".git/worktrees/wt/gitdir"), gitdir).unwrap();
+    let context = hull_core::MessagePathContext {
+        folders: runtime.project_folders(project).await.unwrap(),
+        working_directory: app.join("crates/one"),
+    };
+    let find = |link: &str| runtime.find_linked_file(Some(project), context.clone(), link.into());
+    for (link, expected) in [
+        ("src/only.rs", app.join("crates/one/src/only.rs")),
+        ("docs/guide.md", app.join("docs/guide.md")),
+        ("NOTES.md", api.join("NOTES.md")),
+        ("fresh.md", worktree.join("fresh.md")),
+        ("./only.rs", app.join("crates/one/src/only.rs")),
+        ("gone.md", app.join("crates/one/gone.md")),
+        ("../gone.md", app.join("crates/one/../gone.md")),
+    ] {
+        let found = find(link).await.unwrap();
+        // The file search names files from the canonical root.
+        let canonical = |path: PathBuf| path.canonicalize().unwrap_or(path);
+        assert_eq!(canonical(found), canonical(expected), "{link}");
+    }
+    let several = find("mod.rs").await.unwrap_err().to_string();
+    assert!(several.contains("Several files match mod.rs"), "{several}");
     let mentions = runtime.project_files(project, seat).await.unwrap();
     assert!(mentions.paths.contains(&"api/README.md".to_owned()));
     assert!(mentions.paths.contains(&"app/README.md".to_owned()));

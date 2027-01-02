@@ -135,11 +135,38 @@ async fn file_viewer_retries_and_restores_the_draft_after_narrow_close(
     window.simulate_resize(gpui::size(px(1280.), px(800.)));
     window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
     window.simulate_input("Keep this draft");
+    // A link that is not where its message was written opens the one project file it names.
+    let project = std::fs::canonicalize(root.path()).unwrap();
+    std::fs::create_dir_all(project.join("deep/er")).unwrap();
+    std::fs::write(project.join("deep/er/found.md"), "# Found").unwrap();
+    let context = hull_core::MessagePathContext {
+        folders: hull_core::ProjectFolders::new(project.clone(), vec![]),
+        working_directory: project.clone(),
+    };
+    window.update(|window, cx| {
+        let transcript = view.read(cx).transcript.downgrade();
+        let context = Some(&context);
+        crate::transcript::links::open_link(&transcript, "found.md", context, false, window, cx);
+    });
+    window
+        .real_condition_for(
+            &view,
+            std::time::Duration::from_secs(10),
+            "moved link found",
+            |view, cx| {
+                view.file_preview
+                    .read(cx)
+                    .file_viewer
+                    .as_ref()
+                    .is_some_and(|viewer| viewer.path == project.join("deep/er/found.md"))
+            },
+        )
+        .await;
     let path = std::fs::canonicalize(root.path()).unwrap().join("later.md");
     window.update(|window, cx| {
         let transcript = view.read(cx).transcript.downgrade();
         let link = path.to_str().unwrap();
-        crate::transcript::links::open_link(&transcript, link, None, window, cx);
+        crate::transcript::links::open_link(&transcript, link, None, false, window, cx);
     });
     window
         .real_condition_for(

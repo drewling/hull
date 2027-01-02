@@ -245,6 +245,7 @@ pub(super) fn render_message_content(
                         &weak,
                         &paths[index],
                         path_context.as_ref(),
+                        false,
                         window,
                         cx,
                     );
@@ -545,6 +546,7 @@ fn assistant_text(
 ) -> gpui::AnyElement {
     let weak = weak.clone();
     let path_context = message.and_then(|message| message.path_context().cloned());
+    let live = message.is_none();
     view.image_source(crate::transcript::images::markdown_image(
         weak.clone(),
         message.cloned(),
@@ -554,7 +556,8 @@ fn assistant_text(
         message.cloned(),
     ))
     .on_link_click(move |url, _, window, cx| {
-        crate::transcript::links::open_link(&weak, url, path_context.as_ref(), window, cx);
+        let context = path_context.as_ref();
+        crate::transcript::links::open_link(&weak, url, context, live, window, cx);
     })
     .selectable(true)
     .text_size(px(crate::theme::BODY_SIZE))

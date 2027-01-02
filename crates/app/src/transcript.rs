@@ -118,6 +118,8 @@ pub(crate) struct TranscriptView {
     copied: crate::copy_feedback::CopyFeedback<TranscriptCopyTarget>,
     code_scroll_controls: Rc<HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>>,
     expanded_message_details: HashSet<TranscriptMessageKey>,
+    /// Looks for a clicked link that is not where its message puts it.
+    link_search: Option<gpui::Task<()>>,
     message_images: images::MessageImages,
     /// Parsed Markdown image keys in loaded rows, rebuilt only when those rows change.
     shown_message_images: HashSet<gpui::SharedString>,
@@ -850,6 +852,7 @@ impl TranscriptView {
             copied: Default::default(),
             code_scroll_controls: Rc::default(),
             expanded_message_details: HashSet::new(),
+            link_search: None,
             message_images: images::MessageImages::default(),
             shown_message_images: HashSet::new(),
             live_image_keys: HashSet::new(),
