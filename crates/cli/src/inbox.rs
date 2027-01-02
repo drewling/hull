@@ -25,13 +25,11 @@ pub(super) async fn answer_inbox(
     let decision_id = parse_id::<DecisionId>(decision_id, "decision")?;
     let option_id = parse_id::<DecisionOptionId>(option_id, "option")?;
     let context = DecisionReadContext::for_local_user(vec![project])?;
-    let page = runtime
-        .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 100)
-        .await?;
-    let decision = page
-        .decisions
-        .iter()
-        .find(|item| item.request.id == decision_id)
+    let decision = runtime
+        .get_decision(&context, project, decision_id)
+        .await?
+        .map(|record| record.snapshot)
+        .filter(|snapshot| snapshot.request.state == hull_core::DecisionState::Open)
         .ok_or_else(|| CliError("decision is not waiting in this project's inbox".into()))?;
     let option = decision
         .request

@@ -54,7 +54,6 @@ pub(crate) enum InboxCountState {
 
 pub(crate) struct InboxState {
     pub filter: InboxTab,
-    pub set_aside: std::collections::HashSet<DecisionId>,
     pub show_aside: bool,
     pub rows: Vec<DecisionSnapshot>,
     pub selected: Option<DecisionId>,
@@ -83,7 +82,6 @@ impl Default for InboxState {
     fn default() -> Self {
         Self {
             filter: InboxTab::NeedsYou,
-            set_aside: Default::default(),
             show_aside: false,
             rows: vec![],
             selected: None,
@@ -237,11 +235,9 @@ impl InboxState {
                     self.pending_answer = None;
                     self.pending_answer_receipt = None;
                 }
-                if !self
-                    .rows
-                    .iter()
-                    .any(|r| Some(r.request.id) == self.selected)
-                    && !self.selected_is_direct_detail()
+                if !self.rows.iter().any(|r| {
+                    Some(r.request.id) == self.selected && (self.show_aside || !Self::is_aside(r))
+                }) && !self.selected_is_direct_detail()
                 {
                     let visible = self.ordered_visible_ids();
                     let next = if visible.is_empty() {
@@ -340,8 +336,8 @@ impl InboxState {
             && request.urgency == hull_core::DecisionUrgency::Normal
     }
 
-    pub fn is_aside(&self, row: &DecisionSnapshot) -> bool {
-        Self::can_set_aside(&row.request) && self.set_aside.contains(&row.request.id)
+    pub fn is_aside(row: &DecisionSnapshot) -> bool {
+        row.set_aside && Self::can_set_aside(&row.request)
     }
 
     pub fn visible_rows(&self) -> impl Iterator<Item = &DecisionSnapshot> {
@@ -353,7 +349,7 @@ impl InboxState {
         let mut groups = self
             .rows
             .iter()
-            .filter(|row| self.show_aside || !self.is_aside(row))
+            .filter(|row| self.show_aside || !Self::is_aside(row))
             .fold(
                 HashMap::<Option<ProjectId>, (String, Vec<DecisionId>)>::new(),
                 |mut groups, row| {

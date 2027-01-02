@@ -12,6 +12,9 @@ pub struct DecisionBlockerPin {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DecisionSnapshot {
     pub request: DecisionRequest,
+    /// Whether this exact revision was set aside, for Inbox rows and direct detail.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub set_aside: bool,
     pub blocker_pin: Option<DecisionBlockerPin>,
     /// Exact durable tool proposal, when created through the run-bound tool path.
     #[serde(skip_serializing_if = "Option::is_none")]

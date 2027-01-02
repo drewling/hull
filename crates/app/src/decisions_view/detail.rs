@@ -864,9 +864,10 @@ impl DecisionsView {
     }
 
     fn render_set_aside(&self, cx: &mut Context<Self>) -> Option<gpui_component::button::Button> {
-        let request = &self.state.selected()?.request;
+        let selected = self.state.selected()?;
+        let request = &selected.request;
         let id = request.id;
-        let aside = self.state.set_aside.contains(&id);
+        let aside = selected.set_aside;
         (crate::decisions::InboxState::can_set_aside(request) && !self.inline).then(|| {
             action_button("set-aside", ActionVariant::Default, ActionSize::Small)
                 .label(if aside { "Restore" } else { "Set aside" })
@@ -888,10 +889,16 @@ impl DecisionsView {
                     };
                     let data = view.data.clone();
                     cx.spawn(async move |this, cx| {
+                        let request_project = request.scope.project();
                         let result = data.set_inbox_dismissal(request, !aside).await;
                         // The view may be gone; nothing is left to show.
                         this.update(cx, |view, cx| match result {
-                            Ok(()) => view.reload(false, cx),
+                            Ok(()) => {
+                                if view.direct_decision_target == Some((request_project, id)) {
+                                    view.load_direct_decision(request_project, id, cx);
+                                }
+                                view.reload(false, cx);
+                            }
                             Err(error) => {
                                 view.state.answer_status = Some(error.to_string());
                                 cx.notify();

@@ -1,6 +1,6 @@
 use super::{
     DecisionHistoryPage, DecisionInboxFilter, DecisionInboxPage, DecisionReadScope, DecisionRecord,
-    canonical_projects, load_decision_record, read_decision_snapshot, validate_page_limit,
+    canonical_projects, load_decision_record, read_inbox_snapshot, validate_page_limit,
     validate_read_context,
 };
 use crate::{Store, StoreError};
@@ -31,11 +31,11 @@ fn load_inbox_candidates(
         )
     })?;
     let mut statement = transaction.prepare(
-        "SELECT d.* FROM decisions d
+        "SELECT d.*, EXISTS (SELECT 1 FROM work_dismissals w
+                 WHERE w.scope_id=COALESCE(d.project_id,'host') AND w.work_id=d.decision_id
+                   AND w.revision=d.revision AND w.kind='inbox') AS set_aside
+         FROM decisions d
          WHERE (d.project_id IN (SELECT value FROM json_each(?1)) OR (?7=1 AND d.project_id IS NULL)) AND d.state=?2
-           AND NOT EXISTS (SELECT 1 FROM work_dismissals w
-                           WHERE w.scope_id=COALESCE(d.project_id,'host')
-                             AND w.work_id=d.decision_id AND w.revision=d.revision AND w.kind='inbox')
            AND (?3 IS NULL OR (CASE d.urgency WHEN 'urgent' THEN 0 ELSE 1 END,d.created_at,d.decision_id)>(?3,?4,?5))
          ORDER BY CASE d.urgency WHEN 'urgent' THEN 0 ELSE 1 END,d.created_at,d.decision_id LIMIT ?6",
     )?;
@@ -50,7 +50,7 @@ fn load_inbox_candidates(
     ])?;
     let mut decisions = Vec::new();
     while let Some(row) = rows.next()? {
-        decisions.push(read_decision_snapshot(row)?);
+        decisions.push(read_inbox_snapshot(row)?);
     }
     let has_more = decisions.len() > limit;
     decisions.truncate(limit);
@@ -89,7 +89,7 @@ fn load_single_project_inbox_candidates(
             query_limit,
         ])?;
         while let Some(row) = rows.next()? {
-            decisions.push(read_decision_snapshot(row)?);
+            decisions.push(read_inbox_snapshot(row)?);
         }
         if decisions.len() > limit {
             break;

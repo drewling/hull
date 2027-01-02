@@ -243,3 +243,49 @@ fn pipe_usage_delta_reports_cost_only_when_every_response_was_priced() {
     after.priced_responses = 1;
     assert!(usage_delta(&before, &after)["cost_microusd"].is_null());
 }
+
+#[tokio::test]
+async fn answer_by_id_reaches_an_open_question_after_a_page_of_set_aside_questions() {
+    use hull_core::{ProjectId, SeatId, WorkDismissalIdentity, WorkDismissalKind};
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let store = hull_store::Store::open(root.path().join("hull.sqlite")).unwrap();
+    store
+        .create_project(project, "Garden", root.path())
+        .unwrap();
+    store
+        .create_seat(project, seat, "Builder", "worker")
+        .unwrap();
+    let ask = || {
+        hull_runtime::testing::create_question(&store, project, seat)
+            .unwrap()
+            .answer
+    };
+    let aside = (0..100)
+        .map(|_| WorkDismissalIdentity {
+            work_id: ask().decision.to_string(),
+            revision: 1,
+        })
+        .collect();
+    store
+        .set_work_dismissals(Some(project), &aside, WorkDismissalKind::Inbox, true)
+        .unwrap();
+    let active = ask();
+    drop(store);
+    let runtime = Runtime::open_local(root.path()).await.unwrap();
+    let id = active.decision.to_string();
+    let option = active.selected_option.to_string();
+    let first = inbox::inbox(&runtime, project).await.unwrap();
+    assert!(first["next_after_id"].is_string());
+    assert!(!first.to_string().contains(&id));
+    inbox::answer_inbox(&runtime, project, &id, &option, Some("Keep"))
+        .await
+        .unwrap();
+    assert!(
+        inbox::answer_inbox(&runtime, project, &id, &option, Some("Keep"))
+            .await
+            .is_err()
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
