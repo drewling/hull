@@ -18,6 +18,9 @@ use crate::toast_stack::{Failure, Notice, Retry, defer_toast, sync_error_toast};
 /// The action button's id. Its focus handle is the button's own, found again under this id.
 const ACTION_ID: &str = "voice-model-action";
 
+const MODEL_NOTICE: &str =
+    "Audio stays on this device. Parakeet TDT 0.6B v3 int8 by NVIDIA · CC BY 4.0.";
+
 const PROGRESS_WIDTH: f32 = 380.0;
 
 /// Decimal megabytes, as the approved frames show them (488,140,948 bytes is 488 MB).
@@ -406,9 +409,11 @@ impl Render for VoiceInstall {
                     .w_full()
                     .text_size(px(LABEL_SIZE))
                     .text_color(theme.text_muted)
-                    .child(
-                        "Audio stays on this Mac. Parakeet TDT 0.6B v3 int8 by NVIDIA · CC BY 4.0.",
-                    ),
+                    .id("voice-model-notice")
+                    .role(gpui::Role::Label)
+                    .aria_label(MODEL_NOTICE)
+                    .child(MODEL_NOTICE)
+                    .test_support(),
             )
     }
 }

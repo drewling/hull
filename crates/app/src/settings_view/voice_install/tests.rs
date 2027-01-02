@@ -71,3 +71,34 @@ async fn an_incomplete_model_offers_download_again_and_is_left_alone_until_then(
         b"partial"
     );
 }
+
+#[gpui::test]
+async fn dictation_keeps_privacy_and_license_visible_after_download(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
+    for (state, status) in [
+        (
+            InstallState::Installing(InstallPhase::Downloading {
+                bytes: MODEL_DOWNLOAD_BYTES / 2,
+            }),
+            "Downloading",
+        ),
+        (InstallState::Installed, "Downloaded"),
+    ] {
+        window.update(|_, cx| {
+            view.update(cx, |card, cx| {
+                card.state = state;
+                cx.notify();
+            })
+        });
+        let shown = labels(window);
+        assert!(shown.iter().any(|label| label == status), "{shown:?}");
+        assert!(
+            shown.iter().any(|label| label
+                == "Audio stays on this device. Parakeet TDT 0.6B v3 int8 by NVIDIA · CC BY 4.0."),
+            "{shown:?}"
+        );
+    }
+}
