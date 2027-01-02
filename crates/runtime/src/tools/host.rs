@@ -432,11 +432,20 @@ async fn correct_profile(
             .arguments()
             .get(key)
             .and_then(serde_json::Value::as_str);
-        value.unwrap_or_default().trim().to_owned()
+        value.unwrap_or_default().to_owned()
     };
     let (point, correction) = (text("point"), text("correction"));
-    if point.is_empty() || correction.is_empty() {
+    if point.trim().is_empty() || correction.trim().is_empty() {
         return super::invalid_tool_arguments();
+    }
+    let limit = hull_core::user_profile::PROFILE_CORRECTION_MAX_BYTES;
+    if correction.len() > limit {
+        return tool_error(
+            "correction_too_long",
+            format!(
+                "Nothing was saved. Ask the user to shorten their correction to {limit} bytes or less. Do not shorten it for them."
+            ),
+        );
     }
     let Ok(profile) = runtime.user_profile().await else {
         return tool_error("correction_not_saved", "The profile could not be read.");
