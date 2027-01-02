@@ -502,9 +502,6 @@ impl DecisionsView {
         view._window_bounds = Some(cx.observe_window_bounds(window, |view, window, cx| {
             view.sync_detail_visibility(window, cx)
         }));
-        if let Some(prefs) = cx.try_global::<crate::voice_preferences::VoicePreferences>() {
-            view.state.set_aside = prefs.set_aside.clone();
-        }
         view.state.filter = initial_filter;
         view
     }

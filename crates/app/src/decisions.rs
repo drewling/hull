@@ -216,7 +216,9 @@ impl InboxState {
             Ok(page) => {
                 if !append {
                     self.rows.clear();
+                    self.set_aside.clear();
                 }
+                self.set_aside.extend(page.set_aside);
                 for row in page.decisions {
                     if let Some(old) = self
                         .rows
@@ -237,11 +239,9 @@ impl InboxState {
                     self.pending_answer = None;
                     self.pending_answer_receipt = None;
                 }
-                if !self
-                    .rows
-                    .iter()
-                    .any(|r| Some(r.request.id) == self.selected)
-                    && !self.selected_is_direct_detail()
+                if !self.rows.iter().any(|r| {
+                    Some(r.request.id) == self.selected && (self.show_aside || !self.is_aside(r))
+                }) && !self.selected_is_direct_detail()
                 {
                     let visible = self.ordered_visible_ids();
                     let next = if visible.is_empty() {

@@ -110,3 +110,57 @@ fn switching_questions_keeps_their_drafts_and_cancels_recording(
         });
     });
 }
+
+#[test]
+fn set_aside_question_stays_counted_and_can_be_restored_with_its_draft() {
+    use crate::runtime_data::test_support;
+    use hull_runtime::DecisionReadContext;
+
+    let (_root, runtime, executor, data) = test_support::routed_question_runtime_fixture();
+    let id = test_support::ask_routed_question(&data).answer.decision;
+    let project = data.project();
+    let workspace = DecisionReadContext::for_local_user_including_host(vec![project]);
+    let scoped = DecisionReadContext::for_local_inbox(vec![project], false).unwrap();
+    let mut state = InboxState::default();
+    let reload = |state: &mut InboxState, context: &DecisionReadContext| {
+        let request = state.begin_load(InboxTab::NeedsYou);
+        let page = executor
+            .block_on(runtime.decision_inbox_feed_page(
+                context,
+                state.filter.runtime_filter(),
+                None,
+            ))
+            .unwrap();
+        assert!(state.finish_load(request, Ok(page), false, false));
+        assert_eq!(state.rows.len(), 1);
+        assert_eq!(state.rows[0].request.id, id);
+    };
+    reload(&mut state, &workspace);
+    state.draft = "Keep the draft".into();
+    let question = state.selected().unwrap().request.clone();
+    executor
+        .block_on(data.host_data().set_inbox_dismissal(question.clone(), true))
+        .unwrap();
+    for context in [&workspace, &scoped] {
+        reload(&mut state, context);
+        assert_eq!(
+            executor
+                .block_on(runtime.decision_inbox_count(context))
+                .unwrap(),
+            1
+        );
+        assert!(state.selected.is_none());
+        assert!(state.visible_rows().next().is_none());
+        assert!(state.is_aside(&state.rows[0]));
+    }
+    state.show_aside = true;
+    assert_eq!(state.visible_rows().count(), 1);
+    assert!(state.select(Some(id)));
+    assert_eq!(state.draft, "Keep the draft");
+    executor
+        .block_on(data.host_data().set_inbox_dismissal(question, false))
+        .unwrap();
+    state.show_aside = false;
+    reload(&mut state, &workspace);
+    assert_eq!(state.visible_rows().next().unwrap().request.id, id);
+}

@@ -40,6 +40,9 @@ pub enum DecisionInboxFilter {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DecisionInboxPage {
     pub decisions: Vec<DecisionSnapshot>,
+    /// Set aside hides an open revision from the default list, not from the Inbox.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub set_aside: Vec<DecisionId>,
     pub next_after_id: Option<DecisionId>,
 }
 
