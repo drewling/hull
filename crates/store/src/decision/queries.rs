@@ -1,6 +1,6 @@
 use super::{
     DecisionHistoryPage, DecisionInboxFilter, DecisionInboxPage, DecisionReadScope, DecisionRecord,
-    canonical_projects, load_decision_record, read_decision_snapshot, validate_page_limit,
+    canonical_projects, load_decision_record, read_inbox_snapshot, validate_page_limit,
     validate_read_context,
 };
 use crate::{Store, StoreError};
@@ -16,40 +16,13 @@ fn inbox_state(filter: DecisionInboxFilter) -> &'static str {
     }
 }
 
-fn inbox_page(
-    mut rows: Vec<(hull_core::DecisionSnapshot, bool)>,
-    limit: usize,
-) -> DecisionInboxPage {
-    let has_more = rows.len() > limit;
-    rows.truncate(limit);
-    let mut set_aside = Vec::new();
-    let decisions: Vec<_> = rows
-        .into_iter()
-        .map(|(snapshot, aside)| {
-            if aside {
-                set_aside.push(snapshot.request.id);
-            }
-            snapshot
-        })
-        .collect();
-    let next_after_id = decisions
-        .last()
-        .filter(|_| has_more)
-        .map(|snapshot| snapshot.request.id);
-    DecisionInboxPage {
-        decisions,
-        set_aside,
-        next_after_id,
-    }
-}
-
 fn load_inbox_candidates(
     transaction: &Transaction<'_>,
     authorization: (&str, bool),
     state: &str,
     after: Option<&InboxCursorKey>,
     limit: usize,
-) -> Result<DecisionInboxPage, StoreError> {
+) -> Result<(Vec<hull_core::DecisionSnapshot>, bool), StoreError> {
     let (project_ids, include_host) = authorization;
     let query_limit = i64::try_from(limit.saturating_add(1)).map_err(|source| {
         StoreError::caused(
@@ -77,9 +50,11 @@ fn load_inbox_candidates(
     ])?;
     let mut decisions = Vec::new();
     while let Some(row) = rows.next()? {
-        decisions.push((read_decision_snapshot(row)?, row.get("set_aside")?));
+        decisions.push(read_inbox_snapshot(row)?);
     }
-    Ok(inbox_page(decisions, limit))
+    let has_more = decisions.len() > limit;
+    decisions.truncate(limit);
+    Ok((decisions, has_more))
 }
 
 // The project-prefixed index provides ordered keyset pages when urgency buckets are queried separately.
@@ -89,7 +64,7 @@ fn load_single_project_inbox_candidates(
     state: &str,
     after: Option<&InboxCursorKey>,
     limit: usize,
-) -> Result<DecisionInboxPage, StoreError> {
+) -> Result<(Vec<hull_core::DecisionSnapshot>, bool), StoreError> {
     let mut statement = transaction.prepare(include_str!("single_project_inbox_page.sql"))?;
     let project_id = project.to_string();
     let mut decisions = Vec::with_capacity(limit.saturating_add(1));
@@ -114,13 +89,15 @@ fn load_single_project_inbox_candidates(
             query_limit,
         ])?;
         while let Some(row) = rows.next()? {
-            decisions.push((read_decision_snapshot(row)?, row.get("set_aside")?));
+            decisions.push(read_inbox_snapshot(row)?);
         }
         if decisions.len() > limit {
             break;
         }
     }
-    Ok(inbox_page(decisions, limit))
+    let has_more = decisions.len() > limit;
+    decisions.truncate(limit);
+    Ok((decisions, has_more))
 }
 
 impl Store {
@@ -182,7 +159,7 @@ impl Store {
             } else {
                 None
             };
-            let page = match (include_host, projects.as_slice()) {
+            let (decisions, has_more) = match (include_host, projects.as_slice()) {
                 (false, [project]) => load_single_project_inbox_candidates(
                     &transaction,
                     *project,
@@ -198,8 +175,16 @@ impl Store {
                     limit,
                 ),
             }?;
+            let next = if has_more {
+                decisions.last().map(|snapshot| snapshot.request.id)
+            } else {
+                None
+            };
             transaction.commit()?;
-            Ok(page)
+            Ok(DecisionInboxPage {
+                decisions,
+                next_after_id: next,
+            })
         })
     }
 

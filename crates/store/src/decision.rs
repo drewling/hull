@@ -385,9 +385,16 @@ pub(crate) fn read_decision_snapshot(row: &Row<'_>) -> Result<DecisionSnapshot, 
             review_links: json_column(row, "review_links_json")?,
         },
         blocker_pin,
+        set_aside: false,
         source: decision_source(row)?,
         away_triage: away.map(|json| serde_json::from_str(&json)).transpose()?,
     })
+}
+
+fn read_inbox_snapshot(row: &Row<'_>) -> Result<DecisionSnapshot, StoreError> {
+    let mut snapshot = read_decision_snapshot(row)?;
+    snapshot.set_aside = row.get("set_aside")?;
+    Ok(snapshot)
 }
 
 fn load_decision_record(
@@ -395,8 +402,12 @@ fn load_decision_record(
     project: Option<ProjectId>,
     decision: DecisionId,
 ) -> Result<DecisionRecord, StoreError> {
-    let mut statement =
-        transaction.prepare("SELECT * FROM decisions WHERE project_id IS ?1 AND decision_id=?2")?;
+    let mut statement = transaction.prepare(
+        "SELECT d.*, EXISTS (SELECT 1 FROM work_dismissals w
+                 WHERE w.scope_id=COALESCE(d.project_id,'host') AND w.work_id=d.decision_id
+                   AND w.revision=d.revision AND w.kind='inbox') AS set_aside
+         FROM decisions d WHERE d.project_id IS ?1 AND d.decision_id=?2",
+    )?;
     let mut rows = statement.query(params![
         project.map(|id| id.to_string()),
         decision.to_string()
@@ -407,7 +418,7 @@ fn load_decision_record(
     let answer: Option<String> = row.get("answer_command_json")?;
     let continuation_stop: Option<String> = row.get("continuation_stop")?;
     let record = DecisionRecord {
-        snapshot: read_decision_snapshot(row)?,
+        snapshot: read_inbox_snapshot(row)?,
         answer: answer
             .map(|json| {
                 serde_json::from_str::<AnswerDecisionInput>(&json).map(|input| input.answer)

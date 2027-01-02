@@ -151,8 +151,22 @@ fn set_aside_question_stays_counted_and_can_be_restored_with_its_draft() {
         );
         assert!(state.selected.is_none());
         assert!(state.visible_rows().next().is_none());
-        assert!(state.is_aside(&state.rows[0]));
+        assert!(InboxState::is_aside(&state.rows[0]));
     }
+    let direct = executor
+        .block_on(runtime.get_decision(&workspace, project, id))
+        .unwrap()
+        .unwrap();
+    let mut detail = InboxState::default();
+    assert!(detail.begin_direct_detail(id));
+    assert!(detail.finish_direct_detail(id, Some(direct.snapshot)));
+    let request = detail.begin_load(InboxTab::NeedsYou);
+    let page = hull_runtime::DecisionInboxPage {
+        decisions: vec![crate::decisions::test_support::fixture().0],
+        next_after_id: None,
+    };
+    assert!(detail.finish_load(request, Ok(page), false, false));
+    assert!(detail.selected().is_some_and(InboxState::is_aside));
     state.show_aside = true;
     assert_eq!(state.visible_rows().count(), 1);
     assert!(state.select(Some(id)));

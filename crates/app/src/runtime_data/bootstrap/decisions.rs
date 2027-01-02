@@ -97,7 +97,6 @@ impl RuntimeHostData {
                 request,
                 result: Ok(DecisionInboxPage {
                     decisions: Vec::new(),
-                    set_aside: Vec::new(),
                     next_after_id: None,
                 }),
             };

@@ -193,6 +193,7 @@ fn persist_decision_create(
         request: request.clone(),
         blocker_pin: pin,
         source,
+        set_aside: false,
         away_triage: None,
     };
     insert_snapshot(&transaction, &snapshot)?;
