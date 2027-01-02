@@ -528,3 +528,5 @@ async fn connected_answer_cannot_clear_a_replacement_blocker() {
     h.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     assert_eq!(h.provider.request_count(), 0);
 }
+
+mod android;
