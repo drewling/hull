@@ -477,6 +477,16 @@ fn configure_sidebar_material(window: &mut Window, cx: &mut App) {
     }
 }
 
+// A transparent GPUI titlebar suppresses the entire native Windows caption, including Snap.
+fn window_titlebar(title: &'static str) -> TitlebarOptions {
+    TitlebarOptions {
+        title: Some(title.into()),
+        appears_transparent: !cfg!(windows),
+        traffic_light_position: (!cfg!(windows))
+            .then(|| point(px(TITLEBAR_LIGHT_POSITION), px(TITLEBAR_LIGHT_POSITION))),
+    }
+}
+
 fn open_main_window(
     launch: AppLaunch,
     window_size: gpui::Size<gpui::Pixels>,
@@ -487,14 +497,7 @@ fn open_main_window(
     let opening = gpui_kit::open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions {
-                title: Some("Hull".into()),
-                appears_transparent: true,
-                traffic_light_position: Some(point(
-                    px(TITLEBAR_LIGHT_POSITION),
-                    px(TITLEBAR_LIGHT_POSITION),
-                )),
-            }),
+            titlebar: Some(window_titlebar("Hull")),
             window_min_size: Some(size(px(MAIN_WINDOW_MIN_WIDTH), px(480.))),
             show,
             ..Default::default()
@@ -579,6 +582,8 @@ fn install_app_commands(cx: &mut App, data_dir: Option<&std::path::Path>) {
     cx.on_action(|_: &ZoomWindow, cx| active_window_do(cx, Window::zoom_window));
     cx.on_action(|_: &ToggleFullScreen, cx| active_window_do(cx, Window::toggle_fullscreen));
     cx.bind_keys([
+        // Leave Alt+F4 to Windows so it closes just the active window through WM_CLOSE.
+        #[cfg(not(windows))]
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-h", HideApp, None),
         KeyBinding::new("cmd-alt-h", HideOtherApps, None),
@@ -641,15 +646,7 @@ fn open_about_window(cx: &mut App) -> gpui::Task<Option<gpui::Entity<AboutWindow
     let opening = gpui_kit::open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions {
-                // Not drawn over the artwork, but still the window's accessible title.
-                title: Some("About Hull".into()),
-                appears_transparent: true,
-                traffic_light_position: Some(point(
-                    px(TITLEBAR_LIGHT_POSITION),
-                    px(TITLEBAR_LIGHT_POSITION),
-                )),
-            }),
+            titlebar: Some(window_titlebar("About Hull")),
             is_resizable: false,
             ..Default::default()
         },
@@ -687,7 +684,7 @@ fn check_for_updates(_: &CheckForUpdates, cx: &mut App) {
 fn quit(_: &Quit, cx: &mut App) {
     let state = cx.global::<QuitWarningState>().clone();
     let active_response = has_outstanding_work(cx);
-    if !active_response && state.is_second_press() {
+    if !active_response && (cfg!(windows) || state.is_second_press()) {
         begin_graceful_quit(cx);
         return;
     }
@@ -838,7 +835,7 @@ fn show_quit_warning(window: &mut Window, cx: &mut App) {
     let response = window.prompt(
         PromptLevel::Warning,
         "Quitting will interrupt active work.",
-        None,
+        cfg!(windows).then_some("Press Esc to cancel and keep working."),
         &answers,
         cx,
     );
@@ -952,7 +949,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn quit_from_a_window_shows_the_confirmation(cx: &mut TestAppContext) {
+    fn idle_quit_uses_the_platform_confirmation_policy(cx: &mut TestAppContext) {
         use crate::toast_stack::ToastWindowExt as _;
 
         cx.update(|cx| {
@@ -966,7 +963,13 @@ mod tests {
         });
         window.update(|window, cx| window.dispatch_action(Box::new(super::Quit), cx));
         window.run_until_parked();
-        window.update(|window, cx| assert!(window.has_toast::<QuitWarningState>(cx)));
+        window.update(|window, cx| {
+            assert_eq!(window.has_toast::<QuitWarningState>(cx), !cfg!(windows));
+            assert_eq!(
+                cx.global::<QuitWarningState>().begin_shutdown(),
+                !cfg!(windows)
+            );
+        });
     }
 
     // A target the filter leaves out is dropped without a word: stall and frame lines were.

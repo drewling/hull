@@ -428,6 +428,29 @@ async fn switching_seats_keeps_a_queued_message_that_can_be_taken_back(
     let reply = request_seen
         .recv_timeout(std::time::Duration::from_secs(10))
         .expect("the provider receives the first request");
+    // Cancel both ways of quitting while the real provider request is still outstanding.
+    window.update(|window, cx| {
+        cx.set_global(crate::QuitWarningState::default());
+        cx.on_action(crate::quit);
+        crate::install_quit_guard(window, cx);
+    });
+    let cancel_quit = |window: &mut gpui::VisualTestContext| {
+        window.run_until_parked();
+        let (warning, detail) = window
+            .pending_prompt()
+            .expect("active work must be protected");
+        assert_eq!(warning, "Quitting will interrupt active work.");
+        if cfg!(windows) {
+            assert!(detail.contains("Esc"));
+        }
+        window.simulate_prompt_answer("Cancel");
+        window.run_until_parked();
+        assert!(host.runtime.has_outstanding_work());
+    };
+    assert!(!window.simulate_close());
+    cancel_quit(window);
+    window.update(|window, cx| window.dispatch_action(Box::new(crate::Quit), cx));
+    cancel_quit(window);
     send("use the wrong database", window);
     window
         .real_condition_for(&shell, SHELL_WAIT, "the message waits", |_, _| {
@@ -711,6 +734,14 @@ async fn shortcuts_still_work_after_the_focused_element_leaves_the_screen(
     draw(window);
     // The switcher lives inside the full-height sidebar.
     let sidebar = window.debug_bounds("titlebar-sidebar").unwrap();
+    let toggle = window.debug_bounds("sidebar-toggle").unwrap();
+    let inset = toggle.left() - sidebar.left();
+    let expected = if cfg!(windows) { 12. } else { 76. };
+    // The toggle sits inside a one-pixel focus ring.
+    assert!(
+        inset >= px(expected) && inset <= px(expected + 1.),
+        "{toggle:?}"
+    );
     let switcher = window.debug_bounds("project-switcher").unwrap();
     assert!(
         switcher.right() <= sidebar.right(),
